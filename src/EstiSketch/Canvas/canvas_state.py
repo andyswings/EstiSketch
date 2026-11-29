@@ -32,8 +32,10 @@ class CanvasStateMixin:
             "north_angle": float(getattr(self, "north_angle", 0.0)),
         }
         self.undo_stack.append(state)
-        if len(self.undo_stack) > self.config.UNDO_REDO_LIMIT:
-            self.undo_stack.pop(0)
+        if getattr(self.config, "ENABLE_UNDO_REDO_LIMIT", True):
+            limit = max(1, int(getattr(self.config, "UNDO_REDO_LIMIT", 50) or 50))
+            while len(self.undo_stack) > limit:
+                self.undo_stack.pop(0)
         import traceback
         stack = traceback.extract_stack()
         caller = stack[-2]

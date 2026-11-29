@@ -1,12 +1,14 @@
 import gi
-import os
-import sys
 import json
+import os
 from pathlib import Path
-from typing import Optional, Callable
+import sys
+from typing import Callable, Optional
+import warnings
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, GObject
 from .version import __version__
+from .autosave import AutoSaveManager, RecoveryEntry  # noqa: E402
 from .project_io import save_project, open_project
 from .sh3d_importer import import_sh3d
 from .file_menu import create_file_menu
@@ -17,6 +19,7 @@ from .Dialogs import estimate_materials
 from .Dialogs import takeoff_dialog
 from .Dialogs import manage_materials
 from .Dialogs import settings_ui
+from .Dialogs import recovery_dialog  # noqa: E402
 from .Dialogs import layout_checks_dialog
 from .Dialogs import floor_plan_generator_dialog
 from .floor_plan_generator import GeneratedFloorPlan, populate_canvas_from_plan
@@ -55,9 +58,13 @@ class EstimatorApp(Gtk.Application):
         # Track if the canvas is dirty (modified)
         self.is_dirty = False
         # This is a list of recently opened files.
-        self.recent_files = getattr(self.config, 'RECENT_FILES', [])
+        self.recent_files = list(getattr(self.config, 'RECENT_FILES', []) or [])
         self._blender_watcher: Optional[DeltaWatcher] = None
         self._blender_poll_id: Optional[int] = None
+        self.autosave_manager = AutoSaveManager()
+        self._autosave_timer_id: Optional[int] = None
+        self._content_revision: int = 0
+        self._last_autosaved_revision: int = 0
 
     def do_startup(self) -> None:
         """
@@ -260,7 +267,7 @@ class EstimatorApp(Gtk.Application):
             self.canvas, on_export_glb=self.show_export_glb_dialog
         )
         self.view_mode: str = "2d"
-        self.canvas.connect("content-changed", lambda _c: self.viewport_3d.mark_dirty())
+        self.canvas.connect("content-changed", self._on_canvas_content_changed)
 
         self.canvas.connect("selection-changed", self._on_canvas_selection_changed)
 
@@ -538,7 +545,8 @@ class EstimatorApp(Gtk.Application):
         key_controller.connect("key-pressed", self.on_key_pressed)
         self.window.add_controller(key_controller)
 
-        self.properties_dock.refresh_tabs(self.canvas.selected_items)
+        if hasattr(self, "properties_dock") and self.properties_dock:
+            self.properties_dock.refresh_tabs(self.canvas.selected_items)
 
         self.window.present()
 
@@ -556,6 +564,10 @@ class EstimatorApp(Gtk.Application):
 
         # Connect the "destroy" signal to check for unsaved changes.
         self.window.connect("close-request", self.on_close_request)
+
+        # Start periodic auto-save and check for crash-recovery snapshots.
+        self._configure_autosave_timer()
+        GLib.idle_add(self._check_crash_recovery)
 
     def on_status_update(self, canvas: canvas_area.CanvasArea, message: str) -> None:
         """Update the status bar text."""
@@ -589,6 +601,11 @@ class EstimatorApp(Gtk.Application):
             self.toolset_info["set_visibility"](toolset_name)
             print(f"Switched to toolset: {toolset_name}")
     
+    def _on_canvas_content_changed(self, _canvas: object) -> None:
+        """Track content revision increments and mark the 3D viewport dirty."""
+        self._content_revision += 1
+        self.viewport_3d.mark_dirty()
+
     def update_dirty_state(self, is_dirty: bool) -> None:
         """
         Update the application's dirty state and visual indicator.
@@ -598,7 +615,11 @@ class EstimatorApp(Gtk.Application):
         shown in red, while a clean state is shown in green.
         """
         self.is_dirty = is_dirty
-        
+        if is_dirty:
+            self._content_revision += 1
+        else:
+            self._last_autosaved_revision = self._content_revision
+
         context = self.dirty_indicator.get_style_context()
         if context.has_class("success"):
             context.remove_class("success")
@@ -611,6 +632,107 @@ class EstimatorApp(Gtk.Application):
         else:
             context.add_class("success")
             self.dirty_indicator.set_tooltip_text("All changes saved")
+
+    def _stop_autosave_timer(self) -> None:
+        """Cancel any active periodic auto-save GLib timer."""
+        if self._autosave_timer_id is not None:
+            GLib.source_remove(self._autosave_timer_id)
+            self._autosave_timer_id = None
+
+    def _configure_autosave_timer(self) -> None:
+        """Start or reschedule the periodic auto-save timer from settings."""
+        self._stop_autosave_timer()
+        if not getattr(self.config, "ENABLE_AUTO_SAVE", True):
+            return
+        try:
+            interval_min = int(getattr(self.config, "AUTO_SAVE_INTERVAL", 5) or 5)
+        except (TypeError, ValueError):
+            interval_min = 5
+        interval_min = max(1, min(60, interval_min))
+        self._autosave_timer_id = GLib.timeout_add_seconds(
+            interval_min * 60,
+            self._on_autosave_tick,
+        )
+
+    def _on_autosave_tick(self) -> bool:
+        """Periodically snapshot unsaved edits for crash recovery."""
+        if not getattr(self.config, "ENABLE_AUTO_SAVE", True):
+            self._autosave_timer_id = None
+            return False
+        if not self.is_dirty or self._content_revision == self._last_autosaved_revision:
+            return True
+        try:
+            self.canvas.views_3d = self.viewport_3d.get_view_state()
+            win_w = self.window.get_width() if self.window else int(self.config.WINDOW_WIDTH)
+            win_h = self.window.get_height() if self.window else int(self.config.WINDOW_HEIGHT)
+            self.autosave_manager.write_autosave(
+                self.canvas,
+                win_w,
+                win_h,
+                source_filepath=self.current_filepath or "",
+            )
+            self._last_autosaved_revision = self._content_revision
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint("Auto-saved recovery snapshot")
+        except (OSError, ValueError, RuntimeError) as exc:
+            warnings.warn(f"Auto-save failed: {exc}", UserWarning)
+        return True
+
+    def _check_crash_recovery(self) -> bool:
+        """Check at startup for orphaned auto-save snapshots and prompt recovery."""
+        entries = self.autosave_manager.find_recoverable_sessions()
+        if not entries or not self.window:
+            return False
+        recovery_dialog.show_recovery_dialog(
+            self.window,
+            entries,
+            on_recover=self._recover_autosave_entry,
+            on_discard_all=self.autosave_manager.discard_all_recovery_entries,
+        )
+        return False
+
+    def _recover_autosave_entry(self, entry: RecoveryEntry) -> None:
+        """Load a crash-recovery snapshot into the editor as unsaved work."""
+        try:
+            self._stop_blender_watcher()
+            open_project(self.canvas, str(entry.snapshot_path))
+            if entry.source_filepath and os.path.exists(entry.source_filepath):
+                self.current_filepath = entry.source_filepath
+            else:
+                self.current_filepath = None
+            if hasattr(self.canvas, "undo_stack"):
+                self.canvas.undo_stack.clear()
+            if hasattr(self.canvas, "redo_stack"):
+                self.canvas.redo_stack.clear()
+            self.canvas.save_state()
+            self._refresh_sidebar_layers()
+            self.viewport_3d.apply_view_state(
+                getattr(self.canvas, "views_3d", {})
+            )
+            self.viewport_3d.mark_dirty()
+            self.canvas.queue_draw()
+            self.update_dirty_state(True)
+
+            win_w = self.window.get_width() if self.window else int(self.config.WINDOW_WIDTH)
+            win_h = self.window.get_height() if self.window else int(self.config.WINDOW_HEIGHT)
+            self.autosave_manager.write_autosave(
+                self.canvas,
+                win_w,
+                win_h,
+                source_filepath=self.current_filepath or "",
+            )
+            self._last_autosaved_revision = self._content_revision
+            self.autosave_manager.discard_recovery_entry(entry)
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(
+                    f"Recovered unsaved work from {entry.project_name}"
+                )
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._show_message_dialog(
+                "Unable to Recover Project",
+                str(exc),
+                Gtk.MessageType.ERROR,
+            )
 
     def _on_canvas_selection_changed(self, _canvas: object, selected: object) -> None:
         if hasattr(self, "properties_dock") and self.properties_dock:
@@ -1292,7 +1414,12 @@ class EstimatorApp(Gtk.Application):
         closes the dialog in all cases.
         """
         if response == Gtk.ResponseType.OK:
+            max_recent = max(1, int(getattr(self.config, "MAX_RECENT_FILES", 6) or 6))
+            if len(self.recent_files) > max_recent:
+                self.recent_files = self.recent_files[:max_recent]
+                self.config.RECENT_FILES = self.recent_files
             config.save_config(self.config.__dict__)
+            self._configure_autosave_timer()
         dialog.destroy()
 
     def on_manage_materials_clicked(self, button: Gtk.Button, *args) -> None:
@@ -1485,6 +1612,7 @@ class EstimatorApp(Gtk.Application):
         project as clean, and redraws the canvas.
         """
         self._stop_blender_watcher()
+        self.autosave_manager.clear_session_autosave()
         reset_canvas_content(self.canvas)
         # Seed the fresh undo history with the empty state
         self.canvas.save_state()
@@ -1503,11 +1631,17 @@ class EstimatorApp(Gtk.Application):
         Moves the path to the front of the list if it already exists and
         trims the list to the maximum allowed number of entries.
         """
+        max_recent = max(1, int(getattr(self.config, "MAX_RECENT_FILES", 6) or 6))
         if path in self.recent_files:
             self.recent_files.remove(path)
         self.recent_files.insert(0, path)
-        if len(self.recent_files) > 6:
-            self.recent_files.pop()
+        if len(self.recent_files) > max_recent:
+            del self.recent_files[max_recent:]
+
+    def _default_project_extension(self) -> str:
+        """Return ``'.xml'`` or ``'.esk'`` according to ``DEFAULT_FILE_FORMAT``."""
+        fmt = str(getattr(self.config, "DEFAULT_FILE_FORMAT", "esk") or "esk").lower()
+        return ".xml" if fmt == "xml" else ".esk"
 
     def _configure_project_filters(
         self, dlg: Gtk.FileDialog, *, opening: bool = False
@@ -1534,6 +1668,13 @@ class EstimatorApp(Gtk.Application):
             dlg.set_default_filter(both_filter)
             return both_filter
 
+        if self._default_project_extension() == ".xml":
+            filter_store.append(xml_filter)
+            filter_store.append(esk_filter)
+            dlg.set_filters(filter_store)
+            dlg.set_default_filter(xml_filter)
+            return xml_filter
+
         filter_store.append(esk_filter)
         filter_store.append(xml_filter)
         dlg.set_filters(filter_store)
@@ -1541,7 +1682,14 @@ class EstimatorApp(Gtk.Application):
         return esk_filter
 
     def _save_project_to_path(self, path: str) -> None:
-        """Sync 3D view state and persist the project to `.esk` or `.xml`."""
+        """Create a rolling backup if overwriting, sync 3D state, and save project."""
+        if getattr(self.config, "ENABLE_ROLLING_BACKUPS", True) and os.path.isfile(path):
+            max_backups = max(1, int(getattr(self.config, "MAX_BACKUP_COUNT", 5) or 5))
+            try:
+                self.autosave_manager.create_rolling_backup(path, max_backups=max_backups)
+            except OSError as exc:
+                warnings.warn(f"Rolling backup failed for '{path}': {exc}", UserWarning)
+
         self.canvas.views_3d = self.viewport_3d.get_view_state()
         save_project(
             self.canvas,
@@ -1549,10 +1697,12 @@ class EstimatorApp(Gtk.Application):
             self.window.get_height(),
             path,
         )
+        self.autosave_manager.clear_session_autosave()
 
     def _load_project_from_path(self, path: str) -> None:
         """Load `.esk` or `.xml` project and synchronize 2D/3D UI state."""
         self._stop_blender_watcher()
+        self.autosave_manager.clear_session_autosave()
         self.current_filepath = path
         open_project(self.canvas, path)
         self._refresh_sidebar_layers()
@@ -1580,7 +1730,7 @@ class EstimatorApp(Gtk.Application):
         dlg = Gtk.FileDialog.new()
         dlg.set_title("Save Project")
         dlg.set_modal(True)
-        dlg.set_initial_name("project.esk")
+        dlg.set_initial_name(f"project{self._default_project_extension()}")
         self._configure_project_filters(dlg, opening=False)
         dlg.save(
             self.window,
@@ -1598,7 +1748,7 @@ class EstimatorApp(Gtk.Application):
         user_data: Optional[Callable[[], None]],
         callback: Optional[Callable[[], None]] = None,
     ) -> None:
-        """Finalize save dialog path (`.esk` default or `.xml`) and save project."""
+        """Finalize save dialog path (`.esk` or `.xml`) and save project."""
         try:
             file = obj.save_finish(result)
         except Exception:
@@ -1609,7 +1759,7 @@ class EstimatorApp(Gtk.Application):
         if not path:
             return
         if not path.lower().endswith((".esk", ".xml")):
-            path += ".esk"
+            path += self._default_project_extension()
         self.current_filepath = path
         self._save_project_to_path(path)
         self.add_to_recent(path)
@@ -1622,11 +1772,12 @@ class EstimatorApp(Gtk.Application):
         dlg = Gtk.FileDialog.new()
         dlg.set_title("Save Project As")
         dlg.set_modal(True)
+        ext = self._default_project_extension()
         if self.current_filepath:
             stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
-            dlg.set_initial_name(f"{stem}.esk")
+            dlg.set_initial_name(f"{stem}{ext}")
         else:
-            dlg.set_initial_name("project.esk")
+            dlg.set_initial_name(f"project{ext}")
         self._configure_project_filters(dlg, opening=False)
         dlg.save(self.window, None, self.on_file_dialog_save_as_done, None)
 
@@ -1647,7 +1798,7 @@ class EstimatorApp(Gtk.Application):
         if not path:
             return
         if not path.lower().endswith((".esk", ".xml")):
-            path += ".esk"
+            path += self._default_project_extension()
         self.current_filepath = path
         self._save_project_to_path(path)
         self.update_dirty_state(False)
@@ -1922,18 +2073,15 @@ class EstimatorApp(Gtk.Application):
         dialog.destroy()
         if response == Gtk.ResponseType.ACCEPT:  # Save
             if self.current_filepath:
-                save_project(
-                    self.canvas,
-                    self.window.get_width(),
-                    self.window.get_height(),
-                    self.current_filepath,
-                )
+                self._save_project_to_path(self.current_filepath)
+                self.update_dirty_state(False)
                 self.window.destroy()
             else:
                 def after_save(*args):
                     self.window.destroy()
                 self.show_save_dialog(callback=lambda: after_save())
         elif response == Gtk.ResponseType.CLOSE:  # Discard
+            self.autosave_manager.clear_session_autosave()
             self.window.destroy()
         else:
             # Cancel or closed dialog
@@ -1946,7 +2094,9 @@ class EstimatorApp(Gtk.Application):
         This method overrides Gtk.Application.do_shutdown() to save recent
         files to the configuration before shutting down the application.
         """
+        self._stop_autosave_timer()
         self._stop_blender_watcher()
+        self.autosave_manager.clear_session_autosave()
         self.config.RECENT_FILES = self.recent_files
         config.save_config(self.config.__dict__)
         Gtk.Application.do_shutdown(self)

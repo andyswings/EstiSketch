@@ -136,7 +136,7 @@ class CanvasDrawMixin:
         cr.restore()  # Return to device coordinates.
 
         # Draw rulers in device coordinates.
-        if self.config.SHOW_RULERS:
+        if getattr(self.config, "SHOW_RULERS", True):
             self.draw_rulers(cr, width, height, pixels_per_inch)
 
         # Draw interactive compass rose overlay in device coordinates.
@@ -981,7 +981,8 @@ class CanvasDrawMixin:
             cr.restore()
 
         self.draw_group_overlays(cr, pixels_per_inch)
-        self.draw_live_measurements(cr, pixels_per_inch)
+        if getattr(self.config, "SHOW_MEASUREMENT_HINTS", True):
+            self.draw_live_measurements(cr, pixels_per_inch)
         self.draw_alignment_guide(cr, pixels_per_inch)
         self.draw_snap_indicator(cr, pixels_per_inch)
         self.draw_edit_face_guide(cr, pixels_per_inch)

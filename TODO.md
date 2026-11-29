@@ -4,8 +4,8 @@
 
 ## 🚀 Stage 1 — v1.0 Free Public Launch (Do Next)
 *Goal: Ad-free, watermark-free Free drafter on Windows (`.exe`) and Linux (`.deb`/AppImage).*
-- [ ] Rework and better organize the Settings interface (`Dialogs/settings_ui.py`: categorized `Gtk.StackSidebar` navigation, logical grouping of preferences, and wire or remove dead settings such as `ENABLE_AUTO_SAVE`, `SHOW_RULERS`, `DEFAULT_FILE_FORMAT`).
-- [ ] Auto-save, backup system, and unsaved-work crash recovery (`ENABLE_AUTO_SAVE` in `config.py` exists, needs runtime autosave timer, rolling backups, and startup recovery prompt).
+- [x] Rework and better organize the Settings interface (`Dialogs/settings_ui.py`: categorized `Gtk.StackSidebar` navigation, logical grouping of preferences, and wire or remove dead settings such as `ENABLE_AUTO_SAVE`, `SHOW_RULERS`, `DEFAULT_FILE_FORMAT`).
+- [x] Auto-save, backup system, and unsaved-work crash recovery (`ENABLE_AUTO_SAVE` in `config.py` exists, needs runtime autosave timer, rolling backups, and startup recovery prompt).
 - [ ] Flesh out an easy-to-use Help layout and system (`Dialogs/help_dialog.py`: searchable/structured help documentation, contextual tool guidance, keyboard shortcuts cheat sheet, built-in starter tutorials, and clear navigation).
 - [ ] Surface built-in Sample Projects in-app (`File > Sample Projects` menu loading `examples/demo_houses/` and `examples/bathroom_remodel/`).
 - [ ] On-canvas Room Tags & Area/Perimeter labels + Free-tier Basic Summary Panel (render room names, numbers, and hole-deducted area/perimeter labels on 2D canvas and prints, plus room sq ft, wall linear feet, and perimeter summary).
@@ -97,6 +97,10 @@
 ## 🐛 Known Bugs / FIXMEs
 
 ## Done ✅ (latest first)
+### Stage 1 — Settings Reorganization, Auto-Save & Crash Recovery (2026-11-28)
+- [x] Reworked Settings UI (`settings_schema.py`, `Dialogs/settings_ui.py`, `config.py`, `Canvas/canvas_state.py`, `Canvas/canvas_draw.py`, `snapping_manager.py`, `main.py`): replaced the flat 43-row dialog with a 5-category `Gtk.StackSidebar` + `Gtk.Stack` interface (`General & Canvas`, `Files & Recovery`, `Snapping & Precision`, `Drawing Defaults`, `3D & Integrations`), added `Restore Defaults` and `depends_on` sensitivity wiring, removed unwired/dead controls (`UNITS`, `DEFAULT_ROOM_HEIGHT`, `WALL_DISPLAY_PATTERN`, `CONSTRUCTION_TYPE`, etc.), and wired `ENABLE_UNDO_REDO_LIMIT`, `SNAP_TO_ANGLE_INCREMENT`, `SHOW_MEASUREMENT_HINTS`, `DEFAULT_FILE_FORMAT` (`.esk`/`.xml`), and `MAX_RECENT_FILES`; verified with `tests/test_settings_and_schema.py`.
+- [x] Implemented periodic auto-save, rolling project backups, and startup crash recovery (`autosave.py`, `Dialogs/recovery_dialog.py`, `config.py`, `main.py`): added per-session `.esk` + `.json` recovery snapshots under the per-user config directory (`autosave/`), live-PID and archive validation filtering, startup `Recover Unsaved Work` prompt (`Recover Selected`, `Decide Later`, `Discard All`), collision-free rolling backups before overwriting existing `.esk`/`.xml` files (`backups/` with configurable `MAX_BACKUP_COUNT`), and clean session teardown; verified with `tests/test_autosave_and_recovery.py`.
+
 ### Backlog Audit & Roadmap Triage (2026-11-27)
 - [x] Created [docs/unified_master_plan.md](docs/unified_master_plan.md) unifying the Monetization Roadmap, 3D Asset Library Plan, Native 3D/Blender/SH3D specs, and backlog audit, and aligned `TODO.md` to Stages 1–6.
 - [x] Checked off 6 previously completed backlog items verified against the codebase: automatic room area calculations (`geometry/room_holes.py`, `Takeoff/building_takeoff.py`), basic 3D modeling/view (`View3D/`, `rust/crates/estisketch_3d_core`), 3D orbit & walkthrough navigation (`estisketch_3d_gl/src/camera.rs`), 3D material textures (`estisketch_3d_gl/src/shaders.rs`), scaled/tiled PDF export (`Printing/print_renderer.py`), and living/bedroom/dining/office furniture library (`fixtures_catalog.py`, `estisketch_3d_core/src/fixtures.rs`).

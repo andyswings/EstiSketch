@@ -1,195 +1,432 @@
-from gi.repository import Gtk
+"""Categorized GTK4 application and project Settings dialog."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Callable
+
 import gi
 
-gi.require_version('Gtk', '4.0')
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
+
+from .. import config as app_config  # noqa: E402
+from ..settings_schema import (  # noqa: E402
+    SETTINGS_PAGES,
+    SettingField,
+    SettingGroup,
+    coerce_setting_value,
+    iter_setting_fields,
+)
+
+_SettingGetter = Callable[[], object]
+_SettingSetter = Callable[[object], None]
 
 
-def create_settings_dialog(parent, config_constants, canvas):
-    dialog = Gtk.Dialog(title=config_constants.SETTINGS_TITLE,
-                        transient_for=parent,
-                        modal=True)
-    dialog.set_default_size(600, 500)  # Set a reasonable default size
-    dialog.add_buttons(config_constants.OK_LABEL, Gtk.ResponseType.OK,
-                       config_constants.CANCEL_LABEL, Gtk.ResponseType.CANCEL)
+def _build_field_control(
+    dialog: Gtk.Dialog,
+    field: SettingField,
+    current_value: object,
+) -> tuple[Gtk.Widget, _SettingGetter, _SettingSetter, Gtk.Widget]:
+    """Create the GTK4 input widget, getter/setter, and sensitivity target for ``field``."""
+    if field.kind in ("int", "float"):
+        min_v = 0.0 if field.min_value is None else float(field.min_value)
+        max_v = 10000.0 if field.max_value is None else float(field.max_value)
+        step = float(field.step or 1.0)
+        adj = Gtk.Adjustment(
+            value=float(coerce_setting_value(field, current_value, min_v)),
+            lower=min_v,
+            upper=max_v,
+            step_increment=step,
+            page_increment=step * 5.0,
+            page_size=0.0,
+        )
+        spin = Gtk.SpinButton(
+            adjustment=adj,
+            climb_rate=step,
+            digits=0 if field.kind == "int" else int(field.digits),
+        )
+        spin.set_numeric(True)
+        spin.set_width_chars(8)
+        spin.set_halign(Gtk.Align.END)
+
+        def _get() -> int | float:
+            return int(round(spin.get_value())) if field.kind == "int" else float(spin.get_value())
+
+        def _set(val: object) -> None:
+            coerced = coerce_setting_value(field, val, min_v)
+            spin.set_value(float(coerced))
+
+        return spin, _get, _set, spin
+
+    if field.kind == "bool":
+        switch = Gtk.Switch()
+        switch.set_active(bool(current_value))
+        switch.set_halign(Gtk.Align.END)
+        switch.set_valign(Gtk.Align.CENTER)
+        return switch, switch.get_active, lambda val: switch.set_active(bool(val)), switch
+
+    if field.kind == "choice":
+        combo = Gtk.ComboBoxText()
+        for choice_id, choice_label in field.choices:
+            combo.append(choice_id, choice_label)
+        coerced = str(
+            coerce_setting_value(
+                field,
+                current_value,
+                field.choices[0][0] if field.choices else "",
+            )
+        )
+        combo.set_active_id(coerced)
+        combo.set_halign(Gtk.Align.END)
+
+        def _get() -> str:
+            active_id = combo.get_active_id()
+            if active_id is not None:
+                return str(active_id)
+            return field.choices[0][0] if field.choices else ""
+
+        def _set(val: object) -> None:
+            fallback = field.choices[0][0] if field.choices else ""
+            combo.set_active_id(str(coerce_setting_value(field, val, fallback)))
+
+        return combo, _get, _set, combo
+
+    if field.kind == "file_path":
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        entry = Gtk.Entry()
+        entry.set_text(str(current_value or ""))
+        entry.set_width_chars(22)
+        entry.set_hexpand(True)
+        if field.placeholder:
+            entry.set_placeholder_text(field.placeholder)
+
+        browse_btn = Gtk.Button(label="Browse...")
+
+        def _on_pick_done(
+            file_dlg: Gtk.FileDialog,
+            result: Gio.AsyncResult,
+            _user_data: object,
+        ) -> None:
+            try:
+                picked = file_dlg.open_finish(result)
+            except Exception:
+                return
+            if picked is not None:
+                path = picked.get_path()
+                if path:
+                    entry.set_text(path)
+
+        def _on_browse_clicked(_btn: Gtk.Button) -> None:
+            file_dlg = Gtk.FileDialog.new()
+            file_dlg.set_title(f"Select {field.label}")
+            file_dlg.set_modal(True)
+            file_dlg.open(dialog, None, _on_pick_done, None)
+
+        browse_btn.connect("clicked", _on_browse_clicked)
+        box.append(entry)
+        box.append(browse_btn)
+
+        return (
+            box,
+            lambda: entry.get_text().strip(),
+            lambda val: entry.set_text(str(val or "")),
+            box,
+        )
+
+    entry = Gtk.Entry()
+    entry.set_text(str(current_value or ""))
+    entry.set_width_chars(22)
+    if field.placeholder:
+        entry.set_placeholder_text(field.placeholder)
+    return (
+        entry,
+        lambda: entry.get_text().strip(),
+        lambda val: entry.set_text(str(val or "")),
+        entry,
+    )
+
+
+def _create_group_widget(
+    dialog: Gtk.Dialog,
+    group: SettingGroup,
+    config_constants: SimpleNamespace,
+    getters: dict[str, _SettingGetter],
+    setters: dict[str, _SettingSetter],
+    widgets_by_key: dict[str, Gtk.Widget],
+    labels_by_key: dict[str, Gtk.Label],
+) -> Gtk.Box:
+    """Build a titled settings section card/grid for one ``SettingGroup``."""
+    section_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+
+    heading = Gtk.Label()
+    heading.set_markup(f"<b>{GLib.markup_escape_text(group.title)}</b>")
+    heading.set_xalign(0.0)
+    section_box.append(heading)
+
+    if group.description:
+        desc = Gtk.Label(label=group.description)
+        desc.set_xalign(0.0)
+        desc.set_wrap(True)
+        desc.add_css_class("dim-label")
+        section_box.append(desc)
+
+    grid = Gtk.Grid(column_spacing=16, row_spacing=10)
+    grid.set_margin_top(4)
+    grid.set_margin_bottom(4)
+    section_box.append(grid)
+
+    defaults = app_config.DEFAULT_SETTINGS
+    for row_idx, field in enumerate(group.fields):
+        lbl = Gtk.Label(label=field.label)
+        lbl.set_xalign(0.0)
+        lbl.set_hexpand(True)
+        lbl.set_wrap(True)
+        if field.tooltip:
+            lbl.set_tooltip_text(field.tooltip)
+        grid.attach(lbl, 0, row_idx, 1, 1)
+
+        current = getattr(config_constants, field.key, defaults.get(field.key))
+        widget, getter, setter, sensitive_target = _build_field_control(
+            dialog, field, current
+        )
+        if field.tooltip:
+            widget.set_tooltip_text(field.tooltip)
+        grid.attach(widget, 1, row_idx, 1, 1)
+
+        getters[field.key] = getter
+        setters[field.key] = setter
+        widgets_by_key[field.key] = sensitive_target
+        labels_by_key[field.key] = lbl
+
+    return section_box
+
+
+def create_settings_dialog(
+    parent: Gtk.Window | None,
+    config_constants: SimpleNamespace,
+    canvas: object,
+) -> Gtk.Dialog:
+    """Create the categorized GTK4 Settings dialog with ``Gtk.StackSidebar``."""
+    title = getattr(config_constants, "SETTINGS_TITLE", "Settings")
+    ok_label = getattr(config_constants, "OK_LABEL", "OK")
+    cancel_label = getattr(config_constants, "CANCEL_LABEL", "Cancel")
+
+    dialog = Gtk.Dialog(
+        title=title,
+        transient_for=parent,
+        modal=True,
+    )
+    dialog.set_default_size(780, 560)
+    dialog.set_resizable(True)
+    dialog.add_buttons(
+        cancel_label,
+        Gtk.ResponseType.CANCEL,
+        ok_label,
+        Gtk.ResponseType.OK,
+    )
+    ok_widget = dialog.get_widget_for_response(Gtk.ResponseType.OK)
+    if ok_widget is not None:
+        ok_widget.add_css_class("suggested-action")
 
     content_area = dialog.get_content_area()
+    content_area.set_spacing(0)
 
-    # Add scrolling capability with a larger viewport
-    scrolled_window = Gtk.ScrolledWindow()
-    scrolled_window.set_policy(
-        Gtk.PolicyType.AUTOMATIC,
-        Gtk.PolicyType.AUTOMATIC)
-    scrolled_window.set_min_content_height(
-        400)  # Make sure the viewport is large
-    scrolled_window.set_min_content_width(580)
-    content_area.append(scrolled_window)
+    root_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+    root_box.set_hexpand(True)
+    root_box.set_vexpand(True)
+    content_area.append(root_box)
 
-    grid = Gtk.Grid(column_spacing=10, row_spacing=10)
-    grid.set_margin_start(10)
-    grid.set_margin_end(10)
-    grid.set_margin_top(10)
-    grid.set_margin_bottom(10)
-    scrolled_window.set_child(grid)
+    stack = Gtk.Stack()
+    stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+    stack.set_hexpand(True)
+    stack.set_vexpand(True)
 
-    row = 0
+    sidebar = Gtk.StackSidebar()
+    sidebar.set_stack(stack)
+    sidebar.set_size_request(195, -1)
+    sidebar.set_vexpand(True)
 
-    # Group 1: Numeric Entry Fields
-    numeric_fields = [
-        ("Default Wall Height (inches)", "DEFAULT_WALL_HEIGHT"),
-        ("Default Wall Width (inches)", "DEFAULT_WALL_WIDTH"),
-        ("Default Room Height (inches)", "DEFAULT_ROOM_HEIGHT"),
-        ("Default Level Height (inches)", "DEFAULT_LEVEL_HEIGHT"),
-        ("Default Door Width (inches)", "DEFAULT_DOOR_WIDTH"),
-        ("Default Door Height (inches)", "DEFAULT_DOOR_HEIGHT"),
-        ("Default Window Width (inches)", "DEFAULT_WINDOW_WIDTH"),
-        ("Default Window Height (inches)", "DEFAULT_WINDOW_HEIGHT"),
-        ("Grid Spacing (pixels)", "GRID_SPACING"),
-        ("Wall Join Tolerance", "WALL_JOIN_TOLERANCE"),
-        ("Wall Length Snap Increment (inches)", "WALL_LENGTH_SNAP_INCREMENT"),
-        ("Near-Foot Snap Tolerance (inches)", "WALL_NEAR_FOOT_TOLERANCE"),
-        ("Snap to Angle Increment", "SNAP_TO_ANGLE_INCREMENT"),
-        ("Undo/Redo Limit", "UNDO_REDO_LIMIT"),
-        ("Labor Cost per Hour ($)", "LABOR_COST_PER_HOUR"),
-        ("Snap Threshold", "SNAP_THRESHOLD"),
-        ("Default Zoom Level", "DEFAULT_ZOOM_LEVEL"),
-        ("Pixels per inch", "PIXELS_PER_INCH")
-    ]
+    sidebar_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    sidebar_col.append(sidebar)
 
-    numeric_entries = {}
-    for label, key in numeric_fields:
-        lbl = Gtk.Label(label=label)
-        lbl.set_xalign(0)
-        grid.attach(lbl, 0, row, 1, 1)
-        entry = Gtk.Entry()
-        entry.set_text(str(getattr(config_constants, key, 0)))
-        entry.set_width_chars(6)
-        numeric_entries[key] = entry
-        grid.attach(entry, 1, row, 1, 1)
-        row += 1
+    restore_btn = Gtk.Button(label="Restore Defaults")
+    restore_btn.set_margin_start(10)
+    restore_btn.set_margin_end(10)
+    restore_btn.set_margin_bottom(10)
+    restore_btn.set_tooltip_text(
+        "Reset preferences in this dialog to default values (click OK to save)."
+    )
+    sidebar_col.append(restore_btn)
 
-    # String path fields
-    string_fields = [
-        ("Blender Executable (blank = auto)", "BLENDER_EXECUTABLE"),
-    ]
-    string_entries = {}
-    for label, key in string_fields:
-        lbl = Gtk.Label(label=label)
-        lbl.set_xalign(0)
-        grid.attach(lbl, 0, row, 1, 1)
-        entry = Gtk.Entry()
-        entry.set_text(str(getattr(config_constants, key, "") or ""))
-        entry.set_width_chars(24)
-        string_entries[key] = entry
-        grid.attach(entry, 1, row, 1, 1)
-        row += 1
+    root_box.append(sidebar_col)
+    root_box.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
+    root_box.append(stack)
 
-    # Group 2: Dropdown Menus
-    dropdown_labels = {
-        "estisketch": "EstiSketch Assets (No Add-on Needed)",
-        "auto": "Auto (Home Builder 5 if Installed)",
-        "hb5": "Home Builder 5 Add-on (Optional)",
-    }
-    dropdowns = [
-        ("Units", "UNITS", ["feet_inches", "metric"]),
-        ("Blender 3D Asset Source", "BLENDER_ASSET_SOURCE", ["estisketch", "auto", "hb5"]),
-        ("Near-Foot Length Fix", "WALL_NEAR_FOOT_BEHAVIOR", ["auto", "prompt", "off"]),
-        ("Wall Display Pattern", "WALL_DISPLAY_PATTERN", ["solid", "patterned", "filled_rectangle"]),
-        ("Construction Type", "CONSTRUCTION_TYPE", ["stick", "metal", "cinder", "pole"]),
-        ("Default Door Type", "DEFAULT_DOOR_TYPE", ["single", "double", "sliding", "pocket", "bi-fold", "double bi-fold", "frame", "garage"]),
-        ("Default Window Type", "DEFAULT_WINDOW_TYPE", ["sliding", "fixed", "double-hung"]),
-        ("Default Interior Wall Material", "DEFAULT_INTERIOR_WALL_MATERIAL", ["Drywall", "T&G"]),
-        ("Default Ceiling Type", "TAKEOFF_CEILING_TYPE", ["vaulted", "flat"]),
-        ("Default Exterior Wall Material", "DEFAULT_EXTERIOR_WALL_MATERIAL", ["Brick", "LP Lap Siding", "Hardie", "Stucco", "Wood", "Stone"]),
-        ("Default Polyline Type", "POLYLINE_TYPE", ["solid", "dashed"]),
-        ("Default File Format", "DEFAULT_FILE_FORMAT", ["json", "xml", "csv"])
-    ]
+    getters: dict[str, _SettingGetter] = {}
+    setters: dict[str, _SettingSetter] = {}
+    widgets_by_key: dict[str, Gtk.Widget] = {}
+    labels_by_key: dict[str, Gtk.Label] = {}
+    page_containers: dict[str, Gtk.Box] = {}
 
-    dropdown_widgets = {}
-    for label, key, options in dropdowns:
-        lbl = Gtk.Label(label=label)
-        lbl.set_xalign(0)
-        grid.attach(lbl, 0, row, 1, 1)
-        combo = Gtk.ComboBoxText()
-        for option in options:
-            display = dropdown_labels.get(option, option.replace("_", " ").title())
-            combo.append(option, display)
-        combo.set_active_id(getattr(config_constants, key, options[0]))
-        dropdown_widgets[key] = combo
-        grid.attach(combo, 1, row, 1, 1)
-        row += 1
+    for page in SETTINGS_PAGES:
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_hexpand(True)
+        scrolled.set_vexpand(True)
 
-    # Group 3: Toggle switches
-    toggles = [
-        ("Enable Snapping", "SNAP_ENABLED"),
-        ("Show Grid", "SHOW_GRID"),
-        ("Show Properties Panel", "SHOW_PROPERTIES_PANEL"),
-        ("Show Rulers", "SHOW_RULERS"),
-        ("Enable Auto Save", "ENABLE_AUTO_SAVE"),
-        ("Show Measurement Hints", "SHOW_MEASUREMENT_HINTS"),
-        ("Enable Centerline Snapping", "ENABLE_CENTERLINE_SNAPPING"),
-        ("Enable Undo/Redo Limit", "ENABLE_UNDO_REDO_LIMIT"),
-        ("Include Cost Estimate in Export", "INCLUDE_COST_ESTIMATE_IN_EXPORT"),
-        ("Layer Focus Mode", "LAYER_FOCUS_MODE"),
-        ("Debug", "DEBUG")
-    ]
+        page_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        page_box.set_margin_start(20)
+        page_box.set_margin_end(20)
+        page_box.set_margin_top(16)
+        page_box.set_margin_bottom(16)
+        scrolled.set_child(page_box)
 
-    switches = {}
-    for label, key in toggles:
-        lbl = Gtk.Label(label=label)
-        lbl.set_xalign(0)
-        grid.attach(lbl, 0, row, 1, 1)
-        switch = Gtk.Switch()
-        switch.set_active(getattr(config_constants, key, False))
-        switch.set_halign(Gtk.Align.END)
-        switches[key] = switch
-        grid.attach(switch, 1, row, 1, 1)
-        row += 1
+        for idx, group in enumerate(page.groups):
+            if idx > 0:
+                page_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+            page_box.append(
+                _create_group_widget(
+                    dialog,
+                    group,
+                    config_constants,
+                    getters,
+                    setters,
+                    widgets_by_key,
+                    labels_by_key,
+                )
+            )
 
-    # Project-level setting (stored on the canvas / project file, not config)
-    lbl = Gtk.Label(label="Cut lower-level ceiling under stairs")
-    lbl.set_xalign(0)
-    lbl.set_tooltip_text(
-        "Also deduct the stair opening from the ceiling takeoff of rooms on "
-        "the level below. Saved with the project.")
-    grid.attach(lbl, 0, row, 1, 1)
+        page_containers[page.page_id] = page_box
+        stack.add_titled(scrolled, page.page_id, page.title)
+
+    # Display active autosave & rolling backup folder paths on the Files & Recovery page.
+    files_box = page_containers.get("files")
+    if files_box is not None:
+        files_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        paths_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        paths_title = Gtk.Label()
+        paths_title.set_markup("<b>Storage Locations</b>")
+        paths_title.set_xalign(0.0)
+        paths_box.append(paths_title)
+
+        autosave_lbl = Gtk.Label(
+            label=f"Auto-save folder: {app_config.get_autosave_dir()}"
+        )
+        autosave_lbl.set_xalign(0.0)
+        autosave_lbl.set_selectable(True)
+        autosave_lbl.set_wrap(True)
+        autosave_lbl.add_css_class("dim-label")
+        paths_box.append(autosave_lbl)
+
+        backups_lbl = Gtk.Label(
+            label=f"Backups folder: {app_config.get_backups_dir()}"
+        )
+        backups_lbl.set_xalign(0.0)
+        backups_lbl.set_selectable(True)
+        backups_lbl.set_wrap(True)
+        backups_lbl.add_css_class("dim-label")
+        paths_box.append(backups_lbl)
+        files_box.append(paths_box)
+
+    # Project-level setting stored on the canvas / project XML rather than settings.json.
     cut_ceiling_switch = Gtk.Switch()
     cut_ceiling_switch.set_active(
-        bool(getattr(canvas, "cut_lower_ceiling_under_stairs", False)))
+        bool(getattr(canvas, "cut_lower_ceiling_under_stairs", False))
+    )
     cut_ceiling_switch.set_halign(Gtk.Align.END)
-    grid.attach(cut_ceiling_switch, 1, row, 1, 1)
-    row += 1
+    cut_ceiling_switch.set_valign(Gtk.Align.CENTER)
 
-    # Apply changes: update the config and also force a redraw of the canvas
-    def update_config():
-        for key, entry in numeric_entries.items():
-            try:
-                setattr(config_constants, key, float(entry.get_text()))
-            except ValueError:
-                pass
+    defaults_box = page_containers.get("defaults")
+    if defaults_box is not None:
+        defaults_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        proj_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        proj_heading = Gtk.Label()
+        proj_heading.set_markup("<b>Current Project Settings</b>")
+        proj_heading.set_xalign(0.0)
+        proj_section.append(proj_heading)
 
-        for key, entry in string_entries.items():
-            setattr(config_constants, key, entry.get_text().strip())
+        proj_grid = Gtk.Grid(column_spacing=16, row_spacing=10)
+        proj_lbl = Gtk.Label(label="Cut lower-level ceiling under stairs")
+        proj_lbl.set_xalign(0.0)
+        proj_lbl.set_hexpand(True)
+        proj_lbl.set_tooltip_text(
+            "Also deduct the stair opening from the ceiling takeoff of rooms on "
+            "the level below. Saved with the project."
+        )
+        proj_grid.attach(proj_lbl, 0, 0, 1, 1)
+        proj_grid.attach(cut_ceiling_switch, 1, 0, 1, 1)
+        proj_section.append(proj_grid)
+        defaults_box.append(proj_section)
 
-        for key, combo in dropdown_widgets.items():
-            setattr(config_constants, key, combo.get_active_id())
+    # Wire dependent controls (e.g., AUTO_SAVE_INTERVAL depends on ENABLE_AUTO_SAVE).
+    dependent_fields = [
+        field for field in iter_setting_fields() if field.depends_on is not None
+    ]
 
-        for key, switch in switches.items():
-            setattr(config_constants, key, switch.get_active())
+    def _sync_dependencies() -> None:
+        for field in dependent_fields:
+            parent_key = field.depends_on
+            if parent_key is None or parent_key not in getters:
+                continue
+            enabled = bool(getters[parent_key]())
+            if field.key in widgets_by_key:
+                widgets_by_key[field.key].set_sensitive(enabled)
+            if field.key in labels_by_key:
+                labels_by_key[field.key].set_sensitive(enabled)
+
+    for field in dependent_fields:
+        parent_widget = widgets_by_key.get(field.depends_on or "")
+        if isinstance(parent_widget, Gtk.Switch):
+            parent_widget.connect("notify::active", lambda *_args: _sync_dependencies())
+
+    _sync_dependencies()
+
+    def _on_restore_defaults(_btn: Gtk.Button) -> None:
+        for field in iter_setting_fields():
+            setter = setters.get(field.key)
+            if setter is not None:
+                setter(app_config.DEFAULT_SETTINGS.get(field.key))
+        _sync_dependencies()
+
+    restore_btn.connect("clicked", _on_restore_defaults)
+
+    def _apply_changes() -> None:
+        defaults = app_config.DEFAULT_SETTINGS
+        for field in iter_setting_fields():
+            getter = getters.get(field.key)
+            if getter is None:
+                continue
+            raw_val = getter()
+            coerced = coerce_setting_value(field, raw_val, defaults.get(field.key))
+            setattr(config_constants, field.key, coerced)
 
         new_cut = cut_ceiling_switch.get_active()
         if new_cut != bool(getattr(canvas, "cut_lower_ceiling_under_stairs", False)):
-            canvas.cut_lower_ceiling_under_stairs = new_cut
-            canvas.emit('content-changed')
+            setattr(canvas, "cut_lower_ceiling_under_stairs", new_cut)
+            if hasattr(canvas, "emit"):
+                canvas.emit("content-changed")
 
-        # Sync snap_enabled to the snap_manager so it takes effect immediately
-        if hasattr(canvas, 'snap_manager'):
-            canvas.snap_manager.snap_enabled = config_constants.SNAP_ENABLED
-            canvas.snap_manager.snap_threshold = config_constants.SNAP_THRESHOLD
-        
-        canvas.emit('config-changed')
-        canvas.queue_draw()
+        snap_manager = getattr(canvas, "snap_manager", None)
+        if snap_manager is not None:
+            if hasattr(snap_manager, "sync_from_config"):
+                snap_manager.sync_from_config()
+            else:
+                snap_manager.snap_enabled = bool(
+                    getattr(config_constants, "SNAP_ENABLED", True)
+                )
+                snap_manager.snap_threshold = float(
+                    getattr(config_constants, "SNAP_THRESHOLD", 4.0)
+                )
 
-    dialog.connect("response", lambda d, response: update_config()
-                   if response == Gtk.ResponseType.OK else None)
+        if hasattr(canvas, "emit"):
+            canvas.emit("config-changed")
+        if hasattr(canvas, "queue_draw"):
+            canvas.queue_draw()
+
+    dialog.connect(
+        "response",
+        lambda _d, response: _apply_changes() if response == Gtk.ResponseType.OK else None,
+    )
 
     return dialog

@@ -1,7 +1,11 @@
+from __future__ import annotations
+
 import json
 import os
-import sys
 from pathlib import Path
+import sys
+
+from .settings_schema import normalize_settings
 
 
 def get_config_dir() -> str:
@@ -13,6 +17,18 @@ def get_config_dir() -> str:
         os.path.expanduser("~"), ".config"
     )
     return os.path.join(xdg_config, "estisketch")
+
+
+def get_autosave_dir(config_dir: str | Path | None = None) -> Path:
+    """Return the directory path used for periodic crash-recovery snapshots."""
+    base = Path(config_dir) if config_dir is not None else Path(get_config_dir())
+    return base / "autosave"
+
+
+def get_backups_dir(config_dir: str | Path | None = None) -> Path:
+    """Return the directory path used for rolling project file backups."""
+    base = Path(config_dir) if config_dir is not None else Path(get_config_dir())
+    return base / "backups"
 
 
 # Use platform-appropriate writable config directory for user settings
@@ -57,6 +73,8 @@ DEFAULT_SETTINGS = {
     "DEFAULT_ZOOM_LEVEL": 1.0,
     "ENABLE_AUTO_SAVE": True,
     "AUTO_SAVE_INTERVAL": 5,
+    "ENABLE_ROLLING_BACKUPS": True,
+    "MAX_BACKUP_COUNT": 5,
     "GRID_SPACING": 20,
     "SHOW_GRID_LABELS": True,
     "PRECISION_LEVEL": 2,
@@ -75,7 +93,7 @@ DEFAULT_SETTINGS = {
     "DEFAULT_DIMENSION_STYLE": "inline",
     "ENABLE_DIMENSION_AUTO_UPDATE": True,
     "FONT_SIZE_DIMENSIONS": 12,
-    "DEFAULT_FILE_FORMAT": "json",
+    "DEFAULT_FILE_FORMAT": "esk",
     "ENABLE_PDF_EXPORT_OPTIONS": True,
     "INCLUDE_COST_ESTIMATE_IN_EXPORT": True,
     "DEFAULT_MATERIAL_COST_UNIT": "per sq ft",
@@ -123,9 +141,9 @@ DEFAULT_SETTINGS = {
 }
 
 
-def load_config():
+def load_config() -> dict[str, object]:
     """Load user settings merged on top of ``DEFAULT_SETTINGS``."""
-    settings = DEFAULT_SETTINGS.copy()
+    settings: dict[str, object] = DEFAULT_SETTINGS.copy()
     if os.path.exists(CONFIG_FILE):
         try:
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
@@ -136,10 +154,10 @@ def load_config():
                         settings.update(loaded)
         except (json.JSONDecodeError, OSError):
             pass
-    return settings
+    return normalize_settings(settings, DEFAULT_SETTINGS)
 
 
-def save_config(settings):
+def save_config(settings: dict[str, object]) -> None:
     """Persist user settings JSON to the writable ``CONFIG_FILE``."""
     os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
     with open(CONFIG_FILE, "w", encoding="utf-8") as f:

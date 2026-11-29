@@ -13,6 +13,26 @@ from .geometry.arc_wall import (
 )
 
 
+def build_allowed_angles(increment_deg: float) -> list[float]:
+    """Return evenly spaced snap angles in ``[0, 360)`` for ``increment_deg`` degrees."""
+    try:
+        inc = float(increment_deg)
+    except (TypeError, ValueError):
+        inc = 22.5
+    if not math.isfinite(inc) or inc <= 0.0:
+        inc = 22.5
+    inc = max(1.0, min(90.0, inc))
+    angles: list[float] = []
+    idx = 0
+    while True:
+        angle = idx * inc
+        if angle >= 360.0 - 1e-9:
+            break
+        angles.append(angle)
+        idx += 1
+    return angles
+
+
 class SnappingManager:
     # Lower number means higher priority.
     SNAP_PRIORITY = {
@@ -43,23 +63,9 @@ class SnappingManager:
         # Distance in model units (inches) for snap detection
         self.snap_threshold = snap_threshold
         self.config = config
-        self.allowed_angles = [
-            0,
-            22.5,
-            45,
-            67.5,
-            90,
-            112.5,
-            135,
-            157.5,
-            180,
-            202.5,
-            225,
-            247.5,
-            270,
-            292.5,
-            315,
-            337.5]
+        self._last_angle_increment: float | None = None
+        self.allowed_angles = build_allowed_angles(22.5)
+        self._sync_allowed_angles_from_config()
         self.angle_tolerance = 10  # Increased from 5 to 10
         # Guide for the face-flush snap chosen by the last snap_point call:
         # (line_start, line_end, kind) or None.
@@ -451,24 +457,66 @@ class SnappingManager:
 
         return (x, y), "none"
 
+    def _sync_allowed_angles_from_config(self) -> float:
+        """Refresh ``allowed_angles`` from ``config.SNAP_TO_ANGLE_INCREMENT``."""
+        raw_inc = (
+            getattr(self.config, "SNAP_TO_ANGLE_INCREMENT", 22.5)
+            if self.config is not None
+            else 22.5
+        )
+        try:
+            inc = float(raw_inc)
+        except (TypeError, ValueError):
+            inc = 22.5
+        if not math.isfinite(inc) or inc <= 0.0:
+            inc = 22.5
+        inc = max(1.0, min(90.0, inc))
+        if self._last_angle_increment != inc:
+            self.allowed_angles = build_allowed_angles(inc)
+            self._last_angle_increment = inc
+        return inc
+
+    def sync_from_config(self) -> None:
+        """Synchronize snap toggles, threshold, and angle increment from ``self.config``."""
+        if self.config is None:
+            return
+        self.snap_enabled = bool(getattr(self.config, "SNAP_ENABLED", self.snap_enabled))
+        try:
+            self.snap_threshold = float(
+                getattr(self.config, "SNAP_THRESHOLD", self.snap_threshold)
+            )
+        except (TypeError, ValueError):
+            pass
+        self._sync_allowed_angles_from_config()
+
     def snap_to_angle(self, x, y, base_x, base_y):
         dx, dy = x - base_x, y - base_y
         if dx == 0 and dy == 0:
             return (x, y), "none"
-        current_angle = math.degrees(math.atan2(dy, dx)) % 360
+        if self.config is not None:
+            inc = self._sync_allowed_angles_from_config()
+            tol = min(float(self.angle_tolerance), inc / 2.0)
+        else:
+            tol = float(self.angle_tolerance)
+        current_angle = math.degrees(math.atan2(dy, dx)) % 360.0
+        best_angle: float | None = None
+        best_diff = tol + 1e-9
         for allowed_angle in self.allowed_angles:
             angle_diff = min(
-                (current_angle - allowed_angle) %
-                360, (allowed_angle - current_angle) %
-                360)
-            if angle_diff <= self.angle_tolerance:
-                rad = math.radians(allowed_angle)
-                dist = math.sqrt(dx ** 2 + dy ** 2)
-                snapped = (
-                    base_x + dist * math.cos(rad),
-                    base_y + dist * math.sin(rad))
-                # print(f"Snapped to angle {allowed_angle}°: {snapped}")
-                return snapped, "angle"
+                (current_angle - allowed_angle) % 360.0,
+                (allowed_angle - current_angle) % 360.0,
+            )
+            if angle_diff <= tol and angle_diff < best_diff:
+                best_diff = angle_diff
+                best_angle = allowed_angle
+        if best_angle is not None:
+            rad = math.radians(best_angle)
+            dist = math.hypot(dx, dy)
+            snapped = (
+                base_x + dist * math.cos(rad),
+                base_y + dist * math.sin(rad),
+            )
+            return snapped, "angle"
         return (x, y), "none"
 
     def snap_to_perpendicular(self, x, y, base_x, base_y, last_wall=None):
