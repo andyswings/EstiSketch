@@ -2,35 +2,65 @@ import copy
 
 
 class CanvasStateMixin:
+    def _rebind_opening_walls(self) -> None:
+        """Ensure every door/window tuple references the live Wall instance in ``wall_sets``."""
+        live_by_id: dict[int, object] = {}
+        live_by_identifier: dict[str, object] = {}
+        for wall_set in getattr(self, "wall_sets", []) or []:
+            for wall in wall_set or []:
+                live_by_id[id(wall)] = wall
+                wid = getattr(wall, "identifier", "")
+                if wid:
+                    live_by_identifier[str(wid)] = wall
+
+        for attr in ("doors", "windows"):
+            items = getattr(self, attr, None)
+            if not items:
+                continue
+            rebound: list[tuple[object, object, float]] = []
+            for entry in items:
+                if not isinstance(entry, tuple) or len(entry) < 3:
+                    continue
+                attached_wall, opening, ratio = entry[0], entry[1], entry[2]
+                if attached_wall is not None and id(attached_wall) not in live_by_id:
+                    wid = str(getattr(attached_wall, "identifier", "") or "")
+                    if wid and wid in live_by_identifier:
+                        attached_wall = live_by_identifier[wid]
+                rebound.append((attached_wall, opening, ratio))
+            setattr(self, attr, rebound)
+
     def save_state(self):
-        state = {
-            "wall_sets": copy.deepcopy(self.wall_sets),
-            "walls": copy.deepcopy(self.walls),
-            "current_wall": copy.deepcopy(self.current_wall) if self.current_wall else None,
+        # Deep-copy the entire snapshot dict in one call so doors, windows,
+        # wall_sets, and walls share a single memo dict and preserve identity.
+        raw_state = {
+            "wall_sets": self.wall_sets,
+            "walls": self.walls,
+            "current_wall": self.current_wall,
             "drawing_wall": self.drawing_wall,
-            "rooms": copy.deepcopy(self.rooms),
-            "current_room_points": copy.deepcopy(self.current_room_points),
-            "floor_openings": copy.deepcopy(getattr(self, "floor_openings", [])),
-            "current_opening_points": copy.deepcopy(getattr(self, "current_opening_points", [])),
-            "fixtures": copy.deepcopy(getattr(self, "fixtures", [])),
-            "polylines": copy.deepcopy(self.polylines),
-            "polyline_sets": copy.deepcopy(self.polyline_sets),
-            "doors": copy.deepcopy(self.doors),
-            "windows": copy.deepcopy(self.windows),
-            "texts": copy.deepcopy(self.texts),
-            "dimensions": copy.deepcopy(self.dimensions),
-            "circles": copy.deepcopy(self.circles),
-            "arcs": copy.deepcopy(self.arcs),
-            "roofs": copy.deepcopy(getattr(self, "roofs", [])),
-            "stairs": copy.deepcopy(getattr(self, "stairs", [])),
-            "blueprints": copy.deepcopy(getattr(self, "blueprints", [])),
-            "dimension_chains": copy.deepcopy(getattr(self, "dimension_chains", [])),
-            "leader_callouts": copy.deepcopy(getattr(self, "leader_callouts", [])),
-            "groups": copy.deepcopy(getattr(self, "groups", [])),
-            "custom_assets": copy.deepcopy(getattr(self, "custom_assets", [])),
-            "overrides_3d": copy.deepcopy(getattr(self, "overrides_3d", {})),
+            "rooms": self.rooms,
+            "current_room_points": self.current_room_points,
+            "floor_openings": getattr(self, "floor_openings", []),
+            "current_opening_points": getattr(self, "current_opening_points", []),
+            "fixtures": getattr(self, "fixtures", []),
+            "polylines": self.polylines,
+            "polyline_sets": self.polyline_sets,
+            "doors": self.doors,
+            "windows": self.windows,
+            "texts": self.texts,
+            "dimensions": self.dimensions,
+            "circles": self.circles,
+            "arcs": self.arcs,
+            "roofs": getattr(self, "roofs", []),
+            "stairs": getattr(self, "stairs", []),
+            "blueprints": getattr(self, "blueprints", []),
+            "dimension_chains": getattr(self, "dimension_chains", []),
+            "leader_callouts": getattr(self, "leader_callouts", []),
+            "groups": getattr(self, "groups", []),
+            "custom_assets": getattr(self, "custom_assets", []),
+            "overrides_3d": getattr(self, "overrides_3d", {}),
             "north_angle": float(getattr(self, "north_angle", 0.0)),
         }
+        state = copy.deepcopy(raw_state)
         self.undo_stack.append(state)
         if getattr(self.config, "ENABLE_UNDO_REDO_LIMIT", True):
             limit = max(1, int(getattr(self.config, "UNDO_REDO_LIMIT", 50) or 50))
@@ -46,34 +76,35 @@ class CanvasStateMixin:
         )
 
     def restore_state(self, state):
-        self.wall_sets = copy.deepcopy(state["wall_sets"])
-        self.walls = copy.deepcopy(state["walls"])
-        self.current_wall = copy.deepcopy(
-            state["current_wall"]) if state["current_wall"] else None
-        self.drawing_wall = state["drawing_wall"]
-        self.rooms = copy.deepcopy(state["rooms"])
-        self.current_room_points = copy.deepcopy(state["current_room_points"])
-        self.floor_openings = copy.deepcopy(state.get("floor_openings", []))
-        self.current_opening_points = copy.deepcopy(state.get("current_opening_points", []))
+        restored = copy.deepcopy(state)
+        self.wall_sets = restored["wall_sets"]
+        self.walls = restored["walls"]
+        self.current_wall = restored["current_wall"]
+        self.drawing_wall = restored["drawing_wall"]
+        self.rooms = restored["rooms"]
+        self.current_room_points = restored["current_room_points"]
+        self.floor_openings = restored.get("floor_openings", [])
+        self.current_opening_points = restored.get("current_opening_points", [])
         self.current_opening_preview = None
-        self.fixtures = copy.deepcopy(state.get("fixtures", []))
-        self.polylines = copy.deepcopy(state.get("polylines", []))
-        self.polyline_sets = copy.deepcopy(state.get("polyline_sets", []))
-        self.doors = copy.deepcopy(state.get("doors", []))
-        self.windows = copy.deepcopy(state.get("windows", []))
-        self.texts = copy.deepcopy(state.get("texts", []))
-        self.dimensions = copy.deepcopy(state.get("dimensions", []))
-        self.circles = copy.deepcopy(state.get("circles", []))
-        self.arcs = copy.deepcopy(state.get("arcs", []))
-        self.roofs = copy.deepcopy(state.get("roofs", []))
-        self.stairs = copy.deepcopy(state.get("stairs", []))
-        self.blueprints = copy.deepcopy(state.get("blueprints", []))
-        self.dimension_chains = copy.deepcopy(state.get("dimension_chains", []))
-        self.leader_callouts = copy.deepcopy(state.get("leader_callouts", []))
-        self.groups = copy.deepcopy(state.get("groups", []))
-        self.custom_assets = copy.deepcopy(state.get("custom_assets", []))
-        self.overrides_3d = copy.deepcopy(state.get("overrides_3d", {}))
-        self.north_angle = float(state.get("north_angle", 0.0))
+        self.fixtures = restored.get("fixtures", [])
+        self.polylines = restored.get("polylines", [])
+        self.polyline_sets = restored.get("polyline_sets", [])
+        self.doors = restored.get("doors", [])
+        self.windows = restored.get("windows", [])
+        self.texts = restored.get("texts", [])
+        self.dimensions = restored.get("dimensions", [])
+        self.circles = restored.get("circles", [])
+        self.arcs = restored.get("arcs", [])
+        self.roofs = restored.get("roofs", [])
+        self.stairs = restored.get("stairs", [])
+        self.blueprints = restored.get("blueprints", [])
+        self.dimension_chains = restored.get("dimension_chains", [])
+        self.leader_callouts = restored.get("leader_callouts", [])
+        self.groups = restored.get("groups", [])
+        self.custom_assets = restored.get("custom_assets", [])
+        self.overrides_3d = restored.get("overrides_3d", {})
+        self.north_angle = float(restored.get("north_angle", 0.0))
+        self._rebind_opening_walls()
         from ..geometry.room_holes import sync_stair_holes
         sync_stair_holes(self)
         self.snap_type = "none"

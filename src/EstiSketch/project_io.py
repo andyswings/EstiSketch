@@ -133,13 +133,16 @@ def build_project_xml_tree(
     # Save wall sets (each wall in a wall set includes all construction
     # details)
     walls_elem = ET.SubElement(root, "WallSets")
-    # Build a mapping of wall objects to their wall set index and index within
-    # that set.
-    wall_mapping = {}
+    # Build mappings of wall objects (identity and identifier) to (set_index, wall_index).
+    wall_mapping: dict[int, tuple[int, int]] = {}
+    wall_id_mapping: dict[str, tuple[int, int]] = {}
     for set_index, wall_set in enumerate(canvas.wall_sets):
         ws_elem = ET.SubElement(walls_elem, "WallSet")
         for wall_index, wall in enumerate(wall_set):
             wall_mapping[id(wall)] = (set_index, wall_index)
+            wall_id = getattr(wall, "identifier", "")
+            if wall_id:
+                wall_id_mapping[wall_id] = (set_index, wall_index)
             wall_elem = ET.SubElement(ws_elem, "Wall")
             wall_elem.set("identifier", getattr(wall, "identifier", ""))
             _save_obj_meta(wall_elem, wall)
@@ -347,16 +350,19 @@ def build_project_xml_tree(
             door,
             'layer_id',
             '')
-        # Save the wall reference.
+        # Save the wall reference (fall back to identifier if wall object was cloned).
         wall_ref_elem = ET.SubElement(door_elem, "WallReference")
+        ref = None
         if attached_wall is not None:
             ref = wall_mapping.get(id(attached_wall))
-            if ref:
-                wall_ref_elem.set("set_index", str(ref[0]))
-                wall_ref_elem.set("wall_index", str(ref[1]))
-            else:
-                wall_ref_elem.set("set_index", "-1")
-                wall_ref_elem.set("wall_index", "-1")
+            attached_wid = getattr(attached_wall, "identifier", "")
+            if ref is None and attached_wid:
+                ref = wall_id_mapping.get(attached_wid)
+            if attached_wid:
+                wall_ref_elem.set("wall_id", attached_wid)
+        if ref is not None:
+            wall_ref_elem.set("set_index", str(ref[0]))
+            wall_ref_elem.set("wall_index", str(ref[1]))
         else:
             wall_ref_elem.set("set_index", "-1")
             wall_ref_elem.set("wall_index", "-1")
@@ -380,16 +386,19 @@ def build_project_xml_tree(
             window_obj,
             'layer_id',
             '')
-        # Save the wall reference.
+        # Save the wall reference (fall back to identifier if wall object was cloned).
         wall_ref_elem = ET.SubElement(win_elem, "WallReference")
+        ref = None
         if attached_wall is not None:
             ref = wall_mapping.get(id(attached_wall))
-            if ref:
-                wall_ref_elem.set("set_index", str(ref[0]))
-                wall_ref_elem.set("wall_index", str(ref[1]))
-            else:
-                wall_ref_elem.set("set_index", "-1")
-                wall_ref_elem.set("wall_index", "-1")
+            attached_wid = getattr(attached_wall, "identifier", "")
+            if ref is None and attached_wid:
+                ref = wall_id_mapping.get(attached_wid)
+            if attached_wid:
+                wall_ref_elem.set("wall_id", attached_wid)
+        if ref is not None:
+            wall_ref_elem.set("set_index", str(ref[0]))
+            wall_ref_elem.set("wall_index", str(ref[1]))
         else:
             wall_ref_elem.set("set_index", "-1")
             wall_ref_elem.set("wall_index", "-1")
@@ -1071,6 +1080,28 @@ def load_project_xml_root(
 
             canvas.rooms.append(room)
 
+    wall_by_id: dict[str, object] = {}
+    for ws in canvas.wall_sets:
+        for w in ws:
+            wid = getattr(w, "identifier", "")
+            if wid:
+                wall_by_id[wid] = w
+
+    def _resolve_wall_ref(opening_elem: ET.Element):
+        wall_ref_elem = opening_elem.find("WallReference")
+        if wall_ref_elem is None:
+            return None
+        set_index = _get_attr_int(wall_ref_elem, "set_index", -1)
+        wall_index = _get_attr_int(wall_ref_elem, "wall_index", -1)
+        if 0 <= set_index < len(canvas.wall_sets):
+            wall_set = canvas.wall_sets[set_index]
+            if 0 <= wall_index < len(wall_set):
+                return wall_set[wall_index]
+        wall_id = _get_attr_text(wall_ref_elem, "wall_id", "")
+        if wall_id and wall_id in wall_by_id:
+            return wall_by_id[wall_id]
+        return None
+
     # --- Restore Doors ---
     doors_elem = root.find("Doors")
     if doors_elem is not None:
@@ -1081,10 +1112,8 @@ def load_project_xml_root(
             swing = _get_elem_text(door_elem, "Swing", "left")
             orientation = _get_elem_text(door_elem, "Orientation", "inswing")
             ratio = _get_elem_float(door_elem, "AttachedToWallRatio", 0.5)
-            door_id = (
-                _get_attr_text(door_elem, "identifier", "")
-                or _get_elem_text(door_elem, "Identifier", "")
-            )
+            raw_door_id = _get_attr_text(door_elem, "identifier", "")
+            door_id = raw_door_id or _get_elem_text(door_elem, "Identifier", "")
 
             door = Door(
                 door_type,
@@ -1096,16 +1125,7 @@ def load_project_xml_root(
             )
             door.layer_id = _get_elem_text(door_elem, "LayerId", "")
             _load_obj_meta(door_elem, door)
-            attached_wall = None
-            wall_ref_elem = door_elem.find("WallReference")
-            if wall_ref_elem is not None:
-                set_index = _get_attr_int(wall_ref_elem, "set_index", -1)
-                wall_index = _get_attr_int(wall_ref_elem, "wall_index", -1)
-                if set_index >= 0 and wall_index >= 0 and set_index < len(
-                        canvas.wall_sets):
-                    wall_set = canvas.wall_sets[set_index]
-                    if wall_index < len(wall_set):
-                        attached_wall = wall_set[wall_index]
+            attached_wall = _resolve_wall_ref(door_elem)
             canvas.doors.append((attached_wall, door, ratio))
 
     # --- Restore Windows ---
@@ -1116,26 +1136,15 @@ def load_project_xml_root(
             win_height = _get_elem_float(win_elem, "Height", 48.0)
             window_type = _get_elem_text(win_elem, "WindowType", "sliding")
             ratio = _get_elem_float(win_elem, "AttachedToWallRatio", 0.5)
-            win_id = (
-                _get_attr_text(win_elem, "identifier", "")
-                or _get_elem_text(win_elem, "Identifier", "")
-            )
+            raw_win_id = _get_attr_text(win_elem, "identifier", "")
+            win_id = raw_win_id or _get_elem_text(win_elem, "Identifier", "")
 
             window_obj = Window(
                 win_width, win_height, window_type, identifier=win_id
             )
             window_obj.layer_id = _get_elem_text(win_elem, "LayerId", "")
             _load_obj_meta(win_elem, window_obj)
-            attached_wall = None
-            wall_ref_elem = win_elem.find("WallReference")
-            if wall_ref_elem is not None:
-                set_index = _get_attr_int(wall_ref_elem, "set_index", -1)
-                wall_index = _get_attr_int(wall_ref_elem, "wall_index", -1)
-                if set_index >= 0 and wall_index >= 0 and set_index < len(
-                        canvas.wall_sets):
-                    wall_set = canvas.wall_sets[set_index]
-                    if wall_index < len(wall_set):
-                        attached_wall = wall_set[wall_index]
+            attached_wall = _resolve_wall_ref(win_elem)
             canvas.windows.append((attached_wall, window_obj, ratio))
 
     # --- Restore Texts ---

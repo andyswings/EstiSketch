@@ -487,6 +487,7 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
 
     walls: list[ParsedWall] = []
     valid_wall_refs: set[tuple[int, int]] = set()
+    wall_id_ref_map: dict[str, tuple[int, int]] = {}
     wall_sets_elem = root.find("WallSets")
     if wall_sets_elem is not None:
         for set_idx, ws_el in enumerate(wall_sets_elem.findall("WallSet")):
@@ -551,6 +552,8 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                 )
                 if not is_symbolic:
                     valid_wall_refs.add((set_idx, wall_idx))
+                    if wall_id:
+                        wall_id_ref_map[wall_id] = (set_idx, wall_idx)
 
     rooms: list[ParsedRoom] = []
     rooms_elem = root.find("Rooms")
@@ -588,6 +591,17 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
             )
 
     skipped_openings: list[str] = []
+
+    def _resolve_xml_wall_ref(wref: ET.Element) -> tuple[int, int] | None:
+        set_idx = _attr_int(wref, "set_index", -1)
+        wall_idx = _attr_int(wref, "wall_index", -1)
+        if (set_idx, wall_idx) in valid_wall_refs:
+            return (set_idx, wall_idx)
+        wall_id = wref.get("wall_id", "")
+        if wall_id and wall_id in wall_id_ref_map:
+            return wall_id_ref_map[wall_id]
+        return None
+
     doors: list[ParsedDoor] = []
     doors_elem = root.find("Doors")
     if doors_elem is not None:
@@ -600,11 +614,13 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
             if wref is None:
                 skipped_openings.append(f"door:{door_id} (no WallReference)")
                 continue
-            set_idx = _attr_int(wref, "set_index", -1)
-            wall_idx = _attr_int(wref, "wall_index", -1)
-            if (set_idx, wall_idx) not in valid_wall_refs:
-                skipped_openings.append(f"door:{door_id} (set={set_idx}, wall={wall_idx})")
+            resolved = _resolve_xml_wall_ref(wref)
+            if resolved is None:
+                s_idx = _attr_int(wref, "set_index", -1)
+                w_idx = _attr_int(wref, "wall_index", -1)
+                skipped_openings.append(f"door:{door_id} (set={s_idx}, wall={w_idx})")
                 continue
+            set_idx, wall_idx = resolved
             layer_id = _elem_text(door_el, "LayerId", "")
             doors.append(
                 ParsedDoor(
@@ -633,11 +649,13 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
             if wref is None:
                 skipped_openings.append(f"window:{win_id} (no WallReference)")
                 continue
-            set_idx = _attr_int(wref, "set_index", -1)
-            wall_idx = _attr_int(wref, "wall_index", -1)
-            if (set_idx, wall_idx) not in valid_wall_refs:
-                skipped_openings.append(f"window:{win_id} (set={set_idx}, wall={wall_idx})")
+            resolved = _resolve_xml_wall_ref(wref)
+            if resolved is None:
+                s_idx = _attr_int(wref, "set_index", -1)
+                w_idx = _attr_int(wref, "wall_index", -1)
+                skipped_openings.append(f"window:{win_id} (set={s_idx}, wall={w_idx})")
                 continue
+            set_idx, wall_idx = resolved
             layer_id = _elem_text(win_el, "LayerId", "")
             windows.append(
                 ParsedWindow(
@@ -924,10 +942,14 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
     walls: list[ParsedWall] = []
     valid_wall_refs: set[tuple[int, int]] = set()
     wall_index_map: dict[int, tuple[int, int]] = {}
+    wall_id_index_map: dict[str, tuple[int, int]] = {}
 
     for set_idx, ws in enumerate(_iter_seq(getattr(canvas, "wall_sets", []))):
         for wall_idx, wall in enumerate(_iter_seq(ws)):
             wall_index_map[id(wall)] = (set_idx, wall_idx)
+            raw_wid = _coerce_str(getattr(wall, "identifier", ""))
+            if raw_wid:
+                wall_id_index_map[raw_wid] = (set_idx, wall_idx)
             is_symbolic = _coerce_bool(getattr(wall, "symbolic", False), False)
             has_footer = _coerce_bool(getattr(wall, "footer", False), False)
             visible = _coerce_bool(getattr(wall, "visible", True), True)
@@ -1030,6 +1052,15 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
         )
 
     skipped_openings: list[str] = []
+
+    def _resolve_canvas_wall_ref(attached_wall: object) -> tuple[int, int] | None:
+        ref = wall_index_map.get(id(attached_wall))
+        if ref is None:
+            attached_wid = _coerce_str(getattr(attached_wall, "identifier", ""))
+            if attached_wid:
+                ref = wall_id_index_map.get(attached_wid)
+        return ref
+
     doors: list[ParsedDoor] = []
     for door_idx, entry in enumerate(_iter_seq(getattr(canvas, "doors", []))):
         if not isinstance(entry, (tuple, list)) or len(entry) < 3:
@@ -1041,7 +1072,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
         if attached_wall is None:
             skipped_openings.append(f"door:{door_id} (no WallReference)")
             continue
-        ref = wall_index_map.get(id(attached_wall))
+        ref = _resolve_canvas_wall_ref(attached_wall)
         if ref is None or ref not in valid_wall_refs:
             set_idx = ref[0] if ref is not None else -1
             wall_idx = ref[1] if ref is not None else -1
@@ -1076,7 +1107,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
         if attached_wall is None:
             skipped_openings.append(f"window:{win_id} (no WallReference)")
             continue
-        ref = wall_index_map.get(id(attached_wall))
+        ref = _resolve_canvas_wall_ref(attached_wall)
         if ref is None or ref not in valid_wall_refs:
             set_idx = ref[0] if ref is not None else -1
             wall_idx = ref[1] if ref is not None else -1
