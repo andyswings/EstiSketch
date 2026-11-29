@@ -18,3 +18,13 @@ if errorlevel 1 exit 1
 
 python "packaging\make_ico.py" "packaging\estisketch_128.png" "%PREFIX%\Menu\estisketch.ico"
 if errorlevel 1 exit 1
+
+if not exist "%PREFIX%\share\estisketch\examples\demo_houses" mkdir "%PREFIX%\share\estisketch\examples\demo_houses"
+if errorlevel 1 exit 1
+copy /Y "examples\demo_houses\*.xml" "%PREFIX%\share\estisketch\examples\demo_houses\"
+if errorlevel 1 exit 1
+
+if not exist "%PREFIX%\share\estisketch\examples\bathroom_remodel" mkdir "%PREFIX%\share\estisketch\examples\bathroom_remodel"
+if errorlevel 1 exit 1
+copy /Y "examples\bathroom_remodel\*.xml" "%PREFIX%\share\estisketch\examples\bathroom_remodel\"
+if errorlevel 1 exit 1

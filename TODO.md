@@ -2,10 +2,8 @@
 
 > See [docs/unified_master_plan.md](docs/unified_master_plan.md) for the canonical product roadmap, Free/Pro/AI tier boundaries, codebase audit, and release stages (Stages 1–6).
 
-## 🚀 Stage 1 — v1.0 Free Public Launch (Do Next)
-*Goal: Ad-free, watermark-free Free drafter on Windows (`.exe`) and Linux (`.deb`/AppImage).*
-- [ ] Add an easy way to report bugs with a screenshot and short description from the application itself. It should automatically capture the current view, include layer information and any other relevant information needed to debug the issue.
-- [ ] End-to-end `v1.0 Free` packaging & QA for standalone Windows (`.exe` / `.msi`) and Linux (`.deb` / AppImage) installers with `_native_3d` bundled. (can we build a full script for testing the end to end packaging & deployment?)
+## 🚀 Stage 1 — v1.0 Free Public Launch (Complete)
+*All Stage 1 items are implemented and verified! Proceed to Stage 2 (`v1.0 Pro Commercial Launch`) below.*
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch
 *Goal: One-time Pro license ($99–$149) delivering automated waste-optimized takeoffs, bid pricing, and CAD/BOM exports.*
@@ -92,6 +90,10 @@
 - [ ] When manually drawing a home, not all windows are saved. I drew a small 1 story home, but only 1 window was saved to the project file when in fact I had drawn 6 windows in total in different rooms. It was the same story with doors. Even when I was still in the app I switched to 3D and the other 5 windows and 2 doors were not visible. I thought it just needed me to save and then reopen for some reason, so I tried it, and when I reopened the program and the same project file the only visible window and doors was the same single window and 1 door that was visible before. 
 
 ## Done ✅ (latest first)
+### Stage 1 — In-App Bug Reporter & End-to-End Packaging QA (2026-11-28)
+- [x] Added In-App Bug Reporter (`bug_report.py`, `bug_report_capture.py`, `Dialogs/bug_report_dialog.py`, `file_menu.py`, `Dialogs/help_dialog.py`, `main.py`): automatically captures current view (`2d` Cairo viewport, `3d` EGL snapshot, or `split` side-by-side composite), gathers system/canvas/levels/layers/object counts/selection/sanitized settings diagnostics, lets users preview & recapture screenshot, copy GitHub-ready Markdown, open GitHub Issues, or export an atomic `.zip` bug bundle (with optional `project.esk`); verified with `tests/test_bug_report.py`.
+- [x] Added End-to-End `v1.0 Free` Packaging Fixes & QA Script (`packaging/qa_packaging.py`, `pyproject.toml`, `packaging/estisketch.spec`, `packaging/build_windows_installer.ps1`, `conda-recipe/bld.bat`, `conda-recipe/meta.yaml`, `sample_projects.py`, `.github/workflows/release.yml`): bundled `assets_3d/` and `examples/` across PyInstaller, setuptools, Conda/Constructor, and `.deb`, added `<sys.prefix>/share/estisketch/examples` discovery, fixed Windows `rust/` staging and hardcoded workflow version checks, and built `packaging/qa_packaging.py` for preflight, `.deb` extraction smoke testing, AppImage verification, and Windows installer validation; verified with `tests/test_packaging_qa.py` and `python3 packaging/qa_packaging.py --preflight --deb --cleanup`.
+
 ### Stage 1 — Sweet Home 3D (.sh3d) Export & Importer Upgrade (2026-11-28)
 - [x] Implemented headless Sweet Home 3D (`.sh3d`) export (`sh3d_exporter.py`, `file_menu.py`, `main.py`): writes `Home.xml` (cm/radians) with embedded `.obj` placeholder models and blueprint images covering levels, straight/sloped/curved walls (colors, finishes, baseboards), rooms, doors/windows, fixtures/cabinets/furniture, stairs, dimensions/chains, text labels, polylines, and compass under `File > Export Sweet Home 3D (.sh3d)...`.
 - [x] Upgraded and verified `.sh3d` importer (`sh3d_importer.py`, `main.py`): expanded `import_sh3d` + `apply_sh3d_import_to_canvas` to restore levels, layers, compass, per-layer wall chains (fixing directional swaps on wall reversal), rooms, all door/window subtypes (per-level wall matching), 46-symbol keyword-inferred fixtures, stairs with automatic floor cutouts, dimensions, texts, polylines, and background blueprint images, plus error dialogs on failure; verified with `tests/test_sh3d_roundtrip.py` and `tests/test_bugs_sh3d_and_room.py`.

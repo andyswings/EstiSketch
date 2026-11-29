@@ -388,6 +388,7 @@ def create_help_dialog(
     *,
     active_tool: str | None = None,
     on_open_sample: Callable[[str], None] | None = None,
+    on_report_bug: Callable[[], None] | None = None,
 ) -> Gtk.Window:
     """Create and return the non-modal searchable EstiSketch Help Center window."""
     window = Gtk.Window(
@@ -636,6 +637,12 @@ def create_help_dialog(
     ver_lbl.set_hexpand(True)
     ver_lbl.add_css_class("dim-label")
     footer.append(ver_lbl)
+
+    if on_report_bug is not None:
+        bug_btn = Gtk.Button(label="Report a Bug...")
+        bug_btn.set_tooltip_text("Capture current view & diagnostics into a bug report")
+        bug_btn.connect("clicked", lambda _b: on_report_bug())
+        footer.append(bug_btn)
 
     close_btn = Gtk.Button(label="Close")
     close_btn.add_css_class("suggested-action")

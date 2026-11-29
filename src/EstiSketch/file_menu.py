@@ -61,6 +61,7 @@ def create_file_menu(app: Gtk.Application) -> Gtk.MenuButton:
     menu_model.append("Project Summary...", "app.project_summary")
     menu_model.append("Check Architectural Layout...", "app.layout_checks")
     menu_model.append("Settings", "app.settings")
+    menu_model.append("Report a Bug...", "app.report_bug")
 
     menu_model.append_section("", Gio.Menu())
     menu_model.append("Exit", "app.exit")

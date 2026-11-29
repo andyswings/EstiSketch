@@ -24,6 +24,7 @@ from .Dialogs import takeoff_dialog
 from .Dialogs import manage_materials
 from .Dialogs import settings_ui
 from .Dialogs import recovery_dialog  # noqa: E402
+from .Dialogs import bug_report_dialog  # noqa: E402
 from .Dialogs import image_export_dialog  # noqa: E402
 from .Dialogs import summary_panel  # noqa: E402
 from .Dialogs import layout_checks_dialog
@@ -131,6 +132,11 @@ class EstimatorApp(Gtk.Application):
         settings_action = Gio.SimpleAction.new("settings")
         settings_action.connect("activate", self.on_settings_clicked)
         self.add_action(settings_action)
+
+        # In-app bug reporter
+        report_bug_action = Gio.SimpleAction.new("report_bug", None)
+        report_bug_action.connect("activate", self.on_report_bug)
+        self.add_action(report_bug_action)
 
         # Architectural layout checks
         layout_checks_action = Gio.SimpleAction.new("layout_checks", None)
@@ -1545,6 +1551,7 @@ class EstimatorApp(Gtk.Application):
             self.window,
             active_tool=active_tool,
             on_open_sample=self.open_sample_project,
+            on_report_bug=self.on_report_bug,
         )
         win.connect(
             "close-request",
@@ -1552,6 +1559,21 @@ class EstimatorApp(Gtk.Application):
         )
         self._help_window = win
         win.present()
+
+    def on_report_bug(self, *_args: object) -> None:
+        """Open the In-App Bug Reporter dialog with automatic current-view capture."""
+        win_w = self.window.get_width() or getattr(self.config, "WINDOW_WIDTH", 1024)
+        win_h = self.window.get_height() or getattr(self.config, "WINDOW_HEIGHT", 900)
+        dlg = bug_report_dialog.create_bug_report_dialog(
+            self.window,
+            canvas=self.canvas,
+            view_mode=self.view_mode,
+            viewport_3d=self.viewport_3d,
+            config=self.config,
+            current_filepath=str(self.current_filepath or ""),
+            window_size=(int(win_w), int(win_h)),
+        )
+        dlg.present()
 
     def on_open_sample_project(
         self, action: Gio.SimpleAction, parameter: GLib.Variant | None

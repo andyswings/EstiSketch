@@ -57,6 +57,7 @@ a = Analysis(
     datas=[
         (os.path.join(SRC_DIR, 'EstiSketch', 'Icons'), os.path.join('EstiSketch', 'Icons')),
         (os.path.join(SRC_DIR, 'EstiSketch', 'Resources'), os.path.join('EstiSketch', 'Resources')),
+        (os.path.join(SRC_DIR, 'EstiSketch', 'assets_3d'), os.path.join('EstiSketch', 'assets_3d')),
         (os.path.join(SRC_DIR, 'EstiSketch', 'settings.json'), 'EstiSketch'),
     ] + sample_datas,
     hiddenimports=hiddenimports,

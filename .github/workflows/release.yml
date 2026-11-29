@@ -75,10 +75,7 @@ jobs:
         run: python3 packaging/build_deb.py
 
       - name: Verify .deb package
-        run: |
-          DEB_FILE="$(ls dist/*.deb | head -n 1)"
-          dpkg-deb --info "$DEB_FILE"
-          dpkg-deb --contents "$DEB_FILE"
+        run: python3 packaging/qa_packaging.py --deb --skip-build
 
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v7
@@ -137,9 +134,7 @@ jobs:
         run: |
           APPIMAGE="$(ls dist/*.AppImage | head -n 1)"
           chmod +x "$APPIMAGE"
-          OUT="$(xvfb-run -a "$APPIMAGE" --version)"
-          echo "AppImage output: $OUT"
-          echo "$OUT" | grep -q "EstiSketch 0.4.0-beta"
+          python3 packaging/qa_packaging.py --verify-appimage "$APPIMAGE"
 
       - name: Upload AppImage artifact
         uses: actions/upload-artifact@v7
@@ -176,6 +171,9 @@ jobs:
 
       - name: Build Windows .exe installer
         run: ./packaging/build_windows_installer.ps1
+
+      - name: Verify Windows installer
+        run: python packaging/qa_packaging.py --windows --skip-build
 
       - name: Upload Windows installer artifact
         uses: actions/upload-artifact@v7
