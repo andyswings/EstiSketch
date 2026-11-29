@@ -44,7 +44,7 @@ def create_file_menu(app: Gtk.Application) -> Gtk.MenuButton:
     menu_model.append("Open", "app.open")
     menu_model.append("Open Recent Project", "app.open_recent")
     menu_model.append_submenu("Sample Projects", _build_sample_projects_menu())
-    menu_model.append("Import SH3D", "app.import_sh3d")
+    menu_model.append("Import Sweet Home 3D (.sh3d)...", "app.import_sh3d")
     menu_model.append("Import Blueprint...", "app.import_blueprint")
 
     menu_model.append_section("", Gio.Menu())
@@ -52,6 +52,7 @@ def create_file_menu(app: Gtk.Application) -> Gtk.MenuButton:
     menu_model.append("Save As", "app.save_as")
     menu_model.append("Print / Export (PDF / SVG)...", "app.print")
     menu_model.append("Export Image (PNG / JPG)...", "app.export_image")
+    menu_model.append("Export Sweet Home 3D (.sh3d)...", "app.export_sh3d")
     menu_model.append("Import 3D Asset (.glb / .gltf / .obj)...", "app.import_3d_asset")
     menu_model.append("Export 3D Model (.glb)...", "app.export_glb")
     menu_model.append("Open 3D in Blender...", "app.open_in_blender")

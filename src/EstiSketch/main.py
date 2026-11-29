@@ -5,13 +5,16 @@ from pathlib import Path
 import sys
 from typing import Callable, Optional
 import warnings
+import xml.etree.ElementTree as ET
+import zipfile
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, GObject
 from .version import __version__
 from .autosave import AutoSaveManager, RecoveryEntry  # noqa: E402
 from .project_io import save_project, open_project
 from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
-from .sh3d_importer import import_sh3d
+from .sh3d_exporter import export_sh3d  # noqa: E402
+from .sh3d_importer import apply_sh3d_import_to_canvas, import_sh3d  # noqa: E402
 from .file_menu import create_file_menu
 from .Dialogs.properties_dock import PropertiesDock
 from .Dialogs import help_dialog
@@ -161,6 +164,11 @@ class EstimatorApp(Gtk.Application):
         import_action = Gio.SimpleAction.new("import_sh3d", None)
         import_action.connect("activate", self.on_import_sh3d)
         self.add_action(import_action)
+
+        # Export project as Sweet Home 3D (.sh3d)
+        export_sh3d_action = Gio.SimpleAction.new("export_sh3d", None)
+        export_sh3d_action.connect("activate", self.on_export_sh3d)
+        self.add_action(export_sh3d_action)
 
         # Import a blueprint image as a drawing underlay.
         import_bp_action = Gio.SimpleAction.new("import_blueprint", None)
@@ -1647,37 +1655,100 @@ class EstimatorApp(Gtk.Application):
         dialog.connect("response", self.on_import_sh3d_response)
         dialog.show()
 
-    def on_import_sh3d_response(self, dialog: Gtk.FileChooserDialog, response: Gtk.ResponseType) -> None:
-        """
-        Handle the response from the SH3D import dialog.
-
-        When accepted, imports the selected SH3D file, replaces the current
-        canvas contents with the imported data, marks the project as dirty,
-        and redraws the canvas.
-        """
+    def on_import_sh3d_response(
+        self, dialog: Gtk.FileChooserDialog, response: Gtk.ResponseType
+    ) -> None:
+        """Handle completion of the Sweet Home 3D import dialog."""
         if response == Gtk.ResponseType.OK:
             file = dialog.get_file()
-            sh3d_file = file.get_path()
-            try:
-                imported = import_sh3d(sh3d_file, self.canvas)
-                # Clear the current canvas content.
-                self.canvas.wall_sets.clear()
-                self.canvas.walls.clear()
-                self.canvas.rooms.clear()
-                # Populate the canvas with imported data.
-                self.canvas.wall_sets.extend(imported["wall_sets"])
-                self.canvas.rooms.extend(imported["rooms"])
-                self.canvas.doors.extend(imported["doors"])
-                self.canvas.windows.extend(imported["windows"])
-                self.canvas.existing_ids.extend(imported["identifiers"])
-                # Mark the canvas as dirty since it has new content.
-                self.update_dirty_state(True)
-                self._refresh_sidebar_layers()
-                # Request redraw of canvas
-                self.canvas.queue_draw()
-            except Exception as e:
-                print(f"Error importing SH3D file: {e}")
+            sh3d_file = file.get_path() if file is not None else None
+            if sh3d_file:
+                try:
+                    imported = import_sh3d(sh3d_file, self.canvas)
+                    self._stop_blender_watcher()
+                    self.autosave_manager.clear_session_autosave()
+                    apply_sh3d_import_to_canvas(imported, self.canvas)
+                    self.current_filepath = None
+                    if hasattr(self.canvas, "undo_stack"):
+                        self.canvas.undo_stack.clear()
+                    if hasattr(self.canvas, "redo_stack"):
+                        self.canvas.redo_stack.clear()
+                    self.canvas.save_state()
+                    self._refresh_sidebar_layers()
+                    self.viewport_3d.mark_dirty()
+                    self.canvas.queue_draw()
+                    self.update_dirty_state(True)
+                    if hasattr(self.canvas, "update_hint"):
+                        wall_count = sum(
+                            len(ws) for ws in getattr(self.canvas, "wall_sets", [])
+                        )
+                        self.canvas.update_hint(
+                            f"Imported SH3D: {wall_count} walls, "
+                            f"{len(self.canvas.rooms)} rooms, "
+                            f"{len(self.canvas.fixtures)} fixtures"
+                        )
+                except (
+                    OSError,
+                    ValueError,
+                    RuntimeError,
+                    zipfile.BadZipFile,
+                    ET.ParseError,
+                ) as exc:
+                    self._show_message_dialog(
+                        "Unable to Import .sh3d",
+                        str(exc),
+                        Gtk.MessageType.ERROR,
+                    )
         dialog.destroy()
+
+    def on_export_sh3d(self, action: Gio.SimpleAction, parameter: object) -> None:
+        """Handle ``File > Export Sweet Home 3D (.sh3d)...``."""
+        self.show_export_sh3d_dialog()
+
+    def show_export_sh3d_dialog(self) -> None:
+        """Prompt user for a destination path and export as ``.sh3d``."""
+        dlg = Gtk.FileDialog.new()
+        dlg.set_title("Export Sweet Home 3D (.sh3d)")
+        dlg.set_modal(True)
+        if self.current_filepath:
+            stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
+            dlg.set_initial_name(f"{stem}.sh3d")
+        else:
+            dlg.set_initial_name("project.sh3d")
+
+        sh3d_filter = Gtk.FileFilter()
+        sh3d_filter.set_name("Sweet Home 3D Archive (*.sh3d)")
+        sh3d_filter.add_pattern("*.sh3d")
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(sh3d_filter)
+        dlg.set_filters(store)
+        dlg.set_default_filter(sh3d_filter)
+        dlg.save(self.window, None, self._on_export_sh3d_done, None)
+
+    def _on_export_sh3d_done(
+        self, obj: Gtk.FileDialog, result: Gio.AsyncResult, _user_data: object
+    ) -> None:
+        try:
+            file = obj.save_finish(result)
+        except Exception:
+            return
+        if not file:
+            return
+        path = file.get_path()
+        if not path:
+            return
+        if not path.lower().endswith(".sh3d"):
+            path += ".sh3d"
+        try:
+            nbytes = export_sh3d(self.canvas, path)
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(f"Exported Sweet Home 3D ({nbytes} bytes): {path}")
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._show_message_dialog(
+                "Unable to Export .sh3d",
+                str(exc),
+                Gtk.MessageType.ERROR,
+            )
 
     def on_import_blueprint(self, action: Gio.SimpleAction, parameter) -> None:
         """Choose an image to use as a blueprint underlay, then calibrate it."""

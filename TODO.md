@@ -4,8 +4,8 @@
 
 ## 🚀 Stage 1 — v1.0 Free Public Launch (Do Next)
 *Goal: Ad-free, watermark-free Free drafter on Windows (`.exe`) and Linux (`.deb`/AppImage).*
-- [ ] Export to SweetHome3d (`.sh3d` export alongside existing `sh3d_importer.py`) (Also verify that all relevant object types are correctly imported with the current `.sh3d` importer).
-- [ ] End-to-end `v1.0 Free` packaging & QA for standalone Windows (`.exe` / `.msi`) and Linux (`.deb` / AppImage) installers with `_native_3d` bundled.
+- [ ] Add an easy way to report bugs with a screenshot and short description from the application itself. It should automatically capture the current view, include layer information and any other relevant information needed to debug the issue.
+- [ ] End-to-end `v1.0 Free` packaging & QA for standalone Windows (`.exe` / `.msi`) and Linux (`.deb` / AppImage) installers with `_native_3d` bundled. (can we build a full script for testing the end to end packaging & deployment?)
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch
 *Goal: One-time Pro license ($99–$149) delivering automated waste-optimized takeoffs, bid pricing, and CAD/BOM exports.*
@@ -89,8 +89,13 @@
 - [ ] External community forum & non-marketing video tutorials.
 
 ## 🐛 Known Bugs / FIXMEs
+- [ ] When manually drawing a home, not all windows are saved. I drew a small 1 story home, but only 1 window was saved to the project file when in fact I had drawn 6 windows in total in different rooms. It was the same story with doors. Even when I was still in the app I switched to 3D and the other 5 windows and 2 doors were not visible. I thought it just needed me to save and then reopen for some reason, so I tried it, and when I reopened the program and the same project file the only visible window and doors was the same single window and 1 door that was visible before. 
 
 ## Done ✅ (latest first)
+### Stage 1 — Sweet Home 3D (.sh3d) Export & Importer Upgrade (2026-11-28)
+- [x] Implemented headless Sweet Home 3D (`.sh3d`) export (`sh3d_exporter.py`, `file_menu.py`, `main.py`): writes `Home.xml` (cm/radians) with embedded `.obj` placeholder models and blueprint images covering levels, straight/sloped/curved walls (colors, finishes, baseboards), rooms, doors/windows, fixtures/cabinets/furniture, stairs, dimensions/chains, text labels, polylines, and compass under `File > Export Sweet Home 3D (.sh3d)...`.
+- [x] Upgraded and verified `.sh3d` importer (`sh3d_importer.py`, `main.py`): expanded `import_sh3d` + `apply_sh3d_import_to_canvas` to restore levels, layers, compass, per-layer wall chains (fixing directional swaps on wall reversal), rooms, all door/window subtypes (per-level wall matching), 46-symbol keyword-inferred fixtures, stairs with automatic floor cutouts, dimensions, texts, polylines, and background blueprint images, plus error dialogs on failure; verified with `tests/test_sh3d_roundtrip.py` and `tests/test_bugs_sh3d_and_room.py`.
+
 ### Stage 1 — Room Tags, Basic Summary Panel & PNG/JPG Image Export (2026-11-28)
 - [x] Added On-canvas & Print Room Tags + Free-tier Basic Summary Panel (`geometry/room_summary.py`, `components.py`, `project_io.py`, `config.py`, `settings_schema.py`, `Canvas/wall_room_renderer.py`, `Canvas/canvas_draw.py`, `Dialogs/properties_dock.py`, `Dialogs/summary_panel.py`, `file_menu.py`, `main.py`): added persistent `room_number`, `show_tag`, `show_area`, `show_perimeter`, global `SHOW_ROOM_TAGS` toggle, hole-avoiding & concave-safe `polygon_label_anchor`, rounded room tag pills on 2D canvas & prints, `RoomPropertiesWidget` tag/metric controls, live `BasicSummaryPanel` inside the dock idle view + pop-out `File > Project Summary...` window (with per-level filtering and clipboard copy); verified with `tests/test_room_tags_and_summary.py` and `tests/test_properties_dock_tabs.py`.
 - [x] Added 2D & 3D PNG / JPG Image Export (`image_export.py`, `Dialogs/image_export_dialog.py`, `View3D/viewport.py`, `file_menu.py`, `main.py`): added Cairo 2D floor plan export (with transparent PNG option and North compass), 3D EGL offscreen RGBA/PNG/JPEG snapshot export (`render_snapshot_rgba` + `Snapshot` HUD button), and `File > Export Image (PNG / JPG)...` dialog with presets, custom resolution, level selector, and JPEG quality; verified with `tests/test_image_export.py`.

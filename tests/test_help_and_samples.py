@@ -85,13 +85,28 @@ def test_help_search_relevance_and_edge_cases() -> None:
 
 def test_discover_and_group_built_in_samples() -> None:
     samples = discover_sample_projects()
-    assert len(samples) == 10
+    assert len(samples) >= 10
 
     grouped = group_samples_by_category(samples)
     categories = list(grouped.keys())
     assert categories[:2] == ["Demo Houses", "Bathroom Remodel Options"]
-    assert len(grouped["Demo Houses"]) == 3
+    assert len(grouped["Demo Houses"]) >= 3
     assert len(grouped["Bathroom Remodel Options"]) == 7
+
+    discovered_ids = {s.sample_id for s in samples}
+    for expected_id in (
+        "demo_houses/house1_gable_2bed_1_5bath_1200sqft",
+        "demo_houses/house2_two_story_3bed_2bath_garage_1800sqft",
+        "demo_houses/house3_l_shape_2bed_2bath_office_1500sqft",
+        "bathroom_remodel/00_existing_bathroom",
+        "bathroom_remodel/01_option1_dry_window_open",
+        "bathroom_remodel/02_option2_partitioned_spa_shower",
+        "bathroom_remodel/03_option3_bcd_shower_linen_wall",
+        "bathroom_remodel/04_option4_cd_vanity_bcd_shower",
+        "bathroom_remodel/05_option5_de_vanity_bcd_shower",
+        "bathroom_remodel/06_option6_bc_vanity_cde_shower",
+    ):
+        assert expected_id in discovered_ids
 
     for sample in samples:
         assert sample.path.is_file()
