@@ -6,6 +6,7 @@ gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk, GObject, GLib
 from .layers_panel import LayersPanel
 from .properties_stair import StairPropertiesWidget
+from .summary_panel import BasicSummaryPanel
 from ..ui.properties_panel import bind_roof_overhang, bind_plane_pitch
 from ..Canvas.floor_patterns import FLOOR_PATTERNS
 from ..components import WALL_FINISH_OPTIONS, FLOOR_OPENING_TYPES, FLOOR_OPENING_DEFAULT_LABELS
@@ -16,7 +17,8 @@ from ..fixtures_catalog import (
     get_fixture_spec,
     resolve_fixture_surface,
 )
-from ..geometry.room_holes import polygon_area, sync_stair_holes
+from ..geometry.room_holes import polygon_area, room_floor_area_sqft, sync_stair_holes
+from ..geometry.room_summary import room_perimeter_feet
 
 # Stub widgets—you can flesh these out with real controls
 
@@ -3180,6 +3182,43 @@ class RoomPropertiesWidget(Gtk.Box):
         name_row.append(self.name_entry)
         basic_box.append(name_row)
 
+        # Room Number
+        num_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        num_row.append(Gtk.Label(label="Room #:"))
+        self.room_number_entry = Gtk.Entry()
+        self.room_number_entry.set_placeholder_text("e.g. 101")
+        self.room_number_entry.set_hexpand(True)
+        num_row.append(self.room_number_entry)
+        basic_box.append(num_row)
+
+        # On-canvas tag options & live metrics
+        tag_frame = Gtk.Frame(label="Room Tag & Metrics")
+        tag_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        tag_box.set_margin_top(6)
+        tag_box.set_margin_bottom(6)
+        tag_box.set_margin_start(6)
+        tag_box.set_margin_end(6)
+        tag_frame.set_child(tag_box)
+
+        self.show_tag_check = Gtk.CheckButton(label="Show Room Tag on Plan")
+        self.show_tag_check.set_active(True)
+        tag_box.append(self.show_tag_check)
+
+        self.show_area_check = Gtk.CheckButton(label="Show Net Area (sq ft)")
+        self.show_area_check.set_active(True)
+        tag_box.append(self.show_area_check)
+
+        self.show_perimeter_check = Gtk.CheckButton(label="Show Perimeter (ft)")
+        self.show_perimeter_check.set_active(False)
+        tag_box.append(self.show_perimeter_check)
+
+        self.metrics_label = Gtk.Label(label="Net Area: — | Perim: —")
+        self.metrics_label.set_xalign(0.0)
+        self.metrics_label.set_wrap(True)
+        self.metrics_label.add_css_class("dim-label")
+        tag_box.append(self.metrics_label)
+        self.append(tag_frame)
+
         # Room Type
         type_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         type_row.append(Gtk.Label(label="Type:"))
@@ -3276,6 +3315,10 @@ class RoomPropertiesWidget(Gtk.Box):
 
         # Wire signals
         self.name_entry.connect("changed", self.on_name_changed)
+        self.room_number_entry.connect("changed", self.on_room_number_changed)
+        self.show_tag_check.connect("toggled", self.on_show_tag_toggled)
+        self.show_area_check.connect("toggled", self.on_show_area_toggled)
+        self.show_perimeter_check.connect("toggled", self.on_show_perimeter_toggled)
         self.type_combo.connect("changed", self.on_type_changed)
         self.floor_combo.connect("changed", self.on_floor_changed)
         self.pattern_combo.connect("changed", self.on_pattern_changed)
@@ -3299,6 +3342,40 @@ class RoomPropertiesWidget(Gtk.Box):
         name = entry.get_text()
         for room in self.current_rooms:
             room.name = name
+        self.emit_property_changed()
+
+    def on_room_number_changed(self, entry):
+        if self._block_updates or not self.current_rooms:
+            return
+        room_num = entry.get_text()
+        for room in self.current_rooms:
+            room.room_number = room_num
+        self.emit_property_changed()
+
+    def on_show_tag_toggled(self, button):
+        active = bool(button.get_active())
+        self.show_area_check.set_sensitive(active)
+        self.show_perimeter_check.set_sensitive(active)
+        if self._block_updates or not self.current_rooms:
+            return
+        for room in self.current_rooms:
+            room.show_tag = active
+        self.emit_property_changed()
+
+    def on_show_area_toggled(self, button):
+        if self._block_updates or not self.current_rooms:
+            return
+        active = bool(button.get_active())
+        for room in self.current_rooms:
+            room.show_area = active
+        self.emit_property_changed()
+
+    def on_show_perimeter_toggled(self, button):
+        if self._block_updates or not self.current_rooms:
+            return
+        active = bool(button.get_active())
+        for room in self.current_rooms:
+            room.show_perimeter = active
         self.emit_property_changed()
 
     def on_type_changed(self, combo):
@@ -3381,6 +3458,8 @@ class RoomPropertiesWidget(Gtk.Box):
         self.emit('property-changed')
         if hasattr(self, 'canvas') and self.canvas:
             self.canvas.save_state()
+            if hasattr(self.canvas, 'emit'):
+                self.canvas.emit('content-changed')
             self.canvas.queue_draw()
 
     def set_room(self, room_objs):
@@ -3400,6 +3479,23 @@ class RoomPropertiesWidget(Gtk.Box):
 
         # Basic properties
         self.name_entry.set_text(first_room.name or "")
+        self.room_number_entry.set_text(getattr(first_room, "room_number", "") or "")
+        show_tag = bool(getattr(first_room, "show_tag", True))
+        self.show_tag_check.set_active(show_tag)
+        self.show_area_check.set_active(bool(getattr(first_room, "show_area", True)))
+        self.show_perimeter_check.set_active(
+            bool(getattr(first_room, "show_perimeter", False))
+        )
+        self.show_area_check.set_sensitive(show_tag)
+        self.show_perimeter_check.set_sensitive(show_tag)
+
+        if hasattr(self, "canvas") and self.canvas:
+            sync_stair_holes(self.canvas)
+        net_total = sum(room_floor_area_sqft(rm) for rm in room_objs)
+        perim_total = sum(room_perimeter_feet(rm) for rm in room_objs)
+        self.metrics_label.set_text(
+            f"Net Area: {net_total:,.1f} sq ft | Perim: {perim_total:,.1f} ft"
+        )
         self.type_combo.set_active(self._find_combo_index(self.type_combo, first_room.room_type or "undefined"))
         self.floor_combo.set_active(self._find_combo_index(self.floor_combo, first_room.floor_type or "default"))
         pat = getattr(first_room, "floor_pattern", "none") or "none"
@@ -3982,28 +4078,25 @@ class PropertiesDock(Gtk.Box):
         # Track tabs
         self.tabs = {}
 
-        # ─── Add empty state page ───
-        empty_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        empty_page.set_valign(Gtk.Align.CENTER)
-        empty_page.set_halign(Gtk.Align.CENTER)
-        empty_page.set_margin_top(40)
-        empty_page.set_margin_bottom(40)
-        
-        empty_icon = Gtk.Image.new_from_icon_name("edit-select-all-symbolic")
-        empty_icon.set_pixel_size(48)
-        empty_icon.set_opacity(0.4)
-        empty_page.append(empty_icon)
-        
-        empty_label = Gtk.Label(label="No Selection")
-        empty_label.add_css_class("dim-label")
-        empty_page.append(empty_label)
-        
-        empty_hint = Gtk.Label(label="Select an object to view\nits properties")
-        empty_hint.set_justify(Gtk.Justification.CENTER)
-        empty_hint.set_opacity(0.6)
+        # ─── Add empty state / basic summary page ───
+        empty_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        empty_page.set_margin_top(6)
+        empty_page.set_margin_bottom(6)
+
+        empty_hint = Gtk.Label(label="Select an object to inspect properties")
+        empty_hint.set_xalign(0.0)
+        empty_hint.set_margin_start(6)
+        empty_hint.add_css_class("dim-label")
         empty_page.append(empty_hint)
-        
-        self.stack.add_titled(empty_page, "empty", "No Selection")
+
+        self.summary_panel = BasicSummaryPanel(canvas, compact=True)
+        self.summary_panel.set_vexpand(True)
+        empty_page.append(self.summary_panel)
+
+        if hasattr(canvas, "connect"):
+            canvas.connect("content-changed", lambda _c: self.summary_panel.refresh())
+
+        self.stack.add_titled(empty_page, "empty", "Project Summary")
 
         # ─── Pre-create all property pages and tab buttons ───
         self.wall_page = WallPropertiesWidget()
@@ -4370,7 +4463,9 @@ class PropertiesDock(Gtk.Box):
                 if not self.tabs[current_tab].get_active():
                     self._set_active_tab(current_tab)
         else:
-            # Nothing selected - show empty state
+            # Nothing selected - show basic project summary
+            if hasattr(self, "summary_panel"):
+                self.summary_panel.refresh()
             self.stack.set_visible_child_name("empty")
             # Unpress all tab buttons
             for btn in self.tabs.values():

@@ -245,6 +245,18 @@ def build_project_xml_tree(
         ET.SubElement(room_elem, "WallFinish").text = room.wall_finish
         ET.SubElement(room_elem, "RoomType").text = room.room_type
         ET.SubElement(room_elem, "Name").text = room.name
+        ET.SubElement(room_elem, "RoomNumber").text = str(
+            getattr(room, "room_number", "") or ""
+        )
+        ET.SubElement(room_elem, "ShowTag").text = str(
+            bool(getattr(room, "show_tag", True))
+        )
+        ET.SubElement(room_elem, "ShowArea").text = str(
+            bool(getattr(room, "show_area", True))
+        )
+        ET.SubElement(room_elem, "ShowPerimeter").text = str(
+            bool(getattr(room, "show_perimeter", False))
+        )
         ET.SubElement(
             room_elem,
             "LayerId").text = getattr(
@@ -1044,6 +1056,10 @@ def load_project_xml_root(
             room.wall_finish = _get_elem_text(room_elem, "WallFinish", "Paint")
             room.room_type = _get_elem_text(room_elem, "RoomType", "Living Room")
             room.name = _get_elem_text(room_elem, "Name", "Room")
+            room.room_number = _get_elem_text(room_elem, "RoomNumber", "")
+            room.show_tag = _get_elem_bool(room_elem, "ShowTag", True)
+            room.show_area = _get_elem_bool(room_elem, "ShowArea", True)
+            room.show_perimeter = _get_elem_bool(room_elem, "ShowPerimeter", False)
             room.layer_id = _get_elem_text(room_elem, "LayerId", "")
 
             # Restore slab properties (with defaults for legacy files)

@@ -4,9 +4,7 @@
 
 ## 🚀 Stage 1 — v1.0 Free Public Launch (Do Next)
 *Goal: Ad-free, watermark-free Free drafter on Windows (`.exe`) and Linux (`.deb`/AppImage).*
-- [ ] On-canvas Room Tags & Area/Perimeter labels + Free-tier Basic Summary Panel (render room names, numbers, and hole-deducted area/perimeter labels on 2D canvas and prints, plus room sq ft, wall linear feet, and perimeter summary).
-- [ ] Images (PNG, JPG) export (expose 2D floor plan Cairo export and 3D viewport snapshot export in File/Export UI; offscreen 3D `save_snapshot_png` already exists).
-- [ ] Export to SweetHome3d (`.sh3d` export alongside existing `sh3d_importer.py`).
+- [ ] Export to SweetHome3d (`.sh3d` export alongside existing `sh3d_importer.py`) (Also verify that all relevant object types are correctly imported with the current `.sh3d` importer).
 - [ ] End-to-end `v1.0 Free` packaging & QA for standalone Windows (`.exe` / `.msi`) and Linux (`.deb` / AppImage) installers with `_native_3d` bundled.
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch
@@ -93,6 +91,10 @@
 ## 🐛 Known Bugs / FIXMEs
 
 ## Done ✅ (latest first)
+### Stage 1 — Room Tags, Basic Summary Panel & PNG/JPG Image Export (2026-11-28)
+- [x] Added On-canvas & Print Room Tags + Free-tier Basic Summary Panel (`geometry/room_summary.py`, `components.py`, `project_io.py`, `config.py`, `settings_schema.py`, `Canvas/wall_room_renderer.py`, `Canvas/canvas_draw.py`, `Dialogs/properties_dock.py`, `Dialogs/summary_panel.py`, `file_menu.py`, `main.py`): added persistent `room_number`, `show_tag`, `show_area`, `show_perimeter`, global `SHOW_ROOM_TAGS` toggle, hole-avoiding & concave-safe `polygon_label_anchor`, rounded room tag pills on 2D canvas & prints, `RoomPropertiesWidget` tag/metric controls, live `BasicSummaryPanel` inside the dock idle view + pop-out `File > Project Summary...` window (with per-level filtering and clipboard copy); verified with `tests/test_room_tags_and_summary.py` and `tests/test_properties_dock_tabs.py`.
+- [x] Added 2D & 3D PNG / JPG Image Export (`image_export.py`, `Dialogs/image_export_dialog.py`, `View3D/viewport.py`, `file_menu.py`, `main.py`): added Cairo 2D floor plan export (with transparent PNG option and North compass), 3D EGL offscreen RGBA/PNG/JPEG snapshot export (`render_snapshot_rgba` + `Snapshot` HUD button), and `File > Export Image (PNG / JPG)...` dialog with presets, custom resolution, level selector, and JPEG quality; verified with `tests/test_image_export.py`.
+
 ### Stage 1 — Help Center & Built-in Sample Projects (2026-11-28)
 - [x] Replaced placeholder Help dialog with searchable Help Center (`help_content.py`, `Dialogs/help_dialog.py`, `main.py`): added 8 structured documentation guides, live contextual active-tool banner & filterable Tool Reference reusing `Resources/tool_hints.py`, complete 2D/3D keyboard shortcuts cheat sheet, 3 step-by-step Starter Tutorials with direct sample-project launch buttons, and multi-token search across all entries; verified with `tests/test_help_and_samples.py`.
 - [x] Surfaced built-in Sample Projects in-app (`sample_projects.py`, `file_menu.py`, `main.py`, `packaging/estisketch.spec`, `packaging/build_deb.py`): added `File > Sample Projects` submenu categorized into `Demo Houses` and `Bathroom Remodel Options` (10 bundled projects), safe unsaved-copy loading (`current_filepath = None` with dirty-state prompt), and packaging rules for `.deb` and PyInstaller bundles; verified with `tests/test_help_and_samples.py`.

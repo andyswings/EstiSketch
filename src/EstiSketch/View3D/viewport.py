@@ -48,16 +48,19 @@ class Viewport3DWidget(Gtk.Overlay):
         self,
         canvas: object,
         on_export_glb: Callable[[], None] | None = None,
+        on_export_image: Callable[[], None] | None = None,
     ) -> None:
         """Initialize the 3D overlay widget bound to an EstiSketch 2D ``canvas``.
 
         Args:
             canvas: Source ``CanvasArea`` instance read via ``build_scene_ir_from_canvas``.
             on_export_glb: Optional callback invoked when the user clicks ``Export .glb``.
+            on_export_image: Optional callback invoked when the user clicks ``Snapshot``.
         """
         super().__init__()
         self._canvas = canvas
         self._on_export_glb = on_export_glb
+        self._on_export_image = on_export_image
         self._session: native_3d.NativeSceneSessionProtocol | None = None
         self._editor = Editor3DController()
         self._last_ir: SceneIR | None = None
@@ -266,6 +269,12 @@ class Viewport3DWidget(Gtk.Overlay):
         export_btn.set_tooltip_text("Export current 3D scene to glTF 2.0 Binary (.glb)")
         export_btn.connect("clicked", lambda _btn: self._trigger_export_glb())
         hud.append(export_btn)
+
+        if self._on_export_image is not None:
+            snap_btn = Gtk.Button(label="Snapshot")
+            snap_btn.set_tooltip_text("Export 3D viewport image (PNG / JPG)")
+            snap_btn.connect("clicked", lambda _btn: self._trigger_export_image())
+            hud.append(snap_btn)
 
         self._hud_bar = hud
         self.add_overlay(hud)
@@ -968,10 +977,12 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session.set_time_of_day(time_of_day)
             self._gl_area.queue_render()
 
-    def save_snapshot_png(
-        self, output_path: str, width: int = 1280, height: int = 720
-    ) -> int:
-        """Render current 3D scene headlessly via EGL and write a PNG snapshot."""
+    def _trigger_export_image(self) -> None:
+        if self._on_export_image is not None:
+            self._on_export_image()
+
+    def render_snapshot_rgba(self, width: int = 1280, height: int = 720) -> bytes:
+        """Render current 3D scene headlessly via EGL and return straight RGBA8 bytes."""
         curr = build_scene_ir_from_canvas(self._canvas)
         self._last_ir = curr
         self._dirty = False
@@ -979,7 +990,13 @@ class Viewport3DWidget(Gtk.Overlay):
         if session is None:
             raise RuntimeError("Native 3D engine is unavailable")
         session.load_scene(curr.to_json())
-        rgba = session.render_offscreen_rgba(width, height)
+        return session.render_offscreen_rgba(width, height)
+
+    def save_snapshot_png(
+        self, output_path: str, width: int = 1280, height: int = 720
+    ) -> int:
+        """Render current 3D scene headlessly via EGL and write a PNG snapshot."""
+        rgba = self.render_snapshot_rgba(width, height)
         return native_3d.write_rgba_png(output_path, width, height, rgba)
 
     def export_glb_to_path(self, output_path: str) -> int:

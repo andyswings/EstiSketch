@@ -428,6 +428,10 @@ class Room:
         self.wall_finish = "default"
         self.room_type = "undefined"
         self.name = ""
+        self.room_number: str = ""
+        self.show_tag: bool = True
+        self.show_area: bool = True
+        self.show_perimeter: bool = False
         # Derived floor openings (see Hole); regenerated from their sources
         self.holes: List[Hole] = []
 

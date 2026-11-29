@@ -21,6 +21,8 @@ from .Dialogs import takeoff_dialog
 from .Dialogs import manage_materials
 from .Dialogs import settings_ui
 from .Dialogs import recovery_dialog  # noqa: E402
+from .Dialogs import image_export_dialog  # noqa: E402
+from .Dialogs import summary_panel  # noqa: E402
 from .Dialogs import layout_checks_dialog
 from .Dialogs import floor_plan_generator_dialog
 from .floor_plan_generator import GeneratedFloorPlan, populate_canvas_from_plan
@@ -67,6 +69,7 @@ class EstimatorApp(Gtk.Application):
         self._content_revision: int = 0
         self._last_autosaved_revision: int = 0
         self._help_window: Optional[Gtk.Window] = None
+        self._summary_window: Optional[Gtk.Window] = None
 
     def do_startup(self) -> None:
         """
@@ -95,6 +98,11 @@ class EstimatorApp(Gtk.Application):
         print_action = Gio.SimpleAction.new("print", None)
         print_action.connect("activate", lambda a, p: self.on_print())
         self.add_action(print_action)
+
+        # Export 2D / 3D image (PNG / JPG)
+        export_image_action = Gio.SimpleAction.new("export_image", None)
+        export_image_action.connect("activate", self.on_export_image)
+        self.add_action(export_image_action)
 
         # Open 3D in Blender / Home Builder 5
         open_blender_action = Gio.SimpleAction.new("open_in_blender", None)
@@ -125,6 +133,11 @@ class EstimatorApp(Gtk.Application):
         layout_checks_action = Gio.SimpleAction.new("layout_checks", None)
         layout_checks_action.connect("activate", self.on_layout_checks)
         self.add_action(layout_checks_action)
+
+        # Basic Project Summary window
+        summary_action = Gio.SimpleAction.new("project_summary", None)
+        summary_action.connect("activate", self.on_project_summary)
+        self.add_action(summary_action)
 
         # Open recent project
         recent_action = Gio.SimpleAction.new("open_recent", None)
@@ -274,7 +287,9 @@ class EstimatorApp(Gtk.Application):
 
         self.canvas = canvas_area.create_canvas_area(self.config)
         self.viewport_3d = Viewport3DWidget(
-            self.canvas, on_export_glb=self.show_export_glb_dialog
+            self.canvas,
+            on_export_glb=self.show_export_glb_dialog,
+            on_export_image=lambda: self.show_image_export_dialog(initial_source="3d"),
         )
         self.view_mode: str = "2d"
         self.canvas.connect("content-changed", self._on_canvas_content_changed)
@@ -1099,6 +1114,42 @@ class EstimatorApp(Gtk.Application):
             name,
             on_settings_changed=lambda: self.update_dirty_state(True),
         )
+
+    def on_export_image(self, action: Gio.SimpleAction, parameter: object) -> None:
+        """Handle File -> Export Image (PNG / JPG)... action."""
+        self.show_image_export_dialog()
+
+    def show_image_export_dialog(self, initial_source: Optional[str] = None) -> None:
+        """Open the PNG / JPG export dialog for 2D floor plans or 3D snapshots."""
+        src = initial_source or ("3d" if self.view_mode == "3d" else "2d")
+        stem = "project"
+        if self.current_filepath:
+            stem = os.path.splitext(os.path.basename(self.current_filepath))[0] or "project"
+
+        def _on_exported(path: str, nbytes: int) -> None:
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(f"Exported image ({nbytes} bytes): {path}")
+
+        image_export_dialog.show_image_export_dialog(
+            self.window,
+            self.canvas,
+            self.viewport_3d,
+            default_stem=stem,
+            initial_source=src,
+            on_exported=_on_exported,
+        )
+
+    def on_project_summary(self, action: object, parameter: object) -> None:
+        """Open or focus the non-modal Project Summary window."""
+        if self._summary_window is not None:
+            self._summary_window.present()
+            return
+        win = summary_panel.show_summary_dialog(self.window, self.canvas)
+        win.connect(
+            "close-request",
+            lambda _w: (setattr(self, "_summary_window", None), False)[1],
+        )
+        self._summary_window = win
 
     def set_view_mode(self, mode: str) -> None:
         """Switch central workspace between ``'2d'``, ``'split'``, and ``'3d'``."""

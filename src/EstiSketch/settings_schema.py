@@ -79,6 +79,15 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         tooltip="Display top and left measurement rulers on the 2D canvas.",
                     ),
                     SettingField(
+                        key="SHOW_ROOM_TAGS",
+                        label="Show room tags & area labels",
+                        kind="bool",
+                        tooltip=(
+                            "Render room names, numbers, and net areas on the 2D "
+                            "canvas and prints."
+                        ),
+                    ),
+                    SettingField(
                         key="SHOW_MEASUREMENT_HINTS",
                         label="Show live measurement hints",
                         kind="bool",

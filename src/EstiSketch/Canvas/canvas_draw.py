@@ -360,6 +360,9 @@ class CanvasDrawMixin:
             else:
                 dwr.draw_windows(self, cr, pixels_per_inch, items=[item], opacity_override=0.4)
 
+        # Draw on-canvas / print room tags (name, number, net area, perimeter)
+        wr.draw_room_tags(self, cr, zoom_transform, printing=printing)
+
         # Draw texts
         self.draw_texts(cr)
 

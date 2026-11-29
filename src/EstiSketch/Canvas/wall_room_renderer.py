@@ -1,4 +1,8 @@
+import math
+
 import cairo
+from ..geometry.room_holes import sync_stair_holes
+from ..geometry.room_summary import format_room_tag_lines, polygon_label_anchor
 from ..geometry.wall_joins import wall_join_polygon
 from ..Printing.print_settings import resolve_stroke_width
 from .floor_patterns import draw_floor_pattern, pattern_base_color
@@ -779,6 +783,156 @@ def draw_rooms(self, cr, zoom_transform):
                 self.current_room_preview[1])
         cr.stroke()
         cr.restore()
+
+
+def _rounded_rect_path(
+    cr: cairo.Context,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    radius: float,
+) -> None:
+    """Trace a rounded rectangle path in current user coordinates."""
+    r = max(0.0, min(radius, width * 0.5, height * 0.5))
+    cr.new_sub_path()
+    cr.arc(x + width - r, y + r, r, -math.pi * 0.5, 0.0)
+    cr.arc(x + width - r, y + height - r, r, 0.0, math.pi * 0.5)
+    cr.arc(x + r, y + height - r, r, math.pi * 0.5, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, math.pi * 1.5)
+    cr.close_path()
+
+
+def draw_room_tags(
+    self,
+    cr: cairo.Context,
+    zoom_transform: float,
+    printing: bool = False,
+) -> None:
+    """Render room tags (number, name, net area, optional perimeter) on 2D canvas and prints."""
+    cfg = getattr(self, "config", None)
+    if not getattr(cfg, "SHOW_ROOM_TAGS", True):
+        return
+
+    sync_stair_holes(self)
+
+    def is_visible(obj: object) -> bool:
+        if hasattr(self, "is_object_on_visible_layer"):
+            return bool(self.is_object_on_visible_layer(obj))
+        return True
+
+    def get_opacity(obj: object) -> float:
+        if hasattr(self, "get_object_opacity"):
+            return float(self.get_object_opacity(obj))
+        return 1.0
+
+    border_lw = resolve_stroke_width(self, "rooms", 0.45, zoom_transform, factor=0.5)
+
+    for room in getattr(self, "rooms", []) or []:
+        pts = getattr(room, "points", None) or []
+        if len(pts) < 3 or not is_visible(room):
+            continue
+        if not getattr(room, "show_tag", True):
+            continue
+
+        lines = format_room_tag_lines(
+            room,
+            show_name=True,
+            show_number=True,
+            show_area=bool(getattr(room, "show_area", True)),
+            show_perimeter=bool(getattr(room, "show_perimeter", False)),
+        )
+        if not lines:
+            continue
+
+        active_holes = [
+            hole.points
+            for hole in getattr(room, "holes", []) or []
+            if not getattr(hole, "ceiling_only", False)
+            and len(getattr(hole, "points", []) or []) >= 3
+        ]
+        ax, ay = polygon_label_anchor(pts, active_holes)
+
+        min_x = min(p[0] for p in pts)
+        max_x = max(p[0] for p in pts)
+        min_y = min(p[1] for p in pts)
+        max_y = max(p[1] for p in pts)
+        room_w = max(1.0, max_x - min_x)
+        room_h = max(1.0, max_y - min_y)
+
+        # Base text sizes in model inches, scaled down only for compact rooms.
+        title_size = 5.2
+        sub_size = 4.2
+        scale = 1.0
+        opacity = get_opacity(room)
+
+        cr.save()
+        try:
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(title_size)
+            title_ext = cr.text_extents(lines[0])
+            max_line_w = title_ext.width
+
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+            cr.set_font_size(sub_size)
+            for sub_line in lines[1:]:
+                max_line_w = max(max_line_w, cr.text_extents(sub_line).width)
+
+            raw_box_w = max_line_w + 5.0
+            raw_box_h = title_size + len(lines[1:]) * (sub_size + 1.6) + 4.4
+            fit_x = (room_w * 0.85) / raw_box_w if raw_box_w > 0 else 1.0
+            fit_y = (room_h * 0.85) / raw_box_h if raw_box_h > 0 else 1.0
+            scale = max(0.45, min(1.0, fit_x, fit_y))
+
+            t_sz = title_size * scale
+            s_sz = sub_size * scale
+            gap = 1.6 * scale
+            pad_x = 2.6 * scale
+            pad_y = 2.0 * scale
+
+            extents: list[tuple[str, float, float, bool]] = []
+            block_w = 0.0
+            block_h = 0.0
+            for idx, text in enumerate(lines):
+                is_title = idx == 0
+                font_sz = t_sz if is_title else s_sz
+                weight = cairo.FONT_WEIGHT_BOLD if is_title else cairo.FONT_WEIGHT_NORMAL
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, weight)
+                cr.set_font_size(font_sz)
+                ext = cr.text_extents(text)
+                block_w = max(block_w, ext.width)
+                block_h += font_sz + (gap if idx > 0 else 0.0)
+                extents.append((text, ext.width, ext.x_bearing, is_title))
+
+            pill_w = block_w + 2.0 * pad_x
+            pill_h = block_h + 2.0 * pad_y
+            pill_x = ax - pill_w * 0.5
+            pill_y = ay - pill_h * 0.5
+
+            _rounded_rect_path(cr, pill_x, pill_y, pill_w, pill_h, 2.2 * scale)
+            cr.set_source_rgba(1.0, 1.0, 1.0, (0.90 if printing else 0.82) * opacity)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.24, 0.30, 0.38, 0.35 * opacity)
+            cr.set_line_width(border_lw)
+            cr.stroke()
+
+            cursor_y = pill_y + pad_y
+            for idx, (text, text_w, x_bearing, is_title) in enumerate(extents):
+                font_sz = t_sz if is_title else s_sz
+                weight = cairo.FONT_WEIGHT_BOLD if is_title else cairo.FONT_WEIGHT_NORMAL
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, weight)
+                cr.set_font_size(font_sz)
+                if is_title:
+                    cr.set_source_rgba(0.10, 0.14, 0.20, opacity)
+                else:
+                    cr.set_source_rgba(0.28, 0.35, 0.44, opacity)
+                baseline_y = cursor_y + font_sz * 0.84
+                text_x = ax - (text_w * 0.5) - x_bearing
+                cr.move_to(text_x, baseline_y)
+                cr.show_text(text)
+                cursor_y += font_sz + (gap if idx < len(extents) - 1 else 0.0)
+        finally:
+            cr.restore()
 
 
 def _polygon_centroid(pts):

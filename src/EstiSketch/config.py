@@ -66,6 +66,7 @@ DEFAULT_SETTINGS = {
     "SNAP_ENABLED": True,
     "SNAP_THRESHOLD": 4,
     "SHOW_GRID": True,
+    "SHOW_ROOM_TAGS": True,
     "FONT": "Sans 10",
     "SHOW_RULERS": True,
     "WALL_DISPLAY_PATTERN": "solid",
