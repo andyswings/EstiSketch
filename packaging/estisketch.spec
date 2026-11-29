@@ -44,6 +44,12 @@ native_binaries = [
     for path in glob.glob(os.path.join(SRC_DIR, 'EstiSketch', ext))
 ]
 
+sample_datas = [
+    (path, os.path.join('examples', subdir))
+    for subdir in ('demo_houses', 'bathroom_remodel')
+    for path in sorted(glob.glob(os.path.join(ROOT_DIR, 'examples', subdir, '*.xml')))
+]
+
 a = Analysis(
     [os.path.join(ROOT_DIR, 'run_estisketch.py')],
     pathex=[SRC_DIR],
@@ -52,7 +58,7 @@ a = Analysis(
         (os.path.join(SRC_DIR, 'EstiSketch', 'Icons'), os.path.join('EstiSketch', 'Icons')),
         (os.path.join(SRC_DIR, 'EstiSketch', 'Resources'), os.path.join('EstiSketch', 'Resources')),
         (os.path.join(SRC_DIR, 'EstiSketch', 'settings.json'), 'EstiSketch'),
-    ],
+    ] + sample_datas,
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={

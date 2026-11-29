@@ -10,6 +10,7 @@ from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, GObject
 from .version import __version__
 from .autosave import AutoSaveManager, RecoveryEntry  # noqa: E402
 from .project_io import save_project, open_project
+from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
 from .sh3d_importer import import_sh3d
 from .file_menu import create_file_menu
 from .Dialogs.properties_dock import PropertiesDock
@@ -65,6 +66,7 @@ class EstimatorApp(Gtk.Application):
         self._autosave_timer_id: Optional[int] = None
         self._content_revision: int = 0
         self._last_autosaved_revision: int = 0
+        self._help_window: Optional[Gtk.Window] = None
 
     def do_startup(self) -> None:
         """
@@ -128,6 +130,14 @@ class EstimatorApp(Gtk.Application):
         recent_action = Gio.SimpleAction.new("open_recent", None)
         recent_action.connect("activate", self.on_open_recent)
         self.add_action(recent_action)
+
+        # Open built-in sample project
+        open_sample_action = Gio.SimpleAction.new(
+            "open_sample_project",
+            GLib.VariantType.new("s"),
+        )
+        open_sample_action.connect("activate", self.on_open_sample_project)
+        self.add_action(open_sample_action)
 
         # Clear recent files
         clear_recent_action = Gio.SimpleAction.new("clear_recent", None)
@@ -1466,14 +1476,101 @@ class EstimatorApp(Gtk.Application):
         dialog = estimate_cost.create_estimate_cost_dialog(self.window)
         dialog.present()
 
-    def on_help_clicked(self, button: Gtk.Button, *args) -> None:
-        """
-        Open the help dialog.
+    def on_help_clicked(self, button: Gtk.Button | None, *args) -> None:
+        """Open the searchable, contextual EstiSketch Help Center window."""
+        if self._help_window is not None:
+            self._help_window.close()
+            self._help_window = None
+        active_tool = getattr(self.canvas, "tool_mode", None)
+        win = help_dialog.create_help_dialog(
+            self.window,
+            active_tool=active_tool,
+            on_open_sample=self.open_sample_project,
+        )
+        win.connect(
+            "close-request",
+            lambda _w: (setattr(self, "_help_window", None), False)[1],
+        )
+        self._help_window = win
+        win.present()
 
-        Presents a dialog containing information about the application.
-        """
-        dialog = help_dialog.create_help_dialog(self.window)
-        dialog.present()
+    def on_open_sample_project(
+        self, action: Gio.SimpleAction, parameter: GLib.Variant | None
+    ) -> None:
+        """Handle ``File > Sample Projects`` selection."""
+        if parameter is None:
+            return
+        self.open_sample_project(parameter.get_string())
+
+    def open_sample_project(self, sample_id: str) -> None:
+        """Load a bundled sample project as a clean unsaved copy (confirming if dirty)."""
+        sample = find_sample_by_id(sample_id)
+        if sample is None:
+            self._show_message_dialog(
+                "Sample Project Not Found",
+                f"Could not locate bundled sample '{sample_id}'.",
+                Gtk.MessageType.ERROR,
+            )
+            return
+
+        if not self.is_dirty:
+            self._load_sample_project(sample)
+            return
+
+        dlg = Gtk.MessageDialog(
+            transient_for=self.window,
+            modal=True,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.NONE,
+            text="Unsaved Changes",
+            secondary_text=(
+                f"Discard your current unsaved changes and open sample '{sample.title}'?"
+            ),
+        )
+        dlg.add_buttons(
+            "Cancel",
+            Gtk.ResponseType.CANCEL,
+            "Discard & Open Sample",
+            Gtk.ResponseType.ACCEPT,
+        )
+
+        def _on_resp(d: Gtk.MessageDialog, response: Gtk.ResponseType) -> None:
+            d.destroy()
+            if response == Gtk.ResponseType.ACCEPT:
+                self._load_sample_project(sample)
+
+        dlg.connect("response", _on_resp)
+        dlg.present()
+
+    def _load_sample_project(self, sample: SampleProject) -> None:
+        """Load ``sample`` onto the canvas without linking ``current_filepath``."""
+        try:
+            self._stop_blender_watcher()
+            self.autosave_manager.clear_session_autosave()
+            open_project(self.canvas, str(sample.path))
+            self.current_filepath = None
+            if hasattr(self.canvas, "undo_stack"):
+                self.canvas.undo_stack.clear()
+            if hasattr(self.canvas, "redo_stack"):
+                self.canvas.redo_stack.clear()
+            self.canvas.save_state()
+            self._refresh_sidebar_layers()
+            self.viewport_3d.apply_view_state(
+                getattr(self.canvas, "views_3d", {})
+            )
+            self.viewport_3d.mark_dirty()
+            self.canvas.queue_draw()
+            self.update_dirty_state(False)
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(
+                    f"Loaded sample: {sample.title} (use Save to save your own copy)"
+                )
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._show_message_dialog(
+                "Unable to Open Sample Project",
+                str(exc),
+                Gtk.MessageType.ERROR,
+            )
 
     def on_import_sh3d(self, action: Gio.SimpleAction, parameter) -> None:
         """

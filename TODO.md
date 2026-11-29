@@ -4,10 +4,6 @@
 
 ## 🚀 Stage 1 — v1.0 Free Public Launch (Do Next)
 *Goal: Ad-free, watermark-free Free drafter on Windows (`.exe`) and Linux (`.deb`/AppImage).*
-- [x] Rework and better organize the Settings interface (`Dialogs/settings_ui.py`: categorized `Gtk.StackSidebar` navigation, logical grouping of preferences, and wire or remove dead settings such as `ENABLE_AUTO_SAVE`, `SHOW_RULERS`, `DEFAULT_FILE_FORMAT`).
-- [x] Auto-save, backup system, and unsaved-work crash recovery (`ENABLE_AUTO_SAVE` in `config.py` exists, needs runtime autosave timer, rolling backups, and startup recovery prompt).
-- [ ] Flesh out an easy-to-use Help layout and system (`Dialogs/help_dialog.py`: searchable/structured help documentation, contextual tool guidance, keyboard shortcuts cheat sheet, built-in starter tutorials, and clear navigation).
-- [ ] Surface built-in Sample Projects in-app (`File > Sample Projects` menu loading `examples/demo_houses/` and `examples/bathroom_remodel/`).
 - [ ] On-canvas Room Tags & Area/Perimeter labels + Free-tier Basic Summary Panel (render room names, numbers, and hole-deducted area/perimeter labels on 2D canvas and prints, plus room sq ft, wall linear feet, and perimeter summary).
 - [ ] Images (PNG, JPG) export (expose 2D floor plan Cairo export and 3D viewport snapshot export in File/Export UI; offscreen 3D `save_snapshot_png` already exists).
 - [ ] Export to SweetHome3d (`.sh3d` export alongside existing `sh3d_importer.py`).
@@ -97,6 +93,10 @@
 ## 🐛 Known Bugs / FIXMEs
 
 ## Done ✅ (latest first)
+### Stage 1 — Help Center & Built-in Sample Projects (2026-11-28)
+- [x] Replaced placeholder Help dialog with searchable Help Center (`help_content.py`, `Dialogs/help_dialog.py`, `main.py`): added 8 structured documentation guides, live contextual active-tool banner & filterable Tool Reference reusing `Resources/tool_hints.py`, complete 2D/3D keyboard shortcuts cheat sheet, 3 step-by-step Starter Tutorials with direct sample-project launch buttons, and multi-token search across all entries; verified with `tests/test_help_and_samples.py`.
+- [x] Surfaced built-in Sample Projects in-app (`sample_projects.py`, `file_menu.py`, `main.py`, `packaging/estisketch.spec`, `packaging/build_deb.py`): added `File > Sample Projects` submenu categorized into `Demo Houses` and `Bathroom Remodel Options` (10 bundled projects), safe unsaved-copy loading (`current_filepath = None` with dirty-state prompt), and packaging rules for `.deb` and PyInstaller bundles; verified with `tests/test_help_and_samples.py`.
+
 ### Stage 1 — Settings Reorganization, Auto-Save & Crash Recovery (2026-11-28)
 - [x] Reworked Settings UI (`settings_schema.py`, `Dialogs/settings_ui.py`, `config.py`, `Canvas/canvas_state.py`, `Canvas/canvas_draw.py`, `snapping_manager.py`, `main.py`): replaced the flat 43-row dialog with a 5-category `Gtk.StackSidebar` + `Gtk.Stack` interface (`General & Canvas`, `Files & Recovery`, `Snapping & Precision`, `Drawing Defaults`, `3D & Integrations`), added `Restore Defaults` and `depends_on` sensitivity wiring, removed unwired/dead controls (`UNITS`, `DEFAULT_ROOM_HEIGHT`, `WALL_DISPLAY_PATTERN`, `CONSTRUCTION_TYPE`, etc.), and wired `ENABLE_UNDO_REDO_LIMIT`, `SNAP_TO_ANGLE_INCREMENT`, `SHOW_MEASUREMENT_HINTS`, `DEFAULT_FILE_FORMAT` (`.esk`/`.xml`), and `MAX_RECENT_FILES`; verified with `tests/test_settings_and_schema.py`.
 - [x] Implemented periodic auto-save, rolling project backups, and startup crash recovery (`autosave.py`, `Dialogs/recovery_dialog.py`, `config.py`, `main.py`): added per-session `.esk` + `.json` recovery snapshots under the per-user config directory (`autosave/`), live-PID and archive validation filtering, startup `Recover Unsaved Work` prompt (`Recover Selected`, `Decide Later`, `Discard All`), collision-free rolling backups before overwriting existing `.esk`/`.xml` files (`backups/` with configurable `MAX_BACKUP_COUNT`), and clean session teardown; verified with `tests/test_autosave_and_recovery.py`.

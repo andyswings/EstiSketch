@@ -117,6 +117,19 @@ def copy_files():
     else:
         print("Warning: No PNG icon found for Debian package.")
 
+    examples_src = PROJECT_ROOT / "examples"
+    examples_dest = BUILD_DIR / "usr/share/estisketch/examples"
+    for subdir in ("demo_houses", "bathroom_remodel"):
+        src_dir = examples_src / subdir
+        if not src_dir.is_dir():
+            continue
+        dest_dir = examples_dest / subdir
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        for xml_path in sorted(src_dir.glob("*.xml")):
+            target = dest_dir / xml_path.name
+            shutil.copy(xml_path, target)
+            target.chmod(0o644)
+
 
 def create_executable():
     """Create the /usr/bin/estisketch launcher script."""
