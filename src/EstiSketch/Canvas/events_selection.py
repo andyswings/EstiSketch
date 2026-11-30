@@ -1444,14 +1444,16 @@ class CanvasSelectionMixin:
                                      (self.zoom *
                                       pixels_per_inch))
             self.box_select_end = self.box_select_start
-            event = gesture.get_current_event()
-            state = event.get_modifier_state() if hasattr(
-                event, "get_modifier_state") else event.state
-            self.box_select_end = self.box_select_start
-            event = gesture.get_current_event()
-            state = event.get_modifier_state() if hasattr(
-                event, "get_modifier_state") else event.state
-            self.box_select_extend = bool(state & Gdk.ModifierType.SHIFT_MASK)
+            event = gesture.get_current_event() if gesture is not None else None
+            has_get_mod = event is not None and hasattr(event, "get_modifier_state")
+            state = event.get_modifier_state() if has_get_mod else getattr(event, "state", 0)
+            shift_pressed = bool(state & Gdk.ModifierType.SHIFT_MASK)
+            self.box_select_extend = shift_pressed
+
+            # Shift+click on an object is a selection toggle, never an object drag or box select.
+            if shift_pressed and isinstance(getattr(self, "_last_pressed_item", None), dict):
+                self.box_selecting = False
+                return
 
             # If we are moving or rotating text, cancel box selection
             if getattr(
@@ -1484,6 +1486,7 @@ class CanvasSelectionMixin:
                     )
                     if not extra_selected:
                         self.dragging_group = pressed_group
+                        self._group_drag_moved = False
                         self._group_drag_last_model = self.device_to_model(
                             start_x, start_y, pixels_per_inch
                         )
@@ -1561,6 +1564,7 @@ class CanvasSelectionMixin:
                     wall = item["object"]
                     if not self.is_object_on_locked_layer(wall):
                         self.dragging_wall = wall
+                        self._wall_drag_moved = False
     
                         # Store original wall positions
                         self.wall_drag_original_start = wall.start
@@ -1767,6 +1771,7 @@ class CanvasSelectionMixin:
                     if not self.is_object_on_locked_layer(room):
                         # Store all original vertex positions
                         self.dragging_room = room
+                        self._room_drag_moved = False
                         self.dragging_room_original_points = [
                             pt for pt in room.points]
     
@@ -1943,10 +1948,13 @@ class CanvasSelectionMixin:
 
         # Finalize ObjectGroup move
         if getattr(self, "dragging_group", None):
+            moved = getattr(self, "_group_drag_moved", True)
             self.dragging_group = None
+            self._group_drag_moved = False
             self._group_drag_last_model = None
-            self.save_state()
-            self.emit('content-changed')
+            if moved:
+                self.save_state()
+                self.emit('content-changed')
             self.queue_draw()
             return
 
@@ -1954,7 +1962,7 @@ class CanvasSelectionMixin:
         snapshot = getattr(self, "dragging_multi_snapshot", None)
         if snapshot is not None:
             was_moved = getattr(self, "_multi_drag_moved", False)
-            moved = was_moved or math.hypot(offset_x, offset_y) > 2.0
+            moved = was_moved or math.hypot(offset_x, offset_y) > 4.0
             self.dragging_multi_snapshot = None
             self.multi_drag_start_model = None
             self._multi_drag_moved = False
@@ -1989,6 +1997,7 @@ class CanvasSelectionMixin:
                     self.recalculate_roofs_for_wall(wall_id)
             self.editing_wall = None
             self.editing_handle = None
+            self._wall_handle_drag_moved = False
             self.connected_endpoints = []
             self.joint_drag_origin = None
             self.edit_face_guide = None
@@ -2194,13 +2203,10 @@ class CanvasSelectionMixin:
             return
 
         if getattr(self, "dragging_wall", None):
-            # Finalize wall drag and clear dragging state
-            # Recalculate any roofs that depend on this wall
-            if hasattr(self, 'recalculate_roofs_for_wall'):
-                wall_id = getattr(self.dragging_wall, 'identifier', None)
-                if wall_id:
-                    self.recalculate_roofs_for_wall(wall_id)
+            moved = getattr(self, "_wall_drag_moved", True)
+            dragged_wall = self.dragging_wall
             self.dragging_wall = None
+            self._wall_drag_moved = False
             self.wall_drag_original_start = None
             self.wall_drag_original_end = None
             self.wall_drag_start_model = None
@@ -2211,16 +2217,24 @@ class CanvasSelectionMixin:
             self.snap_type = "none"
             self.alignment_candidate = None
             self.raw_current_end = None
-            self.save_state()
+            if moved:
+                if hasattr(self, 'recalculate_roofs_for_wall'):
+                    wall_id = getattr(dragged_wall, 'identifier', None)
+                    if wall_id:
+                        self.recalculate_roofs_for_wall(wall_id)
+                self.save_state()
+                self.emit('content-changed')
             self.queue_draw()
             return
 
         if getattr(self, "dragging_room", None):
-            # Finalize room drag and clear dragging state
+            moved = getattr(self, "_room_drag_moved", True)
             self.dragging_room = None
+            self._room_drag_moved = False
             self.dragging_room_original_points = None
             self.room_drag_start_model = None
-            self.save_state()
+            if moved:
+                self.save_state()
             self.queue_draw()
             return
 
@@ -2629,6 +2643,7 @@ class CanvasSelectionMixin:
             self.box_selecting = False
             self.editing_wall = None
             self.editing_handle = None
+            self._wall_handle_drag_moved = False
             self.queue_draw()
         elif self.tool_mode == "add_text" and hasattr(self, "drag_start_x"):
             if hasattr(self, "current_text_preview"):
@@ -2654,6 +2669,7 @@ class CanvasSelectionMixin:
             self.box_selecting = False
             self.editing_wall = None
             self.editing_handle = None
+            self._wall_handle_drag_moved = False
             self.queue_draw()
 
     def show_rotate_group_dialog(self, group) -> None:

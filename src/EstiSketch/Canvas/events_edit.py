@@ -15,7 +15,17 @@ from ..geometry.arc_wall import (
 )
 
 
+DRAG_THRESHOLD_PX = 4.0
+
+
 class EditEventsMixin:
+    @staticmethod
+    def _passed_drag_threshold(
+        offset_x: float,
+        offset_y: float,
+    ) -> bool:
+        """Return True once pointer movement exceeds the click-vs-drag threshold."""
+        return math.hypot(offset_x, offset_y) > DRAG_THRESHOLD_PX
     def join_selected_walls(self, popover: Gtk.Popover) -> None:
         """
         Join the wall sets that contain the selected walls.
@@ -337,6 +347,10 @@ class EditEventsMixin:
 
         # Handle ObjectGroup unit dragging
         if getattr(self, "dragging_group", None):
+            if not getattr(self, "_group_drag_moved", True):
+                if not self._passed_drag_threshold(offset_x, offset_y):
+                    return
+                self._group_drag_moved = True
             curr_dev_x = self.drag_start_x + offset_x
             curr_dev_y = self.drag_start_y + offset_y
             curr_model = self.device_to_model(curr_dev_x, curr_dev_y, pixels_per_inch)
@@ -351,7 +365,9 @@ class EditEventsMixin:
 
         # Handle unified multi-object dragging
         if getattr(self, "dragging_multi_snapshot", None) is not None:
-            if math.hypot(offset_x, offset_y) > 2.0:
+            if not getattr(self, "_multi_drag_moved", False):
+                if not self._passed_drag_threshold(offset_x, offset_y):
+                    return
                 self._multi_drag_moved = True
                 self._pending_single_select_item = None
             curr_dev_x = self.drag_start_x + offset_x
@@ -373,6 +389,10 @@ class EditEventsMixin:
                 self,
                 "editing_handle",
                 None):
+            if not getattr(self, "_wall_handle_drag_moved", True):
+                if not self._passed_drag_threshold(offset_x, offset_y):
+                    return
+                self._wall_handle_drag_moved = True
             # Use the ORIGINAL joint position and the TOTAL drag offset
             T = self.zoom * pixels_per_inch
             origin = getattr(
@@ -978,6 +998,10 @@ class EditEventsMixin:
 
         # Handle whole-room dragging - moves all vertices together
         if getattr(self, "dragging_room", None):
+            if not getattr(self, "_room_drag_moved", True):
+                if not self._passed_drag_threshold(offset_x, offset_y):
+                    return
+                self._room_drag_moved = True
             pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
 
             # Calculate current position in model coordinates
@@ -1259,6 +1283,10 @@ class EditEventsMixin:
 
         # Handle wall dragging
         if getattr(self, "dragging_wall", None):
+            if not getattr(self, "_wall_drag_moved", True):
+                if not self._passed_drag_threshold(offset_x, offset_y):
+                    return
+                self._wall_drag_moved = True
             pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
             T = self.zoom * pixels_per_inch
 

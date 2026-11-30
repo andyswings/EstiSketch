@@ -183,7 +183,10 @@ def _collect_layers(canvas: object) -> list[dict[str, object]]:
 def _summarize_selection(canvas: object, limit: int = 50) -> list[dict[str, object]]:
     summary: list[dict[str, object]] = []
     for item in list(getattr(canvas, "selected_items", []) or [])[:limit]:
-        if isinstance(item, tuple) and len(item) >= 2:
+        if isinstance(item, dict):
+            item_type = str(item.get("type", "object") or "object")
+            obj = _unwrap_opening_entry(item.get("object"))
+        elif isinstance(item, tuple) and len(item) >= 2:
             item_type = str(item[0])
             obj = _unwrap_opening_entry(item[1])
         else:

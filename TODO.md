@@ -90,6 +90,9 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Bug Fix — Wall Selection & Shift-Click Jumping Around Rooms (2026-11-29)
+- [x] Fixed walls jumping onto nearby room corners on single click or Shift-click multi-selection (`Canvas/canvas_events.py`, `Canvas/events_selection.py`, `Canvas/events_edit.py`, `bug_report.py`): added a 4 px click-vs-drag threshold (`DRAG_THRESHOLD_PX`) before snapping/translating in single-wall, wall-handle, multi-object, room, and group drags; skipped drag/handle initiation when Shift-clicking an item (`SHIFT_MASK`); gated undo snapshots on actual drag movement; and unwrapped dict-formatted `selected_items` in bug-report diagnostics; verified with `tests/test_selection_click_no_jump.py`.
+
 ### Bug Fix — Door & Window Persistence / 3D Visibility Across Undo/Redo (2026-11-28)
 - [x] Fixed doors & windows vanishing from 3D and saving with `<WallReference set_index="-1" wall_index="-1" />` (`Canvas/canvas_state.py`, `project_io.py`, `scene_ir/parsed.py`): switched `save_state()` and `restore_state()` to a single shared `copy.deepcopy(state)` memo pass so `(wall, opening, ratio)` tuples keep live `Wall` object identity across Undo/Redo, added `_rebind_opening_walls()` recovery on state restore, and added `wall.identifier` (`wall_id`) fallback mapping in `project_io.py` and `scene_ir/parsed.py`; verified with `tests/test_opening_wall_identity_undo.py`.
 

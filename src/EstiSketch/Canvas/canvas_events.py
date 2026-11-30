@@ -1,6 +1,6 @@
 import math
 from typing import Optional, Tuple
-from gi.repository import Gtk
+from gi.repository import Gdk, Gtk
 
 
 class CanvasEventsMixin:
@@ -159,6 +159,14 @@ class CanvasEventsMixin:
         if not hasattr(self, "handle_radius"):
             self.handle_radius = 10
 
+        # Shift+click always toggles selection rather than grabbing handles or initiating drags.
+        event = gesture.get_current_event() if gesture is not None else None
+        has_get_mod = event is not None and hasattr(event, "get_modifier_state")
+        mod_state = event.get_modifier_state() if has_get_mod else getattr(event, "state", 0)
+        if bool(mod_state & Gdk.ModifierType.SHIFT_MASK):
+            self._handle_pointer_click(gesture, n_press, x, y)
+            return
+
         # Check for selected ObjectGroup rotation handle before individual handles
         if hasattr(self, "get_selected_groups"):
             sel_groups = self.get_selected_groups()
@@ -199,6 +207,7 @@ class CanvasEventsMixin:
                         # Begin editing this wall endpoint.
                         self.editing_wall = wall
                         self.editing_handle = handle_name
+                        self._wall_handle_drag_moved = False
 
                         # Original joint position in model space
                         self.joint_drag_origin = pt
