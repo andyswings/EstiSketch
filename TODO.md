@@ -6,14 +6,18 @@
 *All Stage 1 items are implemented and verified! Proceed to Stage 2 (`v1.0 Pro Commercial Launch`) below.*
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch
-*Goal: One-time Pro license ($99–$149) delivering automated waste-optimized takeoffs, bid pricing, and CAD/BOM exports.*
-- [ ] Consolidate `Takeoff/` (`building_takeoff.py`) and `TakeoffEngine/` into one canonical takeoff pipeline with lumber-waste cut-list minimization (`TakeoffEngine/lumber.py`).
-- [ ] Cost, Labor & Markup Pricing Engine (replace `"Coming Soon"` stub in `Dialogs/estimate_cost.py` with editable unit costs, labor rates, waste/tax/overhead/markup rules, and contractor vs. client bid views).
-- [ ] DXF import and export (2D floor plan CAD interoperability).
-- [ ] Native Excel (`.xlsx`) BOM & Cost export (CSV/JSON takeoff & supplier quote CSV already exist).
-- [ ] Schedules & Drawing Tags (formal door/window/room/material schedule tables paired with plan tags `D1`, `W1` across 2D, PDF, DXF, and Excel; opening counts and fixture/material reports already exist).
-- [ ] Custom Wall Assemblies & Reusable Project Templates UI (save/load custom wall build-ups and prebuilt design templates; parametric Floor Plan Generator & `examples/` already exist).
-- [ ] Lightweight offline-friendly Ed25519 license key verification, Free/Pro feature gating (`licensing/`), product website + Merchant of Record checkout (Lemon Squeezy / Paddle), and trade-focused YouTube walkthroughs.
+*Goal: Separate existing Pro features into the private `estisketch-pro` plugin repository and launch the $99–$149 one-time Pro edition (waste-optimized takeoffs, bid pricing, PDF plan sets, DXF/Excel exports).*
+- [ ] **Open-Core Plugin Host API & `.esk` Extension Passthrough (`EstiSketch` public MIT repo):** Build `src/EstiSketch/plugins/` (`PluginContext`, `estisketch.plugins` entry-point & user plugin folder discovery, menu/action/toolbar/dock/exporter registration hooks) and non-destructive `extensions/<plugin_id>/` passthrough in `esk_archive.py` / `project_io.py`.
+- [ ] **Decouple & Separate Existing Pro Modules into Private `estisketch-pro` Repo:**
+  - Extract shared Free helpers out of Pro packages: `resolve_stroke_width` (`Printing/print_settings.py` → `Canvas/stroke_utils.py`), `_print_state` & `content_bounds` (`Printing/print_renderer.py` → `Canvas/export_bounds.py`), and replace `format_ft_in` in `Dialogs/properties_dock.py` with `measurement_utils.py`.
+  - Migrate `Takeoff/`, `TakeoffEngine/`, `Printing/`, `floor_plan_generator/`, and `Dialogs/{takeoff_dialog,estimate_materials,manage_materials,estimate_cost,floor_plan_generator_dialog}.py` (plus their unit tests & `reportlab` dependency) into the private `estisketch-pro` repository, wiring them back via `estisketch.plugins` hooks so public `EstiSketch` stays 100% clean MIT Free.
+- [ ] (`estisketch-pro`) Consolidate `Takeoff/` (`building_takeoff.py`) and `TakeoffEngine/` into one canonical takeoff pipeline with lumber-waste cut-list minimization (`lumber.py`).
+- [ ] (`estisketch-pro`) Cost, Labor & Markup Pricing Engine (replace `"Coming Soon"` stub in `estimate_cost.py` with editable unit costs, labor rates, waste/tax/overhead/markup rules, and contractor vs. client bid views).
+- [ ] (`estisketch-pro`) DXF import and export (2D floor plan CAD interoperability).
+- [ ] (`estisketch-pro`) Native Excel (`.xlsx`) BOM & Cost export (CSV/JSON takeoff & supplier quote CSV already exist).
+- [ ] (`estisketch-pro`) Schedules & Drawing Tags (formal door/window/room/material schedule tables paired with plan tags `D1`, `W1` across 2D, PDF, DXF, and Excel; opening counts and fixture/material reports already exist).
+- [ ] (`estisketch-pro`) Custom Wall Assemblies & Reusable Project Templates UI (save/load custom wall build-ups and prebuilt design templates; `floor_plan_generator/` & `examples/` already exist).
+- [ ] (`estisketch-pro`) Offline-friendly Ed25519 license key verification & activation UI, Pro CI installers (bundling pinned `EstiSketch` + `estisketch-pro` for Windows/Linux), product website + Merchant of Record checkout (Lemon Squeezy / Paddle), and trade-focused YouTube walkthroughs.
 
 ## 🏗️ Stage 3 — v1.1 Pro Builder Expansion
 *Goal: Free minor update for v1.0 Pro owners adding 1–4 unit light multi-family, core architectural/MEP elements, and Asset Library Phases A1–A3.*
@@ -90,6 +94,9 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Open-Core Plugin Architecture Plan Update (2026-11-29)
+- [x] Updated [docs/unified_master_plan.md](docs/unified_master_plan.md) and `TODO.md` (Stage 2) to adopt the two-repo Open-Core model (`EstiSketch` public MIT core + `estisketch-pro` private commercial plugin) and documented the decoupling & migration plan for existing Pro modules (`Takeoff/`, `TakeoffEngine/`, `Printing/`, `floor_plan_generator/`, and their Pro dialogs).
+
 ### Bug Fix — Wall Selection & Shift-Click Jumping Around Rooms (2026-11-29)
 - [x] Fixed walls jumping onto nearby room corners on single click or Shift-click multi-selection (`Canvas/canvas_events.py`, `Canvas/events_selection.py`, `Canvas/events_edit.py`, `bug_report.py`): added a 4 px click-vs-drag threshold (`DRAG_THRESHOLD_PX`) before snapping/translating in single-wall, wall-handle, multi-object, room, and group drags; skipped drag/handle initiation when Shift-clicking an item (`SHIFT_MASK`); gated undo snapshots on actual drag movement; and unwrapped dict-formatted `selected_items` in bug-report diagnostics; verified with `tests/test_selection_click_no_jump.py`.
 

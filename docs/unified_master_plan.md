@@ -1,6 +1,6 @@
 # EstiSketch Unified Master Plan & Monetization Roadmap
 
-_Last updated: 2026-11-27_
+_Last updated: 2026-11-29_
 
 This document consolidates EstiSketch's commercial strategy, codebase audit, technical architecture plans, and feature backlog into one canonical execution roadmap:
 
@@ -79,9 +79,32 @@ This document consolidates EstiSketch's commercial strategy, codebase audit, tec
 
 ---
 
-## 3. Commercial Tier & Feature Gating Architecture
+## 3. Open-Core Plugin & Commercial Tier Architecture
 
-EstiSketch ships as a **single codebase** with an offline-friendly Ed25519 signed license verification module (`licensing/`, paired with Lemon Squeezy or Paddle as Merchant of Record). Standard local drafting, saving, and exports never require cloud credits or always-online DRM.
+EstiSketch adopts an **Open-Core two-repository architecture**:
+
+- **Public Open-Source Repository (`EstiSketch`, MIT License):** Contains the complete, ad-free, watermark-free Free drafter (`v1.0 Free`), shared geometry/data models, non-destructive `.esk` / `.xml` extension passthrough (`extensions/<plugin_id>/`), and a typed **Plugin Host API** (`src/EstiSketch/plugins/`). Plugins are discovered at startup via standard Python entry points (`importlib.metadata.entry_points(group="estisketch.plugins")`) or an optional user plugin directory under `get_config_dir() / "plugins/"`.
+- **Private Commercial Repository (`estisketch-pro`, Commercial License):** Ships as an installable plugin (`estisketch_pro`) that registers commercial UI, exporters, takeoff/pricing engines, parametric generators, and offline **Ed25519 signed license key verification** (using Lemon Squeezy or Paddle as Merchant of Record). Standard local drafting, saving, and exports never require cloud credits or always-online DRM.
+- **Dual Packaging & Non-Destructive File Compatibility:**
+  - Public `EstiSketch` CI builds **100% MIT Free** installers (Windows `.exe`, Linux `.deb`, AppImage) containing zero Pro code, zero license prompts, and zero disabled nag gates.
+  - Private `estisketch-pro` CI checks out a pinned `EstiSketch` release tag, bundles `estisketch-pro` alongside it into turnkey Pro installers (`EstiSketch-Pro-*.exe`, `.deb`, `.AppImage`), and can also distribute standalone Linux plugin packages.
+  - Both editions share the canonical `.esk` / `.xml` format; Free preserves `extensions/<plugin_id>/` payloads untouched when opening, editing, and re-saving Pro-authored projects.
+
+### 3.1 Separating Existing Pro Code from the Public Free Repository
+
+Several Pro-tier modules were prototyped inside `src/EstiSketch/` before the open-core split. Separating them into `estisketch-pro` follows a safe three-step decoupling sequence:
+
+1. **Extract Small Shared Free Helpers Out of Pro Packages:**
+   - Move `resolve_stroke_width` out of `Printing/print_settings.py` into `src/EstiSketch/Canvas/stroke_utils.py` (currently imported by `Canvas/canvas_draw.py`, `Canvas/wall_room_renderer.py`, `Canvas/door_window_renderer.py`, `Canvas/render_fixtures.py`, and `Canvas/render_stair.py`).
+   - Move `_print_state` & `content_bounds` out of `Printing/print_renderer.py` into `src/EstiSketch/Canvas/export_bounds.py` (currently imported by Free `image_export.py`).
+   - Replace `from ..Takeoff.building_takeoff import format_ft_in` in `Dialogs/properties_dock.py` with `src/EstiSketch/measurement_utils.py`.
+2. **Build `src/EstiSketch/plugins/` Host API & Passthrough Storage:**
+   - Expose a typed `PluginContext` for registering `Gio.SimpleAction` handlers, menu entries (`file_menu.py`), toolbar actions/toolsets (`toolbar.py`), dock panels (`properties_dock.py`), dialog slot handlers, and canvas/project extensions.
+   - Add `extensions/<plugin_id>/` passthrough support in `esk_archive.py` and `project_io.py`, plus neutral Free fallbacks (or removal of uninstalled Pro buttons/actions) so Free runs cleanly with zero Pro imports (`main.py`, `toolbar.py`, `pyproject.toml`).
+3. **Migrate Pro Modules & Their Unit Tests into Private `estisketch-pro`:**
+   - **Automated Material Takeoffs & Cost Estimation Stub:** `src/EstiSketch/Takeoff/`, `src/EstiSketch/TakeoffEngine/`, `src/EstiSketch/Dialogs/takeoff_dialog.py`, `src/EstiSketch/Dialogs/estimate_materials.py`, `src/EstiSketch/Dialogs/manage_materials.py`, and `src/EstiSketch/Dialogs/estimate_cost.py` *(Free retains `geometry/room_summary.py`, on-canvas room tags, and `Dialogs/summary_panel.py`)*.
+   - **Scaled Multi-Page / Tiled PDF & SVG Plan Sets:** `src/EstiSketch/Printing/` and optional `reportlab` packaging dependency *(Free retains 2D/3D PNG/JPG, `.sh3d`, and `.glb` exports)*.
+   - **Multi-Option Parametric Floor Plan Generator:** `src/EstiSketch/floor_plan_generator/` and `src/EstiSketch/Dialogs/floor_plan_generator_dialog.py` *(becomes the base engine for Pro + Stage 4 Local/Cloud AI generation inside `estisketch-pro`)*.
 
 | Feature Category | Free Tier (`v1.0 Free` — Free Forever, Ad-Free, No Watermarks) | Pro Tier (`v1.0 Pro` — $99–$149 One-Time Major-Version License) | Cloud AI Add-On (`v1.x` — Credit Packs) |
 |---|---|---|---|
@@ -95,43 +118,46 @@ EstiSketch ships as a **single codebase** with an offline-friendly Ed25519 signe
 
 ## 4. Strategic Engineering Decisions
 
-1. **Unify Takeoff Before Building Cost & Markup Pricing:** Consolidate legacy `src/EstiSketch/Takeoff/building_takeoff.py` (1,798 lines) and modular `src/EstiSketch/TakeoffEngine/` into one canonical takeoff output model *before* replacing the `Dialogs/estimate_cost.py` stub in Stage 2. Every line item then flows cleanly into Pro pricing, `.xlsx` BOMs, and multi-unit rollups.
+1. **Unify Takeoff Inside `estisketch-pro` Before Building Cost & Markup Pricing:** Migrate legacy `src/EstiSketch/Takeoff/building_takeoff.py` and modular `src/EstiSketch/TakeoffEngine/` into the private `estisketch-pro` repo and consolidate them into one canonical takeoff output model *before* building the Pro Cost/Labor/Markup Pricing Engine. All line items then flow cleanly from Free's canonical geometry/model APIs into Pro pricing, `.xlsx` BOMs, and multi-unit rollups.
 2. **Stage the 3D Asset Library (`A1–A5`) Behind `v1.0`:** All 46 existing symbols already render cleanly in 2D and 3D with zero box placeholders. Ship `A1–A3` (~120–150 models + automated pipeline + grid browser) in **Stage 3 (`v1.1`)** and `A4–A5` (`.glb`/`.obj` Import Wizard + `.esk-pack` ecosystem) in **Stage 5 (`v1.3`)** so art pipeline work does not delay first Pro revenue.
 3. **Incremental Codebase Cleanup:** Address oversized UI/canvas monoliths (`Dialogs/properties_dock.py`, `Canvas/events_selection.py`, `Canvas/canvas_draw.py`) and split roof wrappers incrementally alongside Stage 5 polish rather than stalling `v1.0 Free`/`Pro` shipments.
 4. **Enforce the 1–4 Unit Wood-Frame Guardrail:** Keep commercial high-rises, full structural FEA, MEP pipe/duct routing, and civil terrain engineering explicitly parked outside `v1.x`.
+5. **Preserve Clean MIT vs. Commercial Repository Boundaries:** Keep `EstiSketch` 100% MIT open-source with zero Pro or licensing code; develop all newly authored commercial features and migrated Pro packages exclusively in the private `estisketch-pro` repository against versioned plugin host contracts.
 
 ---
 
 ## 5. Unified Release-Driven Roadmap (Stages 1–6)
 
-### Stage 1 — `v1.0 Free` Public Launch *(Adoption & Word-of-Mouth Engine)*
+### Stage 1 — `v1.0 Free` Public Launch *(Core Implementation Complete — Adoption & Word-of-Mouth Engine)*
 - **Goal:** Ship an ad-free, watermark-free Free drafter on Windows (`.exe`) and Linux (`.deb`/AppImage) that beats SH3D for residential sketching.
 - **Scope & Key Files:**
   - Rework `Dialogs/settings_ui.py` into categorized `Gtk.StackSidebar` + `Gtk.Stack` pages; wire or remove dead settings (`ENABLE_AUTO_SAVE`, `SHOW_RULERS`, `DEFAULT_FILE_FORMAT`).
-  - Implement periodic **Auto-Save, Rolling Backups, and Startup Crash Recovery** in `main.py` / `config.py` / `esk_archive.py`.
-  - Replace the placeholder `Dialogs/help_dialog.py` with a searchable **Help Center, Keyboard Shortcuts Cheat Sheet, and Built-In Starter Tutorials** (reusing `Resources/tool_hints.py`).
-  - Add `File > Sample Projects` menu surfacing `examples/demo_houses/` and `examples/bathroom_remodel/`.
-  - Add on-canvas **Room Tags & Area/Perimeter Labels** (`Canvas/wall_room_renderer.py`, `Dialogs/properties_dock.py`) plus a Free-tier **Basic Summary Panel** (room sq ft, wall linear feet, perimeter).
-  - Add **2D & 3D Image Export (PNG / JPG)** (`Canvas/`, `View3D/viewport.py`, `file_menu.py`).
-  - Add **Sweet Home 3D (`.sh3d`) Export** alongside `sh3d_importer.py`.
-  - End-to-end packaging & smoke QA on Windows (`packaging/build_windows_installer.ps1`) and Linux (`.deb` / AppImage via `.github/workflows/release.yml`) with `_native_3d` bundled.
-- **Exit Criteria:** Clean Windows & Linux installers pass headless `pytest`, `flake8`, and smoke launch tests; zero dead Settings controls or placeholder Help text; `.sh3d` round-trip and crash recovery verified.
+  - Implement periodic **Auto-Save, Rolling Backups, and Startup Crash Recovery** (`autosave.py`, `Dialogs/recovery_dialog.py`, `main.py`, `config.py`).
+  - Replace the placeholder `Dialogs/help_dialog.py` with a searchable **Help Center, Keyboard Shortcuts Cheat Sheet, and Built-In Starter Tutorials** (`help_content.py`, `Resources/tool_hints.py`).
+  - Add `File > Sample Projects` menu surfacing `examples/demo_houses/` and `examples/bathroom_remodel/` (`sample_projects.py`).
+  - Add on-canvas **Room Tags & Area/Perimeter Labels** (`geometry/room_summary.py`, `Canvas/wall_room_renderer.py`, `Dialogs/properties_dock.py`) plus a Free-tier **Basic Summary Panel** (`Dialogs/summary_panel.py`).
+  - Add **2D & 3D Image Export (PNG / JPG)** (`image_export.py`, `Dialogs/image_export_dialog.py`, `View3D/viewport.py`, `file_menu.py`).
+  - Add **Sweet Home 3D (`.sh3d`) Export** (`sh3d_exporter.py`) alongside `sh3d_importer.py`.
+  - Add **In-App Bug Reporter** (`bug_report.py`, `bug_report_capture.py`, `Dialogs/bug_report_dialog.py`) and **End-to-End Packaging QA** (`packaging/qa_packaging.py`) on Windows and Linux (`.deb` / AppImage) with `_native_3d` bundled.
+- **Exit Criteria:** Clean Windows & Linux installers pass headless `pytest`, `flake8`, and smoke launch tests; existing Pro-tier packages cleanly separated out ahead of `v1.0 Pro` launch (see Stage 2 Step 2).
 
-### Stage 2 — `v1.0 Pro` Commercial Launch *(First Revenue Milestone — $99–$149 One-Time)*
-- **Goal:** Deliver the contractor takeoff, pricing, and CAD export suite that justifies the one-time Pro license.
+### Stage 2 — `v1.0 Pro` Commercial Launch *(Open-Core Plugin Split & First Revenue Milestone — $99–$149 One-Time)*
+- **Goal:** Establish the public MIT plugin boundary, extract existing Pro features cleanly into the private `estisketch-pro` repository, and deliver the commercial contractor takeoff, pricing, and CAD export suite under offline Ed25519 licensing.
 - **Scope & Key Files:**
-  - Unify `Takeoff/` and `TakeoffEngine/` into one clean takeoff pipeline with lumber-waste cut-list minimization (`TakeoffEngine/lumber.py`).
-  - Build the **Cost, Labor & Markup Pricing Engine** replacing `Dialogs/estimate_cost.py` (editable unit prices, labor rates, waste/tax/overhead/markup rules, contractor vs. client bid views).
-  - Implement **DXF Export (and basic DXF Import)** for 2D plans.
-  - Implement **Native Excel (`.xlsx`) BOM & Cost Export** (`TakeoffEngine/builder.py` / `Dialogs/takeoff_dialog.py`).
-  - Add **Formal Door, Window & Material Schedules + Drawing Plan Tags (`D1`, `W1`)** across 2D canvas, PDF, DXF, and Excel exports.
-  - Add **Custom Wall Assemblies & Reusable Project Templates**.
-  - Implement offline-friendly **Ed25519 License Key verification & Free/Pro feature gating** (`licensing/`).
-  - Launch product website, Merchant of Record checkout (Lemon Squeezy or Paddle), and initial trade YouTube walkthroughs.
-- **Exit Criteria:** A contractor can draft a home, apply custom wall assemblies, generate a waste-optimized BOM + marked-up bid, and export scaled PDF plan sets, DXF, and `.xlsx` BOMs under an offline-verified Pro license key.
+  - **Open-Core Plugin Host API (`EstiSketch` public repo):** Add `src/EstiSketch/plugins/` (`PluginContext`, `estisketch.plugins` entry-point discovery, menu/action/toolbar/dialog/exporter registration hooks) and non-destructive `extensions/<plugin_id>/` archive/XML passthrough (`esk_archive.py`, `project_io.py`).
+  - **Decouple & Separate Existing Pro Modules into Private `estisketch-pro` Repo:** Extract shared helpers (`Canvas/stroke_utils.py`, `Canvas/export_bounds.py`, `measurement_utils.py`) into Free, then migrate `Takeoff/`, `TakeoffEngine/`, `Printing/`, `floor_plan_generator/`, and `Dialogs/{takeoff_dialog,estimate_materials,manage_materials,estimate_cost,floor_plan_generator_dialog}.py` (plus their unit tests) into `estisketch-pro`. Ensure Free builds cleanly with zero Pro imports or `reportlab` requirement.
+  - **In `estisketch-pro`:**
+    - Consolidate `Takeoff/` and `TakeoffEngine/` into one canonical takeoff pipeline with lumber-waste cut-list minimization (`lumber.py`).
+    - Build the **Cost, Labor & Markup Pricing Engine** (editable unit prices, labor rates, waste/tax/overhead/markup rules, contractor vs. client bid views).
+    - Implement **DXF Export (and basic DXF Import)** for 2D plans.
+    - Implement **Native Excel (`.xlsx`) BOM & Cost Export**.
+    - Add **Formal Door, Window & Material Schedules + Drawing Plan Tags (`D1`, `W1`)** across 2D canvas, PDF, DXF, and Excel exports.
+    - Add **Custom Wall Assemblies & Reusable Project Templates**.
+    - Implement offline-friendly **Ed25519 License Key verification** (compiled Rust module or pure package) + activation UI, Pro installer CI (bundling pinned `EstiSketch` + `estisketch-pro` for Windows/Linux), product website, Merchant of Record checkout (Lemon Squeezy or Paddle), and trade YouTube walkthroughs.
+- **Exit Criteria:** Public `EstiSketch` ships a clean MIT Free build with working plugin hooks and non-destructive `.esk` passthrough; private `estisketch-pro` packages a contractor-ready Pro build where an offline-verified Pro key unlocks custom assemblies, waste-optimized BOMs, marked-up bids, PDF plan sets, DXF, and `.xlsx` exports.
 
-### Stage 3 — `v1.1 Pro` Builder Expansion *(Free Minor Update for v1.0 Pro Owners)*
-- **Goal:** Deepen Pro value for framers, remodelers, and ADU/duplex builders while expanding the core 3D asset library (`A1–A3`).
+### Stage 3 — `v1.1 Pro` Builder Expansion *(Free Minor Update for v1.0 Pro Owners via `estisketch-pro`)*
+- **Goal:** Deepen Pro value inside `estisketch-pro` for framers, remodelers, and ADU/duplex builders while expanding the core 3D asset library (`A1–A3`) in `EstiSketch`.
 - **Scope & Key Files:**
   - **Light Multi-Family Mode (1–4 Units):** Unit tagging, mirrored/linked duplex/triplex/quadplex layouts, and combined multi-unit framing, material, and cost takeoffs.
   - **Architectural Elements (2D + 3D + Takeoff + XML):**
