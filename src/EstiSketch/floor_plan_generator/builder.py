@@ -803,11 +803,17 @@ def _apply_style_roof(
     gable_walls: List[Wall],
     style: HomeStyleSpec,
     layer_id: str,
+    tie_in_walls: Optional[List[Wall]] = None,
 ) -> None:
     canvas.active_layer_id = layer_id
     canvas.clear_roof_markings()
+    tie_ids = {w.identifier for w in (tie_in_walls or [])}
     if style.roof_type == "hip" or not gable_walls:
-        canvas.mark_walls_as_eave(eave_walls + gable_walls)
+        eaves = [w for w in (eave_walls + gable_walls) if w.identifier not in tie_ids]
+        gables = [w for w in (tie_in_walls or [])]
+        canvas.mark_walls_as_eave(eaves)
+        if gables:
+            canvas.mark_walls_as_gable(gables)
     else:
         canvas.mark_walls_as_eave(eave_walls)
         canvas.mark_walls_as_gable(gable_walls)
@@ -889,7 +895,9 @@ def _build_attached_garage(
     _add_window(canvas, side_win_wall, 0.5, style.secondary_window_type, 48.0, 36.0, lid)
 
     if is_2story:
-        _apply_style_roof(canvas, [wg_n, wg_s], gable_walls, style, lid)
+        _apply_style_roof(
+            canvas, [wg_n, wg_s], gable_walls, style, lid, tie_in_walls=[shared_wall]
+        )
 
 
 def _split_bath_counts(bathrooms: float, levels: int) -> tuple[int, int, int, int]:
@@ -2407,6 +2415,9 @@ def _build_2story_plan(
 
     sync_stair_holes(canvas)
     _apply_style_roof(canvas, [w2_n, w2_s], [w2_e, w2_w], style, l2.id)
+    for roof in canvas.roofs:
+        if roof.layer_id == l1.id:
+            canvas.recalculate_roof(roof, force_auto_geometry=True)
     for fx in canvas.fixtures:
         resolve_fixture_surface(fx, canvas.rooms)
     return canvas

@@ -145,6 +145,8 @@ def classify_polygon_shape(ordered_walls: List[Dict[str, Any]]) -> Tuple[str, Li
 
 def get_edge_offset(item: Dict[str, Any], overhang: float) -> float:
     """Calculate outward offset for an edge: overhang + half wall thickness."""
+    if 'edge_offset' in item:
+        return float(item['edge_offset'])
     wall = item.get('wall')
     width = float(getattr(wall, 'width', 0.0) or 0.0)
     return overhang + 0.5 * width
@@ -1238,6 +1240,7 @@ def calculate_complex_roof_geometry(
     ratio: float = 0.5,
     edge_pitches: Optional[Dict[str, float]] = None,
     edge_elevations: Optional[Dict[str, float]] = None,
+    edge_offsets: Optional[Dict[str, float]] = None,
 ) -> Tuple[List, List, List, List, List, List]:
     """
     Master geometry solver for all roof types.
@@ -1277,6 +1280,16 @@ def calculate_complex_roof_geometry(
     if not ordered_walls:
         return [], [], [], [], [], []
     ordered_walls = merge_collinear_items(ordered_walls)
+
+    if edge_offsets:
+        for item in ordered_walls:
+            o_vals = [
+                float(edge_offsets[getattr(w, 'identifier', '')])
+                for w in _item_walls(item)
+                if getattr(w, 'identifier', '') in edge_offsets
+            ]
+            if o_vals:
+                item['edge_offset'] = min(o_vals)
 
     has_edge_overrides = bool(edge_pitches or edge_elevations)
     if has_edge_overrides:
@@ -1359,12 +1372,81 @@ def calculate_complex_roof_geometry(
                 rdy = ridge_pts[1][1] - ridge_pts[0][1]
                 rlen = math.hypot(rdx, rdy) or 1.0
                 ux, uy = rdx / rlen, rdy / rlen
-                gw0_w = float(getattr(gable_items[0]['wall'], 'width', 0.0) or 0.0)
-                gw1_w = float(getattr(gable_items[1]['wall'], 'width', 0.0) or 0.0)
-                r_start = (ridge_pts[0][0] - ux * (overhang + 0.5 * gw0_w), ridge_pts[0][1] - uy * (overhang + 0.5 * gw0_w))
-                r_end = (ridge_pts[1][0] + ux * (overhang + 0.5 * gw1_w), ridge_pts[1][1] + uy * (overhang + 0.5 * gw1_w))
+                g0_off = get_edge_offset(gable_items[0], overhang)
+                g1_off = get_edge_offset(gable_items[1], overhang)
+                r_start = (
+                    ridge_pts[0][0] - ux * g0_off,
+                    ridge_pts[0][1] - uy * g0_off,
+                )
+                r_end = (
+                    ridge_pts[1][0] + ux * g1_off,
+                    ridge_pts[1][1] + uy * g1_off,
+                )
                 outline = calculate_polygon_outline(ordered_walls, overhang)
                 return [(r_start, r_end)], [], [], [], [], outline
+            if len(eave_items) == 3 and len(gable_items) == 1:
+                g_idx = next(
+                    i for i, it in enumerate(ordered_walls) if it.get('edge_type') == 'gable'
+                )
+                e1_idx = (g_idx + 1) % 4
+                h_idx = (g_idx + 2) % 4
+                e2_idx = (g_idx + 3) % 4
+                g_wall = ordered_walls[g_idx]
+                e1_wall = ordered_walls[e1_idx]
+                h_wall = ordered_walls[h_idx]
+                e2_wall = ordered_walls[e2_idx]
+
+                outline = calculate_polygon_outline(ordered_walls, overhang)
+                eff_ratio = ratio
+                if has_edge_overrides:
+                    eff_ratio = _ratio_from_pitches(
+                        e1_wall.get('pitch_rise'),
+                        e2_wall.get('pitch_rise'),
+                        pitch_rise,
+                        z1=e1_wall.get('elevation'),
+                        z2=e2_wall.get('elevation'),
+                        span=pt_distance(g_wall['start'], g_wall['end']) or 1.0,
+                        pitch_run=pitch_run,
+                    )
+
+                # Parameterize from e1 side (g_end / h_start) toward e2 side (g_start / h_end).
+                g_s, g_e = g_wall['start'], g_wall['end']
+                h_s, h_e = h_wall['start'], h_wall['end']
+                g_base = (
+                    g_e[0] + eff_ratio * (g_s[0] - g_e[0]),
+                    g_e[1] + eff_ratio * (g_s[1] - g_e[1]),
+                )
+                h_base = (
+                    h_s[0] + eff_ratio * (h_e[0] - h_s[0]),
+                    h_s[1] + eff_ratio * (h_e[1] - h_s[1]),
+                )
+                rdx = h_base[0] - g_base[0]
+                rdy = h_base[1] - g_base[1]
+                wing_len = math.hypot(rdx, rdy) or 1.0
+                ux, uy = rdx / wing_len, rdy / wing_len
+
+                span = pt_distance(g_s, g_e) or 1.0
+                g_off = get_edge_offset(g_wall, overhang)
+                r_gable = (g_base[0] - ux * g_off, g_base[1] - uy * g_off)
+                inset = span * min(eff_ratio, 1.0 - eff_ratio)
+                c_h0 = outline[h_idx]
+                c_h1 = outline[(h_idx + 1) % 4]
+
+                if wing_len > inset + 1.0:
+                    hip_apex = (h_base[0] - ux * inset, h_base[1] - uy * inset)
+                    hips = [(hip_apex, c_h0), (hip_apex, c_h1)]
+                    return [(r_gable, hip_apex)], hips, [], [], [], outline
+
+                # Shallow wing: hip slopes meet the gable outline directly without a ridge.
+                h_len = pt_distance(h_s, h_e) or 1.0
+                vx, vy = (h_e[0] - h_s[0]) / h_len, (h_e[1] - h_s[1]) / h_len
+                g_o0, g_o1 = outline[g_idx], outline[(g_idx + 1) % 4]
+                g_odir = (g_o1[0] - g_o0[0], g_o1[1] - g_o0[1])
+                hit0 = _intersect_ray_lines(c_h0, (-ux + vx, -uy + vy), g_o0, g_odir)
+                hit1 = _intersect_ray_lines(c_h1, (-ux - vx, -uy - vy), g_o0, g_odir)
+                if hit0 is None or hit1 is None:
+                    return [], [(r_gable, c_h0), (r_gable, c_h1)], [], [], [], outline
+                return [], [(c_h0, hit0), (c_h1, hit1)], [], [], [], outline
         else:
             # Rectangular hip
             return generate_convex_multisided_roof(ordered_walls, overhang, pitch_rise, pitch_run)

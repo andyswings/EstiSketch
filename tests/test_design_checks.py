@@ -11,9 +11,11 @@ import pytest  # noqa: E402
 
 from EstiSketch import config  # noqa: E402
 from EstiSketch.Canvas.canvas_area import CanvasArea  # noqa: E402
+from EstiSketch.Canvas.complex_roof import calculate_complex_roof_geometry  # noqa: E402
 from EstiSketch.components import (  # noqa: E402
     Door,
     Fixture,
+    FloorOpening,
     Hole,
     Layer,
     Level,
@@ -22,6 +24,7 @@ from EstiSketch.components import (  # noqa: E402
     Wall,
     Window,
 )
+from EstiSketch.floor_plan_generator.builder import PlanCanvas  # noqa: E402
 from EstiSketch.geometry.design_checks import (  # noqa: E402
     bathroom_clearance_violations,
     bathroom_enclosure_violations,
@@ -29,6 +32,7 @@ from EstiSketch.geometry.design_checks import (  # noqa: E402
     clamp_fixture_out_of_walls,
     door_swing_direction_violations,
     fixture_door_violations,
+    fixture_floor_cutout_violations,
     fixture_wall_violations,
     fixture_window_violations,
     kitchen_island_and_walkway_violations,
@@ -37,11 +41,15 @@ from EstiSketch.geometry.design_checks import (  # noqa: E402
     opening_ingress_egress_violations,
     pocket_door_violations,
     primary_bath_access_violations,
+    roof_pitch_into_wall_violations,
     room_access_violations,
     sink_and_vanity_clearance_violations,
     stair_landing_and_access_violations,
     validate_project_layout_detailed,
 )
+from EstiSketch.roof_components import Roof, RoofEdge  # noqa: E402
+from EstiSketch.scene_ir.parsed import parse_estisketch_canvas  # noqa: E402
+from EstiSketch.scene_ir.solvers import solve_roof_3d  # noqa: E402
 
 
 def _room_box() -> list[Wall]:
@@ -552,3 +560,177 @@ def test_bathroom_enclosure_and_upstairs_stair_door_clearance() -> None:
         levels,
         layer_map,
     ) == []
+
+
+def test_fixture_floor_cutout_violations_and_exemptions() -> None:
+    """Fixtures must not overlap floor holes, openings, or stair cutouts (inches)."""
+    layer_map = {"l1": "lvl1", "l2": "lvl2"}
+
+    # 1. Rectangular room floor hole overlapped by bed
+    hole = Hole(
+        points=[(24.0, 24.0), (96.0, 24.0), (96.0, 72.0), (24.0, 72.0)],
+        ceiling_only=False,
+    )
+    room = Room([(0.0, 0.0), (240.0, 0.0), (240.0, 240.0), (0.0, 240.0)], 96.0, layer_id="l2")
+    room.holes.append(hole)
+    bed_bad = Fixture("bed_king", 72.0, 48.0, rotation=0.0, layer_id="l2")
+    bed_clear = Fixture("bed_king", 180.0, 180.0, rotation=0.0, layer_id="l2")
+
+    assert len(fixture_floor_cutout_violations([bed_bad], [room], [], [], layer_map)) == 1
+    assert fixture_floor_cutout_violations([bed_clear], [room], [], [], layer_map) == []
+
+    # 2. ceiling_only=True holes do not flag floor-standing furniture
+    hole.ceiling_only = True
+    assert fixture_floor_cutout_violations([bed_bad], [room], [], [], layer_map) == []
+
+    # 3. Concave L-shaped room hole (L-stair cutout) catches overlapping furniture cleanly
+    l_pts = [
+        (0.0, 0.0),
+        (120.0, 0.0),
+        (120.0, 48.0),
+        (48.0, 48.0),
+        (48.0, 144.0),
+        (0.0, 144.0),
+    ]
+    l_room = Room([(0.0, 0.0), (240.0, 0.0), (240.0, 240.0), (0.0, 240.0)], 96.0, layer_id="l2")
+    l_room.holes.append(Hole(points=l_pts, ceiling_only=False))
+    sofa_notch_clear = Fixture("sofa", 100.0, 110.0, rotation=0.0, layer_id="l2")
+    sofa_on_arm = Fixture("sofa", 36.0, 110.0, rotation=0.0, layer_id="l2")
+    assert fixture_floor_cutout_violations([sofa_notch_clear], [l_room], [], [], layer_map) == []
+    assert len(fixture_floor_cutout_violations([sofa_on_arm], [l_room], [], [], layer_map)) == 1
+
+    # 4. Manual FloorOpening (non-ceiling-only) and Stair cutout on end_level_id
+    open_atrium = FloorOpening(
+        [(120.0, 120.0), (192.0, 120.0), (192.0, 192.0), (120.0, 192.0)],
+        ceiling_only=False,
+        layer_id="l2",
+    )
+    chair_on_opening = Fixture("armchair", 156.0, 156.0, rotation=0.0, layer_id="l2")
+    opening_viols = fixture_floor_cutout_violations(
+        [chair_on_opening], [], [open_atrium], [], layer_map
+    )
+    assert len(opening_viols) == 1
+
+    stair = Stair(
+        start_point=(24.0, 24.0),
+        direction_angle=0.0,
+        start_level_id="lvl1",
+        end_level_id="lvl2",
+        stair_type="straight",
+        width=36.0,
+        total_rise=106.0,
+        num_steps=14,
+        tread_depth=10.5,
+        layer_id="l1",
+    )
+    bed_on_stair = Fixture("bed_queen", 80.0, 36.0, rotation=0.0, layer_id="l2")
+    assert len(fixture_floor_cutout_violations([bed_on_stair], [], [], [stair], layer_map)) == 1
+
+
+def test_roof_pitch_into_wall_violations_and_cricket_exemption() -> None:
+    """Eave edges pitching into a taller upper-story wall fail unless a cricket exists."""
+    levels = [Level("lvl1", "Level 1", 0.0, 96.0), Level("lvl2", "Level 2", 106.0, 96.0)]
+    layer_map = {"l1": "lvl1", "l2": "lvl2"}
+
+    wg_top = Wall((240.0, 24.0), (480.0, 24.0), 6.0, 96.0, layer_id="l1")
+    wg_right = Wall((480.0, 24.0), (480.0, 264.0), 6.0, 96.0, layer_id="l1")
+    wg_bot = Wall((480.0, 264.0), (240.0, 264.0), 6.0, 96.0, layer_id="l1")
+    w_shared = Wall((240.0, 264.0), (240.0, 24.0), 6.0, 96.0, layer_id="l1")
+    w2_east = Wall((240.0, 0.0), (240.0, 288.0), 6.0, 96.0, layer_id="l2")
+    walls = [wg_top, wg_right, wg_bot, w_shared, w2_east]
+
+    # Bad: shared wall marked "eave" pitches into taller Level 2 wall
+    bad_roof = Roof(
+        identifier="roof-bad",
+        layer_id="l1",
+        edges=[
+            RoofEdge(wg_top.identifier, "gable"),
+            RoofEdge(wg_bot.identifier, "gable"),
+            RoofEdge(wg_right.identifier, "eave"),
+            RoofEdge(w_shared.identifier, "eave"),
+        ],
+    )
+    viols = roof_pitch_into_wall_violations([bad_roof], walls, levels, layer_map)
+    assert len(viols) == 1
+    assert "without a cricket" in viols[0]
+
+    # Exempt when a cricket is present
+    bad_roof.has_cricket = True
+    assert roof_pitch_into_wall_violations([bad_roof], walls, levels, layer_map) == []
+
+    # Good: shared wall marked "gable" (half-hip or gable ridge perpendicular to wall)
+    good_roof = Roof(
+        identifier="roof-good",
+        layer_id="l1",
+        edges=[
+            RoofEdge(wg_top.identifier, "eave"),
+            RoofEdge(wg_bot.identifier, "eave"),
+            RoofEdge(wg_right.identifier, "eave"),
+            RoofEdge(w_shared.identifier, "gable"),
+        ],
+    )
+    assert roof_pitch_into_wall_violations([good_roof], walls, levels, layer_map) == []
+
+    # Good: same-height adjacent walls (single-story house)
+    assert roof_pitch_into_wall_violations(
+        [
+            Roof(
+                identifier="roof-1story",
+                layer_id="l1",
+                edges=[RoofEdge(w_shared.identifier, "eave")],
+            )
+        ],
+        [wg_top, wg_right, wg_bot, w_shared],
+        levels[:1],
+        {"l1": "lvl1"},
+    ) == []
+
+
+def test_half_hip_and_flush_tie_in_against_taller_wall() -> None:
+    """3-eave + 1-gable half-hip solves in 2D/3D and terminates flush at taller walls."""
+    lvl1 = Level("lvl1", "Level 1", 0.0, 96.0)
+    lvl2 = Level("lvl2", "Level 2", 106.0, 96.0)
+    lyr1 = Layer("l1", "Layer 1", level_id=lvl1.id)
+    lyr2 = Layer("l2", "Layer 2", level_id=lvl2.id)
+
+    wg_top = Wall((240.0, 24.0), (480.0, 24.0), 6.0, 96.0, layer_id=lyr1.id)
+    wg_right = Wall((480.0, 24.0), (480.0, 264.0), 6.0, 96.0, layer_id=lyr1.id)
+    wg_bot = Wall((480.0, 264.0), (240.0, 264.0), 6.0, 96.0, layer_id=lyr1.id)
+    w_shared = Wall((240.0, 264.0), (240.0, 24.0), 6.0, 96.0, layer_id=lyr1.id)
+    w2_east = Wall((240.0, 0.0), (240.0, 288.0), 6.0, 96.0, layer_id=lyr2.id)
+
+    # 1. Direct complex_roof 3e+1g half-hip geometry + zero offset on abutting wall
+    markings = {
+        wg_top.identifier: "eave",
+        wg_right.identifier: "eave",
+        wg_bot.identifier: "eave",
+        w_shared.identifier: "gable",
+    }
+    ridges, hips, _, _, _, outline = calculate_complex_roof_geometry(
+        [wg_top, wg_right, wg_bot, w_shared],
+        markings,
+        overhang=12.0,
+        pitch_rise=5.0,
+        edge_offsets={w_shared.identifier: 0.0},
+    )
+    assert len(ridges) == 1
+    assert len(hips) == 2
+    assert abs(min(pt[0] for pt in outline) - 240.0) < 1e-6
+    assert abs(min(pt[0] for seg in ridges for pt in seg) - 240.0) < 1e-6
+
+    # 2. Full CanvasRoofEventsMixin -> SceneIR 3D solver verification
+    canvas = PlanCanvas()
+    canvas.levels = [lvl1, lvl2]
+    canvas.layers = [lyr1, lyr2]
+    canvas.active_layer_id = lyr1.id
+    canvas.wall_sets = [[wg_top, wg_right, wg_bot, w_shared], [w2_east]]
+    canvas.mark_walls_as_eave([wg_top, wg_right, wg_bot])
+    canvas.mark_walls_as_gable([w_shared])
+    roof = canvas.generate_roof_from_marked_walls(pitch_rise=5, pitch_run=12, overhang=12.0)
+    assert roof is not None
+    assert abs(min(pt[0] for pt in roof.outline_points) - 240.0) < 1e-6
+
+    proj = parse_estisketch_canvas(canvas)
+    solved = solve_roof_3d(proj.roofs[0], proj)
+    assert len(solved.facets) == 3
+    assert len(solved.gable_infills) == 0

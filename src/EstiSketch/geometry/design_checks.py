@@ -16,7 +16,7 @@ import math
 from typing import Any, Iterable
 
 from .arc_wall import arc_wall_point, arc_wall_tangent
-from .room_holes import stair_footprint_parts
+from .room_holes import stair_footprint_parts, triangulate_polygon
 from .wall_chain import collinear_chain, pocket_door_extents
 
 Point = tuple[float, float]
@@ -2221,6 +2221,153 @@ def bathroom_enclosure_violations(
     return violations
 
 
+def fixture_floor_cutout_violations(
+    fixtures: Iterable[Any],
+    rooms: Iterable[Any],
+    floor_openings: Iterable[Any],
+    stairs: Iterable[Any],
+    layer_to_level: dict[str, str],
+    tolerance_in: float = 0.5,
+) -> list[str]:
+    """Flag floor-standing fixtures placed over floor cutouts or stair openings (inches)."""
+    cutouts_by_lvl: dict[str, list[tuple[str, list[list[Point]]]]] = {}
+    for room in rooms:
+        rlvl = layer_to_level.get(getattr(room, "layer_id", ""), "")
+        rname = str(getattr(room, "name", "") or getattr(room, "room_type", "") or "Room")
+        for hole in getattr(room, "holes", []):
+            if getattr(hole, "ceiling_only", False):
+                continue
+            pts = list(getattr(hole, "points", []))
+            if len(pts) >= 3:
+                tris = triangulate_polygon(pts)
+                if tris:
+                    cutouts_by_lvl.setdefault(rlvl, []).append(
+                        (f"floor cutout in '{rname}'", tris)
+                    )
+
+    for opening in floor_openings:
+        if getattr(opening, "ceiling_only", False):
+            continue
+        olvl = layer_to_level.get(getattr(opening, "layer_id", ""), "")
+        pts = list(getattr(opening, "points", []))
+        if len(pts) >= 3:
+            tris = triangulate_polygon(pts)
+            if tris:
+                oname = str(getattr(opening, "name", "") or "floor opening")
+                cutouts_by_lvl.setdefault(olvl, []).append((f"'{oname}'", tris))
+
+    for stair in stairs:
+        end_lvl = str(getattr(stair, "end_level_id", "") or "")
+        if not end_lvl:
+            continue
+        parts = stair_footprint_parts(stair)
+        if parts:
+            sid = str(getattr(stair, "identifier", "") or "stair")
+            cutouts_by_lvl.setdefault(end_lvl, []).append((f"stair {sid} floor cutout", parts))
+
+    if not cutouts_by_lvl:
+        return []
+
+    violations: list[str] = []
+    for fx in fixtures:
+        if not _is_floor_standing_fixture(fx):
+            continue
+        flvl = layer_to_level.get(getattr(fx, "layer_id", ""), "")
+        fpoly = _fixture_polygon(fx)
+        for clvl, cutouts in cutouts_by_lvl.items():
+            if not _same_level(flvl, clvl):
+                continue
+            for label, polys in cutouts:
+                for poly in polys:
+                    ov = _sat_overlap(fpoly, poly)
+                    if ov is not None and ov[0] > tolerance_in:
+                        violations.append(
+                            f"Fixture {fx.symbol_type} at ({fx.x:.1f}, {fx.y:.1f}) "
+                            f"overlaps {label} by {ov[0]:.2f}\""
+                        )
+                        break
+    return violations
+
+
+def roof_pitch_into_wall_violations(
+    roofs: Iterable[Any],
+    walls: Iterable[Any],
+    levels: Iterable[Any],
+    layer_to_level: dict[str, str],
+    min_overlap_in: float = 12.0,
+) -> list[str]:
+    """Flag roof eave edges pitching directly into taller walls without a cricket (inches)."""
+    level_elev = {
+        getattr(lv, "id", ""): float(getattr(lv, "elevation", 0.0) or 0.0)
+        for lv in levels
+    }
+    wall_list = [w for w in walls if not getattr(w, "symbolic", False)]
+    wall_by_id = {
+        getattr(w, "identifier", ""): w
+        for w in wall_list
+        if getattr(w, "identifier", "")
+    }
+    violations: list[str] = []
+
+    for roof in roofs:
+        if getattr(roof, "has_cricket", False):
+            continue
+        rid = str(getattr(roof, "identifier", "") or "roof")
+        for edge in getattr(roof, "edges", []):
+            if getattr(edge, "edge_type", "") != "eave":
+                continue
+            pw = wall_by_id.get(getattr(edge, "wall_identifier", ""))
+            if pw is None or getattr(pw, "is_curved", False):
+                continue
+            p_base = level_elev.get(layer_to_level.get(getattr(pw, "layer_id", ""), ""), 0.0)
+            p_h = max(
+                float(getattr(pw, "height", 96.0) or 96.0),
+                float(getattr(pw, "height_at_end", getattr(pw, "height", 96.0)) or 96.0),
+            )
+            p_top = p_base + p_h
+            ax, ay = float(pw.start[0]), float(pw.start[1])
+            wdx, wdy = float(pw.end[0]) - ax, float(pw.end[1]) - ay
+            wlen = math.hypot(wdx, wdy)
+            if wlen < 1.0:
+                continue
+            wux, wuy = wdx / wlen, wdy / wlen
+            pw_width = float(getattr(pw, "width", 6.0) or 6.0)
+
+            for ow in wall_list:
+                if ow is pw or getattr(ow, "is_curved", False):
+                    continue
+                o_base = level_elev.get(layer_to_level.get(getattr(ow, "layer_id", ""), ""), 0.0)
+                o_h = max(
+                    float(getattr(ow, "height", 96.0) or 96.0),
+                    float(getattr(ow, "height_at_end", getattr(ow, "height", 96.0)) or 96.0),
+                )
+                o_top = o_base + o_h
+                if o_top <= p_top + 12.0 or o_base > p_top + 24.0:
+                    continue
+                odx = float(ow.end[0]) - float(ow.start[0])
+                ody = float(ow.end[1]) - float(ow.start[1])
+                olen = math.hypot(odx, ody)
+                if olen < 1.0:
+                    continue
+                if abs((odx / olen) * wux + (ody / olen) * wuy) < 0.98:
+                    continue
+                ow_width = float(getattr(ow, "width", 6.0) or 6.0)
+                perp = abs((float(ow.start[0]) - ax) * (-wuy) + (float(ow.start[1]) - ay) * wux)
+                if perp > max(pw_width, ow_width) + 2.0:
+                    continue
+                p0 = (float(ow.start[0]) - ax) * wux + (float(ow.start[1]) - ay) * wuy
+                p1 = (float(ow.end[0]) - ax) * wux + (float(ow.end[1]) - ay) * wuy
+                if min(wlen, max(p0, p1)) - max(0.0, min(p0, p1)) >= min_overlap_in:
+                    violations.append(
+                        f"Roof {rid} eave on wall {pw.start}->{pw.end} (top={p_top:.1f}\") "
+                        f"pitches into taller wall {ow.start}->{ow.end} (top={o_top:.1f}\") "
+                        "without a cricket"
+                    )
+                    break
+
+    return violations
+
+
 def validate_project_layout_detailed(canvas: Any) -> list[LayoutIssue]:
     """Run all architectural layout checks on ``canvas`` and return structured issues."""
     layer_to_level = {
@@ -2243,6 +2390,8 @@ def validate_project_layout_detailed(canvas: Any) -> list[LayoutIssue]:
     doors = list(getattr(canvas, "doors", []))
     windows = list(getattr(canvas, "windows", []))
     rooms = list(getattr(canvas, "rooms", []))
+    floor_openings = list(getattr(canvas, "floor_openings", []))
+    roofs = list(getattr(canvas, "roofs", []))
     stairs = list(getattr(canvas, "stairs", []))
     levels = list(getattr(canvas, "levels", []))
 
@@ -2280,6 +2429,16 @@ def validate_project_layout_detailed(canvas: Any) -> list[LayoutIssue]:
     issues.extend(_collect_room_access_issues(rooms, walls, doors, stairs, layer_to_level))
     issues.extend(_collect_primary_bath_access_issues(rooms, walls, doors, layer_to_level))
     _wrap("Bathroom Enclosure", bathroom_enclosure_violations(rooms, walls, layer_to_level))
+    _wrap(
+        "Fixture on Floor Cutout",
+        fixture_floor_cutout_violations(
+            fixtures, rooms, floor_openings, stairs, layer_to_level
+        ),
+    )
+    _wrap(
+        "Roof Drainage",
+        roof_pitch_into_wall_violations(roofs, walls, levels, layer_to_level),
+    )
     _wrap(
         "Stairs & Landings",
         stair_landing_and_access_violations(

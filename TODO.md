@@ -94,6 +94,14 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Roof Drainage into Taller Walls & Furniture-on-Cutout Checks (2026-11-30)
+- [x] Added architectural checks preventing roofs from pitching into taller walls without a cricket and preventing floor-standing fixtures from overlapping floor cutouts, added 3-eave + 1-gable half-hip / flush tie-in roof support, and fixed attached 2-story garage roofs in both the floor plan generator and QA plans:
+  - `src/EstiSketch/Canvas/complex_roof.py` & `src/EstiSketch/Canvas/events_roof.py`: added `edge_offsets` support to `calculate_complex_roof_geometry()`, implemented 4-wall 3-eave + 1-gable half-hip topology (including shallow wings), and detected abutting taller walls so non-eave roof ties terminate flush (`offset = 0.0`) rather than protruding into upper stories.
+  - `src/EstiSketch/geometry/design_checks.py`: added `fixture_floor_cutout_violations()` (triangulating concave room holes and floor openings plus `stair_footprint_parts` on `end_level_id`, while honoring `ceiling_only=True`) and `roof_pitch_into_wall_violations()` (flagging roof eave edges pitching into taller upper-story walls unless `has_cricket` is set), wired into `validate_project_layout_detailed()`.
+  - `src/EstiSketch/floor_plan_generator/builder.py`: forced the shared 2-story tie-in wall to remain `"gable"` even for hip styles so attached 2-story garage roofs drain away from the main house, and recalculated Level 1 roofs after Level 2 walls exist.
+  - `qa_test_plans/plans_complex.py`: reoriented the Level 1 attached garage gable roofs on Plans 14 (`14_two_story_attached_garage_hip.esk`) and 20 (`20_executive_two_story_custom_estate.esk`) perpendicular to the 2-story wall (North/South eaves, East/shared West gables), updated Plan 14 manual steps & QA checklist, and regenerated all 20 QA `.esk` archives and guides.
+  - Added unit tests in `tests/test_design_checks.py`.
+
 ### Roof/Gable Level Isolation, Bathroom Wall Enclosure & Colonial Stair/Door Checks (2026-11-30)
 - [x] Fixed floating Level 2 gables in 3D level isolation, enforced full wall enclosure for bathrooms/powder rooms and stair-vs-door clearance across both stair levels, and redesigned QA Plan 13 + stairs on Plans 14, 17, and 20:
   - `src/EstiSketch/Canvas/events_roof.py`, `src/EstiSketch/scene_ir/parsed.py`, `src/EstiSketch/scene_ir/schema.py`, `src/EstiSketch/scene_ir/builder.py`, `rust/crates/estisketch_3d_core/src/scene_ir.rs`, `rust/crates/estisketch_3d_core/src/mesher.rs`: resolved roof `layer_id`/`level_id` from bound walls (picking highest wall elevation rather than `active_layer_id`) and carried `GableInfillIR.level_id` through to `MeshPart`, hiding Level 2 roofs and gable infills cleanly when isolating Level 1.

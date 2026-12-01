@@ -18,11 +18,11 @@
 
 ### Phase 1: Level 1 Main + Attached Garage
 1. Draw the 36' 0" x 26' 0" main perimeter, split its East wall at y = 4' 0" to match the garage corner, and attach a 20' 0" x 22' 0" slab garage on the East.
-2. Place the L-shaped Staircase (14 steps, right turn after step 7) in the NW Living zone, plus Kitchen, Mudroom/Laundry, and 16' Garage Door.
-3. On Level 1, generate a 5/12 Gable roof over the 4 garage walls.
+2. Place the L-shaped Staircase (14 steps, left turn after step 7) against the NW exterior corner, plus Kitchen, Mudroom/Laundry, and 16' Garage Door.
+3. On Level 1, mark North & South garage walls as Eave and East & shared West walls as Gable to generate a 5/12 Gable roof that pitches away from the 2-story house.
 
 ### Phase 2: Level 2 & Hip Roof
-1. On Level 2, draw the 36' 0" x 26' 0" shell above the main house, partition Primary Suite + 2 Bedrooms, and generate a 6/12 Hip roof over all 4 Level 2 walls.
+1. On Level 2, draw the 36' 0" x 26' 0" shell above the main house, partition Primary Suite + 2 Bedrooms keeping furniture clear of the stair cutout, and generate a 6/12 Hip roof over all 4 Level 2 walls.
 
 ## Exact Reference Geometry Schedule
 
@@ -78,5 +78,5 @@
 | Window | double_hung | 4' 0.0" | 4' 0.0" | (36' 0.0", 26' 0.0") -> (0' 0.0", 26' 0.0") |
 
 ## Manual QA Bug-Hunt Checklist
-- [ ] Do the Level 1 garage gable roof and Level 2 hip roof render cleanly at their respective elevations?
-- [ ] Does the L-shaped stair landing fit cleanly without clipping Level 1 or Level 2 walls?
+- [ ] Does the Level 1 garage gable roof shed North/South away from the 2-story house wall without overhanging into Level 2?
+- [ ] Does the L-shaped stair landing fit cleanly without clipping Level 1 or Level 2 walls or overlapping Level 2 furniture?

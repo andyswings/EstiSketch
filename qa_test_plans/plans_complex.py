@@ -521,9 +521,6 @@ def build_plan_14_two_story_attached_garage_hip() -> Tuple[PlanMetadata, QAPlanC
         tread_depth=10.5, landing_depth=36.0, turn_direction="left", steps_before_landing=7,
     )
 
-    # Garage roof on Level 1 (gable facing South/North -> East/West eaves, North/South gables)
-    add_roof(c, [wg_right, w1_r_shared], [wg_top, wg_bot], pitch_rise=5, overhang=12.0)
-
     # Level 2 over 36'x26' main box
     w2_top, w2_right, w2_bot, w2_left = add_closed_wall_loop(
         c, [(0.0, 0.0), (432.0, 0.0), (432.0, 312.0), (0.0, 312.0)], ext_w, h, lyr2.id
@@ -562,6 +559,8 @@ def build_plan_14_two_story_attached_garage_hip() -> Tuple[PlanMetadata, QAPlanC
     add_fixture(c, "bed_queen", 330.0, 44.0, 0.0, lyr2.id)
     add_fixture(c, "bed_queen", 330.0, 265.0, 180.0, lyr2.id)
 
+    # Garage roof on Level 1 (East-West ridge perpendicular to 2-story wall; sheds North & South)
+    add_roof(c, [wg_top, wg_bot], [wg_right, w1_r_shared], pitch_rise=5, overhang=12.0)
     add_roof(c, [w2_top, w2_right, w2_bot, w2_left], [], pitch_rise=6, overhang=18.0)
 
     meta = PlanMetadata(
@@ -580,16 +579,23 @@ def build_plan_14_two_story_attached_garage_hip() -> Tuple[PlanMetadata, QAPlanC
         manual_steps=[
             ("Level 1 Main + Attached Garage", [
                 "Draw the 36' 0\" x 26' 0\" main perimeter, split its East wall at y = 4' 0\" to match the garage corner, and attach a 20' 0\" x 22' 0\" slab garage on the East.",
-                "Place the L-shaped Staircase (14 steps, right turn after step 7) in the NW Living zone, plus Kitchen, Mudroom/Laundry, and 16' Garage Door.",
-                "On Level 1, generate a 5/12 Gable roof over the 4 garage walls.",
+                "Place the L-shaped Staircase (14 steps, left turn after step 7) against the NW exterior corner, plus Kitchen, Mudroom/Laundry, and 16' Garage Door.",
+                (
+                    "On Level 1, mark North & South garage walls as Eave and East & shared West walls "
+                    "as Gable to generate a 5/12 Gable roof that pitches away from the 2-story house."
+                ),
             ]),
             ("Level 2 & Hip Roof", [
-                "On Level 2, draw the 36' 0\" x 26' 0\" shell above the main house, partition Primary Suite + 2 Bedrooms, and generate a 6/12 Hip roof over all 4 Level 2 walls.",
+                (
+                    "On Level 2, draw the 36' 0\" x 26' 0\" shell above the main house, "
+                    "partition Primary Suite + 2 Bedrooms keeping furniture clear of the stair "
+                    "cutout, and generate a 6/12 Hip roof over all 4 Level 2 walls."
+                ),
             ]),
         ],
         qa_checklist=[
-            "Do the Level 1 garage gable roof and Level 2 hip roof render cleanly at their respective elevations?",
-            "Does the L-shaped stair landing fit cleanly without clipping Level 1 or Level 2 walls?",
+            "Does the Level 1 garage gable roof shed North/South away from the 2-story house wall without overhanging into Level 2?",
+            "Does the L-shaped stair landing fit cleanly without clipping Level 1 or Level 2 walls or overlapping Level 2 furniture?",
         ],
     )
     return meta, c
@@ -1262,9 +1268,6 @@ def build_plan_20_executive_two_story_custom_estate() -> Tuple[PlanMetadata, QAP
         tread_depth=10.5, landing_depth=36.0, turn_direction="right", steps_before_landing=7,
     )
 
-    # Garage roof on Level 1
-    add_roof(c, [wg_right, w1_r_shared], [wg_top, wg_bot], pitch_rise=5, overhang=12.0)
-
     # Level 2 over 48'x30' main house
     w2_top, w2_right, w2_bot, w2_left = add_closed_wall_loop(
         c, [(0.0, 0.0), (576.0, 0.0), (576.0, 360.0), (0.0, 360.0)], ext_w, h, lyr2.id
@@ -1324,6 +1327,8 @@ def build_plan_20_executive_two_story_custom_estate() -> Tuple[PlanMetadata, QAP
     add_fixture(c, "vanity_single", 450.0, 203.0, 180.0, lyr2.id)
     add_fixture(c, "bed_queen", 495.0, 314.0, 180.0, lyr2.id)
 
+    # Garage roof on Level 1 (East-West ridge perpendicular to 2-story wall; sheds North & South)
+    add_roof(c, [wg_top, wg_bot], [wg_right, w1_r_shared], pitch_rise=5, overhang=12.0)
     add_roof(c, [w2_top, w2_right, w2_bot, w2_left], [], pitch_rise=6, overhang=18.0)
 
     # Rear Patio Polylines, Dimension Chains & Leader Callout
