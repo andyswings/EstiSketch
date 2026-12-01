@@ -4,6 +4,7 @@
 
 ## 🚀 Stage 1 — v1.0 Free Public Launch (Complete)
 *All Stage 1 items are implemented and verified! Proceed to Stage 2 (`v1.0 Pro Commercial Launch`) below.*
+*Testing underway*
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch
 *Goal: Separate existing Pro features into the private `estisketch-pro` plugin repository and launch the $99–$149 one-time Pro edition (waste-optimized takeoffs, bid pricing, PDF plan sets, DXF/Excel exports).*
