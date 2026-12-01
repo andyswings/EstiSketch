@@ -430,6 +430,45 @@ class EditEventsMixin:
                     zoom=self.zoom, new_wall_width=primary.width
                 )
 
+                if len(connected) <= 1 and snap_type in (
+                    "midpoint", "wall_centerline", "wall_edge"
+                ):
+                    align_tol = max(
+                        10.0 / (self.zoom or 1.0),
+                        float(getattr(self.snap_manager, "snap_threshold", 4.0) or 4.0),
+                    )
+                    dx_a = new_x - anchor[0]
+                    dy_a = new_y - anchor[1]
+                    is_h = abs(dy_a) <= align_tol
+                    is_v = abs(dx_a) <= align_tol
+                    if is_h and is_v:
+                        if abs(dx_a) >= abs(dy_a):
+                            is_v = False
+                        else:
+                            is_h = False
+                    ray_u: tuple[float, float] | None = None
+                    if is_h and abs(dx_a) > 1e-4:
+                        ray_u = (1.0 if dx_a > 0.0 else -1.0, 0.0)
+                    elif is_v and abs(dy_a) > 1e-4:
+                        ray_u = (0.0, 1.0 if dy_a > 0.0 else -1.0)
+                    if ray_u is not None:
+                        ux, uy = ray_u
+                        keep_mid = False
+                        if snap_type == "midpoint":
+                            vx = snapped_pt[0] - anchor[0]
+                            vy = snapped_pt[1] - anchor[1]
+                            along = vx * ux + vy * uy
+                            perp_d = abs(vx * (-uy) + vy * ux)
+                            if perp_d <= 1e-3 and along > 1e-4:
+                                keep_mid = True
+                        if not keep_mid:
+                            t_cursor = dx_a * ux + dy_a * uy
+                            ray_hit = self.snap_manager.snap_ray_to_walls(
+                                anchor[0], anchor[1], ux, uy, t_cursor, others
+                            )
+                            if ray_hit is not None:
+                                snapped_pt, snap_type = ray_hit
+
                 # Check angle snapping against any connected walls if snap_type was none
                 if snap_type == "none":
                     for wall_obj, endpoint_name in connected:
@@ -1098,12 +1137,18 @@ class EditEventsMixin:
             dx = current_model[0] - self.fixture_drag_start_model[0]
             dy = current_model[1] - self.fixture_drag_start_model[1]
 
-            from ..fixtures_catalog import resolve_fixture_surface, snap_fixture_to_walls
+            from ..fixtures_catalog import (
+                resolve_fixture_surface,
+                snap_fixture_to_fixtures,
+                snap_fixture_to_walls,
+            )
 
+            self.fixture_snap_guide = None
             snap_shift = (0.0, 0.0)
             if getattr(getattr(self, "snap_manager", None), "snap_enabled", True):
                 walls = self._get_visible_walls() if hasattr(self, "_get_visible_walls") else []
                 best_mag = float("inf")
+                wall_snapped = False
                 for fix, ox, oy, orig_rot in self.dragging_fixtures:
                     cand_x, cand_y = ox + dx, oy + dy
                     sx, sy, _srot, wall_hit = snap_fixture_to_walls(
@@ -1111,10 +1156,51 @@ class EditEventsMixin:
                         snap_dist=14.0, current_rotation=orig_rot, symbol_type=fix.symbol_type,
                     )
                     if wall_hit is not None:
+                        wall_snapped = True
                         mag = math.hypot(sx - cand_x, sy - cand_y)
                         if mag < best_mag:
                             best_mag = mag
                             snap_shift = (sx - cand_x, sy - cand_y)
+
+                dragged_objs = [f for f, *_ in self.dragging_fixtures]
+                other_fixtures = (
+                    self._get_visible_fixtures(exclude=dragged_objs)
+                    if hasattr(self, "_get_visible_fixtures")
+                    else []
+                )
+                if other_fixtures:
+                    best_f_mag = float("inf")
+                    best_f_shift = (0.0, 0.0)
+                    best_guide = None
+                    for fix, ox, oy, orig_rot in self.dragging_fixtures:
+                        cand_x = ox + dx + snap_shift[0]
+                        cand_y = oy + dy + snap_shift[1]
+                        fsx, fsy, _frot, f_hit, guide = snap_fixture_to_fixtures(
+                            cand_x,
+                            cand_y,
+                            fix.width,
+                            fix.depth,
+                            orig_rot,
+                            other_fixtures,
+                            snap_dist=10.0,
+                            wall_snapped=wall_snapped,
+                            allow_rotate=False,
+                            symbol_type=fix.symbol_type,
+                            elevation=fix.elevation,
+                            height=fix.height,
+                        )
+                        if f_hit is not None:
+                            mag = math.hypot(fsx - cand_x, fsy - cand_y)
+                            if mag < best_f_mag:
+                                best_f_mag = mag
+                                best_f_shift = (fsx - cand_x, fsy - cand_y)
+                                best_guide = guide
+                    if best_guide is not None:
+                        snap_shift = (
+                            snap_shift[0] + best_f_shift[0],
+                            snap_shift[1] + best_f_shift[1],
+                        )
+                        self.fixture_snap_guide = best_guide
 
             rooms = getattr(self, "rooms", [])
             structural_walls = (
@@ -1142,15 +1228,41 @@ class EditEventsMixin:
             dy = current_model[1] - self.fixture_drag_start_model[1]
             ox, oy, orig_rot = self.dragging_fixture_start_pos
             nx, ny = ox + dx, oy + dy
-            from ..fixtures_catalog import resolve_fixture_surface, snap_fixture_to_walls
+            from ..fixtures_catalog import (
+                resolve_fixture_surface,
+                snap_fixture_to_fixtures,
+                snap_fixture_to_walls,
+            )
             from ..geometry.design_checks import clamp_fixture_out_of_walls
+            self.fixture_snap_guide = None
             if getattr(getattr(self, "snap_manager", None), "snap_enabled", True):
-                sx, sy, rot, _ = snap_fixture_to_walls(
+                sx, sy, rot, wall_hit = snap_fixture_to_walls(
                     nx, ny, fix.width, fix.depth,
                     self._get_visible_walls() if hasattr(self, "_get_visible_walls") else [],
                     snap_dist=20.0, current_rotation=orig_rot, symbol_type=fix.symbol_type,
                 )
+                other_fixtures = (
+                    self._get_visible_fixtures(exclude=[fix])
+                    if hasattr(self, "_get_visible_fixtures")
+                    else []
+                )
+                sx, sy, rot, _fix_hit, snap_guide = snap_fixture_to_fixtures(
+                    sx,
+                    sy,
+                    fix.width,
+                    fix.depth,
+                    rot,
+                    other_fixtures,
+                    snap_dist=10.0,
+                    wall_snapped=(wall_hit is not None),
+                    allow_rotate=(wall_hit is None),
+                    symbol_type=fix.symbol_type,
+                    elevation=fix.elevation,
+                    height=fix.height,
+                    exclude=[fix],
+                )
                 fix.x, fix.y, fix.rotation = sx, sy, rot
+                self.fixture_snap_guide = snap_guide
             else:
                 fix.x, fix.y = nx, ny
             structural_walls = (

@@ -94,6 +94,10 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Wall Ray-Target Snapping & Object-to-Object Fixture Snapping (2026-11-30)
+- [x] Fixed wall drawing and single-endpoint editing losing 90°/angle snapping when approaching a target wall (`snapping_manager.py`, `Canvas/events_wall.py`, `Canvas/events_edit.py`): added `SnappingManager.snap_ray_to_walls()` so active orthogonal/angle/perpendicular rays intersect straight and curved target walls (centerline, on-ray midpoint, or face edge) while preserving the snapped ray direction, ignoring self-intersections inside the starting wall's thickness, and keeping exact endpoint snaps highest priority; verified with `tests/test_wall_length_snapping.py`.
+- [x] Added object-to-object fixture & cabinet snapping during placement and moving (`fixtures_catalog.py`, `Canvas/events_fixture.py`, `Canvas/events_edit.py`, `Canvas/events_selection.py`, `Canvas/render_fixtures.py`, `View3D/editor.py`): implemented `snap_fixture_to_fixtures()` with Z-band filtering (separating base cabinets, upper cabinets, and countertop fixtures), wall-tangent side abutment when wall-snapped, freestanding side/back/front abutment with flush edge alignment, SAT overlap rejection, cyan seam highlight guide (`fixture_snap_guide`) in 2D canvas, single- and multi-fixture 2D drag snapping, and 3D `Editor3DController` fixture-move snapping; verified with `tests/test_fixtures_and_cabinetry.py`.
+
 ### Open-Core Plugin Architecture Plan Update (2026-11-29)
 - [x] Updated [docs/unified_master_plan.md](docs/unified_master_plan.md) and `TODO.md` (Stage 2) to adopt the two-repo Open-Core model (`EstiSketch` public MIT core + `estisketch-pro` private commercial plugin) and documented the decoupling & migration plan for existing Pro modules (`Takeoff/`, `TakeoffEngine/`, `Printing/`, `floor_plan_generator/`, and their Pro dialogs).
 

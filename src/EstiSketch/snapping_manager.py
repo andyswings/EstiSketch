@@ -2,7 +2,9 @@ import math
 
 from .geometry.wall_joins import face_flush_offsets
 from .geometry.arc_wall import (
+    angle_in_arc,
     arc_arc_intersections,
+    arc_wall_params,
     arc_wall_point,
     arc_wall_project,
     arc_wall_tangent,
@@ -749,6 +751,205 @@ class SnappingManager:
             return best_pt, "tangent"
         return (x, y), "none"
 
+    @staticmethod
+    def _ray_segment_intersection(
+        base_x: float,
+        base_y: float,
+        ux: float,
+        uy: float,
+        p1: tuple[float, float],
+        p2: tuple[float, float],
+    ) -> tuple[float, float, tuple[float, float]] | None:
+        """Intersect ray ``base + t * u`` (``t > 0``) with segment ``p1 -> p2`` in inches."""
+        wx = p2[0] - p1[0]
+        wy = p2[1] - p1[1]
+        wlen = math.hypot(wx, wy)
+        if wlen <= 1e-9:
+            return None
+        denom = ux * wy - uy * wx
+        if abs(denom) <= 1e-6 * wlen:
+            return None
+        rx = p1[0] - base_x
+        ry = p1[1] - base_y
+        t = (rx * wy - ry * wx) / denom
+        s = (rx * uy - ry * ux) / denom
+        if t <= 1e-4 or s < -1e-6 or s > 1.0 + 1e-6:
+            return None
+        s = max(0.0, min(1.0, s))
+        return (t, s, (base_x + t * ux, base_y + t * uy))
+
+    @staticmethod
+    def _ray_arc_intersections(
+        base_x: float,
+        base_y: float,
+        ux: float,
+        uy: float,
+        wall: object,
+        radial_offset: float = 0.0,
+    ) -> list[tuple[float, tuple[float, float]]]:
+        """Intersect ray ``base + t * u`` (``t > 0``) with a curved wall arc in inches."""
+        params = arc_wall_params(wall)
+        if params is None:
+            return []
+        cx, cy, radius, start_angle, span = params
+        r = radius + radial_offset
+        if r <= 1e-6:
+            return []
+        ox = base_x - cx
+        oy = base_y - cy
+        b = ox * ux + oy * uy
+        c = ox * ox + oy * oy - r * r
+        disc = b * b - c
+        if disc < 0.0:
+            return []
+        sqrt_disc = math.sqrt(disc)
+        hits: list[tuple[float, tuple[float, float]]] = []
+        candidates = (-b - sqrt_disc, -b + sqrt_disc) if sqrt_disc > 1e-9 else (-b,)
+        for t in candidates:
+            if t <= 1e-4:
+                continue
+            ix = base_x + t * ux
+            iy = base_y + t * uy
+            if angle_in_arc(math.atan2(iy - cy, ix - cx), start_angle, span):
+                hits.append((t, (ix, iy)))
+        return hits
+
+    def snap_ray_to_walls(
+        self,
+        base_x: float,
+        base_y: float,
+        ux: float,
+        uy: float,
+        t_cursor: float,
+        walls: list,
+    ) -> tuple[tuple[float, float], str] | None:
+        """Intersect a snapped ray ``base + t * (ux, uy)`` with nearby target walls.
+
+        Args:
+            base_x: Ray origin X in inches.
+            base_y: Ray origin Y in inches.
+            ux: Unit ray direction X component.
+            uy: Unit ray direction Y component.
+            t_cursor: Cursor distance projected onto the ray in inches.
+            walls: Candidate straight or curved walls to intersect.
+
+        Returns:
+            ``((x, y), snap_type)`` where ``snap_type`` is ``"midpoint"``,
+            ``"wall_centerline"``, or ``"wall_edge"``, or ``None`` if no wall is within
+            snap range along the ray.
+        """
+        if t_cursor <= 1e-4 or not walls:
+            return None
+
+        ray_x = base_x + t_cursor * ux
+        ray_y = base_y + t_cursor * uy
+        max_dt = self.snap_threshold * 3.0
+
+        def _min_ray_distance(wall: object) -> tuple[float, float]:
+            hw = float(getattr(wall, "width", 0.0) or 0.0) / 2.0
+            if is_curved_wall(wall):
+                _, base_dist, _ = arc_wall_project(wall, (base_x, base_y), radial_offset=0.0)
+            else:
+                closest_base = self.closest_point_on_line(
+                    base_x, base_y, wall.start, wall.end
+                )
+                base_dist = math.hypot(base_x - closest_base[0], base_y - closest_base[1])
+            # Ignore intersections inside the starting wall's own thickness near t=0.
+            min_t = (hw + 1e-3) if base_dist <= hw + 1e-3 else 1e-4
+            return min_t, hw
+
+        best_cl: tuple[float, tuple[float, float], str] | None = None
+        for wall in walls:
+            min_t, _ = _min_ray_distance(wall)
+            if is_curved_wall(wall):
+                _, dist_ray, _ = arc_wall_project(wall, (ray_x, ray_y), radial_offset=0.0)
+                if dist_ray > self.snap_threshold:
+                    continue
+                mid_pt = arc_wall_point(wall, 0.5)
+                for t, hit_pt in self._ray_arc_intersections(
+                    base_x, base_y, ux, uy, wall, radial_offset=0.0
+                ):
+                    dt = abs(t - t_cursor)
+                    if t <= min_t or dt > max_dt:
+                        continue
+                    kind = (
+                        "midpoint"
+                        if math.hypot(hit_pt[0] - mid_pt[0], hit_pt[1] - mid_pt[1]) <= 1e-3
+                        else "wall_centerline"
+                    )
+                    if best_cl is None or dt < best_cl[0]:
+                        best_cl = (dt, hit_pt, kind)
+            else:
+                closest_ray = self.closest_point_on_line(
+                    ray_x, ray_y, wall.start, wall.end
+                )
+                dist_ray = math.hypot(ray_x - closest_ray[0], ray_y - closest_ray[1])
+                if dist_ray > self.snap_threshold:
+                    continue
+                hit = self._ray_segment_intersection(
+                    base_x, base_y, ux, uy, wall.start, wall.end
+                )
+                if hit is None:
+                    continue
+                t, _, hit_pt = hit
+                dt = abs(t - t_cursor)
+                if t <= min_t or dt > max_dt:
+                    continue
+                mid_x = (wall.start[0] + wall.end[0]) / 2.0
+                mid_y = (wall.start[1] + wall.end[1]) / 2.0
+                kind = (
+                    "midpoint"
+                    if math.hypot(hit_pt[0] - mid_x, hit_pt[1] - mid_y) <= 1e-3
+                    else "wall_centerline"
+                )
+                if best_cl is None or dt < best_cl[0]:
+                    best_cl = (dt, hit_pt, kind)
+
+        if best_cl is not None:
+            return (best_cl[1], best_cl[2])
+
+        best_edge: tuple[float, tuple[float, float]] | None = None
+        for wall in walls:
+            min_t, hw = _min_ray_distance(wall)
+            if is_curved_wall(wall):
+                if hw <= 1e-6:
+                    continue
+                for off in (hw, -hw):
+                    _, dist_ray, _ = arc_wall_project(wall, (ray_x, ray_y), radial_offset=off)
+                    if dist_ray > self.snap_threshold:
+                        continue
+                    for t, hit_pt in self._ray_arc_intersections(
+                        base_x, base_y, ux, uy, wall, radial_offset=off
+                    ):
+                        dt = abs(t - t_cursor)
+                        if t <= min_t or dt > max_dt:
+                            continue
+                        if best_edge is None or dt < best_edge[0]:
+                            best_edge = (dt, hit_pt)
+            else:
+                for edge_start, edge_end in self.get_wall_edge_lines(wall):
+                    closest_ray = self.closest_point_on_line(
+                        ray_x, ray_y, edge_start, edge_end
+                    )
+                    dist_ray = math.hypot(ray_x - closest_ray[0], ray_y - closest_ray[1])
+                    if dist_ray > self.snap_threshold:
+                        continue
+                    hit = self._ray_segment_intersection(
+                        base_x, base_y, ux, uy, edge_start, edge_end
+                    )
+                    if hit is None:
+                        continue
+                    t, _, hit_pt = hit
+                    dt = abs(t - t_cursor)
+                    if t <= min_t or dt > max_dt:
+                        continue
+                    if best_edge is None or dt < best_edge[0]:
+                        best_edge = (dt, hit_pt)
+
+        if best_edge is not None:
+            return (best_edge[1], "wall_edge")
+        return None
+
     def snap_point(
             self,
             x,
@@ -819,6 +1020,34 @@ class SnappingManager:
             # sort by priority then distance
             valid_candidates.sort(key=lambda item: (item[3], item[2]))
             best_candidate, best_type, best_dist, _ = valid_candidates[0]
+            wall_snap_types = ("wall_centerline", "wall_edge", "midpoint")
+            if best_type in wall_snap_types and math.hypot(x - base_x, y - base_y) > 1e-4:
+                dir_cands = [
+                    item for item in valid_candidates
+                    if item[1] in ("angle", "axis", "perpendicular")
+                ]
+                if dir_cands:
+                    dir_pt = dir_cands[0][0]
+                    dx_r = dir_pt[0] - base_x
+                    dy_r = dir_pt[1] - base_y
+                    rlen = math.hypot(dx_r, dy_r)
+                    if rlen > 1e-6:
+                        ux, uy = dx_r / rlen, dy_r / rlen
+                        keep_midpoint = False
+                        if best_type == "midpoint":
+                            vx = best_candidate[0] - base_x
+                            vy = best_candidate[1] - base_y
+                            along = vx * ux + vy * uy
+                            perp_dist = abs(vx * (-uy) + vy * ux)
+                            if perp_dist <= 1e-3 and along > 1e-4:
+                                keep_midpoint = True
+                        if not keep_midpoint:
+                            t_cursor = (x - base_x) * ux + (y - base_y) * uy
+                            ray_hit = self.snap_ray_to_walls(
+                                base_x, base_y, ux, uy, t_cursor, walls
+                            )
+                            if ray_hit is not None:
+                                best_candidate, best_type = ray_hit
         else:
             best_candidate, best_type = (x, y), "none"
 

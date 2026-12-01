@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from .components import Fixture
 
 from .geometry.arc_wall import arc_wall_project, arc_wall_tangent, is_curved_wall
+from .geometry.design_checks import _sat_overlap
 
 COUNTERTOP_MATERIALS = [
     "quartz",
@@ -917,6 +918,253 @@ def snap_layout_to_walls(
     fy = c1[1] + n1[1] * (w1 / 2.0)
     rot_deg = math.degrees(math.atan2(-n1[0], n1[1])) % 360.0
     return ((fx, fy), rot_deg, True)
+
+
+def _fixture_body_corners(
+    cx: float,
+    cy: float,
+    width: float,
+    depth: float,
+    rotation_deg: float,
+) -> List[Tuple[float, float]]:
+    """Return 4 world-coordinate box corners (inches, excluding countertop overhang)."""
+    hw = width / 2.0
+    hd = depth / 2.0
+    rad = math.radians(rotation_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+    return [
+        (cx + lx * ca - ly * sa, cy + lx * sa + ly * ca)
+        for lx, ly in ((-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd))
+    ]
+
+
+def _fixture_z_span(
+    symbol_type: str,
+    elevation: Optional[float],
+    height: Optional[float],
+) -> Tuple[float, float]:
+    """Return ``(z_min, z_max)`` elevation span in inches relative to room floor."""
+    spec = get_fixture_spec(symbol_type)
+    z_min = float(spec["elevation"] if elevation is None else elevation)
+    h = float(spec["height"] if height is None else height)
+    return (z_min, z_min + max(0.0, h))
+
+
+def _flush_align_offset(
+    raw_offset: float,
+    half_b: float,
+    half_a: float,
+    align_dist: float,
+) -> Optional[float]:
+    """Return best flush/center alignment offset within ``align_dist``, or None."""
+    targets = (-half_b + half_a, half_b - half_a, 0.0)
+    best_t = min(targets, key=lambda t: abs(raw_offset - t))
+    if abs(raw_offset - best_t) <= align_dist:
+        return best_t
+    return None
+
+
+def snap_fixture_to_fixtures(
+    x: float,
+    y: float,
+    width: float,
+    depth: float,
+    rotation: float,
+    fixtures,
+    *,
+    snap_dist: float = 10.0,
+    align_dist: float = 6.0,
+    wall_snapped: bool = False,
+    allow_rotate: bool = True,
+    symbol_type: str = "",
+    elevation: Optional[float] = None,
+    height: Optional[float] = None,
+    exclude=None,
+) -> Tuple[
+    float,
+    float,
+    float,
+    Optional[object],
+    Optional[Tuple[Tuple[float, float], Tuple[float, float]]],
+]:
+    """Snap a fixture flush against an adjacent fixture's side, back, or front edge.
+
+    All coordinates and dimensions are in **inches** and angles in **degrees**.
+    When ``wall_snapped`` is True, the fixture keeps its wall-aligned orientation and
+    depth offset and only slides tangentially along the wall to abut neighboring
+    fixtures cleanly. When ``wall_snapped`` is False, both side-to-side and
+    back-to-back/front-to-back abutments are considered with optional flush edge
+    alignment. Candidates overlapping any same-height-band neighbor are rejected.
+
+    Returns:
+        ``(snapped_x, snapped_y, snapped_rotation_deg, hit_fixture, guide_segment)``.
+    """
+    rot_a = float(rotation) % 360.0
+    if not fixtures or width <= 1e-6 or depth <= 1e-6:
+        return (x, y, rot_a, None, None)
+
+    excluded_ids = {id(obj) for obj in (exclude or ())}
+    z_min_a, z_max_a = _fixture_z_span(symbol_type, elevation, height)
+
+    z_neighbors = []
+    for other in fixtures:
+        if id(other) in excluded_ids:
+            continue
+        if getattr(other, "visible", True) is False:
+            continue
+        other_sym = str(getattr(other, "symbol_type", "") or "")
+        z_min_b, z_max_b = _fixture_z_span(
+            other_sym,
+            getattr(other, "elevation", None),
+            getattr(other, "height", None),
+        )
+        if z_min_a >= z_max_b - 1e-3 or z_min_b >= z_max_a - 1e-3:
+            continue
+        ow = float(getattr(other, "width", 0.0) or 0.0)
+        od = float(getattr(other, "depth", 0.0) or 0.0)
+        if ow <= 1e-6 or od <= 1e-6:
+            continue
+        ox = float(getattr(other, "x", 0.0))
+        oy = float(getattr(other, "y", 0.0))
+        orot = float(getattr(other, "rotation", 0.0) or 0.0) % 360.0
+        opoly = _fixture_body_corners(ox, oy, ow, od, orot)
+        z_neighbors.append((other, ox, oy, ow, od, orot, opoly))
+
+    if not z_neighbors:
+        return (x, y, rot_a, None, None)
+
+    candidates = []
+    if wall_snapped:
+        rad_a = math.radians(rot_a)
+        ux = (math.cos(rad_a), math.sin(rad_a))
+        uy = (-math.sin(rad_a), math.cos(rad_a))
+        cu_a = x * ux[0] + y * ux[1]
+        cv_a = x * uy[0] + y * uy[1]
+        hu_a, hv_a = width / 2.0, depth / 2.0
+
+        for other, bx, by, bw, bd, rot_b, _opoly in z_neighbors:
+            rel = (rot_a - rot_b) % 90.0
+            if min(rel, 90.0 - rel) > 15.0:
+                continue
+            rad_b = math.radians(rot_b)
+            bux = (math.cos(rad_b), math.sin(rad_b))
+            buy = (-math.sin(rad_b), math.cos(rad_b))
+            hu_b = abs(bux[0] * ux[0] + bux[1] * ux[1]) * (bw / 2.0)
+            hu_b += abs(buy[0] * ux[0] + buy[1] * ux[1]) * (bd / 2.0)
+            hv_b = abs(bux[0] * uy[0] + bux[1] * uy[1]) * (bw / 2.0)
+            hv_b += abs(buy[0] * uy[0] + buy[1] * uy[1]) * (bd / 2.0)
+            cu_b = bx * ux[0] + by * ux[1]
+            cv_b = bx * uy[0] + by * uy[1]
+            v_lo = max(cv_a - hv_a, cv_b - hv_b)
+            v_hi = min(cv_a + hv_a, cv_b + hv_b)
+            if v_hi - v_lo <= 1.0:
+                continue
+            for sign_u in (1.0, -1.0):
+                target_du = sign_u * (hu_b + hu_a)
+                delta_u = target_du - (cu_a - cu_b)
+                gap = abs(delta_u)
+                if gap <= snap_dist:
+                    cand_x = x + delta_u * ux[0]
+                    cand_y = y + delta_u * ux[1]
+                    u_seam = cu_b + sign_u * hu_b
+                    g0 = (u_seam * ux[0] + v_lo * uy[0], u_seam * ux[1] + v_lo * uy[1])
+                    g1 = (u_seam * ux[0] + v_hi * uy[0], u_seam * ux[1] + v_hi * uy[1])
+                    candidates.append((gap, gap, cand_x, cand_y, rot_a, other, (g0, g1)))
+    else:
+        for other, bx, by, bw, bd, rot_b, _opoly in z_neighbors:
+            rel = (rot_a - rot_b) % 90.0
+            orth_diff = min(rel, 90.0 - rel)
+            if orth_diff > 10.0 and not allow_rotate:
+                continue
+            if allow_rotate:
+                cand_rot = (rot_b + round((rot_a - rot_b) / 90.0) * 90.0) % 360.0
+            else:
+                cand_rot = rot_a
+
+            rad_b = math.radians(rot_b)
+            ux = (math.cos(rad_b), math.sin(rad_b))
+            uy = (-math.sin(rad_b), math.cos(rad_b))
+            hu_b, hv_b = bw / 2.0, bd / 2.0
+
+            rad_ca = math.radians(cand_rot)
+            aux = (math.cos(rad_ca), math.sin(rad_ca))
+            auy = (-math.sin(rad_ca), math.cos(rad_ca))
+            hu_a = abs(aux[0] * ux[0] + aux[1] * ux[1]) * (width / 2.0)
+            hu_a += abs(auy[0] * ux[0] + auy[1] * ux[1]) * (depth / 2.0)
+            hv_a = abs(aux[0] * uy[0] + aux[1] * uy[1]) * (width / 2.0)
+            hv_a += abs(auy[0] * uy[0] + auy[1] * uy[1]) * (depth / 2.0)
+
+            dx_ab, dy_ab = x - bx, y - by
+            du = dx_ab * ux[0] + dy_ab * ux[1]
+            dv = dx_ab * uy[0] + dy_ab * uy[1]
+
+            # Side-to-side abutment along B's local X axis
+            if abs(dv) <= hv_b + hv_a + align_dist:
+                aligned_dv = _flush_align_offset(dv, hv_b, hv_a, align_dist)
+                use_dv = aligned_dv if aligned_dv is not None else dv
+                v_lo = max(use_dv - hv_a, -hv_b)
+                v_hi = min(use_dv + hv_a, hv_b)
+                if v_hi - v_lo > 1.0:
+                    for sign_u in (1.0, -1.0):
+                        target_du = sign_u * (hu_b + hu_a)
+                        gap = abs(du - target_du)
+                        if gap <= snap_dist:
+                            cand_x = bx + target_du * ux[0] + use_dv * uy[0]
+                            cand_y = by + target_du * ux[1] + use_dv * uy[1]
+                            dist = math.hypot(cand_x - x, cand_y - y)
+                            u_seam = sign_u * hu_b
+                            g0 = (
+                                bx + u_seam * ux[0] + v_lo * uy[0],
+                                by + u_seam * ux[1] + v_lo * uy[1],
+                            )
+                            g1 = (
+                                bx + u_seam * ux[0] + v_hi * uy[0],
+                                by + u_seam * ux[1] + v_hi * uy[1],
+                            )
+                            candidates.append(
+                                (dist, gap, cand_x, cand_y, cand_rot, other, (g0, g1))
+                            )
+
+            # Back/front abutment along B's local Y axis
+            if abs(du) <= hu_b + hu_a + align_dist:
+                aligned_du = _flush_align_offset(du, hu_b, hu_a, align_dist)
+                use_du = aligned_du if aligned_du is not None else du
+                u_lo = max(use_du - hu_a, -hu_b)
+                u_hi = min(use_du + hu_a, hu_b)
+                if u_hi - u_lo > 1.0:
+                    for sign_v in (-1.0, 1.0):
+                        target_dv = sign_v * (hv_b + hv_a)
+                        gap = abs(dv - target_dv)
+                        if gap <= snap_dist:
+                            cand_x = bx + use_du * ux[0] + target_dv * uy[0]
+                            cand_y = by + use_du * ux[1] + target_dv * uy[1]
+                            dist = math.hypot(cand_x - x, cand_y - y)
+                            v_seam = sign_v * hv_b
+                            g0 = (
+                                bx + u_lo * ux[0] + v_seam * uy[0],
+                                by + u_lo * ux[1] + v_seam * uy[1],
+                            )
+                            g1 = (
+                                bx + u_hi * ux[0] + v_seam * uy[0],
+                                by + u_hi * ux[1] + v_seam * uy[1],
+                            )
+                            candidates.append(
+                                (dist, gap, cand_x, cand_y, cand_rot, other, (g0, g1))
+                            )
+
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    for _dist, _gap, cand_x, cand_y, cand_rot, hit_other, seam in candidates:
+        cand_poly = _fixture_body_corners(cand_x, cand_y, width, depth, cand_rot)
+        overlaps = False
+        for _o, _bx, _by, _bw, _bd, _brot, opoly in z_neighbors:
+            ov = _sat_overlap(cand_poly, opoly)
+            if ov is not None and ov[0] > 0.5:
+                overlaps = True
+                break
+        if not overlaps:
+            return (cand_x, cand_y, cand_rot, hit_other, seam)
+
+    return (x, y, rot_a, None, None)
 
 
 def _modular_widths(total_len: float, min_width: float = 6.0) -> List[float]:

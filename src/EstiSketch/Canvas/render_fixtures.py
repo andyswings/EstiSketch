@@ -584,6 +584,23 @@ def draw_fixtures(canvas, cr: cairo.Context, zoom_transform: float, printing: bo
             cr.stroke()
             cr.restore()
 
+    guide = getattr(canvas, "fixture_snap_guide", None)
+    dragging_any = (
+        getattr(canvas, "dragging_fixture", None) is not None,
+        getattr(canvas, "dragging_fixtures", None) is not None,
+    )
+    is_fixture_active = tool_mode == "add_fixture" or any(dragging_any)
+    if guide and is_fixture_active:
+        cr.save()
+        try:
+            cr.set_source_rgba(0.0, 0.72, 0.90, 0.95)
+            cr.set_line_width(2.5 / zoom_transform)
+            cr.move_to(guide[0][0], guide[0][1])
+            cr.line_to(guide[1][0], guide[1][1])
+            cr.stroke()
+        finally:
+            cr.restore()
+
 
 def draw_fixture_preview_icon(cr: cairo.Context, symbol_type: str, width: float, height: float) -> None:
     """Draw a scaled-to-fit AIA thumbnail of ``symbol_type`` for the Fixture Browser dialog."""

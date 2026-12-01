@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 import math
 from typing import Literal, Protocol, cast
 
+from ..fixtures_catalog import snap_fixture_to_fixtures
 from ..geometry.design_checks import clamp_fixture_out_of_walls
 from ..geometry.wall_chain import (
     collinear_chain,
@@ -1284,6 +1285,33 @@ class Editor3DController:
             fx.y = start_y + (target_y - start_y) * t
             if clamp_fixture_out_of_walls(fx, same_walls, orig_pos=prev_step_xy):
                 break
+        if getattr(getattr(canvas, "snap_manager", None), "snap_enabled", True):
+            same_fixtures = [
+                f
+                for f in (getattr(canvas, "fixtures", []) or [])
+                if f is not fx and is_object_visible(canvas, f) and _level_id_for_obj(canvas, f) == lvl_id
+            ]
+            if same_fixtures:
+                sx, sy, _srot, fix_hit, _guide = snap_fixture_to_fixtures(
+                    float(fx.x),
+                    float(fx.y),
+                    float(getattr(fx, "width", 24.0) or 24.0),
+                    float(getattr(fx, "depth", 24.0) or 24.0),
+                    float(getattr(fx, "rotation", 0.0) or 0.0),
+                    same_fixtures,
+                    snap_dist=8.0,
+                    wall_snapped=False,
+                    allow_rotate=False,
+                    symbol_type=str(getattr(fx, "symbol_type", "") or ""),
+                    elevation=float(getattr(fx, "elevation", 0.0) or 0.0),
+                    height=float(getattr(fx, "height", 34.5) or 34.5),
+                    exclude=[fx],
+                )
+                if fix_hit is not None:
+                    prev_xy = (float(fx.x), float(fx.y))
+                    fx.x = sx
+                    fx.y = sy
+                    clamp_fixture_out_of_walls(fx, same_walls, orig_pos=prev_xy)
         drag.prev_fx_x = float(fx.x)
         drag.prev_fx_y = float(fx.y)
         drag.changed = True

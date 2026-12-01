@@ -11,6 +11,7 @@ from ..fixtures_catalog import (
     get_fixture_spec,
     pack_cabinet_run,
     resolve_fixture_surface,
+    snap_fixture_to_fixtures,
     snap_fixture_to_walls,
     snap_layout_to_walls,
     snap_point_to_wall_face,
@@ -34,6 +35,7 @@ class CanvasFixtureMixin:
         self.dragging_fixture = None
         self.dragging_fixtures = None
         self.rotating_fixture = None
+        self.fixture_snap_guide = None
 
     def _reset_fixture_interaction_state(self) -> None:
         self.fixture_ghost = None
@@ -45,6 +47,23 @@ class CanvasFixtureMixin:
         self.dragging_fixture = None
         self.dragging_fixtures = None
         self.rotating_fixture = None
+        self.fixture_snap_guide = None
+
+    def _get_visible_fixtures(self, exclude=None) -> List[object]:
+        """Return visible fixtures on visible layers, excluding any in ``exclude``."""
+        excluded_ids = {id(obj) for obj in (exclude or ())}
+        out: List[object] = []
+        for fix in getattr(self, "fixtures", []) or []:
+            if id(fix) in excluded_ids:
+                continue
+            if getattr(fix, "visible", True) is False:
+                continue
+            if hasattr(self, "is_object_on_visible_layer") and not self.is_object_on_visible_layer(
+                fix
+            ):
+                continue
+            out.append(fix)
+        return out
 
     def _get_structural_visible_walls(self) -> List[object]:
         """Return only visible, non-symbolic walls (excluding synthetic room edges)."""
@@ -111,9 +130,10 @@ class CanvasFixtureMixin:
         d = float(spec["depth"])
         cur_rot = float(getattr(self, "active_fixture_rotation", 0.0) or 0.0)
 
+        self.fixture_snap_guide = None
         snap_enabled = bool(getattr(getattr(self, "snap_manager", None), "snap_enabled", True))
         if snap_enabled:
-            sx, sy, rot, _ = snap_fixture_to_walls(
+            sx, sy, rot, wall_hit = snap_fixture_to_walls(
                 model_x,
                 model_y,
                 w,
@@ -123,6 +143,21 @@ class CanvasFixtureMixin:
                 current_rotation=cur_rot,
                 symbol_type=sym,
             )
+            sx, sy, rot, _fix_hit, snap_guide = snap_fixture_to_fixtures(
+                sx,
+                sy,
+                w,
+                d,
+                rot,
+                self._get_visible_fixtures(),
+                snap_dist=10.0,
+                wall_snapped=(wall_hit is not None),
+                allow_rotate=(wall_hit is None),
+                symbol_type=sym,
+                elevation=float(spec["elevation"]),
+                height=float(spec["height"]),
+            )
+            self.fixture_snap_guide = snap_guide
         else:
             sx, sy, rot = model_x, model_y, cur_rot
 
@@ -215,6 +250,7 @@ class CanvasFixtureMixin:
         if not hasattr(self, "fixtures"):
             self.fixtures = []
         self.fixtures.append(fix)
+        self.fixture_snap_guide = None
         self.selected_items = [{"type": "fixture", "object": fix}]
         self.save_state()
         self.emit("selection-changed", self.selected_items)

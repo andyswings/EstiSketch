@@ -2253,6 +2253,7 @@ class CanvasSelectionMixin:
             self.dragging_fixtures = None
             self.dragging_fixture_start_pos = None
             self.fixture_drag_start_model = None
+            self.fixture_snap_guide = None
             self.save_state()
             self.emit("selection-changed", self.selected_items)
             self.emit("content-changed")
