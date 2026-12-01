@@ -64,6 +64,7 @@ from EstiSketch.scene_ir import (  # noqa: E402
     resolve_curved_wall_segment,
     resolve_opening_chain_placement,
     solve_hb5_miter_angles,
+    solve_project_roofs_3d,
     solve_roof_3d,
     solve_room_ceiling_facets_3d,
     tessellate_curved_wall_points,
@@ -2886,7 +2887,7 @@ def build_in_blender(
         project, level_by_id, level_cols, cx, cy, scene, surface_materials
     )
 
-    solved_roofs = [solve_roof_3d(prf, project) for prf in project.roofs]
+    solved_roofs = solve_project_roofs_3d(project)
     room_cutouts = compute_room_hole_cutouts(project)
     room_count = 0
     ceiling_count = 0

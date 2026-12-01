@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
-from ..geometry.arc_wall import normalize_signed_angle
+from ..geometry.arc_wall import arc_wall_params, normalize_signed_angle
 from ..geometry.room_holes import (
     clip_polygon_convex,
     is_convex_polygon,
@@ -1275,6 +1275,150 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
     )
 
 
+def _facet_contains_2d(
+    px: float,
+    py: float,
+    poly: list[Point2D],
+    tol_in: float = 0.5,
+) -> bool:
+    """Return True if ``(px, py)`` lies inside or within ``tol_in`` of ``poly`` edges."""
+    if _pt_in_poly_2d(px, py, poly):
+        return True
+    n = len(poly)
+    for i in range(n):
+        dist, _ = _dist_pt_to_seg_2d((px, py), poly[i], poly[(i + 1) % n])
+        if dist <= tol_in:
+            return True
+    return False
+
+
+def _tie_in_conical_roof_facets(
+    solved: SolvedRoofGeometry,
+    roof: ParsedRoof,
+    project: ParsedProject,
+    other_solved: list[SolvedRoofGeometry],
+) -> SolvedRoofGeometry:
+    """Extend a partial-arc conical roof across its back side to tie into a lower adjacent roof."""
+    if not solved.facets or not other_solved:
+        return solved
+
+    wall_by_id = {w.identifier: w for w in project.walls if not w.symbolic}
+    if len(roof.edges) != 1:
+        return solved
+    edge = roof.edges[0]
+    w_curved = wall_by_id.get(edge.wall_identifier)
+    if w_curved is None or edge.edge_type != "eave" or not w_curved.is_curved:
+        return solved
+    params = arc_wall_params(w_curved)
+    if params is None:
+        return solved
+    cx, cy, radius, start_angle, angle_diff = params
+    if abs(abs(angle_diff) - 2.0 * math.pi) <= 1e-3 or abs(angle_diff) < 1e-4:
+        return solved
+
+    level_by_id = {lvl.id: lvl for lvl in project.levels}
+    lvl = level_by_id.get(w_curved.level_id, project.levels[0])
+    z_plate = lvl.elevation + min(w_curved.height, w_curved.height_at_end)
+    r_out = radius + 0.5 * w_curved.width + float(roof.overhang or 0.0)
+    if r_out <= 1e-4:
+        return solved
+
+    apex_zs = [
+        v[2]
+        for f in solved.facets
+        for v in f.vertices_3d
+        if math.hypot(v[0] - cx, v[1] - cy) <= 1.0
+    ]
+    z_apex = max(apex_zs) if apex_zs else max(
+        v[2] for f in solved.facets for v in f.vertices_3d
+    )
+    eff_slope = (z_apex - z_plate) / r_out
+    if eff_slope <= 1e-6:
+        return solved
+
+    other_planes: list[tuple[list[Point2D], tuple[float, float, float]]] = []
+    for orf in other_solved:
+        for facet in orf.facets:
+            plane = _facet_plane_equation(facet.vertices_3d)
+            if plane is not None:
+                poly_2d = [(v[0], v[1]) for v in facet.vertices_3d]
+                other_planes.append((poly_2d, plane))
+    if not other_planes:
+        return solved
+
+    def _z_other_at(x: float, y: float) -> float | None:
+        zs = [
+            a * x + b * y + c
+            for poly_2d, (a, b, c) in other_planes
+            if _facet_contains_2d(x, y, poly_2d, tol_in=1.0)
+        ]
+        return max(zs) if zs else None
+
+    z_other_apex = _z_other_at(cx, cy)
+    if z_other_apex is None or z_apex <= z_other_apex + 1.0:
+        return solved
+
+    back_span = 2.0 * math.pi - abs(angle_diff)
+    sign = 1.0 if angle_diff >= 0.0 else -1.0
+    end_angle = start_angle + angle_diff
+    back_steps = max(12, math.ceil(math.degrees(back_span) / 10.0))
+
+    boundary_pts: list[Point3D] = []
+    for i in range(back_steps + 1):
+        theta = end_angle + sign * back_span * (i / back_steps)
+        dx, dy = math.cos(theta), math.sin(theta)
+        best_r: float | None = None
+        for poly_2d, (a, b, c) in other_planes:
+            denom = eff_slope + a * dx + b * dy
+            if abs(denom) <= 1e-6:
+                continue
+            r_cand = (z_apex - (a * cx + b * cy + c)) / denom
+            if r_cand <= 1e-3 or r_cand > r_out + 4.0:
+                continue
+            px, py = cx + r_cand * dx, cy + r_cand * dy
+            if not _facet_contains_2d(px, py, poly_2d, tol_in=0.5):
+                continue
+            z_cand = z_apex - eff_slope * r_cand
+            z_top = _z_other_at(px, py)
+            if z_top is not None and abs(z_top - z_cand) <= 0.75:
+                if best_r is None or r_cand < best_r:
+                    best_r = r_cand
+        r_tuck = min(r_out, (best_r + 4.0) if best_r is not None else r_out)
+        boundary_pts.append((
+            cx + r_tuck * dx,
+            cy + r_tuck * dy,
+            z_apex - eff_slope * r_tuck,
+        ))
+
+    apex_3d: Point3D = (cx, cy, z_apex)
+    tie_facets = [
+        SolvedRoofFacet(
+            vertices_3d=[apex_3d, boundary_pts[i], boundary_pts[i + 1]],
+            pitch_rise=roof.pitch_rise,
+        )
+        for i in range(back_steps)
+    ]
+    return SolvedRoofGeometry(
+        roof_id=solved.roof_id,
+        level_id=solved.level_id,
+        material=solved.material,
+        facets=list(solved.facets) + tie_facets,
+        gable_infills=list(solved.gable_infills),
+    )
+
+
+def solve_project_roofs_3d(project: ParsedProject) -> list[SolvedRoofGeometry]:
+    """Solve all 3D roof geometries for ``project`` including conical back-arc tie-ins."""
+    base_solved = [solve_roof_3d(roof, project) for roof in project.roofs]
+    if len(base_solved) <= 1:
+        return base_solved
+    out: list[SolvedRoofGeometry] = []
+    for idx, (roof, solved) in enumerate(zip(project.roofs, base_solved)):
+        others = [item for j, item in enumerate(base_solved) if j != idx]
+        out.append(_tie_in_conical_roof_facets(solved, roof, project, others))
+    return out
+
+
 def _facet_plane_equation(verts_3d: list[Point3D]) -> tuple[float, float, float] | None:
     """Return plane coefficients ``(a, b, c)`` with ``z = a*x + b*y + c`` (inches)."""
     if len(verts_3d) < 3:
@@ -1753,14 +1897,16 @@ def compute_room_hole_cutouts(project: ParsedProject) -> dict[str, list[RoomHole
 def compute_hb5_stair_transform(
     stair: ParsedStair, z_start_in: float, cx: float, cy: float
 ) -> tuple[Point3D, float]:
-    """Convert bottom-center stair pose (inches) to HB5 bottom-left ``(loc_m, rot_z_rad)``."""
+    """Convert stair pose (inches) to HB5 origin ``(loc_m, rot_z_rad)``."""
     sx_m, sy_m = inches_to_blender_xy(stair.start_point[0], stair.start_point[1], cx, cy)
     theta_b = -stair.direction_angle
     rot_z = theta_b - math.pi / 2.0
+    loc_z = z_start_in * INCH_TO_M
+    if stair.stair_type == "spiral":
+        return ((sx_m, sy_m, loc_z), rot_z)
     half_w_m = (stair.width * INCH_TO_M) / 2.0
     loc_x = sx_m - half_w_m * math.sin(theta_b)
     loc_y = sy_m + half_w_m * math.cos(theta_b)
-    loc_z = z_start_in * INCH_TO_M
     return ((loc_x, loc_y, loc_z), rot_z)
 
 

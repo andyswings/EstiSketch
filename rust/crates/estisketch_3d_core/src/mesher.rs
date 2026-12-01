@@ -974,12 +974,15 @@ fn emit_stair_meshes(stair: &StairIR, parts: &mut Vec<MeshPart>) {
             }
         };
 
+    let rail_h = (stair.rail_height_m as f32).max(0.75);
+
     if stair.stair_type == "l-shaped" {
-        let winders = stair
+        let winders_raw = stair
             .winder_count
             .clamp(0, 5)
             .min(n_steps.saturating_sub(2) as i32);
-        let flight_total = (n_steps as i32 - winders).max(1) as usize;
+        let winders = winders_raw.max(0) as usize;
+        let flight_total = (n_steps as i32 - winders_raw).max(1) as usize;
         let sb = if stair.steps_before_landing > 0
             && (stair.steps_before_landing as usize) < flight_total
         {
@@ -988,26 +991,70 @@ fn emit_stair_meshes(stair: &StairIR, parts: &mut Vec<MeshPart>) {
             flight_total / 2
         };
         let sa = flight_total.saturating_sub(sb);
-        let sb_treads = sb.saturating_sub(1);
-        let rb = (sb_treads as f32) * tread_d;
-        let ra = (sa.saturating_sub(1) as f32) * tread_d;
-        let ld = (stair.landing_depth_m as f32).max(w);
+        let (sb_treads, rb, ra, ld) = if winders > 0 {
+            (sb, (sb as f32) * tread_d, (sa as f32) * tread_d, w)
+        } else {
+            let st1 = sb.saturating_sub(1);
+            (
+                st1,
+                (st1 as f32) * tread_d,
+                (sa.saturating_sub(1) as f32) * tread_d,
+                (stair.landing_depth_m as f32).max(w),
+            )
+        };
 
         emit_flight(&mut tread_mb, loc, rot_z, sb_treads, 0.0, tread_d);
         let z_land = (sb as f32) * riser_h;
-        tread_mb.push_oriented_box(
-            loc,
-            rot_z,
-            Vec3::new(w * 0.5, rb + ld * 0.5, z_land - 0.08),
-            Vec3::new(w, ld, 0.16),
-        );
-
         let (sr, cr) = rot_z.sin_cos();
         let to_world = |lx: f32, ly: f32, lz: f32| -> Vec3 {
             loc + Vec3::new(lx * cr - ly * sr, lx * sr + ly * cr, lz)
         };
+
+        if winders == 0 {
+            tread_mb.push_oriented_box(
+                loc,
+                rot_z,
+                Vec3::new(w * 0.5, rb + ld * 0.5, z_land - 0.08),
+                Vec3::new(w, ld, 0.16),
+            );
+        } else {
+            let bpt = |phi: f32| -> (f32, f32) {
+                if phi <= std::f32::consts::FRAC_PI_4 + 1e-6 {
+                    (w, w * phi.tan())
+                } else {
+                    (w / phi.tan(), w)
+                }
+            };
+            for wi in 0..winders {
+                let phi_hi = std::f32::consts::FRAC_PI_2 * (1.0 - (wi as f32) / (winders as f32));
+                let phi_lo =
+                    std::f32::consts::FRAC_PI_2 * (1.0 - ((wi + 1) as f32) / (winders as f32));
+                let mut poly_uv = vec![(0.0_f32, 0.0_f32), bpt(phi_hi)];
+                if phi_lo < std::f32::consts::FRAC_PI_4 && std::f32::consts::FRAC_PI_4 < phi_hi {
+                    poly_uv.push((w, w));
+                }
+                poly_uv.push(bpt(phi_lo));
+                if stair.turn_direction == "right" {
+                    for pt in &mut poly_uv {
+                        pt.1 = w - pt.1;
+                    }
+                }
+                let pts_2d: Vec<[f64; 2]> = poly_uv
+                    .into_iter()
+                    .map(|(u_w, v_w)| {
+                        let wp = to_world(v_w, rb + u_w, 0.0);
+                        [wp.x as f64, wp.y as f64]
+                    })
+                    .collect();
+                let step_idx = sb + wi;
+                let z_top = loc.z + ((step_idx + 1) as f32) * riser_h;
+                let z_bot = (loc.z + (step_idx as f32) * riser_h - 0.04).max(loc.z);
+                tread_mb.push_extruded_polygon(&pts_2d, &[], z_bot, z_top);
+            }
+        }
+
         let z_after = z_land + (winders as f32) * riser_h;
-        let td2 = if sa > 1 && ra > 0.0 {
+        let td2 = if sa > 0 && ra > 0.0 {
             ra / (sa as f32)
         } else {
             tread_d
@@ -1101,11 +1148,23 @@ fn emit_stair_meshes(stair: &StairIR, parts: &mut Vec<MeshPart>) {
             stair.loc_m[1] as f32,
             stair.loc_m[2] as f32,
         );
+        let pole_ring: Vec<[f64; 2]> = (0..20)
+            .map(|i| {
+                let a = std::f32::consts::TAU * (i as f32) / 20.0;
+                [
+                    (center.x + inner_r * a.cos()) as f64,
+                    (center.y + inner_r * a.sin()) as f64,
+                ]
+            })
+            .collect();
+        tread_mb.push_extruded_polygon(&pole_ring, &[], center.z, center.z + rise + rail_h);
+
         let total_ang = stair.rotation_degrees.to_radians() as f32;
+        // In 3D XY (Y-flipped), EstiSketch left-turn (-ang) advances +angle.
         let dir = if stair.turn_direction == "left" {
-            -1.0
-        } else {
             1.0
+        } else {
+            -1.0
         };
         let base_ang = stair.rot_z_rad as f32 + std::f32::consts::FRAC_PI_2;
         for s in 0..n_steps {
@@ -1143,7 +1202,6 @@ fn emit_stair_meshes(stair: &StairIR, parts: &mut Vec<MeshPart>) {
     }
 
     // 3D handrails & vertical balusters along solved railing paths
-    let rail_h = (stair.rail_height_m as f32).max(0.75);
     for path in &stair.railing_paths_m {
         if path.len() < 2 {
             continue;
@@ -2241,5 +2299,187 @@ mod tests {
             infill.z_max_m,
             &filter,
         ));
+    }
+
+    #[test]
+    fn winder_stair_emits_wedges_and_aligns_upper_flight() {
+        for turn in ["left", "right"] {
+            let mut scene = rich_scene();
+            scene.rooms.clear();
+            scene.roofs.clear();
+            scene.footers.clear();
+            scene.rim_bands.clear();
+            scene.walls.clear();
+            scene.openings.clear();
+            scene.fixtures.clear();
+
+            let w: f32 = 0.9144;
+            let td: f32 = 0.2667;
+            let rise: f32 = 2.6924;
+            scene.stairs = vec![StairIR {
+                id: format!("winder_{turn}"),
+                level_id: "lvl_1".into(),
+                stair_type: "l-shaped".into(),
+                loc_m: [0.0, 0.0, 0.0],
+                rot_z_rad: 0.0,
+                width_m: w as f64,
+                total_rise_m: rise as f64,
+                num_steps: 14,
+                tread_depth_m: td as f64,
+                total_run_m: 11.0 * (td as f64),
+                turn_direction: turn.into(),
+                landing_depth_m: w as f64,
+                steps_before_landing: 6,
+                winder_count: 3,
+                inner_radius_m: 0.15,
+                rotation_degrees: 270.0,
+                has_left_rail: true,
+                has_right_rail: true,
+                rail_height_m: 0.9144,
+                railing_paths_m: vec![],
+            }];
+
+            let mut state = SceneState::new();
+            state.load_scene(scene).unwrap();
+            let built = build_scene_mesh(&state);
+            let treads = built
+                .parts
+                .iter()
+                .find(|p| p.entity_kind == "stair" && p.sub_part == "Treads")
+                .expect("winder stair treads");
+
+            let riser = rise / 14.0;
+            let rb = 6.0 * td;
+            // Verify winder vertices exist inside the turn square across steps 6..9.
+            let winder_verts: Vec<_> = treads
+                .vertices
+                .iter()
+                .filter(|v| {
+                    v.pos[0] >= -0.01
+                        && v.pos[0] <= w + 0.01
+                        && v.pos[1] >= rb - 0.01
+                        && v.pos[1] <= rb + w + 0.01
+                        && v.pos[2] > 6.0 * riser + 0.02
+                        && v.pos[2] < 9.0 * riser + 0.02
+                })
+                .collect();
+            assert!(
+                winder_verts.len() >= 6,
+                "expected winder wedge geometry in turn square for {turn}"
+            );
+
+            // Verify Flight 2 (above z_after = 9 * riser) extends the exact full 5-tread upper run.
+            let upper_verts: Vec<_> = treads
+                .vertices
+                .iter()
+                .filter(|v| v.pos[2] > 9.0 * riser + 0.02)
+                .collect();
+            assert!(!upper_verts.is_empty());
+            let min_x = upper_verts
+                .iter()
+                .map(|v| v.pos[0])
+                .fold(f32::INFINITY, f32::min);
+            let max_x = upper_verts
+                .iter()
+                .map(|v| v.pos[0])
+                .fold(f32::NEG_INFINITY, f32::max);
+            if turn == "left" {
+                assert!((min_x - (-5.0 * td)).abs() < 0.02, "min_x={min_x}");
+                assert!((max_x - 0.0).abs() < 0.02, "max_x={max_x}");
+            } else {
+                assert!((min_x - w).abs() < 0.02, "min_x={min_x}");
+                assert!((max_x - (w + 5.0 * td)).abs() < 0.02, "max_x={max_x}");
+            }
+        }
+    }
+
+    #[test]
+    fn spiral_stair_sweeps_same_direction_as_railings_and_has_center_pole() {
+        for turn in ["left", "right"] {
+            let mut scene = rich_scene();
+            scene.rooms.clear();
+            scene.roofs.clear();
+            scene.footers.clear();
+            scene.rim_bands.clear();
+            scene.walls.clear();
+            scene.openings.clear();
+            scene.fixtures.clear();
+
+            let inner_r = 0.1524_f64;
+            let w = 0.9144_f64;
+            let outer_r = inner_r + w;
+            let rot_deg = 270.0_f64;
+            let rot_rad = rot_deg.to_radians();
+            // Simulate SceneIR transform for ang=0 (EstiSketch +X): rot_z = -PI/2, base_ang = 0.
+            let dir_y_up = if turn == "left" { 1.0 } else { -1.0 };
+            let rail_path: Vec<[f64; 3]> = (0..=18)
+                .map(|i| {
+                    let frac = (i as f64) / 18.0;
+                    let theta = frac * rot_rad * dir_y_up;
+                    [outer_r * theta.cos(), outer_r * theta.sin(), frac * 2.6924]
+                })
+                .collect();
+
+            scene.stairs = vec![StairIR {
+                id: format!("spiral_{turn}"),
+                level_id: "lvl_1".into(),
+                stair_type: "spiral".into(),
+                loc_m: [0.0, 0.0, 0.0],
+                rot_z_rad: -std::f64::consts::FRAC_PI_2,
+                width_m: w,
+                total_rise_m: 2.6924,
+                num_steps: 14,
+                tread_depth_m: 0.25,
+                total_run_m: 3.0,
+                turn_direction: turn.into(),
+                landing_depth_m: w,
+                steps_before_landing: 7,
+                winder_count: 0,
+                inner_radius_m: inner_r,
+                rotation_degrees: rot_deg,
+                has_left_rail: true,
+                has_right_rail: true,
+                rail_height_m: 0.9144,
+                railing_paths_m: vec![rail_path],
+            }];
+
+            let mut state = SceneState::new();
+            state.load_scene(scene).unwrap();
+            let built = build_scene_mesh(&state);
+            let treads = built
+                .parts
+                .iter()
+                .find(|p| p.entity_kind == "stair" && p.sub_part == "Treads")
+                .expect("spiral treads");
+
+            // Center pole should extend above top step (2.6924 + 0.9144 = 3.6068 m).
+            assert!(treads.z_max_m > 3.55, "pole top={}", treads.z_max_m);
+
+            // Lowest step vertices (near z = 2.6924 / 14 = 0.192 m) must lie in the first
+            // sweep octant matching `dir_y_up`, not opposite!
+            let riser = 2.6924_f32 / 14.0;
+            let first_step_verts: Vec<_> = treads
+                .vertices
+                .iter()
+                .filter(|v| {
+                    let r = (v.pos[0] * v.pos[0] + v.pos[1] * v.pos[1]).sqrt();
+                    r > (inner_r as f32) + 0.15 && v.pos[2] > riser * 0.5 && v.pos[2] < riser * 1.15
+                })
+                .collect();
+            assert!(!first_step_verts.is_empty());
+            let avg_y: f32 = first_step_verts.iter().map(|v| v.pos[1]).sum::<f32>()
+                / (first_step_verts.len() as f32);
+            if turn == "left" {
+                assert!(
+                    avg_y > 0.05,
+                    "left turn step should sweep +Y in 3D, got {avg_y}"
+                );
+            } else {
+                assert!(
+                    avg_y < -0.05,
+                    "right turn step should sweep -Y in 3D, got {avg_y}"
+                );
+            }
+        }
     }
 }

@@ -25,6 +25,7 @@ from EstiSketch.scene_ir import (
     parse_estisketch_canvas,
     parse_estisketch_xml,
 )
+from EstiSketch.scene_ir.solvers import solve_project_roofs_3d
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SIMPLE_HOUSE_XML = REPO_ROOT / "simple_house.xml"
@@ -665,3 +666,55 @@ def test_cathedral_and_clipped_ceiling_facets_and_xml_roundtrip(tmp_path: Path) 
     reloaded_legacy = CanvasArea(SimpleNamespace(**config.load_config()))
     open_project(reloaded_legacy, str(legacy_xml))
     assert reloaded_legacy.rooms[0].ceiling_type == "flat"
+
+
+def test_plan17_18_19_stairs_and_conical_roof_tie_in() -> None:
+    """Verify Plan 17 winder stair, Plan 18 conical roof tie-in, and Plan 19 spiral center."""
+    import sys
+
+    repo_str = str(REPO_ROOT)
+    if repo_str not in sys.path:
+        sys.path.insert(0, repo_str)
+    from qa_test_plans.plans_complex import (  # noqa: E402
+        build_plan_11_bay_window_curved_sunroom,
+        build_plan_17_two_story_winder_stair_townhouse,
+        build_plan_18_split_wing_curved_gallery_villa,
+        build_plan_19_three_story_narrow_spiral_tower_home,
+    )
+
+    # 1. Plan 17 winder stair SceneIR + upper railing continuity
+    _, c17 = build_plan_17_two_story_winder_stair_townhouse()
+    ir17 = build_scene_ir_from_canvas(c17)
+    assert len(ir17.stairs) == 1
+    assert ir17.stairs[0].winder_count == 3
+    assert len(ir17.stairs[0].railing_paths_m) == 2
+    if native_3d.is_native_3d_available():
+        assert native_3d.scene_mesh_stats(ir17)["triangle_count"] > 0
+
+    # 2. Plan 18 conical rotunda ties back into lower main hip roof, whereas Plan 11 does not
+    _, c18 = build_plan_18_split_wing_curved_gallery_villa()
+    proj18 = parse_estisketch_canvas(c18)
+    solved18 = solve_project_roofs_3d(proj18)
+    cone18 = solved18[1]
+    assert len(cone18.facets) > 12
+    all_v18 = [v for f in cone18.facets for v in f.vertices_3d]
+    assert min(v[0] for v in all_v18) < 336.0
+    assert min(v[2] for v in all_v18) == pytest.approx(108.0, abs=0.25)
+
+    _, c11 = build_plan_11_bay_window_curved_sunroom()
+    proj11 = parse_estisketch_canvas(c11)
+    solved11 = solve_project_roofs_3d(proj11)
+    assert len(solved11[1].facets) == 12
+
+    # 3. Plan 19 spiral stair loc_m is centered on the railing circle (no half-width shift)
+    _, c19 = build_plan_19_three_story_narrow_spiral_tower_home()
+    ir19 = build_scene_ir_from_canvas(c19)
+    assert len(ir19.stairs) == 2
+    for st in ir19.stairs:
+        lx, ly = st.loc_m[0], st.loc_m[1]
+        outer_path = st.railing_paths_m[-1]
+        radii = [((p[0] - lx) ** 2 + (p[1] - ly) ** 2) ** 0.5 for p in outer_path]
+        expected_r = st.inner_radius_m + st.width_m
+        assert max(abs(r - expected_r) for r in radii) < 1e-4
+    if native_3d.is_native_3d_available():
+        assert native_3d.scene_mesh_stats(ir19)["triangle_count"] > 0

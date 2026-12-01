@@ -52,7 +52,7 @@ from .solvers import (
     orient_interior_wall_chains,
     resolve_curved_wall_segment,
     resolve_opening_chain_placement,
-    solve_roof_3d,
+    solve_project_roofs_3d,
     solve_room_ceiling_facets_3d,
     tessellate_curved_wall_points,
 )
@@ -347,8 +347,8 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 orientation="",
             )
 
-    # Pre-solve roofs so cathedral/sloped room ceilings can align to roof planes cleanly.
-    solved_roofs = [solve_roof_3d(roof, work) for roof in work.roofs]
+    # Pre-solve roofs so cathedral/sloped room ceilings and conical tie-ins align cleanly.
+    solved_roofs = solve_project_roofs_3d(work)
 
     # Rooms & cutouts
     cutouts_by_room = compute_room_hole_cutouts(work)

@@ -94,6 +94,12 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### 3D Winder Treads, Conical Roof Tie-In & Spiral Stair Sweep/Center Fix (2026-11-30)
+- [x] Fixed 3D stair and roof geometry reported against QA Plans 17, 18, and 19:
+  - `rust/crates/estisketch_3d_core/src/mesher.rs`: replaced the flat landing box on L-shaped winder stairs with `winder_count` pie-shaped wedge prisms (`_winder_tread_polys_local` math) and fixed the `rb` / `td2` Flight 1 & Flight 2 step offset so upper treads align flush with upper railings on both left and right turns (Plan 17); reversed the 3D spiral stair angular sweep direction to match Y-up railings and added the center structural pole (Plan 19).
+  - `src/EstiSketch/scene_ir/solvers.py`: fixed `compute_hb5_stair_transform` so spiral stairs use the center pole directly without a half-width shift; added `solve_project_roofs_3d()` & `_tie_in_conical_roof_facets()` (wired into `scene_ir/builder.py` and `blender_bridge/estisketch_to_hb5.py`) so partial-arc conical roofs whose apex rises above an adjacent roof extend along their complementary back arc to meet the lower roof planes seamlessly without leaving top-down openings (Plan 18), while leaving lower inset sunroom cones under taller gables unchanged (Plan 11).
+  - Rebuilt and staged `src/EstiSketch/_native_3d.abi3.so` via `python3 packaging/build_native_3d.py`, added Rust regression tests in `rust/crates/estisketch_3d_core/src/mesher.rs`, and added SceneIR/Plan 17/18/19 tests in `tests/test_scene_ir.py`.
+
 ### Roof Drainage into Taller Walls & Furniture-on-Cutout Checks (2026-11-30)
 - [x] Added architectural checks preventing roofs from pitching into taller walls without a cricket and preventing floor-standing fixtures from overlapping floor cutouts, added 3-eave + 1-gable half-hip / flush tie-in roof support, and fixed attached 2-story garage roofs in both the floor plan generator and QA plans:
   - `src/EstiSketch/Canvas/complex_roof.py` & `src/EstiSketch/Canvas/events_roof.py`: added `edge_offsets` support to `calculate_complex_roof_geometry()`, implemented 4-wall 3-eave + 1-gable half-hip topology (including shallow wings), and detected abutting taller walls so non-eave roof ties terminate flush (`offset = 0.0`) rather than protruding into upper stories.
