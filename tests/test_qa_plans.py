@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ gi.require_version("Gtk", "4.0")
 from EstiSketch.Canvas.canvas_area import CanvasArea  # noqa: E402
 from EstiSketch.config import DEFAULT_SETTINGS  # noqa: E402
 from EstiSketch.esk_archive import is_esk_archive  # noqa: E402
+from EstiSketch.geometry.arc_wall import arc_wall_point  # noqa: E402
 from EstiSketch.geometry.design_checks import validate_project_layout_detailed  # noqa: E402
 from EstiSketch.geometry.room_holes import polygon_area  # noqa: E402
 from EstiSketch.project_io import open_project  # noqa: E402
@@ -63,6 +65,37 @@ def test_qa_plan_loads_validates_renders_and_builds_3d(esk_path: Path) -> None:
     assert len(scene.walls) >= 4
     assert len(scene.rooms) >= 1
     assert len(scene.roofs) == len(canvas.roofs)
+
+    wall_ir_by_id = {w.id: w for w in scene.walls}
+    all_canvas_walls = [w for ws in canvas.wall_sets for w in ws]
+    for wall in all_canvas_walls:
+        if not getattr(wall, "is_curved", False):
+            continue
+        mid_2d = arc_wall_point(wall, 0.5)
+        assert mid_2d is not None
+        w_ir = wall_ir_by_id.get(wall.identifier)
+        assert w_ir is not None and len(w_ir.segments) >= 2
+        origin_m = w_ir.segments[0].start_m
+        sample_m = [seg.start_m for seg in w_ir.segments]
+        sample_m.append(w_ir.segments[-1].end_m)
+        sample_m.extend(
+            (
+                (seg.start_m[0] + seg.end_m[0]) * 0.5,
+                (seg.start_m[1] + seg.end_m[1]) * 0.5,
+            )
+            for seg in w_ir.segments
+        )
+        sample_2d = [
+            (
+                wall.start[0] + (pt_m[0] - origin_m[0]) / INCH_TO_M,
+                wall.start[1] - (pt_m[1] - origin_m[1]) / INCH_TO_M,
+            )
+            for pt_m in sample_m
+        ]
+        min_dist = min(math.hypot(x - mid_2d[0], y - mid_2d[1]) for x, y in sample_2d)
+        assert min_dist < 2.0, (
+            f"{esk_path.name}: curved wall {wall.identifier} 3D midpoint off by {min_dist:.2f}\""
+        )
     for c_roof, s_roof in zip(canvas.roofs, scene.roofs):
         assert len(s_roof.facets) >= 1
         if len(getattr(c_roof, "outline_points", [])) >= 3:

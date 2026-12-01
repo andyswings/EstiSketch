@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from ..geometry.arc_wall import normalize_signed_angle
 from .parsed import (
     INCH_TO_M,
     Line2D,
@@ -65,7 +66,7 @@ def tessellate_curved_wall_points(
     cx, cy = arc_center
     a0 = math.atan2(start[1] - cy, start[0] - cx)
     a1 = math.atan2(end[1] - cy, end[0] - cx)
-    delta = (a1 - a0 + math.pi) % (2.0 * math.pi) - math.pi
+    delta = normalize_signed_angle(a1 - a0)
     if abs(delta) < 1e-4:
         return [start, end]
 

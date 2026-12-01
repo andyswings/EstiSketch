@@ -10,6 +10,7 @@ from EstiSketch.Canvas import canvas_area
 from EstiSketch.blender_bridge import estisketch_to_hb5 as bridge
 from EstiSketch.blender_bridge import launcher
 from EstiSketch.components import Wall
+from EstiSketch.geometry.arc_wall import arc_wall_point
 from EstiSketch.project_io import open_project, save_project
 
 
@@ -75,6 +76,41 @@ def test_tessellate_curved_wall_points():
     assert pts[-1] == (0.0, 100.0)
     for x, y in pts:
         assert math.hypot(x, y) == pytest.approx(100.0, rel=1e-6)
+
+
+def test_tessellate_curved_wall_points_semicircle_direction():
+    """180-degree arcs in 3D tessellation must match 2D arc_wall_point in both sweep directions."""
+    center = (432.0, 156.0)
+    radius = 96.0
+    for start, end in (
+        ((432.0, 60.0), (432.0, 252.0)),
+        ((432.0, 252.0), (432.0, 60.0)),
+    ):
+        wall = Wall(
+            start=start,
+            end=end,
+            width=6.0,
+            height=96.0,
+            is_curved=True,
+            arc_center=center,
+            arc_radius=radius,
+        )
+        mid_2d = arc_wall_point(wall, 0.5)
+        assert mid_2d == pytest.approx((528.0, 156.0), abs=1e-6)
+
+        pts = bridge.tessellate_curved_wall_points(
+            start=start,
+            end=end,
+            arc_center=center,
+            arc_radius=radius,
+        )
+        # Odd segment counts place the chord midpoint of the center segment at t=0.5.
+        sample_pts = list(pts) + [
+            ((a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5)
+            for a, b in zip(pts[:-1], pts[1:])
+        ]
+        min_dist = min(math.hypot(x - mid_2d[0], y - mid_2d[1]) for x, y in sample_pts)
+        assert min_dist < 1.0
 
 
 def test_find_blender_executable_configured_path(tmp_path):

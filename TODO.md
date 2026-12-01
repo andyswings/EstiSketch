@@ -94,6 +94,12 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Curved Wall 3D 180-Degree Arc Sweep Fix (2026-11-30)
+- [x] Fixed curved semicircular wall inversion in 3D (`11_bay_window_curved_sunroom.esk` and `18_split_wing_curved_gallery_villa.esk`):
+  - `src/EstiSketch/geometry/arc_wall.py`: updated `normalize_signed_angle()` so signed angular spans wrap to closed `[-pi, pi]` (`while delta < -math.pi:`), preserving exact `+pi` vs. `-pi` sweep direction consistently with all 2D Cairo renderers.
+  - `src/EstiSketch/scene_ir/solvers.py`: replaced `(a1 - a0 + math.pi) % (2.0 * math.pi) - math.pi` in `tessellate_curved_wall_points()` (which wrapped `+pi` to `-pi` and flipped 180° curved walls inward in `SceneIR` and Blender export) with `normalize_signed_angle(a1 - a0)`.
+  - Added regression tests in `tests/test_blender_bridge.py` (`test_tessellate_curved_wall_points_semicircle_direction`) and `tests/test_qa_plans.py` validating curved wall 3D `SceneIR` vertices/midpoints match 2D `arc_wall_point(wall, 0.5)`.
+
 ### U-Shaped Multi-Wing Roof Solver & Concave Roof Normal Fix (2026-11-30)
 - [x] Fixed broken U-shaped roof geometry reported on `08_u_shaped_atrium_ranch.esk` (`Canvas/complex_roof.py`, `Canvas/roof_solver.py`, `geometry/roof_solver.py`, `qa_test_plans/plans_complex.py`): added `'u_shape'` classification and exact 3-plane intersection `generate_u_shaped_roof()` solver (handling equal, narrower/wider unequal wings, hip and gable wing ends, and arbitrary rotations), preserved exact auto-generated roof junctions in `intersect_and_clean_lines()`, fixed `build_plane_equations()` concave courtyard inward normals via point-in-polygon detection, fixed Plan 15's swapped T-roof eave/gable wall indices, and regenerated all 20 QA `.esk` archives with 1.00x 3D facet coverage verification in `tests/test_roof_solver.py` and `tests/test_qa_plans.py`.
 

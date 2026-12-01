@@ -35,10 +35,10 @@ def is_curved_wall(wall) -> bool:
 
 
 def normalize_signed_angle(delta: float) -> float:
-    """Wrap an angular span ``delta`` (radians) into ``(-pi, pi]``."""
+    """Wrap an angular span ``delta`` (radians) into ``[-pi, pi]``."""
     while delta > math.pi:
         delta -= 2.0 * math.pi
-    while delta <= -math.pi:
+    while delta < -math.pi:
         delta += 2.0 * math.pi
     return delta
 
