@@ -999,3 +999,175 @@ def test_asymmetric_pitch_split_eave_gable_and_l_t_shapes():
     assert sq_r[0][0][1] == pytest.approx(80.0, abs=1.0)
     assert len(sq_h) == 4
 
+
+def _u_shape_walls(
+    w_total: float = 576.0,
+    d_back: float = 216.0,
+    w_left: float = 180.0,
+    w_right: float = 180.0,
+    d_wings: float = 408.0,
+    wall_t: float = 6.0,
+) -> list[DummyWall]:
+    pts = [
+        (0.0, 0.0),
+        (w_total, 0.0),
+        (w_total, d_wings),
+        (w_total - w_right, d_wings),
+        (w_total - w_right, d_back),
+        (w_left, d_back),
+        (w_left, d_wings),
+        (0.0, d_wings),
+    ]
+    return [
+        DummyWall(f"U{i}", pts[i], pts[(i + 1) % 8], width=wall_t, height=96.0)
+        for i in range(8)
+    ]
+
+
+def _roof_coverage_ratio_3d(roof_3d_facets, outline_pts) -> float:
+    from EstiSketch.geometry.room_holes import polygon_area
+
+    out_area = abs(polygon_area(outline_pts))
+    facet_area = sum(
+        abs(polygon_area([(v[0], v[1]) for v in f.vertices_3d]))
+        for f in roof_3d_facets
+    )
+    return (facet_area / out_area) if out_area > 0 else 0.0
+
+
+def _solve_u_roof_3d(walls, gable_idxs: set[int], pitch_rise: float = 6.0, overhang: float = 18.0):
+    from EstiSketch.Canvas.roof_solver import solve_and_clean_roof
+    from EstiSketch.scene_ir.parsed import (
+        ParsedLevel,
+        ParsedProject,
+        ParsedRoof,
+        ParsedRoofEdge,
+        ParsedWall,
+    )
+    from EstiSketch.scene_ir.solvers import solve_roof_3d
+
+    roof = Roof(
+        identifier="ROOF-U-TEST",
+        roof_type="hip",
+        edges=[
+            RoofEdge(w.identifier, "gable" if i in gable_idxs else "eave")
+            for i, w in enumerate(walls)
+        ],
+        pitch_rise=pitch_rise,
+        overhang=overhang,
+    )
+    solve_and_clean_roof(roof, walls, force_auto_geometry=True)
+    p_walls = [
+        ParsedWall(
+            identifier=w.identifier,
+            set_index=0,
+            wall_index=i,
+            start=w.start,
+            end=w.end,
+            width=w.width,
+            height=96.0,
+            height_at_end=96.0,
+            exterior_wall=True,
+            level_id="lvl1",
+            layer_id="lyr1",
+        )
+        for i, w in enumerate(walls)
+    ]
+    p_roof = ParsedRoof(
+        identifier=roof.identifier,
+        level_id="lvl1",
+        layer_id="lyr1",
+        roof_type=roof.roof_type,
+        pitch_rise=pitch_rise,
+        pitch_run=12.0,
+        overhang=overhang,
+        material="shingles",
+        outline_points=roof.outline_points,
+        ridge_lines=roof.ridge_lines,
+        hip_lines=roof.hip_lines,
+        valley_lines=roof.valley_lines,
+        eave_lines=roof.eave_lines,
+        edges=[
+            ParsedRoofEdge(
+                wall_identifier=w.identifier,
+                edge_type="gable" if i in gable_idxs else "eave",
+            )
+            for i, w in enumerate(walls)
+        ],
+    )
+    proj = ParsedProject(
+        levels=[ParsedLevel(id="lvl1", name="Level 1", elevation=0.0, height=96.0)],
+        walls=p_walls,
+        roofs=[p_roof],
+    )
+    return roof, solve_roof_3d(p_roof, proj)
+
+
+def test_u_shaped_roof_hip_all_eaves() -> None:
+    from EstiSketch.Canvas.complex_roof import (
+        calculate_complex_roof_geometry,
+        classify_polygon_shape,
+        order_walls_into_loop,
+    )
+
+    walls = _u_shape_walls()
+    markings = {w.identifier: "eave" for w in walls}
+    shape, reflex, _ = classify_polygon_shape(order_walls_into_loop(walls, markings))
+    assert shape == "u_shape"
+    assert len(reflex) == 2
+
+    r_lines, h_lines, v_lines, rk_lines, _ev, _out = calculate_complex_roof_geometry(
+        walls, markings, overhang=18.0, pitch_rise=6.0, pitch_run=12.0
+    )
+    assert len(r_lines) == 3
+    assert len(h_lines) == 8
+    assert len(v_lines) == 2
+    assert len(rk_lines) == 0
+
+    roof, solved = _solve_u_roof_3d(walls, gable_idxs=set())
+    assert len(roof.ridge_lines) == 3
+    assert len(roof.hip_lines) == 8
+    assert len(roof.valley_lines) == 2
+    assert len(solved.facets) == 8
+    assert _roof_coverage_ratio_3d(solved.facets, roof.outline_points) == pytest.approx(1.0, abs=0.01)
+    max_z = max(v[2] for f in solved.facets for v in f.vertices_3d)
+    assert max_z == pytest.approx(150.0, abs=0.2)
+
+
+def test_u_shaped_roof_gable_wings_and_unequal_wings() -> None:
+    # (a) Gable wing ends (walls 2 and 6) -> 6 sloped facets + 2 gable infills
+    roof_g, solved_g = _solve_u_roof_3d(_u_shape_walls(), gable_idxs={2, 6})
+    assert len(solved_g.facets) == 6
+    assert len(solved_g.gable_infills) == 2
+    assert _roof_coverage_ratio_3d(solved_g.facets, roof_g.outline_points) == pytest.approx(1.0, abs=0.01)
+
+    # (b) Unequal wing widths: left wing 240" (> bar 216") and right wing 168" (< bar 216")
+    roof_u, solved_u = _solve_u_roof_3d(
+        _u_shape_walls(w_total=624.0, d_back=216.0, w_left=240.0, w_right=168.0, d_wings=420.0),
+        gable_idxs=set(),
+    )
+    assert len(solved_u.facets) == 8
+    assert _roof_coverage_ratio_3d(solved_u.facets, roof_u.outline_points) == pytest.approx(1.0, abs=0.01)
+
+    # (c) Rotated 90 degrees (courtyard facing East)
+    rot_walls = [
+        DummyWall(w.identifier, (-w.start[1], w.start[0]), (-w.end[1], w.end[0]), width=w.width, height=96.0)
+        for w in _u_shape_walls()
+    ]
+    roof_r, solved_r = _solve_u_roof_3d(rot_walls, gable_idxs=set())
+    assert len(solved_r.facets) == 8
+    assert _roof_coverage_ratio_3d(solved_r.facets, roof_r.outline_points) == pytest.approx(1.0, abs=0.01)
+
+
+def test_build_plane_equations_concave_u_inward_normals() -> None:
+    from EstiSketch.geometry.roof_solver import build_plane_equations
+
+    walls = _u_shape_walls()
+    planes = build_plane_equations(walls, overhangs=18.0, pitches=6.0, z_plate=96.0)
+    assert len(planes) == 8
+    # Seg 3 (x=396, right courtyard inner wall): must point +X into right wing, not -X into courtyard
+    assert planes[3].inward_normal[0] == pytest.approx(1.0, abs=1e-6)
+    # Seg 4 (y=216, courtyard back wall): must point -Y into back bar, not +Y into courtyard
+    assert planes[4].inward_normal[1] == pytest.approx(-1.0, abs=1e-6)
+    # Seg 5 (x=180, left courtyard inner wall): must point -X into left wing, not +X into courtyard
+    assert planes[5].inward_normal[0] == pytest.approx(-1.0, abs=1e-6)

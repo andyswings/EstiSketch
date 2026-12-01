@@ -650,8 +650,8 @@ def build_plan_15_t_shaped_farmhouse_porch() -> Tuple[PlanMetadata, QAPlanCanvas
     # Intersecting T-gable roof: East, West, and South stem walls = Gable; other 5 = Eave
     add_roof(
         c,
-        [w_ext[0], w_ext[2], w_ext[3], w_ext[4], w_ext[6]],
-        [w_ext[1], w_ext[5], w_ext[7]],
+        [w_ext[0], w_ext[2], w_ext[3], w_ext[5], w_ext[6]],
+        [w_ext[1], w_ext[4], w_ext[7]],
         pitch_rise=7,
         overhang=18.0,
     )

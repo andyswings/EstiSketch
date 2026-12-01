@@ -16,8 +16,9 @@ from EstiSketch.Canvas.canvas_area import CanvasArea  # noqa: E402
 from EstiSketch.config import DEFAULT_SETTINGS  # noqa: E402
 from EstiSketch.esk_archive import is_esk_archive  # noqa: E402
 from EstiSketch.geometry.design_checks import validate_project_layout_detailed  # noqa: E402
+from EstiSketch.geometry.room_holes import polygon_area  # noqa: E402
 from EstiSketch.project_io import open_project  # noqa: E402
-from EstiSketch.scene_ir.builder import build_scene_ir_from_canvas  # noqa: E402
+from EstiSketch.scene_ir.builder import INCH_TO_M, build_scene_ir_from_canvas  # noqa: E402
 
 QA_DIR = Path(__file__).resolve().parent.parent / "qa_test_plans"
 
@@ -61,7 +62,18 @@ def test_qa_plan_loads_validates_renders_and_builds_3d(esk_path: Path) -> None:
     scene = build_scene_ir_from_canvas(canvas)
     assert len(scene.walls) >= 4
     assert len(scene.rooms) >= 1
-    assert len(scene.roofs) >= 1
+    assert len(scene.roofs) == len(canvas.roofs)
+    for c_roof, s_roof in zip(canvas.roofs, scene.roofs):
+        assert len(s_roof.facets) >= 1
+        if len(getattr(c_roof, "outline_points", [])) >= 3:
+            outline_area = abs(polygon_area(c_roof.outline_points))
+            facet_2d_area = sum(
+                abs(polygon_area([(v[0] / INCH_TO_M, v[1] / INCH_TO_M) for v in f.vertices_m]))
+                for f in s_roof.facets
+            )
+            assert 0.95 <= (facet_2d_area / outline_area) <= 1.05, (
+                f"{esk_path.name}: roof 3D coverage {facet_2d_area / outline_area:.2f}x"
+            )
 
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 800, 600)
     cr = cairo.Context(surf)

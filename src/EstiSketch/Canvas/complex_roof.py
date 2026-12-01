@@ -129,7 +129,12 @@ def classify_polygon_shape(ordered_walls: List[Dict[str, Any]]) -> Tuple[str, Li
     elif n == 6 and len(reflex_indices) == 1:
         return 'l_shape', reflex_indices, convex_indices
     elif n == 8 and len(reflex_indices) == 2:
-        return 't_shape', reflex_indices, convex_indices
+        diff = (reflex_indices[1] - reflex_indices[0]) % n
+        if diff in (1, n - 1):
+            return 'u_shape', reflex_indices, convex_indices
+        if diff in (3, n - 3):
+            return 't_shape', reflex_indices, convex_indices
+        return 'general', reflex_indices, convex_indices
     elif len(reflex_indices) == 0:
         return 'multisided_convex', reflex_indices, convex_indices
     else:
@@ -594,6 +599,221 @@ def generate_t_shaped_roof(
     return ridge_lines, hip_lines, valley_lines, rake_lines, eave_lines, outline_points
 
 
+def _eave_plane_from_item(
+    item: Dict[str, Any],
+    winding_flip: float,
+    overhang: float,
+    default_pitch: float,
+    pitch_run: float,
+) -> Tuple[float, float, float]:
+    """Return roof plane coefficients ``(a, b, d)`` for ``z = a*x + b*y + d`` (inches)."""
+    sx, sy = item['start']
+    ex, ey = item['end']
+    dx = ex - sx
+    dy = ey - sy
+    length = math.hypot(dx, dy) or 1.0
+    n_out = ((-dy / length) * winding_flip, (dx / length) * winding_flip)
+    n_in = (-n_out[0], -n_out[1])
+    off = get_edge_offset(item, overhang)
+    ox = sx + off * n_out[0]
+    oy = sy + off * n_out[1]
+    p_rise = float(item.get('pitch_rise') if item.get('pitch_rise') is not None else default_pitch)
+    slope = p_rise / max(1e-6, float(pitch_run or 12.0))
+    z0 = float(item.get('elevation') if item.get('elevation') is not None else 0.0)
+    a = slope * n_in[0]
+    b = slope * n_in[1]
+    d = z0 - (a * ox + b * oy)
+    return (a, b, d)
+
+
+def _intersect_3_planes_z(
+    p1: Tuple[float, float, float],
+    p2: Tuple[float, float, float],
+    p3: Tuple[float, float, float],
+) -> Optional[Tuple[float, float, float]]:
+    """Intersect three planes ``z = a_i*x + b_i*y + d_i`` returning ``(x, y, z)``."""
+    da1, db1, dd1 = p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]
+    da2, db2, dd2 = p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]
+    det = da1 * db2 - db1 * da2
+    if abs(det) < 1e-9:
+        return None
+    x = (-dd1 * db2 + db1 * dd2) / det
+    y = (-da1 * dd2 + dd1 * da2) / det
+    z = p1[0] * x + p1[1] * y + p1[2]
+    return (x, y, z)
+
+
+def generate_u_shaped_roof(
+    ordered_walls: List[Dict[str, Any]],
+    overhang: float,
+    pitch_rise: float = 6.0,
+    pitch_run: float = 12.0,
+    ratio: float = 0.5,
+    has_edge_overrides: bool = False,
+) -> Tuple[List, List, List, List, List, List]:
+    """Generate a straight-skeleton multi-wing roof for an 8-vertex U-shaped footprint."""
+    n = 8
+    pts = [item['start'] for item in ordered_walls]
+
+    signed_area = 0.0
+    for i in range(n):
+        p1 = pts[i]
+        p2 = pts[(i + 1) % n]
+        signed_area += (p2[0] - p1[0]) * (p2[1] + p1[1])
+    winding_flip = 1.0 if signed_area > 0 else -1.0
+
+    area2 = get_polygon_signed_area(pts) * 2.0
+    reflex: List[int] = []
+    for i in range(n):
+        p_prev = pts[(i - 1) % n]
+        p_curr = pts[i]
+        p_next = pts[(i + 1) % n]
+        dx_a, dy_a = p_curr[0] - p_prev[0], p_curr[1] - p_prev[1]
+        dx_b, dy_b = p_next[0] - p_curr[0], p_next[1] - p_curr[1]
+        cross = dx_a * dy_b - dy_a * dx_b
+        if cross * area2 < -1e-5:
+            reflex.append(i)
+
+    if len(reflex) != 2 or (reflex[1] - reflex[0]) % n not in (1, n - 1):
+        return generate_convex_multisided_roof(ordered_walls, overhang, pitch_rise, pitch_run)
+
+    r_a, r_b = reflex[0], reflex[1]
+    if (r_b - r_a) % n != 1:
+        r_a, r_b = r_b, r_a
+
+    # Canonical index order around U loop (both CW and CCW):
+    #   +0: courtyard back edge (P_court), +1: wing B inner (P_w2in),
+    #   +2: wing B end (P_w2end), +3: wing B outer (P_w2out),
+    #   +4: back bar (P_back), +5: wing A outer (P_w1out),
+    #   +6: wing A end (P_w1end), +7: wing A inner (P_w1in).
+    i_ra = r_a
+    i_rb = (r_a + 1) % n
+    i_w2in = (r_a + 2) % n
+    i_w2ot = (r_a + 3) % n
+    i_bc2 = (r_a + 4) % n
+    i_bc1 = (r_a + 5) % n
+    i_w1ot = (r_a + 6) % n
+    i_w1in = (r_a + 7) % n
+
+    c_ext = [
+        get_corner_at_vertex(pts, ordered_walls, i, overhang, winding_flip) for i in range(n)
+    ]
+    planes = [
+        _eave_plane_from_item(ordered_walls[i], winding_flip, overhang, pitch_rise, pitch_run)
+        for i in range(n)
+    ]
+    p_court = planes[i_ra]
+    p_back = planes[i_bc2]
+
+    ridge_lines: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []
+    hip_lines: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []
+    valley_lines: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []
+    rake_lines: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []
+    eave_lines: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []
+
+    def _solve_u_wing(
+        p_w_out: Tuple[float, float, float],
+        p_w_end: Tuple[float, float, float],
+        p_w_in: Tuple[float, float, float],
+        end_edge_type: str,
+        i_corner_back: int,
+        i_corner_reflex: int,
+        i_corner_wot: int,
+        i_corner_win: int,
+    ) -> Optional[Tuple[float, float]]:
+        j_out = _intersect_3_planes_z(p_back, p_court, p_w_out)
+        j_in = _intersect_3_planes_z(p_w_out, p_w_in, p_court)
+        if j_out is None or j_in is None:
+            return None
+
+        c_bc_ext = c_ext[i_corner_back]
+        c_r_ext = c_ext[i_corner_reflex]
+        c_wot_ext = c_ext[i_corner_wot]
+        c_win_ext = c_ext[i_corner_win]
+
+        z_bar = j_out[2]
+        z_wing = j_in[2]
+        if abs(z_wing - z_bar) <= 0.5:
+            j_pt = (j_out[0], j_out[1])
+            bar_end = j_pt
+            wing_start = j_pt
+            hip_lines.append((j_pt, c_bc_ext))
+            valley_lines.append((j_pt, c_r_ext))
+        elif z_wing < z_bar:
+            j_high = (j_out[0], j_out[1])
+            j_low = (j_in[0], j_in[1])
+            bar_end = j_high
+            wing_start = j_low
+            hip_lines.append((j_high, c_bc_ext))
+            hip_lines.append((j_high, j_low))
+            valley_lines.append((j_low, c_r_ext))
+        else:
+            j_low_3 = _intersect_3_planes_z(p_back, p_court, p_w_in)
+            j_high_3 = _intersect_3_planes_z(p_back, p_w_in, p_w_out)
+            if j_low_3 is None or j_high_3 is None:
+                return None
+            j_low = (j_low_3[0], j_low_3[1])
+            j_high = (j_high_3[0], j_high_3[1])
+            bar_end = j_low
+            wing_start = j_high
+            hip_lines.append((j_high, c_bc_ext))
+            valley_lines.append((j_high, j_low))
+            valley_lines.append((j_low, c_r_ext))
+
+        if end_edge_type == 'gable':
+            # Ridge direction shared by p_w_out and p_w_in: (b_out - b_in, a_in - a_out)
+            r_dir = (p_w_out[1] - p_w_in[1], p_w_in[0] - p_w_out[0])
+            end_vec = (c_win_ext[0] - c_wot_ext[0], c_win_ext[1] - c_wot_ext[1])
+            e_pt = _intersect_ray_lines(wing_start, r_dir, c_wot_ext, end_vec)
+            if e_pt is not None:
+                ridge_lines.append((wing_start, e_pt))
+            rake_lines.append((c_wot_ext, c_win_ext))
+        else:
+            e_3 = _intersect_3_planes_z(p_w_out, p_w_in, p_w_end)
+            e_pt = (e_3[0], e_3[1]) if e_3 is not None else wing_start
+            ux = pts[i_corner_wot][0] - pts[i_corner_back][0]
+            uy = pts[i_corner_wot][1] - pts[i_corner_back][1]
+            ulen = math.hypot(ux, uy) or 1.0
+            fwd = (e_pt[0] - wing_start[0]) * (ux / ulen) + (e_pt[1] - wing_start[1]) * (uy / ulen)
+            if fwd > 0.5:
+                ridge_lines.append((wing_start, e_pt))
+                hip_lines.append((e_pt, c_wot_ext))
+                hip_lines.append((e_pt, c_win_ext))
+            else:
+                hip_lines.append((wing_start, c_wot_ext))
+                hip_lines.append((wing_start, c_win_ext))
+            eave_lines.append((c_wot_ext, c_win_ext))
+
+        return bar_end
+
+    # Wing 2 (starts at reflex vertex r_b): outer wall seg i_w2ot, end seg i_w2in, inner seg i_rb
+    bar_end_2 = _solve_u_wing(
+        planes[i_w2ot], planes[i_w2in], planes[i_rb],
+        ordered_walls[i_w2in].get('edge_type', 'eave'),
+        i_bc2, i_rb, i_w2ot, i_w2in,
+    )
+    # Wing 1 (ends at reflex vertex r_a): outer wall seg i_bc1, end seg i_w1ot, inner seg i_w1in
+    bar_end_1 = _solve_u_wing(
+        planes[i_bc1], planes[i_w1ot], planes[i_w1in],
+        ordered_walls[i_w1ot].get('edge_type', 'eave'),
+        i_bc1, i_ra, i_w1ot, i_w1in,
+    )
+
+    if bar_end_2 is None or bar_end_1 is None:
+        return generate_convex_multisided_roof(ordered_walls, overhang, pitch_rise, pitch_run)
+
+    bar_dx = pts[i_bc1][0] - pts[i_bc2][0]
+    bar_dy = pts[i_bc1][1] - pts[i_bc2][1]
+    bar_len = math.hypot(bar_dx, bar_dy) or 1.0
+    rx, ry = bar_end_1[0] - bar_end_2[0], bar_end_1[1] - bar_end_2[1]
+    ridge_dot = (rx * bar_dx + ry * bar_dy) / bar_len
+    if ridge_dot > 0.5:
+        ridge_lines.append((bar_end_2, bar_end_1))
+
+    outline_points = calculate_polygon_outline(ordered_walls, overhang)
+    return ridge_lines, hip_lines, valley_lines, rake_lines, eave_lines, outline_points
+
+
 def generate_convex_multisided_roof(
     ordered_walls: List[Dict[str, Any]],
     overhang: float,
@@ -1015,6 +1235,13 @@ def calculate_complex_roof_geometry(
     # 2. T-shaped house
     if shape == 't_shape':
         return generate_t_shaped_roof(
+            ordered_walls, overhang, pitch_rise, pitch_run, ratio,
+            has_edge_overrides=has_edge_overrides,
+        )
+
+    # 3. U-shaped house
+    if shape == 'u_shape':
+        return generate_u_shaped_roof(
             ordered_walls, overhang, pitch_rise, pitch_run, ratio,
             has_edge_overrides=has_edge_overrides,
         )

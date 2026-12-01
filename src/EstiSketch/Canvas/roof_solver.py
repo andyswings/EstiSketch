@@ -309,6 +309,22 @@ def intersect_and_clean_lines(
     if not lines:
         return []
 
+    if all(getattr(l, "is_auto_generated", False) for l in lines):
+        return [
+            RoofLine(
+                identifier=l.identifier,
+                start=l.start,
+                end=l.end,
+                line_type=l.line_type,
+                pitch_rise=l.pitch_rise,
+                overhang=l.overhang,
+                is_auto_generated=True,
+                wall_identifier=getattr(l, "wall_identifier", ""),
+            )
+            for l in lines
+            if pt_distance(l.start, l.end) > 0.5
+        ]
+
     # First pass: Straighten angles & snap to wall segments
     straightened_lines = []
     for l in lines:
@@ -356,7 +372,10 @@ def intersect_and_clean_lines(
             l2 = mutable_lines[j]
 
             # Hip and valley lines pass through wall corners to reach the overhang.
-            # Do NOT trim hips or valleys against wall edge lines (eave/rake/tie_in).
+            # Do NOT trim hips or valleys against wall edge lines (eave/rake/tie_in),
+            # and never distort pairs of exact auto-generated roof lines.
+            if l1.get("auto") and l2.get("auto"):
+                continue
             t1, t2 = l1["type"], l2["type"]
             if (t1 in ("hip", "valley") and t2 in ("eave", "rake", "tie_in")) or \
                (t2 in ("hip", "valley") and t1 in ("eave", "rake", "tie_in")):
