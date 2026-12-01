@@ -18,7 +18,10 @@ from EstiSketch.config import DEFAULT_SETTINGS  # noqa: E402
 from EstiSketch.esk_archive import is_esk_archive  # noqa: E402
 from EstiSketch.geometry.arc_wall import arc_wall_point  # noqa: E402
 from EstiSketch.geometry.design_checks import validate_project_layout_detailed  # noqa: E402
-from EstiSketch.geometry.room_holes import polygon_area  # noqa: E402
+from EstiSketch.geometry.room_holes import (  # noqa: E402
+    polygon_area,
+    stair_footprint_parts,
+)
 from EstiSketch.project_io import open_project  # noqa: E402
 from EstiSketch.scene_ir.builder import (  # noqa: E402
     INCH_TO_M,
@@ -155,6 +158,51 @@ def test_qa_plan_loads_validates_renders_and_builds_3d(esk_path: Path) -> None:
         for sw in sloped_walls:
             wall_peak_m = max(sw.height, sw.height_at_end) * INCH_TO_M
             assert abs(wall_peak_m - roof_peak_m) < 0.02
+
+    layer_to_lvl = {ly.id: ly.level_id for ly in canvas.layers}
+    wall_lvl_by_id = {
+        w.identifier: layer_to_lvl.get(getattr(w, "layer_id", ""), "")
+        for w in all_canvas_walls
+    }
+    for c_roof, s_roof in zip(canvas.roofs, scene.roofs):
+        bound_lvls = {
+            wall_lvl_by_id[e.wall_identifier]
+            for e in getattr(c_roof, "edges", [])
+            if getattr(e, "wall_identifier", "") in wall_lvl_by_id
+        }
+        if bound_lvls:
+            assert s_roof.level_id in bound_lvls, (
+                f"{esk_path.name}: roof {s_roof.id} level {s_roof.level_id} not in {bound_lvls}"
+            )
+            for infill in s_roof.gable_infills:
+                assert infill.level_id in bound_lvls
+
+    for stair in canvas.stairs:
+        if getattr(stair, "stair_type", "straight") == "spiral":
+            continue
+        parts = stair_footprint_parts(stair)
+        best_gap = 999.0
+        for lvl_id in (stair.start_level_id, stair.end_level_id):
+            lvl_walls = [
+                w for w in all_canvas_walls if layer_to_lvl.get(w.layer_id, "") == lvl_id
+            ]
+            for part in parts:
+                for i in range(len(part)):
+                    a, b = part[i], part[(i + 1) % len(part)]
+                    mx, my = (a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5
+                    for w in lvl_walls:
+                        dx, dy = w.end[0] - w.start[0], w.end[1] - w.start[1]
+                        l2 = dx * dx + dy * dy
+                        t = 0.0 if l2 < 1e-9 else max(
+                            0.0, min(1.0, ((mx - w.start[0]) * dx + (my - w.start[1]) * dy) / l2)
+                        )
+                        dist = math.hypot(mx - (w.start[0] + t * dx), my - (w.start[1] + t * dy))
+                        gap = dist - float(getattr(w, "width", 6.0) or 6.0) * 0.5
+                        if gap < best_gap:
+                            best_gap = gap
+        assert best_gap <= 6.0, (
+            f"{esk_path.name}: stair {stair.identifier} not adjacent to a wall (gap={best_gap:.1f}\")"
+        )
 
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 800, 600)
     cr = cairo.Context(surf)

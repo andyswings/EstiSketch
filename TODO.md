@@ -94,6 +94,13 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Roof/Gable Level Isolation, Bathroom Wall Enclosure & Colonial Stair/Door Checks (2026-11-30)
+- [x] Fixed floating Level 2 gables in 3D level isolation, enforced full wall enclosure for bathrooms/powder rooms and stair-vs-door clearance across both stair levels, and redesigned QA Plan 13 + stairs on Plans 14, 17, and 20:
+  - `src/EstiSketch/Canvas/events_roof.py`, `src/EstiSketch/scene_ir/parsed.py`, `src/EstiSketch/scene_ir/schema.py`, `src/EstiSketch/scene_ir/builder.py`, `rust/crates/estisketch_3d_core/src/scene_ir.rs`, `rust/crates/estisketch_3d_core/src/mesher.rs`: resolved roof `layer_id`/`level_id` from bound walls (picking highest wall elevation rather than `active_layer_id`) and carried `GableInfillIR.level_id` through to `MeshPart`, hiding Level 2 roofs and gable infills cleanly when isolating Level 1.
+  - `src/EstiSketch/geometry/design_checks.py`: added `bathroom_enclosure_violations()` requiring bathrooms/powder rooms to be bounded by walls on all sides, and extended `stair_landing_and_access_violations()` to check operable doors for both swing and 24" ingress/egress clearance on BOTH `start_level_id` and `end_level_id` (also fixing a tight 17.75" U-stair back clearance in `src/EstiSketch/floor_plan_generator/builder.py`).
+  - `qa_test_plans/plans_complex.py`: enclosed Level 1 Powder Room in Plan 13 (`13_simple_two_story_colonial.esk`), hugged the straight stair against the North exterior wall with generous door clearance on Levels 1 & 2, tucked stairs flush against walls with clean door clearances on Plans 14, 17, and 20, and regenerated all 20 QA `.esk` archives and guides.
+  - Rebuilt staged native extension via `python3 packaging/build_native_3d.py` and added regression tests in `rust/crates/estisketch_3d_core/src/mesher.rs`, `tests/test_design_checks.py`, and `tests/test_qa_plans.py`.
+
 ### Cathedral Pitched Ceilings & Chalet Gable Pitch Fix (2026-11-30)
 - [x] Added pitched/cathedral ceiling support end-to-end and fixed `12_cathedral_sloped_wall_chalet.esk` so sloped walls and vaulted ceiling match the 10/12 gable roof:
   - `Room` (`src/EstiSketch/components.py`), XML serialization (`src/EstiSketch/project_io.py`), `ParsedRoom` (`src/EstiSketch/scene_ir/parsed.py`), and `RoomPropertiesWidget` (`src/EstiSketch/Dialogs/properties_dock.py`): added backwards-compatible `ceiling_type` (`"flat"` | `"cathedral"`) persisted via `<CeilingType>`.

@@ -837,7 +837,7 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
     }
 
     // Gable wall infills (stay visible when roofs are hidden since they belong to exterior walls)
-    let mut gables_by_finish: BTreeMap<String, MeshBuilder> = BTreeMap::new();
+    let mut gables_by_lvl_finish: BTreeMap<(String, String), MeshBuilder> = BTreeMap::new();
     for g in &roof.gable_infills {
         let a = Vec2::new(g.p_start_m[0] as f32, g.p_start_m[1] as f32);
         let b = Vec2::new(g.p_end_m[0] as f32, g.p_end_m[1] as f32);
@@ -856,12 +856,17 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
             continue;
         }
 
+        let lvl_id = if g.level_id.is_empty() {
+            roof.level_id.clone()
+        } else {
+            g.level_id.clone()
+        };
         let finish = if g.finish.is_empty() {
             ext_finish.to_string()
         } else {
             g.finish.clone()
         };
-        let mb = gables_by_finish.entry(finish).or_default();
+        let mb = gables_by_lvl_finish.entry((lvl_id, finish)).or_default();
 
         let l0 = Vec3::new(a.x, a.y, zb);
         let l1 = Vec3::new(b.x, b.y, zb);
@@ -877,11 +882,11 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
         mb.push_quad(r0, r1, l1, l0);
     }
 
-    for (finish, mb) in gables_by_finish {
+    for ((lvl_id, finish), mb) in gables_by_lvl_finish {
         if let Some(p) = mb.into_part(
             &roof.id,
             "roof",
-            &roof.level_id,
+            &lvl_id,
             "GableInfill",
             PartFlags {
                 is_roof_or_ceiling: false,
@@ -1343,6 +1348,7 @@ mod tests {
                     z_peak_m: 3.6,
                     thickness_m: 0.14,
                     finish: "Siding".into(),
+                    level_id: "lvl_1".into(),
                 }],
             }],
             footers: vec![FooterIR {
@@ -2164,5 +2170,76 @@ mod tests {
             max_z < 5.0 && max_z > 4.98,
             "expected ceiling tucked just below 5.0m ridge: {max_z}"
         );
+    }
+
+    #[test]
+    fn upper_level_gable_infill_hidden_when_level_1_isolated() {
+        let scene = SceneIR {
+            schema_version: crate::scene_ir::SCENE_IR_SCHEMA_VERSION,
+            plan_center_in: [0.0, 0.0],
+            sun: SunIR::default(),
+            levels: vec![
+                LevelIR {
+                    id: "lvl_1".into(),
+                    name: "Level 1".into(),
+                    elevation_m: 0.0,
+                    height_m: 2.4384,
+                    floor_thickness_m: 0.254,
+                },
+                LevelIR {
+                    id: "lvl_2".into(),
+                    name: "Level 2".into(),
+                    elevation_m: 2.6924,
+                    height_m: 2.4384,
+                    floor_thickness_m: 0.254,
+                },
+            ],
+            walls: vec![],
+            openings: vec![],
+            rooms: vec![],
+            roofs: vec![RoofIR {
+                id: "roof_l2".into(),
+                level_id: "lvl_2".into(),
+                material: "asphalt_shingle".into(),
+                thickness_m: 0.20,
+                facets: vec![],
+                gable_infills: vec![GableInfillIR {
+                    p_start_m: [-3.0, -2.0],
+                    p_end_m: [-3.0, 2.0],
+                    p_peak_m: [-3.0, 0.0],
+                    z_base_m: 5.1308,
+                    z_peak_m: 6.9596,
+                    thickness_m: 0.14,
+                    finish: "Drywall".into(),
+                    level_id: "lvl_2".into(),
+                }],
+            }],
+            footers: vec![],
+            rim_bands: vec![],
+            stairs: vec![],
+            fixtures: vec![],
+            custom_assets: vec![],
+        };
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
+        let built = build_scene_mesh(&state);
+        let infill = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "roof_l2" && p.sub_part == "GableInfill")
+            .expect("Level 2 gable infill part");
+        assert_eq!(infill.level_id, "lvl_2");
+        let filter = crate::picking::PickFilter {
+            hide_roofs: false,
+            dollhouse_level_id: Some("lvl_1".into()),
+            level_cutoff_z_m: Some(2.4384),
+        };
+        assert!(!crate::picking::is_part_visible(
+            &infill.level_id,
+            infill.is_roof_or_ceiling,
+            infill.z_min_m,
+            infill.z_max_m,
+            &filter,
+        ));
     }
 }

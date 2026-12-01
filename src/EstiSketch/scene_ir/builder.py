@@ -424,6 +424,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                     z_peak_m=infill.z_peak * INCH_TO_M,
                     thickness_m=max(0.02, infill.thickness * INCH_TO_M),
                     finish=ext_siding or "Drywall",
+                    level_id=infill.level_id,
                 )
             )
         roofs_ir.append(

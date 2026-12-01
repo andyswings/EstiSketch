@@ -716,16 +716,21 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                         )
                     )
 
+            level_elev_by_id = {lvl.id: lvl.elevation for lvl in levels}
             layer_id = r_el.get("layer_id", "") or ""
-            if layer_id and layer_id in layer_to_level and layer_to_level[layer_id]:
+            inferred_lvl = ""
+            best_elev = -1e9
+            for edge in edges:
+                cand_lvl = wall_level_by_id.get(edge.wall_identifier, "")
+                if cand_lvl and level_elev_by_id.get(cand_lvl, 0.0) >= best_elev:
+                    best_elev = level_elev_by_id.get(cand_lvl, 0.0)
+                    inferred_lvl = cand_lvl
+            if inferred_lvl:
+                level_id = inferred_lvl
+            elif layer_id and layer_id in layer_to_level and layer_to_level[layer_id]:
                 level_id = layer_to_level[layer_id]
             else:
-                inferred_lvl = ""
-                for edge in edges:
-                    if edge.wall_identifier in wall_level_by_id:
-                        inferred_lvl = wall_level_by_id[edge.wall_identifier]
-                        break
-                level_id = inferred_lvl or default_level_id
+                level_id = default_level_id
 
             outline_pts: list[Point2D] = []
             out_el = r_el.find("Outline")
@@ -1157,16 +1162,21 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 )
             )
 
+        level_elev_by_id = {lvl.id: lvl.elevation for lvl in levels}
         layer_id = _coerce_str(getattr(roof, "layer_id", ""))
-        if layer_id and layer_id in layer_to_level and layer_to_level[layer_id]:
+        inferred_lvl = ""
+        best_elev = -1e9
+        for edge in edges:
+            cand_lvl = wall_level_by_id.get(edge.wall_identifier, "")
+            if cand_lvl and level_elev_by_id.get(cand_lvl, 0.0) >= best_elev:
+                best_elev = level_elev_by_id.get(cand_lvl, 0.0)
+                inferred_lvl = cand_lvl
+        if inferred_lvl:
+            level_id = inferred_lvl
+        elif layer_id and layer_id in layer_to_level and layer_to_level[layer_id]:
             level_id = layer_to_level[layer_id]
         else:
-            inferred_lvl = ""
-            for edge in edges:
-                if edge.wall_identifier in wall_level_by_id:
-                    inferred_lvl = wall_level_by_id[edge.wall_identifier]
-                    break
-            level_id = inferred_lvl or default_level_id
+            level_id = default_level_id
 
         outline_pts = [
             _coerce_point2d(pt) for pt in _iter_seq(getattr(roof, "outline_points", []))

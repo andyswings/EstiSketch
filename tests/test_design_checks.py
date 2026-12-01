@@ -23,8 +23,9 @@ from EstiSketch.components import (  # noqa: E402
     Window,
 )
 from EstiSketch.geometry.design_checks import (  # noqa: E402
-    bathtub_drain_wall_violations,
     bathroom_clearance_violations,
+    bathroom_enclosure_violations,
+    bathtub_drain_wall_violations,
     clamp_fixture_out_of_walls,
     door_swing_direction_violations,
     fixture_door_violations,
@@ -469,4 +470,85 @@ def test_fixture_window_violations_and_sill_clearance() -> None:
     l2_hood = Fixture("range_hood", x=100.0, y=13.0, layer_id="l2")
     assert fixture_window_violations(
         [opp_hood, l2_hood], [(w_n, win_kitchen, 100.0 / 240.0)], layer_map
+    ) == []
+
+
+def test_bathroom_enclosure_and_upstairs_stair_door_clearance() -> None:
+    layer_map = {"l1": "lvl1", "l2": "lvl2"}
+    levels = [
+        Level(id="lvl1", name="Level 1", elevation=0.0, height=96.0),
+        Level(id="lvl2", name="Level 2", elevation=106.0, height=96.0),
+    ]
+
+    # 1. Bathroom missing an interior dividing wall is flagged by bathroom_enclosure_violations
+    ext = [
+        Wall((0.0, 0.0), (240.0, 0.0), 6.0, 96.0, layer_id="l1"),
+        Wall((240.0, 0.0), (240.0, 180.0), 6.0, 96.0, layer_id="l1"),
+        Wall((240.0, 180.0), (0.0, 180.0), 6.0, 96.0, layer_id="l1"),
+        Wall((0.0, 180.0), (0.0, 0.0), 6.0, 96.0, layer_id="l1"),
+        Wall((0.0, 96.0), (120.0, 96.0), 4.5, 96.0, layer_id="l1"),
+    ]
+    powder = Room([(0.0, 96.0), (120.0, 96.0), (120.0, 180.0), (0.0, 180.0)], 96.0, layer_id="l1")
+    powder.name = "Powder Room"
+    powder.room_type = "bathroom"
+    viols = bathroom_enclosure_violations([powder], ext, layer_map)
+    assert len(viols) == 1
+    assert "unwalled open side" in viols[0]
+
+    # Adding the missing wall encloses all 4 sides cleanly
+    closing_wall = Wall((120.0, 96.0), (120.0, 180.0), 4.5, 96.0, layer_id="l1")
+    assert bathroom_enclosure_violations([powder], ext + [closing_wall], layer_map) == []
+
+    # 2. Upstairs door whose 24" ingress/egress zone hits the stair footprint is flagged
+    w2_n = Wall((0.0, 0.0), (240.0, 0.0), 6.0, 96.0, layer_id="l2")
+    w2_e = Wall((240.0, 0.0), (240.0, 180.0), 6.0, 96.0, layer_id="l2")
+    w2_s = Wall((240.0, 180.0), (0.0, 180.0), 6.0, 96.0, layer_id="l2")
+    w2_w = Wall((0.0, 180.0), (0.0, 0.0), 6.0, 96.0, layer_id="l2")
+    w2_div = Wall((0.0, 60.0), (240.0, 60.0), 4.5, 96.0, layer_id="l2")
+    hall2 = Room([(0.0, 0.0), (240.0, 0.0), (240.0, 60.0), (0.0, 60.0)], 96.0, layer_id="l2")
+    bed2 = Room([(0.0, 60.0), (240.0, 60.0), (240.0, 180.0), (0.0, 180.0)], 96.0, layer_id="l2")
+    hall1 = Room([(0.0, 0.0), (240.0, 0.0), (240.0, 180.0), (0.0, 180.0)], 96.0, layer_id="l1")
+    stair = Stair(
+        start_point=(48.0, 21.0),
+        direction_angle=0.0,
+        start_level_id="lvl1",
+        end_level_id="lvl2",
+        stair_type="straight",
+        width=36.0,
+        total_rise=106.0,
+        num_steps=14,
+        tread_depth=10.5,
+        layer_id="l1",
+    )
+    door_up = Door(
+        door_type="single",
+        width=32.0,
+        height=80.0,
+        swing="left",
+        orientation="inswing",
+        layer_id="l2",
+    )
+    bad_viols = stair_landing_and_access_violations(
+        [stair],
+        ext + [closing_wall, w2_n, w2_e, w2_s, w2_w, w2_div],
+        [hall1, hall2, bed2],
+        [(w2_div, door_up, 0.5)],
+        [],
+        levels,
+        layer_map,
+    )
+    assert any("lacks ingress/egress clearance" in msg for msg in bad_viols)
+
+    # Shifting w2_div South to y=120 provides 81" hallway clearance in front of the stair
+    w2_div_clear = Wall((0.0, 120.0), (240.0, 120.0), 4.5, 96.0, layer_id="l2")
+    hall2_c = Room([(0.0, 0.0), (240.0, 0.0), (240.0, 120.0), (0.0, 120.0)], 96.0, layer_id="l2")
+    bed2_c = Room([(0.0, 120.0), (240.0, 120.0), (240.0, 180.0), (0.0, 180.0)], 96.0, layer_id="l2")
+    assert stair_landing_and_access_violations(
+        [stair],
+        ext + [closing_wall, w2_n, w2_e, w2_s, w2_w, w2_div_clear],
+        [hall1, hall2_c, bed2_c],
+        [(w2_div_clear, door_up, 0.5)],
+        [],
+        levels,
+        layer_map,
     ) == []

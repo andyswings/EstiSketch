@@ -328,15 +328,15 @@ def build_plan_13_simple_two_story_colonial() -> Tuple[PlanMetadata, QAPlanCanva
 
     # Level 1 (32' x 24')
     w1_top, w1_right, w1_bot, w1_left = add_closed_wall_loop(c, box, ext_w, h, lyr1.id)
-    w1_div_v = add_interior_wall(c, (156.0, 0.0), (156.0, 120.0), int_w, h, lyr1.id)
-    w1_bath = add_interior_wall(c, (0.0, 120.0), (156.0, 120.0), int_w, h, lyr1.id)
+    w1_div_v = add_interior_wall(c, (156.0, 0.0), (156.0, 288.0), int_w, h, lyr1.id)
+    w1_bath = add_interior_wall(c, (0.0, 192.0), (156.0, 192.0), int_w, h, lyr1.id)
 
     add_room(
-        c, "Kitchen / Dining", [(0.0, 0.0), (156.0, 0.0), (156.0, 120.0), (0.0, 120.0)],
+        c, "Kitchen / Dining", [(0.0, 0.0), (156.0, 0.0), (156.0, 192.0), (0.0, 192.0)],
         h, lyr1.id, room_type="kitchen", floor_pattern="tile_grid", room_number="101",
     )
     add_room(
-        c, "Powder Room", [(0.0, 120.0), (156.0, 120.0), (156.0, 288.0), (0.0, 288.0)],
+        c, "Powder Room", [(0.0, 192.0), (156.0, 192.0), (156.0, 288.0), (0.0, 288.0)],
         h, lyr1.id, room_type="bathroom", floor_pattern="tile_hex", room_number="102",
     )
     add_room(
@@ -345,45 +345,45 @@ def build_plan_13_simple_two_story_colonial() -> Tuple[PlanMetadata, QAPlanCanva
     )
 
     add_door(c, w1_bot, 270.0, "single", 36.0, 80.0, lyr1.id, axis="x", swing="left")
-    add_door(c, w1_div_v, 60.0, "frame", 48.0, 80.0, lyr1.id, axis="y")
-    add_door(c, w1_bath, 100.0, "single", 30.0, 80.0, lyr1.id, axis="x", swing="left")
+    add_door(c, w1_div_v, 114.0, "frame", 48.0, 80.0, lyr1.id, axis="y")
+    add_door(c, w1_div_v, 240.0, "single", 30.0, 80.0, lyr1.id, axis="y", swing="right")
     add_window(c, w1_top, 60.0, "casement", 36.0, 36.0, lyr1.id, axis="x")
-    add_window(c, w1_top, 270.0, "double_hung", 48.0, 48.0, lyr1.id, axis="x")
+    add_window(c, w1_right, 160.0, "double_hung", 48.0, 48.0, lyr1.id, axis="y")
 
     add_fixture(c, "refrigerator", 24.0, 18.0, 0.0, lyr1.id)
     add_fixture(c, "sink_base_cabinet", 60.0, 15.0, 0.0, lyr1.id)
     add_fixture(c, "range_stove", 93.0, 16.0, 0.0, lyr1.id)
     add_fixture(c, "toilet", 28.0, 271.0, 180.0, lyr1.id)
     add_fixture(c, "pedestal_sink", 70.0, 275.0, 180.0, lyr1.id)
-    add_fixture(c, "sofa", 340.0, 190.0, 90.0, lyr1.id)
+    add_fixture(c, "sofa", 280.0, 180.0, 90.0, lyr1.id)
 
-    # Straight stair at (198, 72) going East (+X) 136.5" -> ends at x=334.5 (46.5" top landing)
+    # Straight stair flush against North exterior wall at (204, 21) going East (+X) 136.5" -> x=340.5
     add_stair(
-        c, (198.0, 72.0), 0.0, lvl1.id, lvl2.id, lyr1.id,
+        c, (204.0, 21.0), 0.0, lvl1.id, lvl2.id, lyr1.id,
         stair_type="straight", width=36.0, total_rise=106.0, num_steps=14, tread_depth=10.5,
     )
 
     # Level 2
     w2_top, w2_right, w2_bot, w2_left = add_closed_wall_loop(c, box, ext_w, h, lyr2.id)
     w2_h_hall = add_interior_wall(c, (0.0, 120.0), (384.0, 120.0), int_w, h, lyr2.id)
-    w2_v_n = add_interior_wall(c, (168.0, 0.0), (168.0, 120.0), int_w, h, lyr2.id)
-    w2_v_s = add_interior_wall(c, (168.0, 120.0), (168.0, 288.0), int_w, h, lyr2.id)
+    w2_v_n = add_interior_wall(c, (132.0, 0.0), (132.0, 120.0), int_w, h, lyr2.id)
+    w2_v_s = add_interior_wall(c, (180.0, 120.0), (180.0, 288.0), int_w, h, lyr2.id)
     w2_v_bath = add_interior_wall(c, (264.0, 120.0), (264.0, 288.0), int_w, h, lyr2.id)
 
     add_room(
-        c, "Upper Hall", [(168.0, 0.0), (384.0, 0.0), (384.0, 120.0), (168.0, 120.0)],
+        c, "Upper Hall", [(132.0, 0.0), (384.0, 0.0), (384.0, 120.0), (132.0, 120.0)],
         h, lyr2.id, room_type="hallway", floor_pattern="wood_plank", room_number="201",
     )
     add_room(
-        c, "Bedroom 1", [(0.0, 0.0), (168.0, 0.0), (168.0, 120.0), (0.0, 120.0)],
+        c, "Bedroom 1", [(0.0, 0.0), (132.0, 0.0), (132.0, 120.0), (0.0, 120.0)],
         h, lyr2.id, room_type="bedroom", floor_pattern="carpet", room_number="202",
     )
     add_room(
-        c, "Bedroom 2", [(0.0, 120.0), (168.0, 120.0), (168.0, 288.0), (0.0, 288.0)],
+        c, "Bedroom 2", [(0.0, 120.0), (180.0, 120.0), (180.0, 288.0), (0.0, 288.0)],
         h, lyr2.id, room_type="bedroom", floor_pattern="carpet", room_number="203",
     )
     add_room(
-        c, "Full Bath", [(168.0, 120.0), (264.0, 120.0), (264.0, 288.0), (168.0, 288.0)],
+        c, "Full Bath", [(180.0, 120.0), (264.0, 120.0), (264.0, 288.0), (180.0, 288.0)],
         h, lyr2.id, room_type="bathroom", floor_pattern="tile_grid", room_number="204",
     )
     add_room(
@@ -391,19 +391,19 @@ def build_plan_13_simple_two_story_colonial() -> Tuple[PlanMetadata, QAPlanCanva
         h, lyr2.id, room_type="bedroom", floor_pattern="carpet", room_number="205",
     )
 
-    add_door(c, w2_v_n, 60.0, "single", 32.0, 80.0, lyr2.id, axis="y", swing="left")
-    add_door(c, w2_h_hall, 120.0, "single", 32.0, 80.0, lyr2.id, axis="x", swing="left")
-    add_door(c, w2_h_hall, 216.0, "single", 30.0, 80.0, lyr2.id, axis="x", swing="left")
+    add_door(c, w2_v_n, 84.0, "single", 32.0, 80.0, lyr2.id, axis="y", swing="left")
+    add_door(c, w2_h_hall, 156.0, "single", 32.0, 80.0, lyr2.id, axis="x", swing="left")
+    add_door(c, w2_h_hall, 222.0, "single", 30.0, 80.0, lyr2.id, axis="x", swing="left")
     add_door(c, w2_h_hall, 324.0, "single", 32.0, 80.0, lyr2.id, axis="x", swing="right")
-    add_window(c, w2_top, 84.0, "double_hung", 42.0, 48.0, lyr2.id, axis="x")
+    add_window(c, w2_top, 66.0, "double_hung", 42.0, 48.0, lyr2.id, axis="x")
     add_window(c, w2_bot, 84.0, "double_hung", 42.0, 48.0, lyr2.id, axis="x")
     add_window(c, w2_bot, 324.0, "double_hung", 42.0, 48.0, lyr2.id, axis="x")
 
-    add_fixture(c, "bed_twin", 60.0, 42.0, 0.0, lyr2.id)
+    add_fixture(c, "bed_twin", 48.0, 42.0, 0.0, lyr2.id)
     add_fixture(c, "bed_queen", 80.0, 240.0, 180.0, lyr2.id)
     add_fixture(c, "bathtub", 231.0, 270.0, 180.0, lyr2.id)
-    add_fixture(c, "toilet", 190.0, 271.0, 180.0, lyr2.id)
-    add_fixture(c, "vanity_single", 248.0, 200.0, 90.0, lyr2.id)
+    add_fixture(c, "toilet", 198.0, 180.0, 270.0, lyr2.id)
+    add_fixture(c, "vanity_single", 248.0, 220.0, 90.0, lyr2.id)
     add_fixture(c, "bed_twin", 324.0, 240.0, 180.0, lyr2.id)
 
     add_roof(c, [w2_top, w2_bot], [w2_left, w2_right], pitch_rise=6, overhang=18.0)
@@ -418,18 +418,24 @@ def build_plan_13_simple_two_story_colonial() -> Tuple[PlanMetadata, QAPlanCanva
         roof_summary="6/12 Level 2 Gable Roof (18\" overhangs)",
         features_tested=[
             "2-story level elevation (0\" & 106\") + Level Ghosting reference alignment",
-            "Straight staircase spanning Level 1 -> Level 2 with automatic floor hole",
+            "Straight staircase hugging North exterior wall spanning Level 1 -> Level 2",
             "3-bedroom 1.5-bath upper-level room layout + Level 2 roof",
         ],
         manual_steps=[
             ("Level 1 Shell & Straight Stair", [
                 "On Level 1, draw a 32' 0\" x 24' 0\" exterior loop (6\" walls, 8' 0\" tall).",
-                "Partition Kitchen/Dining (NW) and Powder Room (SW), then place Kitchen, Powder Room, and Living furniture.",
-                "Use Add Stair (Straight, 36\" wide, 14 steps, Total Rise 8' 10\") starting at (14' 0\", 6' 0\") pointing East (+X).",
+                (
+                    "Divide Kitchen/Dining (NW, 13' 0\" x 16' 0\") and fully walled Powder Room "
+                    "(SW, 13' 0\" x 8' 0\"), then place Kitchen, Powder Room, and Living furniture."
+                ),
+                (
+                    "Use Add Stair (Straight, 36\" wide, 14 steps, Total Rise 8' 10\") flush "
+                    "against the North wall at (17' 0\", 1' 9\") pointing East (+X)."
+                ),
             ]),
             ("Level 2 Shell, Stair Cutout & Rooms", [
                 "Add Level 2 (elevation 8' 10\", height 8' 0\"). Enable Ghost Level 1 to trace the exact 32' 0\" x 24' 0\" perimeter directly above Level 1.",
-                "Partition Level 2 into Upper Hall (covering the stair landing), 3 Bedrooms, and Full Bath.",
+                "Partition Level 2 into Upper Hall (covering the stair landing), 3 Bedrooms, and Full Bath with unobstructed door clearance.",
                 "Verify the automatic stair hole appears in Upper Hall on Level 2 and passes into 3D cleanly.",
             ]),
             ("Level 2 Roof", [
@@ -438,7 +444,8 @@ def build_plan_13_simple_two_story_colonial() -> Tuple[PlanMetadata, QAPlanCanva
         ],
         qa_checklist=[
             "Does the Level 2 Upper Hall automatically cut a clean floor opening above the Level 1 straight stair?",
-            "Does Level Ghosting render Level 1 cleanly while drawing Level 2?",
+            "When Level 1 is isolated in 3D view, are Level 2 roofs and gable infills cleanly hidden?",
+            "Is the Powder Room completely enclosed by walls on all 4 sides and clear of stairs/doors?",
         ],
     )
     return meta, c
@@ -493,9 +500,9 @@ def build_plan_14_two_story_attached_garage_hip() -> Tuple[PlanMetadata, QAPlanC
     add_door(c, w1_r_shared, 234.0, "single", 34.0, 80.0, lyr1.id, axis="y", swing="left")
     add_door(c, wg_bot, 552.0, "garage", 192.0, 84.0, lyr1.id, axis="x")
 
-    add_window(c, w1_top, 120.0, "picture", 72.0, 48.0, lyr1.id, axis="x")
+    add_window(c, w1_top, 160.0, "picture", 72.0, 48.0, lyr1.id, axis="x")
     add_window(c, w1_top, 300.0, "casement", 36.0, 36.0, lyr1.id, axis="x")
-    add_window(c, w1_left, 156.0, "double_hung", 48.0, 48.0, lyr1.id, axis="y")
+    add_window(c, w1_left, 220.0, "double_hung", 48.0, 48.0, lyr1.id, axis="y")
 
     add_fixture(c, "refrigerator", 264.0, 18.0, 0.0, lyr1.id)
     add_fixture(c, "sink_base_cabinet", 300.0, 15.0, 0.0, lyr1.id)
@@ -505,13 +512,13 @@ def build_plan_14_two_story_attached_garage_hip() -> Tuple[PlanMetadata, QAPlanC
     add_fixture(c, "pedestal_sink", 384.0, 170.0, 0.0, lyr1.id)
     add_fixture(c, "washer", 280.0, 294.0, 180.0, lyr1.id)
     add_fixture(c, "dryer", 310.0, 294.0, 180.0, lyr1.id)
-    add_fixture(c, "sofa", 60.0, 156.0, 270.0, lyr1.id)
+    add_fixture(c, "sofa", 60.0, 230.0, 270.0, lyr1.id)
 
-    # L-shaped stair at (60, 72) going East then South into open Living/Upper Hall
+    # L-shaped stair flush against North & West exterior walls (start at (102, 21) West, turn South)
     add_stair(
-        c, (60.0, 72.0), 0.0, lvl1.id, lvl2.id, lyr1.id,
+        c, (102.0, 21.0), math.pi, lvl1.id, lvl2.id, lyr1.id,
         stair_type="L-shaped", width=36.0, total_rise=106.0, num_steps=14,
-        tread_depth=10.5, landing_depth=36.0, turn_direction="right", steps_before_landing=7,
+        tread_depth=10.5, landing_depth=36.0, turn_direction="left", steps_before_landing=7,
     )
 
     # Garage roof on Level 1 (gable facing South/North -> East/West eaves, North/South gables)
@@ -543,12 +550,12 @@ def build_plan_14_two_story_attached_garage_hip() -> Tuple[PlanMetadata, QAPlanC
     )
 
     add_door(c, w2_pb, 144.0, "single", 30.0, 80.0, lyr2.id, axis="x", swing="left")
-    add_door(c, w2_v1, 78.0, "single", 32.0, 80.0, lyr2.id, axis="y", swing="left")
+    add_door(c, w2_v1, 120.0, "single", 32.0, 80.0, lyr2.id, axis="y", swing="left")
     add_door(c, w2_v1, 210.0, "single", 32.0, 80.0, lyr2.id, axis="y", swing="right")
     add_window(c, w2_top, 324.0, "double_hung", 48.0, 48.0, lyr2.id, axis="x")
     add_window(c, w2_bot, 324.0, "double_hung", 48.0, 48.0, lyr2.id, axis="x")
 
-    add_fixture(c, "bed_king", 48.0, 45.0, 0.0, lyr2.id)
+    add_fixture(c, "bed_king", 148.0, 45.0, 0.0, lyr2.id)
     add_fixture(c, "bathtub", 33.0, 294.0, 0.0, lyr2.id)
     add_fixture(c, "toilet", 90.0, 295.0, 180.0, lyr2.id)
     add_fixture(c, "vanity_double", 160.0, 296.0, 180.0, lyr2.id)
@@ -854,9 +861,9 @@ def build_plan_17_two_story_winder_stair_townhouse() -> Tuple[PlanMetadata, QAPl
     add_fixture(c, "pedestal_sink", 68.0, 156.0, 0.0, lyr1.id)
     add_fixture(c, "sofa", 120.0, 360.0, 180.0, lyr1.id)
 
-    # L-shaped 3-winder stair starting at (72, 282) going East then turning North (left)
+    # L-shaped 3-winder stair flush against East party wall starting at (218, 270) North -> West
     add_stair(
-        c, (72.0, 282.0), 0.0, lvl1.id, lvl2.id, lyr1.id,
+        c, (218.0, 270.0), -math.pi / 2.0, lvl1.id, lvl2.id, lyr1.id,
         stair_type="L-shaped", width=36.0, total_rise=106.0, num_steps=14,
         tread_depth=10.5, landing_depth=36.0, turn_direction="left",
         steps_before_landing=6, winder_count=3,
@@ -887,7 +894,10 @@ def build_plan_17_two_story_winder_stair_townhouse() -> Tuple[PlanMetadata, QAPl
         h, lyr2.id, room_type="bedroom", floor_pattern="carpet", room_number="204",
     )
 
-    add_door(c, w2_h1, 180.0, "single", 32.0, 80.0, lyr2.id, axis="x", swing="left")
+    add_door(
+        c, w2_h1, 148.0, "single", 32.0, 80.0, lyr2.id,
+        axis="x", swing="left", orientation="outswing",
+    )
     add_door(c, w2_bath, 228.0, "single", 30.0, 80.0, lyr2.id, axis="y", swing="left")
     add_door(c, w2_h2, 180.0, "single", 32.0, 80.0, lyr2.id, axis="x", swing="right")
     add_window(c, w2_top, 120.0, "double_hung", 48.0, 48.0, lyr2.id, axis="x")
@@ -1207,7 +1217,7 @@ def build_plan_20_executive_two_story_custom_estate() -> Tuple[PlanMetadata, QAP
         slab_thickness=6.0, room_number="106",
     )
 
-    add_door(c, w1_bot, 220.0, "double", 60.0, 80.0, lyr1.id, axis="x")
+    add_door(c, w1_bot, 120.0, "double", 60.0, 80.0, lyr1.id, axis="x")
     add_door(c, w1_top, 270.0, "sliding", 72.0, 80.0, lyr1.id, axis="x")
     add_door(c, w1_off_v, 84.0, "single", 32.0, 80.0, lyr1.id, axis="y", swing="left")
     add_door(c, w1_kit_v, 96.0, "frame", 60.0, 80.0, lyr1.id, axis="y")
@@ -1220,13 +1230,13 @@ def build_plan_20_executive_two_story_custom_estate() -> Tuple[PlanMetadata, QAP
     add_window(c, w1_top, 494.5, "casement", 36.0, 36.0, lyr1.id, axis="x")
     add_window(c, w1_left, 264.0, "picture", 72.0, 54.0, lyr1.id, axis="y")
     add_window(c, wg_right, 216.0, "sliding", 48.0, 42.0, lyr1.id, axis="y")
-    add_window(c, w1_bot, 96.0, "double_hung", 48.0, 48.0, lyr1.id, axis="x")
+    add_window(c, w1_bot, 48.0, "double_hung", 48.0, 48.0, lyr1.id, axis="x")
 
     # Office, Great Room, Kitchen, Laundry, Bath, Garage fixtures
     add_fixture(c, "desk", 64.0, 48.0, 0.0, lyr1.id)
     add_fixture(c, "office_chair", 64.0, 82.0, 180.0, lyr1.id)
     add_fixture(c, "bookshelf", 20.0, 120.0, 270.0, lyr1.id)
-    add_fixture(c, "sofa", 80.0, 270.0, 180.0, lyr1.id)
+    add_fixture(c, "sofa", 60.0, 240.0, 270.0, lyr1.id)
     add_dining_set(c, 280.0, 96.0, False, lyr1.id)
 
     add_fixture(c, "corner_base_cabinet", 554.5, 21.0, 90.0, lyr1.id)
@@ -1245,9 +1255,9 @@ def build_plan_20_executive_two_story_custom_estate() -> Tuple[PlanMetadata, QAP
     add_fixture(c, "water_heater", 818.0, 92.0, 90.0, lyr1.id)
     add_fixture(c, "furnace", 814.0, 130.0, 90.0, lyr1.id)
 
-    # L-shaped stair at (228, 192) going East then South
+    # L-shaped stair flush against South exterior wall & Level 2 gallery wall
     add_stair(
-        c, (228.0, 192.0), 0.0, lvl1.id, lvl2.id, lyr1.id,
+        c, (293.25, 339.0), math.pi, lvl1.id, lvl2.id, lyr1.id,
         stair_type="L-shaped", width=36.0, total_rise=106.0, num_steps=14,
         tread_depth=10.5, landing_depth=36.0, turn_direction="right", steps_before_landing=7,
     )

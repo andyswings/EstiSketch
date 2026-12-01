@@ -149,6 +149,8 @@ pub struct GableInfillIR {
     pub z_peak_m: f64,
     pub thickness_m: f64,
     pub finish: String,
+    #[serde(default)]
+    pub level_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

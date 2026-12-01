@@ -156,6 +156,7 @@ class GableInfillIR:
     z_peak_m: float
     thickness_m: float
     finish: str
+    level_id: str = ""
 
 
 @dataclass

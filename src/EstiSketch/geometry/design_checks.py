@@ -618,22 +618,76 @@ def stair_landing_and_access_violations(
                     f"< {min_access_width_in:.1f}\")"
                 )
 
-        # 5. Doors on start level must not swing into stair treads
+        # 5. Doors on start AND end levels must not swing into or lack clearance at stair
         stair_parts = stair_footprint_parts(stair)
-        for wall, door, ratio in doors:
-            dlvl = layer_to_level.get(getattr(door, "layer_id", ""), "")
-            if start_lvl_id and dlvl and dlvl != start_lvl_id:
-                continue
-            spoly = door_swing_polygon(wall, door, ratio)
-            if spoly is None:
-                continue
-            for part in stair_parts:
-                ov = _sat_overlap(spoly, part)
-                if ov is not None and ov[0] > 1.0:
-                    violations.append(
-                        f"Door {door.door_type} swings into stair {sid} by {ov[0]:.2f}\""
-                    )
-                    break
+        seen_swing_doors: set[int] = set()
+        seen_clear_doors: set[int] = set()
+        for lvl_id in (start_lvl_id, end_lvl_id):
+            lvl_rooms = rooms_by_lvl.get(lvl_id, [])
+            for wall, door, ratio in doors:
+                if wall is None:
+                    continue
+                dlvl = layer_to_level.get(getattr(door, "layer_id", ""), "")
+                if lvl_id and dlvl and dlvl != lvl_id:
+                    continue
+
+                if id(door) not in seen_swing_doors:
+                    spoly = door_swing_polygon(wall, door, ratio)
+                    if spoly is not None:
+                        for part in stair_parts:
+                            ov = _sat_overlap(spoly, part)
+                            if ov is not None and ov[0] > 1.0:
+                                seen_swing_doors.add(id(door))
+                                violations.append(
+                                    f"Door {door.door_type} on level {dlvl or lvl_id} "
+                                    f"swings into stair {sid} by {ov[0]:.2f}\""
+                                )
+                                break
+
+                if id(door) in seen_clear_doors:
+                    continue
+                if (getattr(door, "door_type", "") or "").lower() == "frame":
+                    continue
+                cx, cy = arc_wall_point(wall, ratio)
+                tx, ty = arc_wall_tangent(wall, ratio)
+                tlen = math.hypot(tx, ty)
+                if tlen <= 1e-6:
+                    continue
+                tx, ty = tx / tlen, ty / tlen
+                px, py = -ty, tx
+                half_t = float(getattr(wall, "width", 4.5) or 4.5) / 2.0
+                dw = float(getattr(door, "width", 36.0) or 36.0)
+                half_w = max(10.0, (dw - 4.0) / 2.0)
+                d0 = half_t + 0.5
+                d1 = half_t + 24.0
+                for side in (1.0, -1.0):
+                    nx, ny = side * px, side * py
+                    if lvl_rooms:
+                        probe = (cx + (half_t + 12.0) * nx, cy + (half_t + 12.0) * ny)
+                        if not any(
+                            len(getattr(r, "points", [])) >= 3 and _point_in_poly(probe, r.points)
+                            for r in lvl_rooms
+                        ):
+                            continue
+                    landing = [
+                        (cx - half_w * tx + d0 * nx, cy - half_w * ty + d0 * ny),
+                        (cx + half_w * tx + d0 * nx, cy + half_w * ty + d0 * ny),
+                        (cx + half_w * tx + d1 * nx, cy + half_w * ty + d1 * ny),
+                        (cx - half_w * tx + d1 * nx, cy - half_w * ty + d1 * ny),
+                    ]
+                    blocked = False
+                    for part in stair_parts:
+                        ov = _sat_overlap(landing, part)
+                        if ov is not None and ov[0] > 1.0:
+                            seen_clear_doors.add(id(door))
+                            violations.append(
+                                f"Door {door.door_type} on level {dlvl or lvl_id} "
+                                f"lacks ingress/egress clearance in front of stair {sid}"
+                            )
+                            blocked = True
+                            break
+                    if blocked:
+                        break
 
     return violations
 
@@ -2078,6 +2132,95 @@ def primary_bath_access_violations(
     ]
 
 
+def _edge_covered_by_walls(p1: Point, p2: Point, lvl_walls: list[Any]) -> bool:
+    """Return True if edge ``p1 -> p2`` (inches) is covered by structural walls."""
+    dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+    edge_len = math.hypot(dx, dy)
+    if edge_len < 6.0:
+        return True
+    ux, uy = dx / edge_len, dy / edge_len
+    intervals: list[tuple[float, float]] = []
+    mx, my = (p1[0] + p2[0]) * 0.5, (p1[1] + p2[1]) * 0.5
+
+    for wall in lvl_walls:
+        if getattr(wall, "symbolic", False):
+            continue
+        w_half = float(getattr(wall, "width", 6.0) or 6.0) * 0.5
+        if getattr(wall, "is_curved", False):
+            center = getattr(wall, "arc_center", None)
+            radius = getattr(wall, "arc_radius", None)
+            if center is not None and radius is not None and radius > 1e-4:
+                if abs(math.hypot(mx - center[0], my - center[1]) - radius) <= max(6.0, w_half + 2.0):
+                    return True
+            continue
+        wdx = float(wall.end[0]) - float(wall.start[0])
+        wdy = float(wall.end[1]) - float(wall.start[1])
+        wlen = math.hypot(wdx, wdy)
+        if wlen < 1.0:
+            continue
+        wux, wuy = wdx / wlen, wdy / wlen
+        if abs(ux * wux + uy * wuy) < 0.98:
+            continue
+        perp = abs((float(wall.start[0]) - p1[0]) * (-uy) + (float(wall.start[1]) - p1[1]) * ux)
+        if perp > max(4.0, w_half + 2.0):
+            continue
+        t0 = (float(wall.start[0]) - p1[0]) * ux + (float(wall.start[1]) - p1[1]) * uy
+        t1 = (float(wall.end[0]) - p1[0]) * ux + (float(wall.end[1]) - p1[1]) * uy
+        lo = max(0.0, min(t0, t1))
+        hi = min(edge_len, max(t0, t1))
+        if hi > lo + 0.5:
+            intervals.append((lo, hi))
+
+    if not intervals:
+        return False
+    intervals.sort()
+    merged: list[list[float]] = [[intervals[0][0], intervals[0][1]]]
+    for lo, hi in intervals[1:]:
+        if lo <= merged[-1][1] + 2.0:
+            merged[-1][1] = max(merged[-1][1], hi)
+        else:
+            merged.append([lo, hi])
+    covered = sum(hi - lo for lo, hi in merged)
+    return covered >= edge_len - 6.0
+
+
+def bathroom_enclosure_violations(
+    rooms: Iterable[Any],
+    walls: Iterable[Any],
+    layer_to_level: dict[str, str],
+) -> list[str]:
+    """Verify bathrooms and powder rooms are completely enclosed by walls on all sides."""
+    violations: list[str] = []
+    walls_by_lvl: dict[str, list[Any]] = {}
+    for w in walls:
+        if getattr(w, "symbolic", False):
+            continue
+        wlvl = layer_to_level.get(getattr(w, "layer_id", ""), "")
+        walls_by_lvl.setdefault(wlvl, []).append(w)
+
+    for room in rooms:
+        name = str(getattr(room, "name", "") or "")
+        name_l = name.lower()
+        rtype = str(getattr(room, "room_type", "") or "").lower()
+        is_bath = (rtype == "bathroom") or ("bath" in name_l) or ("powder" in name_l)
+        pts = list(getattr(room, "points", []))
+        if not is_bath or len(pts) < 3:
+            continue
+        rlvl = layer_to_level.get(getattr(room, "layer_id", ""), "")
+        lvl_walls = walls_by_lvl.get(rlvl, [])
+        if not lvl_walls:
+            continue
+        label = name or rtype or "Bathroom"
+        for i in range(len(pts)):
+            p1, p2 = pts[i], pts[(i + 1) % len(pts)]
+            if not _edge_covered_by_walls(p1, p2, lvl_walls):
+                violations.append(
+                    f"Bathroom '{label}' has an unwalled open side "
+                    f"({p1[0]:.1f}, {p1[1]:.1f}) -> ({p2[0]:.1f}, {p2[1]:.1f})"
+                )
+    return violations
+
+
 def validate_project_layout_detailed(canvas: Any) -> list[LayoutIssue]:
     """Run all architectural layout checks on ``canvas`` and return structured issues."""
     layer_to_level = {
@@ -2136,6 +2279,7 @@ def validate_project_layout_detailed(canvas: Any) -> list[LayoutIssue]:
     )
     issues.extend(_collect_room_access_issues(rooms, walls, doors, stairs, layer_to_level))
     issues.extend(_collect_primary_bath_access_issues(rooms, walls, doors, layer_to_level))
+    _wrap("Bathroom Enclosure", bathroom_enclosure_violations(rooms, walls, layer_to_level))
     _wrap(
         "Stairs & Landings",
         stair_landing_and_access_violations(

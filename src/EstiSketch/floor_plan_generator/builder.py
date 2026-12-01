@@ -2249,7 +2249,9 @@ def _build_2story_plan(
     num_steps = max(14, math.ceil(total_rise / 7.75))
     sbl = num_steps // 2
     st_x = stair_x0 + 30.0
-    st_y = main_d - 78.0
+    u_run = sbl * 10.0 + 36.0
+    min_north_y = (extra_top_h + 2.25 + 26.0) if extra_top_h > 0.0 else 4.0
+    st_y = min(main_d - 42.0, max(main_d - 78.0, min_north_y + u_run))
     stair = Stair(
         identifier=canvas.new_id("stair"),
         layer_id=l1.id,

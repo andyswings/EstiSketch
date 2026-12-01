@@ -875,11 +875,34 @@ class CanvasRoofEventsMixin:
         # Generate identifier
         roof_id = self.generate_identifier("roof", self.existing_ids)
         self.existing_ids.append(roof_id)
-        
+
+        # Resolve roof layer_id from bound walls (picking highest-elevation wall level).
+        roof_layer_id = self.active_layer_id
+        best_elev = -1e9
+        first_wall_layer = ""
+        levels_by_id = {
+            lvl.id: float(getattr(lvl, "elevation", 0.0) or 0.0)
+            for lvl in getattr(self, "levels", [])
+        }
+        for wall in all_walls:
+            w_lid = getattr(wall, "layer_id", "") or ""
+            if not w_lid:
+                continue
+            if not first_wall_layer:
+                first_wall_layer = w_lid
+            if hasattr(self, "get_layer_by_id"):
+                layer = self.get_layer_by_id(w_lid)
+                lvl_id = getattr(layer, "level_id", "") if layer is not None else ""
+                if lvl_id in levels_by_id and levels_by_id[lvl_id] > best_elev:
+                    best_elev = levels_by_id[lvl_id]
+                    roof_layer_id = w_lid
+        if best_elev <= -1e8 and first_wall_layer:
+            roof_layer_id = first_wall_layer
+
         # Create Roof object
         roof = Roof(
             identifier=roof_id,
-            layer_id=self.active_layer_id,
+            layer_id=roof_layer_id,
             edges=edges,
             roof_type=roof_type,
             pitch_rise=pitch_rise,
