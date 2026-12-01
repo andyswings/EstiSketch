@@ -93,6 +93,13 @@ Mandatory standards for all LLM-generated and edited code in the EstiSketch repo
   - Run targeted `pytest` suites (and full `pytest` for shared/core changes) after your final edit.
   - Run `flake8` on all created or modified Python files.
   - Whenever any file under `rust/` is created or modified, complete the full Rust build, lint, test, and native extension staging workflow in **Section 7** so everything necessary is compiled and ready to test immediately.
+- **Release & Installer Build Versioning**:
+  - **Increment the version number every time installer/package files are built** (`.deb`, AppImage, Windows `.exe` / Conda Constructor installer, or PyInstaller bundle) before running any packaging script, so old versions are never accidentally re-released.
+  - Keep all version declarations synchronized in lockstep:
+    - `src/EstiSketch/version.py` (`__version__`, e.g., `"0.4.1-beta"` or `"1.0.0"`)
+    - `conda-recipe/meta.yaml` (`{% set version = "..." %}` in PEP 440 format, e.g., `"0.4.1b0"`)
+    - `construct.yaml` (top-level `version:` and pinned `- estisketch <pep440>` spec)
+  - Run `python3 packaging/qa_packaging.py --preflight` before building to enforce version consistency across `version.py`, `conda-recipe/meta.yaml`, and `construct.yaml` (`pyproject.toml` and `packaging/build_deb.py` read `src/EstiSketch/version.py` automatically).
 - **TODO / Done tracking**: Every completed fix or feature must be recorded in `TODO.md` under `## Done ✅ (latest first)` (and checked off or removed from the backlog section if it was tracked there).
 - **Scoped changes**:
   - Keep diffs strictly scoped to the request. Do not leave debug `print` statements, scratch files, or commented-out dead code in the repository.

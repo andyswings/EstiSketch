@@ -1,0 +1,77 @@
+"""Verification tests for the 20 progressive QA house plans (.esk + manual guides)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import cairo
+import gi
+import pytest
+
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk", "4.0")
+
+from EstiSketch.Canvas.canvas_area import CanvasArea  # noqa: E402
+from EstiSketch.config import DEFAULT_SETTINGS  # noqa: E402
+from EstiSketch.esk_archive import is_esk_archive  # noqa: E402
+from EstiSketch.geometry.design_checks import validate_project_layout_detailed  # noqa: E402
+from EstiSketch.project_io import open_project  # noqa: E402
+from EstiSketch.scene_ir.builder import build_scene_ir_from_canvas  # noqa: E402
+
+QA_DIR = Path(__file__).resolve().parent.parent / "qa_test_plans"
+
+ESK_FILES = sorted(QA_DIR.glob("[0-9][0-9]_*.esk"))
+
+
+def test_all_twenty_qa_plans_and_manual_guides_exist() -> None:
+    """Ensure all 20 .esk archives, 20 manual guides, and README.md are present."""
+    guides = sorted(QA_DIR.glob("[0-9][0-9]_*_manual_guide.md"))
+    assert len(ESK_FILES) == 20
+    assert len(guides) == 20
+    assert (QA_DIR / "README.md").is_file()
+
+    esk_stems = {p.stem for p in ESK_FILES}
+    guide_stems = {p.stem.removesuffix("_manual_guide") for p in guides}
+    assert esk_stems == guide_stems
+
+
+@pytest.mark.parametrize("esk_path", ESK_FILES, ids=lambda p: p.stem)
+def test_qa_plan_loads_validates_renders_and_builds_3d(esk_path: Path) -> None:
+    """Load each QA .esk archive, validate layout checks, 3D SceneIR, Cairo draw & guide."""
+    assert is_esk_archive(esk_path), f"Expected ZIP .esk archive: {esk_path}"
+
+    canvas = CanvasArea(SimpleNamespace(**DEFAULT_SETTINGS))
+    open_project(canvas, str(esk_path))
+
+    total_walls = sum(len(ws) for ws in canvas.wall_sets) + len(canvas.walls)
+    assert total_walls >= 4
+    assert len(canvas.rooms) >= 1
+    assert len(canvas.doors) >= 1
+    assert len(canvas.windows) >= 2
+    assert len(canvas.fixtures) >= 6
+    assert len(canvas.roofs) >= 1
+    assert all(wall is not None for wall, _d, _r in canvas.doors)
+    assert all(wall is not None for wall, _w, _r in canvas.windows)
+
+    issues = validate_project_layout_detailed(canvas)
+    errors = [issue for issue in issues if issue.severity == "error"]
+    assert errors == [], "\n".join(i.message for i in errors)
+
+    scene = build_scene_ir_from_canvas(canvas)
+    assert len(scene.walls) >= 4
+    assert len(scene.rooms) >= 1
+    assert len(scene.roofs) >= 1
+
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 800, 600)
+    cr = cairo.Context(surf)
+    canvas.zoom = 0.4
+    canvas.draw_scene(cr, 800, 600, printing=False)
+    canvas.draw_scene(cr, 800, 600, printing=True)
+
+    guide_path = QA_DIR / f"{esk_path.stem}_manual_guide.md"
+    assert guide_path.is_file()
+    guide_text = guide_path.read_text(encoding="utf-8")
+    assert "## Step-by-Step Manual Drawing Instructions" in guide_text
+    assert "## Exact Reference Geometry Schedule" in guide_text
+    assert "## Manual QA Bug-Hunt Checklist" in guide_text
