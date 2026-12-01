@@ -190,7 +190,8 @@ def build_plan_12_cathedral_sloped_wall_chalet() -> Tuple[PlanMetadata, QAPlanCa
     """Plan 12: 40'x30' chalet with sloped gable-end & vaulted interior walls + 10/12 roof."""
     c = QAPlanCanvas()
     _, lyr = add_level_and_layer(c, "Level 1", height=96.0)
-    ext_w, int_w, low_h, peak_h = 6.0, 4.5, 96.0, 168.0
+    ext_w, int_w, low_h = 6.0, 4.5, 96.0
+    peak_h = low_h + 180.0 * (10.0 / 12.0)  # 246.0" (20' 6") matching 10/12 roof at y=180" ridge
 
     # North/South eave walls at 96", West/East gable walls split at ridge y=180 rising to 168"
     w_top = add_wall(
@@ -231,7 +232,8 @@ def build_plan_12_cathedral_sloped_wall_chalet() -> Tuple[PlanMetadata, QAPlanCa
 
     add_room(
         c, "Vaulted Great Room", [(0.0, 0.0), (288.0, 0.0), (288.0, 360.0), (0.0, 360.0)],
-        peak_h, lyr.id, room_type="living", floor_pattern="wood_plank", room_number="101",
+        low_h, lyr.id, room_type="living", floor_pattern="wood_plank", room_number="101",
+        ceiling_type="cathedral",
     )
     add_room(
         c, "Bedroom 1", [(288.0, 0.0), (480.0, 0.0), (480.0, 144.0), (288.0, 144.0)],
@@ -278,7 +280,8 @@ def build_plan_12_cathedral_sloped_wall_chalet() -> Tuple[PlanMetadata, QAPlanCa
         stories=1,
         roof_summary="10/12 Steep Chalet Gable Roof (24\" overhangs)",
         features_tested=[
-            "Sloped walls (height 8' 0\" -> height_at_end 14' 0\") split at roof ridge",
+            "Sloped walls (height 8' 0\" -> height_at_end 20' 6\") matched to 10/12 roof ridge",
+            "Cathedral ceiling (ceiling_type='cathedral') pitched along overlying roof planes in 3D",
             "Steep 10/12 gable roof & Stone Veneer exterior finish",
             "Split-wall roof generation across collinear gable segments",
         ],
@@ -286,18 +289,29 @@ def build_plan_12_cathedral_sloped_wall_chalet() -> Tuple[PlanMetadata, QAPlanCa
             ("Perimeter & Split Sloped Walls", [
                 "Draw a 40' 0\" x 30' 0\" exterior shell (6\" walls, Stone Veneer finish).",
                 "Select West and East walls and use Split Wall to divide each at midpoint y = 15' 0\".",
-                "In Properties Dock, set Start Height = 8' 0\" and End Height = 14' 0\" (or vice versa) so both halves slope up to 14' 0\" at the ridge.",
+                (
+                    "In Properties Dock, set Start Height = 8' 0\" and End Height = 20' 6\" "
+                    "(or vice versa) so both halves slope at 10/12 up to the ridge."
+                ),
             ]),
             ("Vaulted Divider & Chalet Layout", [
-                "Draw the interior divider at x = 24' 0\" split at y = 15' 0\" with matching sloped heights (8' 0\" -> 14' 0\").",
-                "Add East bedroom/bath horizontal partitions, rooms, double entry door, tall picture windows, and furnishings.",
+                (
+                    "Draw the interior divider at x = 24' 0\" split at y = 15' 0\" with matching "
+                    "sloped heights (8' 0\" -> 20' 6\")."
+                ),
+                (
+                    "Add East bedroom/bath horizontal partitions and rooms, set Vaulted Great Room "
+                    "Ceiling Type to Cathedral (Follow Roof), and place double entry door, tall "
+                    "picture windows, and furnishings."
+                ),
             ]),
             ("Steep 10/12 Roof", [
                 "Mark North & South walls as Eave and all 4 West/East gable segments as Gable; generate a 10/12 roof with 24\" overhangs.",
             ]),
         ],
         qa_checklist=[
-            "Do the sloped wall triangles meet cleanly at the 14' ridge in 3D without gaps?",
+            "Do the sloped wall triangles meet the 10/12 roof peak cleanly at 20' 6\" without pitch mismatch?",
+            "Does the cathedral ceiling pitch cleanly beneath the roof slopes without protruding outside?",
             "Does the roof solver treat the two split gable segments per side as valid gable ends?",
         ],
     )

@@ -12,6 +12,7 @@ from .parsed import (
     ParsedProject,
     ParsedWall,
     Point2D,
+    Point3D,
     parse_estisketch_canvas,
     parse_estisketch_xml,
 )

@@ -324,6 +324,7 @@ def add_room(
     show_tag: bool = True,
     show_area: bool = True,
     show_perimeter: bool = False,
+    ceiling_type: str = "flat",
 ) -> Room:
     """Create and append a ``Room`` polygon with tag metadata."""
     r = Room(
@@ -334,6 +335,7 @@ def add_room(
     )
     r.name = name
     r.room_type = room_type
+    r.ceiling_type = ceiling_type
     r.floor_type = floor_type
     r.floor_pattern = floor_pattern
     r.is_slab = is_slab

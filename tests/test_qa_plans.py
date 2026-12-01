@@ -141,6 +141,21 @@ def test_qa_plan_loads_validates_renders_and_builds_3d(esk_path: Path) -> None:
             sun_peak_m = max(v[2] for f in sunroom_roof.facets for v in f.vertices_m)
             assert sun_peak_m < main_peak_m
 
+    if esk_path.stem == "12_cathedral_sloped_wall_chalet":
+        vaulted = next(r for r in scene.rooms if r.name == "Vaulted Great Room")
+        assert len(vaulted.ceiling_facets_m) == 2
+        ceil_zs = [v[2] for poly in vaulted.ceiling_facets_m for v in poly]
+        assert min(ceil_zs) == pytest.approx(96.0 * INCH_TO_M, abs=0.01)
+        assert max(ceil_zs) == pytest.approx(246.0 * INCH_TO_M, abs=0.01)
+        roof_peak_m = max(v[2] for sr in scene.roofs for f in sr.facets for v in f.vertices_m)
+        sloped_walls = [
+            w for w in all_canvas_walls if abs(w.height - w.height_at_end) > 1.0
+        ]
+        assert len(sloped_walls) == 6
+        for sw in sloped_walls:
+            wall_peak_m = max(sw.height, sw.height_at_end) * INCH_TO_M
+            assert abs(wall_peak_m - roof_peak_m) < 0.02
+
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 800, 600)
     cr = cairo.Context(surf)
     canvas.zoom = 0.4

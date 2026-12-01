@@ -2089,7 +2089,7 @@ mod tests {
 
     #[test]
     fn test_cathedral_ceiling_facets_mesh() {
-        let state = SceneIR {
+        let scene = SceneIR {
             schema_version: crate::scene_ir::SCENE_IR_SCHEMA_VERSION,
             plan_center_in: [0.0, 0.0],
             sun: SunIR::default(),
@@ -2137,6 +2137,8 @@ mod tests {
             fixtures: vec![],
             custom_assets: vec![],
         };
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
         let built = build_scene_mesh(&state);
         let ceil = built
             .parts

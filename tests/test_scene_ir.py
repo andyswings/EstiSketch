@@ -542,3 +542,126 @@ def test_stair_floor_cutouts_are_single_clean_polygons_and_match_house2_net_area
         if abs(a[2] - upper_hall.z_top_m) < 0.02 and abs(b[2] - upper_hall.z_top_m) < 0.02:
             top_area += 0.5 * abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
     assert abs(top_area - expected_net) < 0.15
+
+
+def test_cathedral_and_clipped_ceiling_facets_and_xml_roundtrip(tmp_path: Path) -> None:
+    import xml.etree.ElementTree as ET
+
+    import gi
+
+    gi.require_version("Gdk", "4.0")
+    gi.require_version("Gtk", "4.0")
+    from types import SimpleNamespace
+
+    from EstiSketch import config
+    from EstiSketch.Canvas.canvas_area import CanvasArea
+    from EstiSketch.components import Room, Wall
+    from EstiSketch.project_io import open_project, save_project
+    from EstiSketch.scene_ir.parsed import (
+        ParsedLevel,
+        ParsedProject,
+        ParsedRoof,
+        ParsedRoofEdge,
+        ParsedRoom,
+        ParsedWall,
+    )
+
+    def _make_chalet_project(room_height: float, ceiling_type: str) -> ParsedProject:
+        walls = [
+            ParsedWall("W_TOP", 0, 0, (0.0, 0.0), (480.0, 0.0), 6.0, 96.0, 96.0, True, "lvl1", "lyr1"),
+            ParsedWall("W_R", 0, 1, (480.0, 0.0), (480.0, 360.0), 6.0, 96.0, 96.0, True, "lvl1", "lyr1"),
+            ParsedWall("W_BOT", 0, 2, (480.0, 360.0), (0.0, 360.0), 6.0, 96.0, 96.0, True, "lvl1", "lyr1"),
+            ParsedWall("W_L", 0, 3, (0.0, 360.0), (0.0, 0.0), 6.0, 96.0, 96.0, True, "lvl1", "lyr1"),
+        ]
+        # 10/12 gable roof over 480" x 360" with 24" overhangs -> ridge y=180" at z=246"
+        roof = ParsedRoof(
+            identifier="ROOF_1",
+            level_id="lvl1",
+            layer_id="lyr1",
+            roof_type="gable",
+            pitch_rise=10.0,
+            pitch_run=12.0,
+            overhang=24.0,
+            material="asphalt_shingle",
+            outline_points=[(-24.0, -24.0), (504.0, -24.0), (504.0, 384.0), (-24.0, 384.0)],
+            ridge_lines=[((-24.0, 180.0), (504.0, 180.0))],
+            eave_lines=[((0.0, 0.0), (480.0, 0.0)), ((480.0, 360.0), (0.0, 360.0))],
+            edges=[
+                ParsedRoofEdge("W_TOP", "eave"),
+                ParsedRoofEdge("W_R", "gable"),
+                ParsedRoofEdge("W_BOT", "eave"),
+                ParsedRoofEdge("W_L", "gable"),
+            ],
+        )
+        room = ParsedRoom(
+            identifier="R1",
+            name="Great Room",
+            points=[(0.0, 0.0), (288.0, 0.0), (288.0, 360.0), (0.0, 360.0)],
+            height=room_height,
+            level_id="lvl1",
+            ceiling_type=ceiling_type,
+        )
+        return ParsedProject(
+            levels=[ParsedLevel("lvl1", "Level 1", 0.0, 96.0)],
+            walls=walls,
+            rooms=[room],
+            roofs=[roof],
+        )
+
+    # 1. Cathedral ceiling follows both 10/12 slopes from 96" (2.4384m) to 246" (6.2484m)
+    ir_cathedral = build_scene_ir(_make_chalet_project(96.0, "cathedral"))
+    rm_cathedral = ir_cathedral.rooms[0]
+    assert len(rm_cathedral.ceiling_facets_m) == 2
+    zs_cat = [v[2] for poly in rm_cathedral.ceiling_facets_m for v in poly]
+    assert min(zs_cat) == pytest.approx(96.0 * INCH_TO_M, abs=0.01)
+    assert max(zs_cat) == pytest.approx(246.0 * INCH_TO_M, abs=0.01)
+
+    if native_3d.is_native_3d_available():
+        echoed = native_3d.echo_scene_ir(ir_cathedral)
+        assert len(echoed["rooms"][0]["ceiling_facets_m"]) == 2
+        stats = native_3d.scene_mesh_stats(ir_cathedral)
+        assert stats["triangle_count"] > 0
+
+    # 2. Excessive flat room height (168") clips cleanly under the 10/12 roof (no roof poke-through)
+    ir_clipped = build_scene_ir(_make_chalet_project(168.0, "flat"))
+    rm_clipped = ir_clipped.rooms[0]
+    assert len(rm_clipped.ceiling_facets_m) == 4
+    zs_clip = [v[2] for poly in rm_clipped.ceiling_facets_m for v in poly]
+    assert min(zs_clip) == pytest.approx(96.0 * INCH_TO_M, abs=0.01)
+    assert max(zs_clip) == pytest.approx(168.0 * INCH_TO_M, abs=0.01)
+
+    # 3. Standard flat room height (96") below roof leaves ceiling_facets_m empty
+    ir_flat = build_scene_ir(_make_chalet_project(96.0, "flat"))
+    assert ir_flat.rooms[0].ceiling_facets_m == []
+
+    # 4. XML persistence preserves ceiling_type="cathedral" and defaults legacy XML to "flat"
+    cfg = SimpleNamespace(**config.load_config())
+    canvas = CanvasArea(cfg)
+    canvas.wall_sets = [[
+        Wall((0.0, 0.0), (120.0, 0.0), 6.0, 96.0),
+        Wall((120.0, 0.0), (120.0, 120.0), 6.0, 96.0),
+        Wall((120.0, 120.0), (0.0, 120.0), 6.0, 96.0),
+        Wall((0.0, 120.0), (0.0, 0.0), 6.0, 96.0),
+    ]]
+    room = Room([(0.0, 0.0), (120.0, 0.0), (120.0, 120.0), (0.0, 120.0)], height=96.0)
+    room.ceiling_type = "cathedral"
+    canvas.rooms = [room]
+
+    proj_xml = tmp_path / "cathedral_roundtrip.xml"
+    save_project(canvas, 800, 600, str(proj_xml))
+
+    reloaded = CanvasArea(SimpleNamespace(**config.load_config()))
+    open_project(reloaded, str(proj_xml))
+    assert reloaded.rooms[0].ceiling_type == "cathedral"
+
+    # Strip <CeilingType> to verify backward-compatible default "flat" on legacy files
+    tree = ET.parse(proj_xml)
+    for r_el in tree.getroot().findall("./Rooms/Room"):
+        c_el = r_el.find("CeilingType")
+        if c_el is not None:
+            r_el.remove(c_el)
+    legacy_xml = tmp_path / "legacy_no_ceiling_type.xml"
+    tree.write(legacy_xml, encoding="utf-8", xml_declaration=True)
+    reloaded_legacy = CanvasArea(SimpleNamespace(**config.load_config()))
+    open_project(reloaded_legacy, str(legacy_xml))
+    assert reloaded_legacy.rooms[0].ceiling_type == "flat"

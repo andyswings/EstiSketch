@@ -65,6 +65,7 @@ from EstiSketch.scene_ir import (  # noqa: E402
     resolve_opening_chain_placement,
     solve_hb5_miter_angles,
     solve_roof_3d,
+    solve_room_ceiling_facets_3d,
     tessellate_curved_wall_points,
 )
 
@@ -408,6 +409,72 @@ def _build_ceiling_mesh(
         bmesh.ops.translate(bm, verts=ext_verts, vec=Vector((0.0, 0.0, thickness_m)))
         bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
         bm.normal_update()
+
+    uv_layer = bm.loops.layers.uv.new("UVMap")
+    for face in bm.faces:
+        for loop in face.loops:
+            loop[uv_layer].uv = (loop.vert.co.x, loop.vert.co.y)
+
+    mesh = bpy.data.meshes.new(name)
+    bm.to_mesh(mesh)
+    bm.free()
+
+    mat = getattr(scene.home_builder, "wall_material", None)
+    if mat is not None:
+        mesh.materials.append(mat)
+
+    obj = bpy.data.objects.new(name, mesh)
+    obj["IS_CEILING_BP"] = True
+    obj.color = (0.95, 0.95, 0.94, 1.0)
+    target_col.objects.link(obj)
+    return obj
+
+
+def _build_pitched_ceiling_mesh(
+    name: str,
+    facets_m: List[List[Tuple[float, float, float]]],
+    thickness_m: float,
+    target_col,
+    scene,
+):
+    """Build a multi-facet pitched/cathedral ceiling mesh tucked below the roof soffit."""
+    import bmesh
+    import bpy
+    from mathutils import Vector
+
+    bm = bmesh.new()
+    for facet_pts in facets_m:
+        cleaned: List[Tuple[float, float, float]] = []
+        for x, y, z in facet_pts:
+            if not cleaned or any(
+                abs(coord - prev) > 1e-4 for coord, prev in zip((x, y, z), cleaned[-1])
+            ):
+                cleaned.append((float(x), float(y), float(z)))
+        if len(cleaned) >= 2 and all(
+            abs(c0 - cl) <= 1e-4 for c0, cl in zip(cleaned[0], cleaned[-1])
+        ):
+            cleaned.pop()
+        if len(cleaned) < 3:
+            continue
+        top_verts = [bm.verts.new((x, y, z - 0.005)) for x, y, z in cleaned]
+        bm.verts.ensure_lookup_table()
+        edges = [
+            bm.edges.new((top_verts[i], top_verts[(i + 1) % len(top_verts)]))
+            for i in range(len(top_verts))
+        ]
+        res = bmesh.ops.triangle_fill(bm, use_beauty=True, use_dissolve=False, edges=edges)
+        facet_faces = [g for g in res.get("geom", []) if isinstance(g, bmesh.types.BMFace)]
+        if facet_faces:
+            ext = bmesh.ops.extrude_face_region(bm, geom=facet_faces)
+            ext_verts = [g for g in ext["geom"] if isinstance(g, bmesh.types.BMVert)]
+            bmesh.ops.translate(bm, verts=ext_verts, vec=Vector((0.0, 0.0, -thickness_m)))
+
+    if not bm.faces:
+        bm.free()
+        return None
+
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    bm.normal_update()
 
     uv_layer = bm.loops.layers.uv.new("UVMap")
     for face in bm.faces:
@@ -2819,6 +2886,7 @@ def build_in_blender(
         project, level_by_id, level_cols, cx, cy, scene, surface_materials
     )
 
+    solved_roofs = [solve_roof_3d(prf, project) for prf in project.roofs]
     room_cutouts = compute_room_hole_cutouts(project)
     room_count = 0
     ceiling_count = 0
@@ -2856,7 +2924,35 @@ def build_in_blender(
             )
             room_count += 1
 
-        if pr.height > 0.0:
+        ceil_holes = [h.points for h in holes_for_room if h.cuts_ceiling]
+        pitched_facets_in = (
+            solve_room_ceiling_facets_3d(pr, lvl.elevation, solved_roofs)
+            if (pr.ceiling_type == "cathedral" or not ceil_holes)
+            else []
+        )
+        if pitched_facets_in:
+            ceil_facets_m = [
+                [
+                    (
+                        inches_to_blender_xy(x_in, y_in, cx, cy)[0],
+                        inches_to_blender_xy(x_in, y_in, cx, cy)[1],
+                        z_in * INCH_TO_M,
+                    )
+                    for x_in, y_in, z_in in f_pts
+                ]
+                for f_pts in pitched_facets_in
+            ]
+            ceil_obj = _build_pitched_ceiling_mesh(
+                f"Ceiling_{pr.name}_{idx}",
+                ceil_facets_m,
+                0.5 * INCH_TO_M,
+                ceilings_col,
+                scene,
+            )
+            if ceil_obj is not None:
+                ceil_obj["ESTISKETCH_ID"] = pr.identifier
+                ceiling_count += 1
+        elif pr.height > 0.0:
             z_ceil_m = (lvl.elevation + pr.height) * INCH_TO_M
             ceil_thick_m = 0.5 * INCH_TO_M
             ceil_obj = _build_ceiling_mesh(
@@ -2869,7 +2965,6 @@ def build_in_blender(
             )
             if ceil_obj is not None:
                 ceil_obj["ESTISKETCH_ID"] = pr.identifier
-                ceil_holes = [h.points for h in holes_for_room if h.cuts_ceiling]
                 cutout_count += _apply_slab_cutouts(
                     ceil_obj, ceil_holes, z_ceil_m, z_ceil_m + ceil_thick_m, cx, cy, scene
                 )
@@ -2903,8 +2998,7 @@ def build_in_blender(
 
     roof_count = 0
     infill_count = 0
-    for r_idx, prf in enumerate(project.roofs):
-        solved = solve_roof_3d(prf, project)
+    for r_idx, (prf, solved) in enumerate(zip(project.roofs, solved_roofs)):
         lvl = level_by_id.get(solved.level_id, project.levels[0])
         roofs_col = level_cols[lvl.id]["roofs"]
         roof_obj = _build_roof_mesh(f"Roof_{prf.roof_type}_{r_idx}", solved, cx, cy, roofs_col)

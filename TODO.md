@@ -94,6 +94,14 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Cathedral Pitched Ceilings & Chalet Gable Pitch Fix (2026-11-30)
+- [x] Added pitched/cathedral ceiling support end-to-end and fixed `12_cathedral_sloped_wall_chalet.esk` so sloped walls and vaulted ceiling match the 10/12 gable roof:
+  - `Room` (`src/EstiSketch/components.py`), XML serialization (`src/EstiSketch/project_io.py`), `ParsedRoom` (`src/EstiSketch/scene_ir/parsed.py`), and `RoomPropertiesWidget` (`src/EstiSketch/Dialogs/properties_dock.py`): added backwards-compatible `ceiling_type` (`"flat"` | `"cathedral"`) persisted via `<CeilingType>`.
+  - `src/EstiSketch/scene_ir/solvers.py`: added `solve_room_ceiling_facets_3d()` to intersect each room polygon with overlying level roof facets—emitting pitched roof-following ceiling facets when `ceiling_type == "cathedral"` and auto-clipping any legacy flat ceiling that protrudes through an overlying roof slope.
+  - `src/EstiSketch/scene_ir/schema.py`, `src/EstiSketch/scene_ir/builder.py`, Rust `estisketch_3d_core` (`scene_ir.rs`, `mesher.rs`), and `src/EstiSketch/blender_bridge/estisketch_to_hb5.py`: wired `ceiling_facets_m` and built downward-extruded pitched ceiling geometry tucked just below the roof soffit.
+  - `qa_test_plans/plans_complex.py`: updated Plan 12's sloped gable walls and divider peak from `168"` (`14' 0"`) to `246"` (`20' 6"`) to match `10/12` pitch over the `15' 0"` half-span, set `"Vaulted Great Room"` to `ceiling_type="cathedral"`, and regenerated all 20 QA `.esk` archives and guides.
+  - Rebuilt staged native extension via `python3 packaging/build_native_3d.py` and added regression tests in `rust/crates/estisketch_3d_core/src/mesher.rs`, `tests/test_scene_ir.py`, and `tests/test_qa_plans.py`.
+
 ### Conical / Radial Roof Support for Curved Walls & QA Plan 11/18 Sunroom Roofs (2026-11-30)
 - [x] Added end-to-end conical/radial roof support for curved circular-arc walls and added the missing roofs over the curved sunroom (`11_bay_window_curved_sunroom.esk`) and curved rotunda foyer (`18_split_wing_curved_gallery_villa.esk`):
   - `src/EstiSketch/Canvas/complex_roof.py`: added `generate_curved_wall_roof()` generating 15°-stepped arc eave chords, radial hip lines meeting at `arc_center`, and the closed conical `outline_points` polygon (`arc_pts + [apex]`), wired into `calculate_complex_roof_geometry()` for a standalone curved eave wall or a curved eave paired with one straight tie-in/gable wall.
