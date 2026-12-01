@@ -631,6 +631,25 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
         parts.push(p);
     }
 
+    if !room.guardrail_paths_m.is_empty() {
+        let mut guard_mb = MeshBuilder::new();
+        let guard_h = (room.guardrail_height_m as f32).clamp(0.5, 2.0);
+        emit_railing_paths(&mut guard_mb, &room.guardrail_paths_m, guard_h);
+        if let Some(p) = guard_mb.into_part(
+            &room.id,
+            "room",
+            &room.level_id,
+            "Guardrail",
+            PartFlags {
+                is_roof_or_ceiling: false,
+                is_wall: false,
+            },
+            railing_material(),
+        ) {
+            parts.push(p);
+        }
+    }
+
     if !room.ceiling_facets_m.is_empty() {
         let mut ceil_mb = MeshBuilder::new();
         for facet in &room.ceiling_facets_m {
@@ -1202,7 +1221,39 @@ fn emit_stair_meshes(stair: &StairIR, parts: &mut Vec<MeshPart>) {
     }
 
     // 3D handrails & vertical balusters along solved railing paths
-    for path in &stair.railing_paths_m {
+    emit_railing_paths(&mut rail_mb, &stair.railing_paths_m, rail_h);
+
+    if let Some(p) = tread_mb.into_part(
+        &stair.id,
+        "stair",
+        &stair.level_id,
+        "Treads",
+        PartFlags {
+            is_roof_or_ceiling: false,
+            is_wall: false,
+        },
+        stair_tread_material(),
+    ) {
+        parts.push(p);
+    }
+    if let Some(p) = rail_mb.into_part(
+        &stair.id,
+        "stair",
+        &stair.level_id,
+        "Railings",
+        PartFlags {
+            is_roof_or_ceiling: false,
+            is_wall: false,
+        },
+        railing_material(),
+    ) {
+        parts.push(p);
+    }
+}
+
+/// Emit 3D baluster posts and handrail bars along horizontal or sloped ``paths`` (meters).
+fn emit_railing_paths(rail_mb: &mut MeshBuilder, paths: &[Vec<[f64; 3]>], rail_h: f32) {
+    for path in paths {
         if path.len() < 2 {
             continue;
         }
@@ -1215,7 +1266,6 @@ fn emit_stair_meshes(stair: &StairIR, parts: &mut Vec<MeshPart>) {
                 continue;
             }
             let hr = span.y.atan2(span.x);
-            // Balusters spaced ~0.30 m + sloped handrail bar
             let posts = ((hlen / 0.30).ceil() as usize).max(1);
             for pi in 0..=posts {
                 let t = (pi as f32) / (posts as f32);
@@ -1248,33 +1298,6 @@ fn emit_stair_meshes(stair: &StairIR, parts: &mut Vec<MeshPart>) {
             rail_mb.push_quad(a0, b0, b3, a3);
             rail_mb.push_quad(a1, a2, b2, b1);
         }
-    }
-
-    if let Some(p) = tread_mb.into_part(
-        &stair.id,
-        "stair",
-        &stair.level_id,
-        "Treads",
-        PartFlags {
-            is_roof_or_ceiling: false,
-            is_wall: false,
-        },
-        stair_tread_material(),
-    ) {
-        parts.push(p);
-    }
-    if let Some(p) = rail_mb.into_part(
-        &stair.id,
-        "stair",
-        &stair.level_id,
-        "Railings",
-        PartFlags {
-            is_roof_or_ceiling: false,
-            is_wall: false,
-        },
-        railing_material(),
-    ) {
-        parts.push(p);
     }
 }
 
@@ -1383,6 +1406,8 @@ mod tests {
                 floor_pattern: "wood_plank".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                guardrail_paths_m: vec![],
+                guardrail_height_m: 0.9144,
             }],
             roofs: vec![RoofIR {
                 id: "roof_1".into(),
@@ -2193,6 +2218,8 @@ mod tests {
                 floor_pattern: "none".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                guardrail_paths_m: vec![],
+                guardrail_height_m: 0.9144,
             }],
             roofs: vec![],
             footers: vec![],
@@ -2481,5 +2508,41 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn room_guardrail_paths_emit_guardrail_part_on_room_level() {
+        let mut scene = rich_scene();
+        scene.rooms[0].level_id = "lvl_2".into();
+        scene.rooms[0].z_top_m = 2.6924;
+        scene.rooms[0].guardrail_paths_m = vec![
+            vec![[0.0, 0.0, 2.6924], [1.0, 0.0, 2.6924]],
+            vec![[1.0, 0.0, 2.6924], [1.0, 1.0, 2.6924]],
+        ];
+        scene.rooms[0].guardrail_height_m = 0.9144;
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
+        let built = build_scene_mesh(&state);
+        let guard = built
+            .parts
+            .iter()
+            .find(|p| p.entity_kind == "room" && p.sub_part == "Guardrail")
+            .expect("room guardrail part");
+        assert_eq!(guard.level_id, "lvl_2");
+        assert!(!guard.is_roof_or_ceiling);
+        assert!(guard.z_min_m >= 2.68 && guard.z_max_m >= 3.58);
+
+        let filter_l1 = crate::picking::PickFilter {
+            hide_roofs: false,
+            dollhouse_level_id: Some("lvl_1".into()),
+            level_cutoff_z_m: Some(2.4384),
+        };
+        assert!(!crate::picking::is_part_visible(
+            &guard.level_id,
+            guard.is_roof_or_ceiling,
+            guard.z_min_m,
+            guard.z_max_m,
+            &filter_l1,
+        ));
     }
 }

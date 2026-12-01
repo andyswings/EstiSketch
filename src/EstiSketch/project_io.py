@@ -295,6 +295,8 @@ def build_project_xml_tree(
         fo_elem.set("ceiling_only", str(bool(getattr(fo, "ceiling_only", False))))
         fo_elem.set("show_cross", str(bool(getattr(fo, "show_cross", True))))
         fo_elem.set("show_label", str(bool(getattr(fo, "show_label", True))))
+        fo_elem.set("has_railing", str(bool(getattr(fo, "has_railing", False))))
+        fo_elem.set("rail_height", str(float(getattr(fo, "rail_height", 36.0) or 36.0)))
         fo_elem.set("layer_id", getattr(fo, "layer_id", "") or "")
         pts_elem = ET.SubElement(fo_elem, "Points")
         for pt in getattr(fo, "points", []):
@@ -698,6 +700,7 @@ def build_project_xml_tree(
         # Railings
         s_elem.set("has_left_rail", str(stair.has_left_rail))
         s_elem.set("has_right_rail", str(stair.has_right_rail))
+        s_elem.set("has_opening_railing", str(bool(getattr(stair, "has_opening_railing", False))))
         s_elem.set("rail_height", str(stair.rail_height))
         
         # Visual
@@ -1521,6 +1524,9 @@ def load_project_xml_root(
 
             stair.has_left_rail = _get_attr_text(s_elem, "has_left_rail", "True") == "True"
             stair.has_right_rail = _get_attr_text(s_elem, "has_right_rail", "True") == "True"
+            stair.has_opening_railing = (
+                _get_attr_text(s_elem, "has_opening_railing", "False") == "True"
+            )
             stair.rail_height = _get_attr_float(s_elem, "rail_height", 36.0)
 
             stair.show_up_arrow = _get_attr_text(s_elem, "show_up_arrow", "True") == "True"
@@ -1619,6 +1625,8 @@ def load_project_xml_root(
                 ceiling_only=fo_elem.get("ceiling_only", "False") == "True",
                 show_cross=fo_elem.get("show_cross", "True") == "True",
                 show_label=fo_elem.get("show_label", "True") == "True",
+                has_railing=fo_elem.get("has_railing", "False") == "True",
+                rail_height=_get_attr_float(fo_elem, "rail_height", 36.0),
                 identifier=fo_elem.get("identifier", ""),
                 layer_id=fo_elem.get("layer_id", "") or "",
             )

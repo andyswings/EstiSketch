@@ -187,6 +187,14 @@ class StairPropertiesWidget(Gtk.Box):
         self.check_right_rail = Gtk.CheckButton(label="Right Rail")
         self.check_right_rail.connect("toggled", self.on_rail_toggled)
         rail_box.append(self.check_right_rail)
+
+        self.check_opening_rail = Gtk.CheckButton(label="Floor Cutout Guardrail")
+        self.check_opening_rail.set_tooltip_text(
+            "Add guardrail around open edges of the upper-level stair cutout "
+            "(leaves walls and stair landing open)"
+        )
+        self.check_opening_rail.connect("toggled", self.on_rail_toggled)
+        rail_box.append(self.check_opening_rail)
         
         # --- Code Compliance Frame ---
         code_frame = Gtk.Frame(label="Code Compliance")
@@ -222,6 +230,7 @@ class StairPropertiesWidget(Gtk.Box):
         
         self.check_left_rail.set_active(stair.has_left_rail)
         self.check_right_rail.set_active(stair.has_right_rail)
+        self.check_opening_rail.set_active(bool(getattr(stair, 'has_opening_railing', False)))
         self.spin_clearance.set_value(getattr(stair, 'opening_clearance', 0.0) or 0.0)
         
         # Set stair type
@@ -330,17 +339,24 @@ class StairPropertiesWidget(Gtk.Box):
             
         left = self.check_left_rail.get_active()
         right = self.check_right_rail.get_active()
+        opening_rail = self.check_opening_rail.get_active()
         
         for stair in self.current_stairs:
             stair.has_left_rail = left
             stair.has_right_rail = right
+            stair.has_opening_railing = opening_rail
             
         self.emit_property_changed()
         
     def emit_property_changed(self):
         self.emit("property-changed")
-        if hasattr(self, 'canvas'):
-            self.canvas.queue_draw()
+        canvas = getattr(self, 'canvas', None)
+        if canvas is not None:
+            if hasattr(canvas, "save_state"):
+                canvas.save_state()
+            if hasattr(canvas, "emit"):
+                canvas.emit("content-changed")
+            canvas.queue_draw()
         
     def _update_compliance_display(self, stair):
         """Update the compliance label based on current stair values."""

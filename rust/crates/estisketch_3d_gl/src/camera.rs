@@ -64,7 +64,7 @@ impl Default for Camera3D {
             mode: CameraMode::Orbit,
             target: Vec3::new(0.0, 0.0, 1.2),
             yaw_rad: -0.95,
-            pitch_rad: 0.58,
+            pitch_rad: 0.48,
             distance_m: 16.0,
             walk_eye: Vec3::new(0.0, -4.0, 1.676),
             walk_yaw_rad: std::f32::consts::FRAC_PI_2,
@@ -255,7 +255,7 @@ impl Camera3D {
         match preset {
             CameraPreset::Iso => {
                 self.yaw_rad = -0.95;
-                self.pitch_rad = 0.58;
+                self.pitch_rad = 0.48;
             }
             CameraPreset::Top => {
                 self.yaw_rad = -std::f32::consts::FRAC_PI_2;
@@ -325,5 +325,15 @@ mod tests {
         cam.set_mode(CameraMode::Walkthrough);
         let (_, wdir) = cam.screen_ray(0.0, 0.0, 16.0 / 9.0);
         assert!(wdir.dot(cam.walk_forward()) > 0.999);
+    }
+
+    #[test]
+    fn default_iso_camera_does_not_auto_hide_roofs() {
+        let mut cam = Camera3D::default();
+        assert!(!cam.is_looking_down());
+        cam.set_preset(CameraPreset::Iso, [-6.0, -5.0, 0.0], [6.0, 5.0, 4.5]);
+        assert!(!cam.is_looking_down());
+        cam.set_preset(CameraPreset::Top, [-6.0, -5.0, 0.0], [6.0, 5.0, 4.5]);
+        assert!(cam.is_looking_down());
     }
 }

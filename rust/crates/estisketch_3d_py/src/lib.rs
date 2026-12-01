@@ -140,7 +140,15 @@ impl NativeSceneSession {
 
     fn load_scene(&mut self, scene_json: &str) -> PyResult<String> {
         let scene: SceneIR = serde_json::from_str(scene_json).map_err(to_py_value_error)?;
+        let active_level_missing = self
+            .renderer
+            .dollhouse_level_id
+            .as_deref()
+            .is_some_and(|active_lvl| !scene.levels.iter().any(|lvl| lvl.id == active_lvl));
         let summary = self.state.load_scene(scene).map_err(to_py_value_error)?;
+        if active_level_missing {
+            self.renderer.dollhouse_level_id = None;
+        }
         self.renderer.sync_summary(&summary);
         let auto_fit = !self.has_loaded_once;
         self.has_loaded_once = true;

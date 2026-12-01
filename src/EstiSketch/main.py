@@ -29,6 +29,7 @@ from .Dialogs import image_export_dialog  # noqa: E402
 from .Dialogs import summary_panel  # noqa: E402
 from .Dialogs import layout_checks_dialog
 from .Dialogs import floor_plan_generator_dialog
+from .Dialogs.file_dialogs import open_file_dialog  # noqa: E402
 from .floor_plan_generator import GeneratedFloorPlan, populate_canvas_from_plan
 from .Printing import print_dialog
 from .Canvas import canvas_area
@@ -745,10 +746,9 @@ class EstimatorApp(Gtk.Application):
                 self.canvas.redo_stack.clear()
             self.canvas.save_state()
             self._refresh_sidebar_layers()
-            self.viewport_3d.apply_view_state(
+            self.viewport_3d.reset_for_new_project(
                 getattr(self.canvas, "views_3d", {})
             )
-            self.viewport_3d.mark_dirty()
             self.canvas.queue_draw()
             self.update_dirty_state(True)
 
@@ -1266,31 +1266,20 @@ class EstimatorApp(Gtk.Application):
 
     def show_import_3d_asset_dialog(self) -> None:
         """Prompt user for a `.glb`, `.gltf`, or `.obj` model to place in the plan."""
-        dlg = Gtk.FileDialog.new()
-        dlg.set_title("Import 3D Asset (.glb / .gltf / .obj)")
-        dlg.set_modal(True)
-
         asset_filter = Gtk.FileFilter()
         asset_filter.set_name("3D Models (*.glb, *.gltf, *.obj)")
         asset_filter.add_pattern("*.glb")
         asset_filter.add_pattern("*.gltf")
         asset_filter.add_pattern("*.obj")
-        store = Gio.ListStore.new(Gtk.FileFilter)
-        store.append(asset_filter)
-        dlg.set_filters(store)
-        dlg.set_default_filter(asset_filter)
-        dlg.open(self.window, None, self._on_import_3d_asset_done, None)
+        open_file_dialog(
+            self.window,
+            "Import 3D Asset (.glb / .gltf / .obj)",
+            [asset_filter],
+            self._import_3d_asset_from_path,
+            default_filter=asset_filter,
+        )
 
-    def _on_import_3d_asset_done(
-        self, obj: Gtk.FileDialog, result: Gio.AsyncResult, _user_data: object
-    ) -> None:
-        try:
-            file = obj.open_finish(result)
-        except Exception:
-            return
-        if not file:
-            return
-        src_path = file.get_path()
+    def _import_3d_asset_from_path(self, src_path: str) -> None:
         if not src_path:
             return
         try:
@@ -1426,7 +1415,7 @@ class EstimatorApp(Gtk.Application):
             self.current_filepath = None
             self.update_dirty_state(True)
             self._refresh_sidebar_layers()
-            self.viewport_3d.mark_dirty()
+            self.viewport_3d.reset_for_new_project(None)
             self.canvas.queue_draw()
             if hasattr(self.canvas, "update_hint"):
                 self.canvas.update_hint(
@@ -1636,10 +1625,9 @@ class EstimatorApp(Gtk.Application):
                 self.canvas.redo_stack.clear()
             self.canvas.save_state()
             self._refresh_sidebar_layers()
-            self.viewport_3d.apply_view_state(
+            self.viewport_3d.reset_for_new_project(
                 getattr(self.canvas, "views_3d", {})
             )
-            self.viewport_3d.mark_dirty()
             self.canvas.queue_draw()
             self.update_dirty_state(False)
             if hasattr(self.canvas, "update_hint"):
@@ -1654,74 +1642,58 @@ class EstimatorApp(Gtk.Application):
             )
 
     def on_import_sh3d(self, action: Gio.SimpleAction, parameter) -> None:
-        """
-        Open a dialog to import a Sweet Home 3D (.sh3d) file.
-
-        Presents a file chooser restricted to SH3D files and delegates the
-        import handling to the response callback.
-        """
-        dialog = Gtk.FileChooserDialog(
-            title="Import SH3D File",
-            transient_for=self.window,
-            action=Gtk.FileChooserAction.OPEN
-        )
-        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        dialog.add_button("Open", Gtk.ResponseType.OK)
-
-        # Add a file filter for .sh3d files.
+        """Open a file chooser to import a Sweet Home 3D (.sh3d) file."""
         sh3d_filter = Gtk.FileFilter()
-        sh3d_filter.set_name("Sweet Home 3D Files")
+        sh3d_filter.set_name("Sweet Home 3D Files (*.sh3d)")
         sh3d_filter.add_pattern("*.sh3d")
-        dialog.add_filter(sh3d_filter)
+        open_file_dialog(
+            self.window,
+            "Import SH3D File",
+            [sh3d_filter],
+            self._import_sh3d_from_path,
+            default_filter=sh3d_filter,
+        )
 
-        dialog.connect("response", self.on_import_sh3d_response)
-        dialog.show()
-
-    def on_import_sh3d_response(
-        self, dialog: Gtk.FileChooserDialog, response: Gtk.ResponseType
-    ) -> None:
-        """Handle completion of the Sweet Home 3D import dialog."""
-        if response == Gtk.ResponseType.OK:
-            file = dialog.get_file()
-            sh3d_file = file.get_path() if file is not None else None
-            if sh3d_file:
-                try:
-                    imported = import_sh3d(sh3d_file, self.canvas)
-                    self._stop_blender_watcher()
-                    self.autosave_manager.clear_session_autosave()
-                    apply_sh3d_import_to_canvas(imported, self.canvas)
-                    self.current_filepath = None
-                    if hasattr(self.canvas, "undo_stack"):
-                        self.canvas.undo_stack.clear()
-                    if hasattr(self.canvas, "redo_stack"):
-                        self.canvas.redo_stack.clear()
-                    self.canvas.save_state()
-                    self._refresh_sidebar_layers()
-                    self.viewport_3d.mark_dirty()
-                    self.canvas.queue_draw()
-                    self.update_dirty_state(True)
-                    if hasattr(self.canvas, "update_hint"):
-                        wall_count = sum(
-                            len(ws) for ws in getattr(self.canvas, "wall_sets", [])
-                        )
-                        self.canvas.update_hint(
-                            f"Imported SH3D: {wall_count} walls, "
-                            f"{len(self.canvas.rooms)} rooms, "
-                            f"{len(self.canvas.fixtures)} fixtures"
-                        )
-                except (
-                    OSError,
-                    ValueError,
-                    RuntimeError,
-                    zipfile.BadZipFile,
-                    ET.ParseError,
-                ) as exc:
-                    self._show_message_dialog(
-                        "Unable to Import .sh3d",
-                        str(exc),
-                        Gtk.MessageType.ERROR,
-                    )
-        dialog.destroy()
+    def _import_sh3d_from_path(self, sh3d_file: str) -> None:
+        """Import the selected Sweet Home 3D file into the live canvas."""
+        if not sh3d_file:
+            return
+        try:
+            imported = import_sh3d(sh3d_file, self.canvas)
+            self._stop_blender_watcher()
+            self.autosave_manager.clear_session_autosave()
+            apply_sh3d_import_to_canvas(imported, self.canvas)
+            self.current_filepath = None
+            if hasattr(self.canvas, "undo_stack"):
+                self.canvas.undo_stack.clear()
+            if hasattr(self.canvas, "redo_stack"):
+                self.canvas.redo_stack.clear()
+            self.canvas.save_state()
+            self._refresh_sidebar_layers()
+            self.viewport_3d.reset_for_new_project(None)
+            self.canvas.queue_draw()
+            self.update_dirty_state(True)
+            if hasattr(self.canvas, "update_hint"):
+                wall_count = sum(
+                    len(ws) for ws in getattr(self.canvas, "wall_sets", [])
+                )
+                self.canvas.update_hint(
+                    f"Imported SH3D: {wall_count} walls, "
+                    f"{len(self.canvas.rooms)} rooms, "
+                    f"{len(self.canvas.fixtures)} fixtures"
+                )
+        except (
+            OSError,
+            ValueError,
+            RuntimeError,
+            zipfile.BadZipFile,
+            ET.ParseError,
+        ) as exc:
+            self._show_message_dialog(
+                "Unable to Import .sh3d",
+                str(exc),
+                Gtk.MessageType.ERROR,
+            )
 
     def on_export_sh3d(self, action: Gio.SimpleAction, parameter: object) -> None:
         """Handle ``File > Export Sweet Home 3D (.sh3d)...``."""
@@ -1774,33 +1746,27 @@ class EstimatorApp(Gtk.Application):
 
     def on_import_blueprint(self, action: Gio.SimpleAction, parameter) -> None:
         """Choose an image to use as a blueprint underlay, then calibrate it."""
-        dialog = Gtk.FileChooserDialog(
-            title="Import Blueprint Image",
-            transient_for=self.window,
-            action=Gtk.FileChooserAction.OPEN
-        )
-        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        dialog.add_button("Open", Gtk.ResponseType.OK)
-
         image_filter = Gtk.FileFilter()
         image_filter.set_name("Images (PNG, JPG, BMP, GIF, TIFF)")
         for mime in ("image/png", "image/jpeg", "image/bmp", "image/gif", "image/tiff"):
             image_filter.add_mime_type(mime)
-        dialog.add_filter(image_filter)
+        open_file_dialog(
+            self.window,
+            "Import Blueprint Image",
+            [image_filter],
+            self._import_blueprint_from_path,
+            default_filter=image_filter,
+        )
 
-        dialog.connect("response", self.on_import_blueprint_response)
-        dialog.show()
-
-    def on_import_blueprint_response(self, dialog: Gtk.FileChooserDialog, response: Gtk.ResponseType) -> None:
+    def _import_blueprint_from_path(self, path: str) -> None:
         """Import the chosen image and start the two-click calibration."""
-        if response == Gtk.ResponseType.OK:
-            path = dialog.get_file().get_path()
-            try:
-                self.canvas.import_blueprint(path)
-            except Exception as e:
-                print(f"Error importing blueprint: {e}")
-                self.canvas.update_hint(f"Could not import blueprint: {e}")
-        dialog.destroy()
+        if not path:
+            return
+        try:
+            self.canvas.import_blueprint(path)
+        except Exception as e:
+            print(f"Error importing blueprint: {e}")
+            self.canvas.update_hint(f"Could not import blueprint: {e}")
 
     def on_new(self, action: Gio.SimpleAction, parameter) -> None:
         """
@@ -1862,6 +1828,7 @@ class EstimatorApp(Gtk.Application):
         # Reset the dirty state
         self.update_dirty_state(False)
         self._refresh_sidebar_layers()
+        self.viewport_3d.reset_for_new_project(None)
         # Redraw the canvas
         self.canvas.queue_draw()
 
@@ -1884,10 +1851,10 @@ class EstimatorApp(Gtk.Application):
         fmt = str(getattr(self.config, "DEFAULT_FILE_FORMAT", "esk") or "esk").lower()
         return ".xml" if fmt == "xml" else ".esk"
 
-    def _configure_project_filters(
-        self, dlg: Gtk.FileDialog, *, opening: bool = False
-    ) -> Gtk.FileFilter:
-        """Attach `.esk` and `.xml` filters to a project FileDialog."""
+    def _build_project_filters(
+        self, *, opening: bool = False
+    ) -> tuple[list[Gtk.FileFilter], Gtk.FileFilter]:
+        """Build ordered GTK FileFilters and default filter for `.esk` / `.xml` projects."""
         esk_filter = Gtk.FileFilter()
         esk_filter.set_name("EstiSketch Project Bundle (*.esk)")
         esk_filter.add_pattern("*.esk")
@@ -1896,31 +1863,28 @@ class EstimatorApp(Gtk.Application):
         xml_filter.set_name("Legacy XML Project (*.xml)")
         xml_filter.add_pattern("*.xml")
 
-        filter_store = Gio.ListStore.new(Gtk.FileFilter)
         if opening:
             both_filter = Gtk.FileFilter()
             both_filter.set_name("EstiSketch Projects (*.esk, *.xml)")
             both_filter.add_pattern("*.esk")
             both_filter.add_pattern("*.xml")
-            filter_store.append(both_filter)
-            filter_store.append(esk_filter)
-            filter_store.append(xml_filter)
-            dlg.set_filters(filter_store)
-            dlg.set_default_filter(both_filter)
-            return both_filter
+            return [both_filter, esk_filter, xml_filter], both_filter
 
         if self._default_project_extension() == ".xml":
-            filter_store.append(xml_filter)
-            filter_store.append(esk_filter)
-            dlg.set_filters(filter_store)
-            dlg.set_default_filter(xml_filter)
-            return xml_filter
+            return [xml_filter, esk_filter], xml_filter
+        return [esk_filter, xml_filter], esk_filter
 
-        filter_store.append(esk_filter)
-        filter_store.append(xml_filter)
+    def _configure_project_filters(
+        self, dlg: Gtk.FileDialog, *, opening: bool = False
+    ) -> Gtk.FileFilter:
+        """Attach `.esk` and `.xml` filters to a project FileDialog."""
+        filters, default_flt = self._build_project_filters(opening=opening)
+        filter_store = Gio.ListStore.new(Gtk.FileFilter)
+        for flt in filters:
+            filter_store.append(flt)
         dlg.set_filters(filter_store)
-        dlg.set_default_filter(esk_filter)
-        return esk_filter
+        dlg.set_default_filter(default_flt)
+        return default_flt
 
     def _save_project_to_path(self, path: str) -> None:
         """Create a rolling backup if overwriting, sync 3D state, and save project."""
@@ -1947,10 +1911,9 @@ class EstimatorApp(Gtk.Application):
         self.current_filepath = path
         open_project(self.canvas, path)
         self._refresh_sidebar_layers()
-        self.viewport_3d.apply_view_state(
+        self.viewport_3d.reset_for_new_project(
             getattr(self.canvas, "views_3d", {})
         )
-        self.viewport_3d.mark_dirty()
         self.canvas.queue_draw()
         self.update_dirty_state(False)
 
@@ -2047,30 +2010,21 @@ class EstimatorApp(Gtk.Application):
 
     def show_open_dialog(self) -> None:
         """Prompt the user to open an existing `.esk` or `.xml` project file."""
-        dlg = Gtk.FileDialog.new()
-        dlg.set_title("Open Project")
-        dlg.set_modal(True)
-        self._configure_project_filters(dlg, opening=True)
-        dlg.open(self.window, None, self.on_file_dialog_open_done, None)
+        filters, default_flt = self._build_project_filters(opening=True)
+        initial_dir = os.path.dirname(self.current_filepath) if self.current_filepath else None
 
-    def on_file_dialog_open_done(
-        self,
-        obj: Gtk.FileDialog,
-        result: Gio.AsyncResult,
-        user_data: Optional[Callable[[], None]],
-    ) -> None:
-        """Handle completion of the Open dialog for `.esk` and `.xml` projects."""
-        try:
-            file = obj.open_finish(result)
-        except Exception:
-            return
-        if not file:
-            return
-        path = file.get_path()
-        if not path:
-            return
-        self.add_to_recent(path)
-        self._load_project_from_path(path)
+        def _on_picked(path: str) -> None:
+            self.add_to_recent(path)
+            self._load_project_from_path(path)
+
+        open_file_dialog(
+            self.window,
+            "Open Project",
+            filters,
+            _on_picked,
+            default_filter=default_flt,
+            initial_folder=initial_dir,
+        )
 
     def _refresh_sidebar_layers(self) -> None:
         """Refresh level, ghost, and layer controls in the sidebar after project load/reset."""

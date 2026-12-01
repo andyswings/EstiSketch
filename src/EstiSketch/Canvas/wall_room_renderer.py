@@ -1,10 +1,16 @@
 import math
+from types import SimpleNamespace
 
 import cairo
 from ..geometry.room_holes import sync_stair_holes
 from ..geometry.room_summary import format_room_tag_lines, polygon_label_anchor
 from ..geometry.wall_joins import wall_join_polygon
 from ..Printing.print_settings import resolve_stroke_width
+from ..scene_ir import (
+    compute_cutout_railing_segments,
+    compute_stair_footprint_parts,
+    parse_estisketch_canvas,
+)
 from .floor_patterns import draw_floor_pattern, pattern_base_color
 
 
@@ -967,8 +973,43 @@ def _pt_in_poly(pt, pts) -> bool:
     return inside
 
 
+def _draw_guardrail_segments(cr, segments, zoom_transform, opacity):
+    """Draw 2D guardrail double bars and corner/intermediate posts for ``segments`` (inches)."""
+    if not segments:
+        return
+    cr.save()
+    try:
+        cr.set_dash([])
+        rail_half_w = 1.15
+        bar_w = max(0.75 / zoom_transform, 0.35)
+        post_r = max(1.1 / zoom_transform, 1.0)
+        for p0, p1 in segments:
+            dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+            seg_len = math.hypot(dx, dy)
+            if seg_len < 1.0:
+                continue
+            nx, ny = (-dy / seg_len) * rail_half_w, (dx / seg_len) * rail_half_w
+            cr.set_source_rgba(0.28, 0.22, 0.16, opacity)
+            cr.set_line_width(bar_w)
+            for sgn in (-1.0, 1.0):
+                cr.move_to(p0[0] + sgn * nx, p0[1] + sgn * ny)
+                cr.line_to(p1[0] + sgn * nx, p1[1] + sgn * ny)
+            cr.stroke()
+
+            post_count = max(1, int(math.ceil(seg_len / 48.0)))
+            cr.set_source_rgba(0.18, 0.15, 0.12, opacity)
+            for idx in range(post_count + 1):
+                frac = idx / post_count
+                px = p0[0] + dx * frac
+                py = p0[1] + dy * frac
+                cr.arc(px, py, post_r, 0.0, 6.283185307179586)
+                cr.fill()
+    finally:
+        cr.restore()
+
+
 def draw_floor_openings(self, cr, zoom_transform, printing=False):
-    """Draw manual FloorOpening objects (dashed/solid border, architectural X-cross, label) and tool preview."""
+    """Draw manual FloorOpening objects, cutout guardrails, X-crosses, labels, and preview."""
     def is_visible(obj):
         if hasattr(self, 'is_object_on_visible_layer'):
             return self.is_object_on_visible_layer(obj)
@@ -979,7 +1020,17 @@ def draw_floor_openings(self, cr, zoom_transform, printing=False):
             return self.get_object_opacity(obj)
         return 1.0
 
-    for opening in getattr(self, "floor_openings", []):
+    raw_openings = list(getattr(self, "floor_openings", []))
+    raw_stairs = list(getattr(self, "stairs", []))
+    needs_guardrails = any(
+        getattr(op, "has_railing", False) and not getattr(op, "ceiling_only", False)
+        for op in raw_openings
+    ) or any(getattr(st, "has_opening_railing", False) for st in raw_stairs)
+    parsed = parse_estisketch_canvas(self) if needs_guardrails else None
+    parsed_fo_by_id = {fo.identifier: fo for fo in parsed.floor_openings} if parsed else {}
+    parsed_st_by_id = {st.identifier: st for st in parsed.stairs} if parsed else {}
+
+    for opening in raw_openings:
         pts = getattr(opening, "points", None) or []
         if len(pts) < 3 or not is_visible(opening):
             continue
@@ -1073,6 +1124,45 @@ def draw_floor_openings(self, cr, zoom_transform, printing=False):
                 cr.restore()
 
         cr.restore()
+        if (
+            not ceiling_only
+            and getattr(opening, "has_railing", False)
+            and parsed is not None
+        ):
+            p_fo = parsed_fo_by_id.get(getattr(opening, "identifier", ""))
+            fo_lvl = p_fo.level_id if p_fo is not None else ""
+            segs = compute_cutout_railing_segments(
+                list(pts), fo_lvl, parsed.walls, parsed.stairs
+            )
+            _draw_guardrail_segments(cr, segs, zoom_transform, opacity)
+
+    # Guardrails around stair floor cutouts on the destination upper level
+    if parsed is not None:
+        layers = list(getattr(self, "layers", []))
+        for st in raw_stairs:
+            if not getattr(st, "has_opening_railing", False):
+                continue
+            p_st = parsed_st_by_id.get(getattr(st, "identifier", ""))
+            if p_st is None or not p_st.end_level_id:
+                continue
+            end_layers = [
+                lyr for lyr in layers if getattr(lyr, "level_id", "") == p_st.end_level_id
+            ]
+            if end_layers and not any(
+                is_visible(SimpleNamespace(layer_id=lyr.id, visible=getattr(lyr, "visible", True)))
+                for lyr in end_layers
+            ):
+                continue
+            opacity = (
+                get_opacity(SimpleNamespace(layer_id=end_layers[0].id))
+                if end_layers
+                else get_opacity(st)
+            )
+            for part in compute_stair_footprint_parts(p_st):
+                segs = compute_cutout_railing_segments(
+                    part, p_st.end_level_id, parsed.walls, parsed.stairs
+                )
+                _draw_guardrail_segments(cr, segs, zoom_transform, opacity)
 
     # In-progress rubber-band preview while drawing
     cur_pts = getattr(self, "current_opening_points", None)

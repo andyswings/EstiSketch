@@ -244,6 +244,8 @@ class FloorOpening:
         ceiling_only: bool = False,
         show_cross: bool = True,
         show_label: bool = True,
+        has_railing: bool = False,
+        rail_height: float = 36.0,
         identifier: str = "",
         layer_id: str = "",
         visible: bool = True,
@@ -263,6 +265,8 @@ class FloorOpening:
         self.ceiling_only = ceiling_only
         self.show_cross = show_cross
         self.show_label = show_label
+        self.has_railing = bool(has_railing)
+        self.rail_height = float(rail_height)
 
     @property
     def display_label(self) -> str:
@@ -627,6 +631,7 @@ class Stair:
     # Railings
     has_left_rail: bool = True
     has_right_rail: bool = True
+    has_opening_railing: bool = False
     rail_height: float = 36.0  # inches
 
     # Visual

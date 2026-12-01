@@ -128,10 +128,18 @@ pub struct RoomIR {
     pub pattern_rotation_deg: f64,
     #[serde(default = "default_one")]
     pub pattern_scale: f64,
+    #[serde(default)]
+    pub guardrail_paths_m: Vec<Vec<Point3D>>,
+    #[serde(default = "default_guardrail_height_m")]
+    pub guardrail_height_m: f64,
 }
 
 fn default_one() -> f64 {
     1.0
+}
+
+fn default_guardrail_height_m() -> f64 {
+    0.9144
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

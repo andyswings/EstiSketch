@@ -3608,6 +3608,25 @@ class FloorOpeningPropertiesWidget(Gtk.Box):
         self.ceiling_only_check.connect("toggled", self.on_ceiling_only_toggled)
         box.append(self.ceiling_only_check)
 
+        # Guardrail toggle & height
+        self.railing_check = Gtk.CheckButton(label="Guardrail around opening")
+        self.railing_check.set_active(False)
+        self.railing_check.set_tooltip_text(
+            "Draw 2D/3D guardrails around open edges (automatically leaves walls "
+            "and stair landings unobstructed)"
+        )
+        self.railing_check.connect("toggled", self.on_railing_toggled)
+        box.append(self.railing_check)
+
+        rail_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        rail_row.append(Gtk.Label(label="Railing height (in):"))
+        self.rail_height_spin = Gtk.SpinButton.new_with_range(24.0, 60.0, 1.0)
+        self.rail_height_spin.set_value(36.0)
+        self.rail_height_spin.set_hexpand(True)
+        self.rail_height_spin.connect("value-changed", self.on_rail_height_changed)
+        rail_row.append(self.rail_height_spin)
+        box.append(rail_row)
+
         # Read-only area readout
         self.area_label = Gtk.Label(label="Area: 0.0 sq ft", xalign=0)
         self.area_label.add_css_class("dim-label")
@@ -3664,6 +3683,25 @@ class FloorOpeningPropertiesWidget(Gtk.Box):
         val = check.get_active()
         for op in self.current_openings:
             op.ceiling_only = val
+        self.railing_check.set_sensitive(not val)
+        self.rail_height_spin.set_sensitive((not val) and self.railing_check.get_active())
+        self._commit_changes()
+
+    def on_railing_toggled(self, check):
+        if self._block_updates or not self.current_openings:
+            return
+        val = bool(check.get_active())
+        for op in self.current_openings:
+            op.has_railing = val
+        self.rail_height_spin.set_sensitive(val and not self.ceiling_only_check.get_active())
+        self._commit_changes()
+
+    def on_rail_height_changed(self, spin):
+        if self._block_updates or not self.current_openings:
+            return
+        val = float(spin.get_value())
+        for op in self.current_openings:
+            op.rail_height = val
         self._commit_changes()
 
     def set_opening(self, openings):
@@ -3686,7 +3724,14 @@ class FloorOpeningPropertiesWidget(Gtk.Box):
         self.label_entry.set_text(getattr(first, "label", "") or "")
         self.show_cross_check.set_active(bool(getattr(first, "show_cross", True)))
         self.show_label_check.set_active(bool(getattr(first, "show_label", True)))
-        self.ceiling_only_check.set_active(bool(getattr(first, "ceiling_only", False)))
+        ceil_only = bool(getattr(first, "ceiling_only", False))
+        has_rail = bool(getattr(first, "has_railing", False))
+        rail_h = float(getattr(first, "rail_height", 36.0) or 36.0)
+        self.ceiling_only_check.set_active(ceil_only)
+        self.railing_check.set_active(has_rail)
+        self.rail_height_spin.set_value(rail_h)
+        self.railing_check.set_sensitive(not ceil_only)
+        self.rail_height_spin.set_sensitive((not ceil_only) and has_rail)
         total_sqin = sum(polygon_area(getattr(op, "points", [])) for op in openings)
         self.area_label.set_label(f"Area: {total_sqin / 144.0:.1f} sq ft")
         self._block_updates = False

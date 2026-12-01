@@ -82,6 +82,7 @@ class Viewport3DWidget(Gtk.Overlay):
         self._level_ids: list[str] = []
         self._room_centers: list[tuple[float, float, float]] = []
         self._pending_view_state: dict[str, object] = {}
+        self._pending_fit_camera: bool = False
 
         self.set_hexpand(True)
         self.set_vexpand(True)
@@ -434,6 +435,28 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session = native_3d.create_native_session()
         return self._session
 
+    def reset_for_new_project(
+        self, view_state: dict[str, object] | None = None
+    ) -> None:
+        """Reset 3D viewport session, camera, and dollhouse state for a newly loaded plan."""
+        self._last_ir = None
+        self._pending_fit_camera = True
+        self._pending_view_state = (
+            dict(view_state) if isinstance(view_state, dict) and view_state else {}
+        )
+        self._updating_dropdowns = True
+        try:
+            self._level_combo.set_selected(0)
+            self._view_combo.set_selected(0)
+            self._auto_hide_btn.set_active(True)
+        finally:
+            self._updating_dropdowns = False
+
+        if self._session is not None:
+            self._session.set_dollhouse_level(None)
+            self._session.set_auto_hide_roofs(True)
+        self.mark_dirty()
+
     def mark_dirty(self) -> None:
         """Schedule a lazy sync from the 2D canvas whenever the 3D view is visible."""
         if self._syncing_from_3d or self._editor.active_drag is not None:
@@ -473,6 +496,13 @@ class Viewport3DWidget(Gtk.Overlay):
             return
         if prev is None:
             session.load_scene(curr.to_json())
+            if self._pending_fit_camera:
+                session.set_camera_preset("iso")
+                self._pending_fit_camera = False
+            if self._pending_view_state:
+                pending = dict(self._pending_view_state)
+                self._pending_view_state = {}
+                self.apply_view_state(pending)
         else:
             delta = diff_scene_ir(prev, curr)
             session.upsert_entities(delta.to_json())
@@ -482,10 +512,22 @@ class Viewport3DWidget(Gtk.Overlay):
 
     def _refresh_hud_lists(self, scene: SceneIR) -> None:
         self._updating_dropdowns = True
+        prev_idx = int(self._level_combo.get_selected())
+        prev_level_id = (
+            self._level_ids[prev_idx]
+            if 0 <= prev_idx < len(self._level_ids)
+            else ""
+        )
         try:
             level_names = ["All Levels"] + [lvl.name for lvl in scene.levels]
             self._level_ids = [""] + [lvl.id for lvl in scene.levels]
             self._level_combo.set_model(Gtk.StringList.new(level_names))
+            if prev_level_id and prev_level_id in self._level_ids:
+                self._level_combo.set_selected(self._level_ids.index(prev_level_id))
+            else:
+                self._level_combo.set_selected(0)
+                if self._session is not None:
+                    self._session.set_dollhouse_level(None)
 
             level_z = {lvl.id: lvl.elevation_m for lvl in scene.levels}
             room_labels = ["Jump to Room..."]
@@ -525,8 +567,13 @@ class Viewport3DWidget(Gtk.Overlay):
             h = max(1, area.get_height() * scale)
             session.resize_gl(w, h)
             session.init_gl()
+            if self._pending_fit_camera:
+                session.set_camera_preset("iso")
+                self._pending_fit_camera = False
             if self._pending_view_state:
-                self.apply_view_state(self._pending_view_state)
+                pending = dict(self._pending_view_state)
+                self._pending_view_state = {}
+                self.apply_view_state(pending)
             self._fallback_box.set_visible(False)
             self._gl_error = None
         except (OSError, RuntimeError, ValueError) as exc:

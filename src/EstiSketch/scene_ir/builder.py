@@ -39,13 +39,16 @@ from .schema import (
 )
 from .solvers import (
     StripSegment,
+    _polys_overlap_2d,
     compute_centered_fixture_transform,
+    compute_cutout_railing_segments,
     compute_hb5_stair_transform,
     compute_level_wall_miters,
     compute_mitered_strip_polygons,
     compute_opening_local_x,
     compute_plan_center,
     compute_room_hole_cutouts,
+    compute_stair_footprint_parts,
     compute_stair_railing_paths_3d,
     compute_window_sill_height_m,
     inches_to_blender_xy,
@@ -352,6 +355,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
 
     # Rooms & cutouts
     cutouts_by_room = compute_room_hole_cutouts(work)
+    seen_cutout_rail_keys: set[tuple[str, tuple[float, float], tuple[float, float]]] = set()
     rooms_ir: list[RoomIR] = []
     for room in work.rooms:
         lvl = level_by_id.get(room.level_id, default_level)
@@ -376,6 +380,38 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                     xm, ym = inches_to_blender_xy(x_in, y_in, cx, cy)
                     poly_m.append((xm, ym, z_in * INCH_TO_M))
                 ceiling_facets_m.append(poly_m)
+
+        guardrail_paths_m: list[list[Point3D]] = []
+        guardrail_h_in = 36.0
+        z_floor_m = lvl.elevation * INCH_TO_M
+        candidate_polys_with_h: list[tuple[list[Point2D], float]] = []
+        for fo in work.floor_openings:
+            if fo.ceiling_only or not fo.has_railing:
+                continue
+            if fo.level_id and fo.level_id != room.level_id:
+                continue
+            if _polys_overlap_2d(room.points, fo.points):
+                candidate_polys_with_h.append((fo.points, max(24.0, fo.rail_height)))
+        for st in work.stairs:
+            if st.has_opening_railing and st.end_level_id == room.level_id:
+                for part in compute_stair_footprint_parts(st):
+                    if _polys_overlap_2d(room.points, part):
+                        candidate_polys_with_h.append((part, max(24.0, st.rail_height)))
+        for poly_in, rh_in in candidate_polys_with_h:
+            guardrail_h_in = max(guardrail_h_in, rh_in)
+            for a_in, b_in in compute_cutout_railing_segments(
+                poly_in, room.level_id, non_symbolic_walls, work.stairs
+            ):
+                p0_k = (round(a_in[0], 2), round(a_in[1], 2))
+                p1_k = (round(b_in[0], 2), round(b_in[1], 2))
+                edge_k = (room.level_id, min(p0_k, p1_k), max(p0_k, p1_k))
+                if edge_k in seen_cutout_rail_keys:
+                    continue
+                seen_cutout_rail_keys.add(edge_k)
+                ax_m, ay_m = inches_to_blender_xy(a_in[0], a_in[1], cx, cy)
+                bx_m, by_m = inches_to_blender_xy(b_in[0], b_in[1], cx, cy)
+                guardrail_paths_m.append([(ax_m, ay_m, z_floor_m), (bx_m, by_m, z_floor_m)])
+
         thick_in = room.slab_thickness if room.is_slab else lvl.floor_thickness
         rooms_ir.append(
             RoomIR(
@@ -392,6 +428,8 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 floor_pattern=room.floor_pattern,
                 pattern_rotation_deg=room.pattern_rotation,
                 pattern_scale=room.pattern_scale,
+                guardrail_paths_m=guardrail_paths_m,
+                guardrail_height_m=guardrail_h_in * INCH_TO_M,
             )
         )
 
@@ -532,9 +570,9 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
     # Stairs
     stairs_ir: list[StairIR] = []
     for stair in work.stairs:
-        lvl = (
-            level_by_id.get(stair.start_level_id) or level_by_id.get(stair.level_id) or default_level
-        )
+        lvl = level_by_id.get(stair.start_level_id)
+        if lvl is None:
+            lvl = level_by_id.get(stair.level_id) or default_level
         loc_m, rot_z_rad = compute_hb5_stair_transform(stair, lvl.elevation, cx, cy)
         rail_paths_in = compute_stair_railing_paths_3d(stair, lvl.elevation)
         rail_paths_m = [

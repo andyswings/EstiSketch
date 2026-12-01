@@ -207,6 +207,7 @@ class ParsedStair:
     opening_clearance: float  # inches
     inner_radius: float  # inches
     rotation_degrees: float
+    has_opening_railing: bool = False
 
 
 @dataclass
@@ -219,6 +220,8 @@ class ParsedFloorOpening:
     label: str
     ceiling_only: bool
     points: list[Point2D] = field(default_factory=list)
+    has_railing: bool = False
+    rail_height: float = 36.0  # inches
 
 
 @dataclass
@@ -793,6 +796,9 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                     nosing=_attr_float(s_el, "nosing", 1.0),
                     has_left_rail=(s_el.get("has_left_rail", "True").strip().lower() == "true"),
                     has_right_rail=(s_el.get("has_right_rail", "True").strip().lower() == "true"),
+                    has_opening_railing=(
+                        s_el.get("has_opening_railing", "False").strip().lower() == "true"
+                    ),
                     rail_height=_attr_float(s_el, "rail_height", 36.0),
                     turn_direction=(s_el.get("turn_direction", "left") or "left").lower(),
                     landing_depth=_attr_float(s_el, "landing_depth", 36.0),
@@ -826,6 +832,8 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                     label=f_el.get("label", "") or "",
                     ceiling_only=(f_el.get("ceiling_only", "False").strip().lower() == "true"),
                     points=pts,
+                    has_railing=(f_el.get("has_railing", "False").strip().lower() == "true"),
+                    rail_height=_attr_float(f_el, "rail_height", 36.0),
                 )
             )
 
@@ -1233,6 +1241,9 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 nosing=_coerce_float(getattr(stair, "nosing", 1.0), 1.0),
                 has_left_rail=_coerce_bool(getattr(stair, "has_left_rail", True), True),
                 has_right_rail=_coerce_bool(getattr(stair, "has_right_rail", True), True),
+                has_opening_railing=_coerce_bool(
+                    getattr(stair, "has_opening_railing", False), False
+                ),
                 rail_height=_coerce_float(getattr(stair, "rail_height", 36.0), 36.0),
                 turn_direction=(
                     _coerce_str(getattr(stair, "turn_direction", "left")) or "left"
@@ -1265,6 +1276,8 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 label=_coerce_str(getattr(fo, "label", "")),
                 ceiling_only=_coerce_bool(getattr(fo, "ceiling_only", False), False),
                 points=pts,
+                has_railing=_coerce_bool(getattr(fo, "has_railing", False), False),
+                rail_height=_coerce_float(getattr(fo, "rail_height", 36.0), 36.0),
             )
         )
 

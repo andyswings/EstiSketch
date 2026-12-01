@@ -130,7 +130,8 @@ def test_offscreen_styles_ssao_roof_hide_and_selection_highlight() -> None:
     session.set_camera_preset("iso")
     session.set_selected_entities([])
     unselected = _render_or_skip(session, width, height)
-    first_wall_id = scene.walls[0].id
-    session.set_selected_entities([first_wall_id])
+    # Select a camera-facing exterior wall visible below the Iso roofline.
+    front_wall_id = scene.walls[2].id
+    session.set_selected_entities([front_wall_id])
     selected = _render_or_skip(session, width, height)
     assert _pixel_diff_count(unselected, selected) > 150

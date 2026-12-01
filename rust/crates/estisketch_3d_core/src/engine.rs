@@ -310,6 +310,8 @@ mod tests {
                 floor_pattern: "none".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                guardrail_paths_m: Vec::new(),
+                guardrail_height_m: 0.9144,
             }],
             roofs: Vec::new(),
             footers: Vec::new(),

@@ -47,6 +47,7 @@ from EstiSketch.scene_ir import (  # noqa: E402
     collinear_parsed_wall_chain,
     compute_baseboard_spans,
     compute_centered_fixture_transform,
+    compute_cutout_railing_segments,
     compute_hb5_fixture_transform,
     compute_hb5_stair_transform,
     compute_level_wall_miters,
@@ -2889,6 +2890,8 @@ def build_in_blender(
 
     solved_roofs = solve_project_roofs_3d(project)
     room_cutouts = compute_room_hole_cutouts(project)
+    structural_walls = [pw for pw in project.walls if not pw.symbolic]
+    seen_cutout_rail_keys: set[tuple[str, tuple[float, float], tuple[float, float]]] = set()
     room_count = 0
     ceiling_count = 0
     cutout_count = 0
@@ -2924,6 +2927,56 @@ def build_in_blender(
                 floor_obj, floor_holes, z_top_m - thick_m, z_top_m, cx, cy, scene
             )
             room_count += 1
+            cutout_rail_paths_in: list[list[tuple[float, float, float]]] = []
+            cutout_rail_h_in = 36.0
+            fo_by_src = {f"opening:{fo.identifier}": fo for fo in project.floor_openings}
+            st_by_src = {f"stair:{st.identifier}": st for st in project.stairs}
+            for hole in holes_for_room:
+                if not hole.cuts_floor:
+                    continue
+                fo = fo_by_src.get(hole.source_id)
+                st = st_by_src.get(hole.source_id)
+                if fo is not None and not fo.ceiling_only and fo.has_railing:
+                    poly_in = fo.points
+                    rh_in = fo.rail_height
+                elif st is not None and st.has_opening_railing and st.end_level_id == pr.level_id:
+                    poly_in = hole.points
+                    rh_in = st.rail_height
+                else:
+                    continue
+                for seg_a, seg_b in compute_cutout_railing_segments(
+                    poly_in, pr.level_id, structural_walls, project.stairs
+                ):
+                    p0_k = (round(seg_a[0], 2), round(seg_a[1], 2))
+                    p1_k = (round(seg_b[0], 2), round(seg_b[1], 2))
+                    edge_k = (pr.level_id, min(p0_k, p1_k), max(p0_k, p1_k))
+                    if edge_k in seen_cutout_rail_keys:
+                        continue
+                    seen_cutout_rail_keys.add(edge_k)
+                    cutout_rail_paths_in.append([
+                        (seg_a[0], seg_a[1], lvl.elevation),
+                        (seg_b[0], seg_b[1], lvl.elevation),
+                    ])
+                    cutout_rail_h_in = max(cutout_rail_h_in, rh_in)
+            if cutout_rail_paths_in:
+                rail_mat = _get_or_create_stair_material(
+                    "EstiSketch_Stair_Rail", (0.15, 0.15, 0.16, 1.0), metallic=0.6, roughness=0.35
+                )
+                rail_mesh = _build_stair_railing_mesh(
+                    f"CutoutRail_{pr.identifier}",
+                    cutout_rail_paths_in,
+                    cutout_rail_h_in,
+                    cx,
+                    cy,
+                )
+                if rail_mesh is not None:
+                    rail_obj = bpy.data.objects.new(
+                        f"CutoutRail_{pr.name}_{idx}", rail_mesh
+                    )
+                    rail_obj["ESTISKETCH_ID"] = pr.identifier
+                    rail_obj.data.materials.append(rail_mat)
+                    rail_obj.color = rail_mat.diffuse_color
+                    rooms_col.objects.link(rail_obj)
 
         ceil_holes = [h.points for h in holes_for_room if h.cuts_ceiling]
         pitched_facets_in = (

@@ -135,6 +135,8 @@ class RoomIR:
     floor_pattern: str = "none"
     pattern_rotation_deg: float = 0.0
     pattern_scale: float = 1.0
+    guardrail_paths_m: list[list[Point3D]] = field(default_factory=list)
+    guardrail_height_m: float = 0.9144
 
 
 @dataclass

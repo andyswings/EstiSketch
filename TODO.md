@@ -94,6 +94,12 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### File Chooser Double-Click, Floor Cutout Guardrails & 3D Roof Reload Fix (2026-11-30)
+- [x] Resolved three UX, safety-railing, and 3D viewport reload issues:
+  - `src/EstiSketch/Dialogs/file_dialogs.py` & `src/EstiSketch/main.py`: added `open_file_dialog()` (`Gtk.FileChooserDialog` on Linux with `ResponseType.ACCEPT` default and `ColumnView`/`GridView` `activate` double-click opening for regular files while preserving directory navigation and Win32 `Gtk.FileDialog`).
+  - Floor & stair cutout guardrails: added optional `has_railing` / `rail_height` on `FloorOpening` and `has_opening_railing` on `Stair` (`components.py`, `project_io.py`, `scene_ir/parsed.py`, `Dialogs/properties_dock.py`, `Dialogs/properties_stair.py`), implemented `compute_stair_top_exit_zone()` and `compute_cutout_railing_segments()` in `src/EstiSketch/scene_ir/solvers.py` to keep walled edges and upper-level stair arrival landings open for ingress/egress, and rendered them in 2D (`Canvas/wall_room_renderer.py`), SceneIR + native 3D (`RoomIR.guardrail_paths_m`, `rust/crates/estisketch_3d_core/src/mesher.rs`), and Blender (`blender_bridge/estisketch_to_hb5.py`).
+  - 3D roof visibility across project reloads: adjusted `Camera3D::default()` and `CameraPreset::Iso` pitch to `0.48` rad (`!is_looking_down()`), cleared stale `dollhouse_level_id` in `Native3DSession.load_scene()`, added `Viewport3DWidget.reset_for_new_project()` across project reset/load paths (`View3D/viewport.py`, `main.py`), rebuilt `src/EstiSketch/_native_3d.abi3.so`, and added regression tests in `tests/test_cutout_railings_and_dialogs.py`.
+
 ### 3D Winder Treads, Conical Roof Tie-In & Spiral Stair Sweep/Center Fix (2026-11-30)
 - [x] Fixed 3D stair and roof geometry reported against QA Plans 17, 18, and 19:
   - `rust/crates/estisketch_3d_core/src/mesher.rs`: replaced the flat landing box on L-shaped winder stairs with `winder_count` pie-shaped wedge prisms (`_winder_tread_polys_local` math) and fixed the `rb` / `td2` Flight 1 & Flight 2 step offset so upper treads align flush with upper railings on both left and right turns (Plan 17); reversed the 3D spiral stair angular sweep direction to match Y-up railings and added the center structural pole (Plan 19).

@@ -2065,6 +2065,242 @@ def compute_stair_railing_paths_3d(
     return paths
 
 
+def compute_stair_top_exit_zone(stair: ParsedStair) -> tuple[str, object]:
+    """Return the upper-floor ingress/egress zone (inches) at the top of ``stair``.
+
+    Returns either ``("rect", [(x, y), ...])`` for straight/L/U stairs or
+    ``("arc", (cx, cy, r_outer, theta_top, half_ang))`` for spiral stairs.
+    """
+    width = max(12.0, stair.width)
+    hw = width / 2.0
+    margin = max(0.0, stair.opening_clearance)
+    sx, sy = stair.start_point
+    ang = stair.direction_angle
+    ca, sa = math.cos(ang), math.sin(ang)
+
+    def _xf(u0: float, v0: float, u1: float, v1: float) -> list[Point2D]:
+        lo_u, hi_u = min(u0, u1), max(u0, u1)
+        lo_v, hi_v = min(v0, v1), max(v0, v1)
+        corners = [(lo_u, lo_v), (hi_u, lo_v), (hi_u, hi_v), (lo_u, hi_v)]
+        return [(sx + u * ca - v * sa, sy + u * sa + v * ca) for u, v in corners]
+
+    stype = stair.stair_type
+    if stype == "spiral":
+        inner_r = max(2.0, stair.inner_radius)
+        r_outer = inner_r + width + margin
+        rot_rad = math.radians(stair.rotation_degrees or 270.0)
+        dir_mult = -1.0 if stair.turn_direction == "left" else 1.0
+        theta_top = ang + rot_rad * dir_mult
+        half_ang = max(0.45, (max(width, 36.0) * 0.5 + 2.0) / max(12.0, r_outer))
+        return ("arc", (sx, sy, r_outer, theta_top, half_ang))
+
+    if stype == "l-shaped":
+        lay = _l_stair_layout_in(
+            stair.num_steps,
+            stair.steps_before_landing,
+            stair.tread_depth,
+            stair.landing_depth,
+            width,
+            stair.winder_count,
+        )
+        rb, ra, ld = lay["run_before"], lay["run_after"], lay["landing_depth"]
+        s_v = -1.0 if stair.turn_direction == "left" else 1.0
+        u0 = rb + ld - width - margin - 2.0
+        u1 = rb + ld + margin + 2.0
+        if ra > 1e-6:
+            return ("rect", _xf(u0, s_v * (hw + ra - 2.0), u1, s_v * (hw + ra + margin + 24.0)))
+        return ("rect", _xf(rb - margin - 2.0, s_v * (hw - 2.0), u1, s_v * (hw + margin + 24.0)))
+
+    if stype == "u-shaped":
+        well = max(0.0, stair.inner_radius if stair.inner_radius != 6.0 else 0.0)
+        total = stair.num_steps
+        before = (
+            stair.steps_before_landing
+            if 0 < stair.steps_before_landing < total
+            else total // 2
+        )
+        after = total - before
+        rb = (before - 1) * stair.tread_depth if before > 0 else 0.0
+        ra = (after - 1) * stair.tread_depth if after > 0 else 0.0
+        s_v = -1.0 if stair.turn_direction == "left" else 1.0
+        v_c = s_v * (width + well)
+        return (
+            "rect",
+            _xf(
+                rb - ra - margin - 24.0,
+                v_c - hw - margin - 2.0,
+                rb - ra + 2.0,
+                v_c + hw + margin + 2.0,
+            ),
+        )
+
+    run = max(stair.tread_depth, stair.total_run)
+    return ("rect", _xf(run - 2.0, -hw - margin - 2.0, run + margin + 24.0, hw + margin + 2.0))
+
+
+def _subtract_interval(
+    intervals: list[tuple[float, float]], sub_lo: float, sub_hi: float
+) -> list[tuple[float, float]]:
+    """Remove ``[sub_lo, sub_hi]`` from disjoint sorted ``intervals``."""
+    if sub_hi <= sub_lo:
+        return intervals
+    out: list[tuple[float, float]] = []
+    for lo, hi in intervals:
+        if sub_hi <= lo or sub_lo >= hi:
+            out.append((lo, hi))
+        else:
+            if sub_lo > lo + 1e-4:
+                out.append((lo, min(hi, sub_lo)))
+            if sub_hi < hi - 1e-4:
+                out.append((max(lo, sub_hi), hi))
+    return out
+
+
+def _clip_seg_to_convex_poly_t(
+    p0: Point2D, p1: Point2D, poly: list[Point2D]
+) -> tuple[float, float] | None:
+    """Return parameter range ``(t0, t1)`` in ``[0, 1]`` where ``p0 -> p1`` lies in ``poly``."""
+    if len(poly) < 3:
+        return None
+    pts = list(poly)
+    if _polygon_signed_area_2d(pts) < 0.0:
+        pts.reverse()
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    t0, t1 = 0.0, 1.0
+    n = len(pts)
+    for i in range(n):
+        ax, ay = pts[i]
+        bx, by = pts[(i + 1) % n]
+        ex, ey = bx - ax, by - ay
+        # CCW polygon inward normal is (-ey, ex).
+        nx, ny = -ey, ex
+        num = nx * (p0[0] - ax) + ny * (p0[1] - ay)
+        den = nx * dx + ny * dy
+        if abs(den) <= 1e-9:
+            if num < -1e-4:
+                return None
+        elif den > 0.0:
+            t0 = max(t0, -num / den)
+        else:
+            t1 = min(t1, -num / den)
+        if t0 > t1:
+            return None
+    if t1 - t0 <= 1e-4:
+        return None
+    return (max(0.0, t0), min(1.0, t1))
+
+
+def compute_cutout_railing_segments(
+    poly: list[Point2D],
+    level_id: str,
+    walls: list[ParsedWall],
+    stairs: list[ParsedStair],
+    *,
+    wall_margin_in: float = 6.0,
+) -> list[tuple[Point2D, Point2D]]:
+    """Return un-walled perimeter segments (inches) needing guardrails around a cutout.
+
+    Subtracts intervals backed by same-level non-symbolic walls and leaves upper stair
+    arrival landings (from ``stairs`` where ``end_level_id == level_id``) unobstructed.
+    """
+    n = len(poly)
+    if n < 3:
+        return []
+
+    same_lvl_walls = [
+        w
+        for w in walls
+        if not w.symbolic and (not level_id or not w.level_id or w.level_id == level_id)
+    ]
+    exit_zones = [
+        compute_stair_top_exit_zone(st)
+        for st in stairs
+        if not level_id or not st.end_level_id or st.end_level_id == level_id
+    ]
+
+    segments: list[tuple[Point2D, Point2D]] = []
+    for i in range(n):
+        p0 = poly[i]
+        p1 = poly[(i + 1) % n]
+        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+        edge_len = math.hypot(dx, dy)
+        if edge_len < 3.0:
+            continue
+        ux, uy = dx / edge_len, dy / edge_len
+        mx, my = 0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1])
+        intervals: list[tuple[float, float]] = [(0.0, edge_len)]
+
+        for w in same_lvl_walls:
+            tol = max(wall_margin_in, w.width * 0.5 + 4.0)
+            if w.is_curved:
+                params = arc_wall_params(w)
+                if params is None:
+                    continue
+                cx_w, cy_w, r_w, a0_w, diff_w = params
+                if abs(math.hypot(mx - cx_w, my - cy_w) - r_w) <= tol:
+                    ang_m = math.atan2(my - cy_w, mx - cx_w)
+                    rel = normalize_signed_angle(ang_m - a0_w)
+                    spans = (0.0 <= rel <= diff_w) if diff_w >= 0.0 else (diff_w <= rel <= 0.0)
+                    if spans or abs(rel) <= 0.15 or abs(rel - diff_w) <= 0.15:
+                        intervals = []
+                        break
+                continue
+            wdx, wdy = w.end[0] - w.start[0], w.end[1] - w.start[1]
+            wlen = math.hypot(wdx, wdy)
+            if wlen < 1.0:
+                continue
+            wux, wuy = wdx / wlen, wdy / wlen
+            if abs(ux * wux + uy * wuy) < 0.96:
+                continue
+            perp = abs((w.start[0] - p0[0]) * (-uy) + (w.start[1] - p0[1]) * ux)
+            if perp > tol:
+                continue
+            t_s = (w.start[0] - p0[0]) * ux + (w.start[1] - p0[1]) * uy
+            t_e = (w.end[0] - p0[0]) * ux + (w.end[1] - p0[1]) * uy
+            intervals = _subtract_interval(
+                intervals,
+                max(0.0, min(t_s, t_e) - w.width * 0.5),
+                min(edge_len, max(t_s, t_e) + w.width * 0.5),
+            )
+            if not intervals:
+                break
+
+        if not intervals:
+            continue
+
+        for kind, payload in exit_zones:
+            if kind == "rect":
+                clipped = _clip_seg_to_convex_poly_t(p0, p1, payload)  # type: ignore[arg-type]
+                if clipped is not None:
+                    intervals = _subtract_interval(
+                        intervals, clipped[0] * edge_len, clipped[1] * edge_len
+                    )
+            elif kind == "arc":
+                cx_s, cy_s, r_out, theta_top, half_ang = payload  # type: ignore[misc]
+                steps = max(4, math.ceil(edge_len / 4.0))
+                step_len = edge_len / steps
+                for si in range(steps):
+                    s_lo = si * step_len
+                    s_hi = (si + 1) * step_len
+                    t_mid = 0.5 * (s_lo + s_hi)
+                    px, py = p0[0] + ux * t_mid, p0[1] + uy * t_mid
+                    if math.hypot(px - cx_s, py - cy_s) <= r_out + 12.0:
+                        ang_p = math.atan2(py - cy_s, px - cx_s)
+                        if abs(normalize_signed_angle(ang_p - theta_top)) <= half_ang:
+                            intervals = _subtract_interval(intervals, s_lo - 1.0, s_hi + 1.0)
+            if not intervals:
+                break
+
+        for lo, hi in intervals:
+            if hi - lo >= 3.0:
+                segments.append((
+                    (p0[0] + ux * lo, p0[1] + uy * lo),
+                    (p0[0] + ux * hi, p0[1] + uy * hi),
+                ))
+
+    return segments
+
+
 def compute_hb5_fixture_transform(
     fx: ParsedFixture, level_elev_in: float, cx: float, cy: float
 ) -> tuple[Point3D, float]:
