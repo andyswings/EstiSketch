@@ -24,7 +24,7 @@ from ..components import (
 from ..roof_components import Roof
 from ..config import DEFAULT_SETTINGS
 from ..fixtures_catalog import resolve_fixture_surface
-from ..geometry.design_checks import validate_project_layout
+from ..geometry.design_checks import fixture_window_violations, validate_project_layout
 from ..geometry.room_holes import polygon_area, sync_stair_holes
 from .specs import (
     MAX_OPTIONS_PER_STYLE,
@@ -278,6 +278,63 @@ def _add_fx(
     return fx
 
 
+def _fixture_blocks_window(
+    canvas: PlanCanvas,
+    lid: str,
+    symbol_type: str,
+    x: float,
+    y: float,
+    rotation: float,
+    width: Optional[float] = None,
+    depth: Optional[float] = None,
+) -> bool:
+    """Return True if placing ``symbol_type`` at ``(x, y, rotation)`` would obstruct a window."""
+    if not canvas.windows:
+        return False
+    cand = Fixture(
+        symbol_type=symbol_type,
+        x=x,
+        y=y,
+        width=width,
+        depth=depth,
+        rotation=rotation,
+        layer_id=lid,
+    )
+    layer_to_lvl = {layer.id: layer.level_id for layer in canvas.layers}
+    return bool(fixture_window_violations([cand], canvas.windows, layer_to_lvl))
+
+
+def _has_solid_backing_wall(
+    canvas: PlanCanvas,
+    lid: str,
+    wall_coord: float,
+    axis: str,
+    span_lo: float,
+    span_hi: float,
+) -> bool:
+    """Return True when a straight wall on ``lid``'s level spans ``[span_lo, span_hi]``."""
+    layer = canvas.get_layer_by_id(lid)
+    lvl_id = layer.level_id if layer is not None else ""
+    layer_to_lvl = {lyr.id: lyr.level_id for lyr in canvas.layers}
+    c_idx = 0 if axis == "x" else 1
+    s_idx = 1 if axis == "x" else 0
+    for ws in canvas.wall_sets:
+        for w in ws:
+            if getattr(w, "symbolic", False) or getattr(w, "is_curved", False):
+                continue
+            wlvl = layer_to_lvl.get(getattr(w, "layer_id", ""), "")
+            if lvl_id and wlvl and lvl_id != wlvl:
+                continue
+            c0 = float(w.start[c_idx])
+            c1 = float(w.end[c_idx])
+            if abs(c0 - wall_coord) <= 3.0 and abs(c1 - wall_coord) <= 3.0:
+                w_lo = min(float(w.start[s_idx]), float(w.end[s_idx]))
+                w_hi = max(float(w.start[s_idx]), float(w.end[s_idx]))
+                if w_lo <= span_lo + 1.0 and w_hi >= span_hi - 1.0:
+                    return True
+    return False
+
+
 def _wall_has_span(wall: Wall, x_or_y: float, axis: str, min_margin: float = 22.0) -> bool:
     idx = 0 if axis == "x" else 1
     lo = min(float(wall.start[idx]), float(wall.end[idx]))
@@ -374,9 +431,13 @@ def _furnish_kitchen(
         # North exterior run (y0 + 3 inner face)
         sink_x = min(x1 - 54.0, max(x0 + 57.0, x0 + kw * 0.42))
         _add_fx(canvas, "corner_base_cabinet", x0 + 21.0, y0 + 21.0, 0.0, lid)
-        _add_fx(canvas, "corner_upper_cabinet", x0 + 15.0, y0 + 15.0, 0.0, lid)
         _add_fx(canvas, "sink_base_cabinet", sink_x, y0 + 15.0, 0.0, lid, width=36.0)
-        win_w = min(48.0, style.window_width_in, max(30.0, kw - 72.0))
+        win_w = min(
+            48.0,
+            style.window_width_in,
+            max(30.0, kw - 72.0),
+            max(30.0, 2.0 * (sink_x - (x0 + 28.0))),
+        )
         _add_window(
             canvas,
             north_ext_wall,
@@ -386,19 +447,32 @@ def _furnish_kitchen(
             min(36.0, style.window_height_in),
             lid,
         )
+        if not _fixture_blocks_window(canvas, lid, "corner_upper_cabinet", x0 + 15.0, y0 + 15.0, 0.0):
+            _add_fx(canvas, "corner_upper_cabinet", x0 + 15.0, y0 + 15.0, 0.0, lid)
         if sink_x + 30.0 + 15.0 <= x1 - 6.0:
             _add_fx(canvas, "dishwasher", sink_x + 30.0, y0 + 15.0, 0.0, lid)
         if sink_x + 54.0 + 15.0 <= x1 - 6.0:
             _add_fx(canvas, "base_drawer_cabinet", sink_x + 54.0, y0 + 15.0, 0.0, lid, width=24.0)
-            _add_fx(canvas, "upper_cabinet", sink_x + 54.0, y0 + 9.0, 0.0, lid, width=24.0)
+            if not _fixture_blocks_window(
+                canvas, lid, "upper_cabinet", sink_x + 54.0, y0 + 9.0, 0.0, width=24.0
+            ):
+                _add_fx(canvas, "upper_cabinet", sink_x + 54.0, y0 + 9.0, 0.0, lid, width=24.0)
 
         # West run (x0 + 3 inner face, facing East rot=270)
         if kd >= 132.0:
             _add_fx(canvas, "base_cabinet", x0 + 15.0, y0 + 51.0, 270.0, lid, width=24.0)
-            _add_fx(canvas, "upper_cabinet", x0 + 9.0, y0 + 51.0, 270.0, lid, width=24.0)
-            _add_fx(canvas, "range_stove", x0 + 16.0, y0 + 78.0, 270.0, lid)
-            _add_fx(canvas, "range_hood", x0 + 13.0, y0 + 78.0, 270.0, lid)
-            _add_fx(canvas, "refrigerator", x0 + 18.0, y0 + 111.0, 270.0, lid)
+            if not _fixture_blocks_window(
+                canvas, lid, "upper_cabinet", x0 + 9.0, y0 + 51.0, 270.0, width=24.0
+            ):
+                _add_fx(canvas, "upper_cabinet", x0 + 9.0, y0 + 51.0, 270.0, lid, width=24.0)
+            if not _fixture_blocks_window(canvas, lid, "range_stove", x0 + 16.0, y0 + 78.0, 270.0):
+                _add_fx(canvas, "range_stove", x0 + 16.0, y0 + 78.0, 270.0, lid)
+            if not _fixture_blocks_window(canvas, lid, "range_hood", x0 + 13.0, y0 + 78.0, 270.0):
+                _add_fx(canvas, "range_hood", x0 + 13.0, y0 + 78.0, 270.0, lid)
+            if not _fixture_blocks_window(
+                canvas, lid, "refrigerator", x0 + 18.0, y0 + 111.0, 270.0
+            ):
+                _add_fx(canvas, "refrigerator", x0 + 18.0, y0 + 111.0, 270.0, lid)
 
         # Island only when 40"+ clear on all 4 sides & clear of door zones
         if kw >= 168.0 and kd >= 156.0:
@@ -437,9 +511,12 @@ def _furnish_kitchen(
             _add_fx(canvas, "dishwasher", x0 + 15.0, sink_y + 30.0, 270.0, lid)
         if kw >= 132.0:
             _add_fx(canvas, "base_cabinet", x0 + 51.0, y0 + 15.0, 0.0, lid, width=24.0)
-            _add_fx(canvas, "range_stove", x0 + 78.0, y0 + 16.0, 0.0, lid)
-            _add_fx(canvas, "range_hood", x0 + 78.0, y0 + 13.0, 0.0, lid)
-            _add_fx(canvas, "refrigerator", x0 + 111.0, y0 + 18.0, 0.0, lid)
+            if not _fixture_blocks_window(canvas, lid, "range_stove", x0 + 78.0, y0 + 16.0, 0.0):
+                _add_fx(canvas, "range_stove", x0 + 78.0, y0 + 16.0, 0.0, lid)
+            if not _fixture_blocks_window(canvas, lid, "range_hood", x0 + 78.0, y0 + 13.0, 0.0):
+                _add_fx(canvas, "range_hood", x0 + 78.0, y0 + 13.0, 0.0, lid)
+            if not _fixture_blocks_window(canvas, lid, "refrigerator", x0 + 111.0, y0 + 18.0, 0.0):
+                _add_fx(canvas, "refrigerator", x0 + 111.0, y0 + 18.0, 0.0, lid)
 
 
 def _furnish_full_bath(
@@ -623,10 +700,31 @@ def _furnish_living(
             _add_fx(canvas, "sofa", cx, cy - 18.0, 0.0, lid)
             if not any(_rect_overlaps(ct_rect, bz, pad=4.0) for bz in blocked_zones):
                 _add_fx(canvas, "coffee_table", cx, cy + 24.0, 0.0, lid)
-    if tv_rect[0] >= x0 + 12.0 and tv_rect[2] <= x1 - 12.0:
-        if not _rect_overlaps(tv_rect, ct_rect, pad=12.0):
-            if not any(_rect_overlaps(tv_rect, bz, pad=4.0) for bz in blocked_zones):
-                _add_fx(canvas, "tv_console", cx, y1 - 12.5, 180.0, lid)
+    tv_candidates: list[tuple[float, float, float, Rect, str, float, float, float]] = [
+        (cx, y1 - 12.5, 180.0, (cx - 30.0, y1 - 22.0, cx + 30.0, y1 - 3.0),
+         "y", y1, cx - 30.0, cx + 30.0),
+        (x1 - 12.5, cy, 90.0, (x1 - 22.0, cy - 30.0, x1 - 3.0, cy + 30.0),
+         "x", x1, cy - 30.0, cy + 30.0),
+        (x0 + 12.5, cy, 270.0, (x0 + 3.0, cy - 30.0, x0 + 22.0, cy + 30.0),
+         "x", x0, cy - 30.0, cy + 30.0),
+    ]
+    for tx, ty, trot, tv_rect, waxis, wcoord, slo, shi in tv_candidates:
+        if tv_rect[0] < x0 + 3.0 or tv_rect[2] > x1 - 3.0:
+            continue
+        if tv_rect[1] < y0 + 3.0 or tv_rect[3] > y1 - 3.0:
+            continue
+        if not _has_solid_backing_wall(canvas, lid, wcoord, waxis, slo, shi):
+            continue
+        if _rect_overlaps(tv_rect, sofa_rect, pad=12.0):
+            continue
+        if _rect_overlaps(tv_rect, ct_rect, pad=12.0):
+            continue
+        if any(_rect_overlaps(tv_rect, bz, pad=4.0) for bz in blocked_zones):
+            continue
+        if _fixture_blocks_window(canvas, lid, "tv_console", tx, ty, trot):
+            continue
+        _add_fx(canvas, "tv_console", tx, ty, trot, lid)
+        break
 
 
 def _furnish_dining(
@@ -903,11 +1001,17 @@ def _layout_bedroom_wing(
             canvas, w_pb_s, mid_x, "x", (mid_x, 0.5 * (wy0 + pb_y)),
             "single", 30.0, lid, swing="left",
         )
-        if _wall_has_span(ext_walls_lookup["north"], mid_x, "x", min_margin=20.0):
+        # Place awning window clear of compact corner shower when wing_w < 94"
+        if wing_w >= 94.0:
+            aw_x, aw_w = mid_x, 24.0
+        else:
+            aw_w = min(24.0, wing_w - 46.0)
+            aw_x = wx1 - 4.0 - aw_w / 2.0
+        if aw_w >= 18.0 and _wall_has_span(ext_walls_lookup["north"], aw_x, "x", min_margin=aw_w / 2.0 + 4.0):
             _add_window(
                 canvas, ext_walls_lookup["north"],
-                _ratio_along(ext_walls_lookup["north"], mid_x, "x"),
-                "awning", 24.0, 24.0, lid,
+                _ratio_along(ext_walls_lookup["north"], aw_x, "x"),
+                "awning", aw_w, 24.0, lid,
             )
         door_y = 0.5 * (pb_y + wy1)
         _add_door_to_room(
@@ -1186,10 +1290,18 @@ def _layout_bedroom_wing(
                         "single", 30.0, lid, swing="left",
                     )
                 ext_w = ext_walls_lookup["north" if is_north_row else "south"]
-                if _wall_has_span(ext_w, (cx0 + cx1) / 2.0, "x", min_margin=20.0):
+                bath_w = cx1 - cx0
+                sh_west = west_bath_flags.get(idx, False)
+                if bath_w >= 94.0:
+                    aw_x, aw_w = (cx0 + cx1) / 2.0, 24.0
+                else:
+                    # Compact fallback places a 36" shower_square at x1-20.5 (sh_west) or x0+20.5
+                    aw_w = min(24.0, bath_w - 46.0)
+                    aw_x = (cx0 + 4.0 + aw_w / 2.0) if sh_west else (cx1 - 4.0 - aw_w / 2.0)
+                if aw_w >= 18.0 and _wall_has_span(ext_w, aw_x, "x", min_margin=aw_w / 2.0 + 4.0):
                     _add_window(
-                        canvas, ext_w, _ratio_along(ext_w, (cx0 + cx1) / 2.0, "x"),
-                        "awning", 24.0, 24.0, lid,
+                        canvas, ext_w, _ratio_along(ext_w, aw_x, "x"),
+                        "awning", aw_w, 24.0, lid,
                     )
             elif kind == "half_bath":
                 _add_room(
@@ -1653,14 +1765,6 @@ def _build_1story_plan(
             require_full_hall=(gw > 0.0 and not pub_side_garage),
             include_office=wing_has_office,
         )
-        bz = _room_door_zones(canvas, lvl1.id)
-        _furnish_kitchen(canvas, lid, (0.0, 0.0, pub_w, kit_d), w_n, style, bz)
-        if req.include_dining:
-            _furnish_dining(canvas, lid, (0.0, kit_d, pub_w, kit_d + din_d), bz)
-        _furnish_living(canvas, lid, (0.0, y_cur, pub_w, liv_end), bz)
-        if pub_has_office:
-            _furnish_office(canvas, lid, (0.0, liv_end, pub_w, d_west), bz)
-
         if gw > 0.0:
             if pub_side_garage:
                 _build_attached_garage(
@@ -1672,6 +1776,14 @@ def _build_1story_plan(
                     canvas, lid, total_w, max(0.0, d_east - 240.0), d_east, gw, h, style,
                     w_e, hall_y, req.garage_cars, is_2story=False,
                 )
+
+        bz = _room_door_zones(canvas, lvl1.id)
+        _furnish_kitchen(canvas, lid, (0.0, 0.0, pub_w, kit_d), w_n, style, bz)
+        if req.include_dining:
+            _furnish_dining(canvas, lid, (0.0, kit_d, pub_w, kit_d + din_d), bz)
+        _furnish_living(canvas, lid, (0.0, y_cur, pub_w, liv_end), bz)
+        if pub_has_office:
+            _furnish_office(canvas, lid, (0.0, liv_end, pub_w, d_west), bz)
 
         _apply_style_roof(canvas, [w_n, w_in_s, w_in_e] + west_walls, [w_e, w_s], style, lid)
         sync_stair_holes(canvas)
@@ -1820,14 +1932,6 @@ def _build_1story_plan(
         include_office=wing_has_office,
     )
 
-    bz = _room_door_zones(canvas, lvl1.id)
-    _furnish_kitchen(canvas, lid, (px0, 0.0, px1, kit_d), w_n, style, bz)
-    if req.include_dining and variant_idx != 3:
-        _furnish_dining(canvas, lid, (px0, kit_d, px1, liv_y0), bz)
-    _furnish_living(canvas, lid, (px0, liv_y0, px1, liv_y1), bz)
-    if pub_has_office:
-        _furnish_office(canvas, lid, (px0, liv_y1, px1, depth), bz)
-
     if gw > 0.0:
         if pub_side_garage:
             _build_attached_garage(
@@ -1845,6 +1949,14 @@ def _build_1story_plan(
                 canvas, lid, total_w, gy0_rect, depth, gw, h, style,
                 w_e, hall_y, req.garage_cars, is_2story=False,
             )
+
+    bz = _room_door_zones(canvas, lvl1.id)
+    _furnish_kitchen(canvas, lid, (px0, 0.0, px1, kit_d), w_n, style, bz)
+    if req.include_dining and variant_idx != 3:
+        _furnish_dining(canvas, lid, (px0, kit_d, px1, liv_y0), bz)
+    _furnish_living(canvas, lid, (px0, liv_y0, px1, liv_y1), bz)
+    if pub_has_office:
+        _furnish_office(canvas, lid, (px0, liv_y1, px1, depth), bz)
 
     _apply_style_roof(canvas, [w_n, w_s], east_walls + west_walls, style, lid)
     sync_stair_holes(canvas)
@@ -2164,6 +2276,19 @@ def _build_2story_plan(
     )
     canvas.stairs.append(stair)
 
+    # Attach garage before computing door zones so Level 1 furnishing clears garage door
+    if gw > 0.0:
+        if has_l1_primary:
+            _build_attached_garage(
+                canvas, l1.id, 0.0, gy0, main_d, gw, h1, style,
+                w1_w_gar, main_d - 42.0, req.garage_cars, is_2story=True, attach_on_west=True,
+            )
+        else:
+            _build_attached_garage(
+                canvas, l1.id, main_w, gy0, main_d, gw, h1, style,
+                w1_e, main_d - 42.0, req.garage_cars, is_2story=True,
+            )
+
     # Furnish Level 1
     bz1 = _room_door_zones(canvas, lvl1.id)
     _furnish_kitchen(canvas, l1.id, (kx0, 0.0, kx1, kit_d), w1_n, style, bz1)
@@ -2178,18 +2303,6 @@ def _build_2story_plan(
     if has_l1_primary:
         _furnish_full_bath(canvas, l1.id, (stair_x1, 0.0, main_w, 96.0), bz1)
         _furnish_bedroom(canvas, l1.id, (stair_x1, 96.0, main_w, main_d), True, bz1)
-
-    if gw > 0.0:
-        if has_l1_primary:
-            _build_attached_garage(
-                canvas, l1.id, 0.0, gy0, main_d, gw, h1, style,
-                w1_w_gar, main_d - 42.0, req.garage_cars, is_2story=True, attach_on_west=True,
-            )
-        else:
-            _build_attached_garage(
-                canvas, l1.id, main_w, gy0, main_d, gw, h1, style,
-                w1_e, main_d - 42.0, req.garage_cars, is_2story=True,
-            )
 
     # --- LEVEL 2 ---
     w2_n = _make_wall(canvas, (0.0, 0.0), (main_w, 0.0), _EXT_WALL_W, h2, l2.id,

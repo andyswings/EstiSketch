@@ -54,14 +54,14 @@
 ### Doors & Windows
 | Kind | Subtype | Width | Height | Wall Span |
 | :--- | :--- | ---: | ---: | :--- |
-| Door | double (left, inswing) | 5' 0.0" | 6' 8.0" | (16' 0.0", 42' 0.0") -> (16' 0.0", 20' 0.0") |
+| Door | double (left, inswing) | 5' 0.0" | 6' 8.0" | (36' 0.0", 42' 0.0") -> (16' 0.0", 42' 0.0") |
 | Door | single (left, inswing) | 2' 8.0" | 6' 8.0" | (16' 0.0", 0' 0.0") -> (16' 0.0", 20' 0.0") |
 | Door | single (left, inswing) | 2' 6.0" | 6' 8.0" | (0' 0.0", 12' 0.0") -> (16' 0.0", 12' 0.0") |
 | Door | single (right, inswing) | 2' 8.0" | 6' 8.0" | (36' 0.0", 0' 0.0") -> (36' 0.0", 20' 0.0") |
 | Door | single (right, inswing) | 2' 6.0" | 6' 8.0" | (36' 0.0", 0' 0.0") -> (36' 0.0", 20' 0.0") |
-| Window | picture | 6' 0.0" | 4' 0.0" | (0' 0.0", 0' 0.0") -> (52' 0.0", 0' 0.0") |
-| Window | double_hung | 4' 0.0" | 4' 0.0" | (36' 0.0", 42' 0.0") -> (16' 0.0", 42' 0.0") |
-| Window | double_hung | 4' 0.0" | 4' 0.0" | (16' 0.0", 20' 0.0") -> (0' 0.0", 20' 0.0") |
+| Window | casement | 3' 0.0" | 3' 0.0" | (0' 0.0", 0' 0.0") -> (52' 0.0", 0' 0.0") |
+| Window | double_hung | 4' 0.0" | 4' 0.0" | (36' 0.0", 20' 0.0") -> (36' 0.0", 42' 0.0") |
+| Window | double_hung | 4' 0.0" | 4' 0.0" | (16' 0.0", 42' 0.0") -> (16' 0.0", 20' 0.0") |
 
 ## Manual QA Bug-Hunt Checklist
 - [ ] Do the 3 gable ridges meet cleanly at the T-junction with two symmetrical valleys?

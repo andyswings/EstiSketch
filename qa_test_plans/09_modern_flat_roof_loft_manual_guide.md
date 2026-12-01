@@ -5,7 +5,7 @@
 - **Target Living/Footprint Area:** ~1,120 sq ft
 - **Stories / Levels:** 1
 - **Roof System:** 1/12 Standing-Seam Metal Low-Slope Roof (24" overhangs)
-- **Object Counts:** 6 walls | 3 rooms | 3 doors | 3 windows | 16 fixtures | 0 stairs | 1 roofs
+- **Object Counts:** 6 walls | 3 rooms | 3 doors | 4 windows | 16 fixtures | 0 stairs | 1 roofs
 
 ## Features Exercised
 - 10' (120") ceiling height + 84" double entry door + 60" picture windows
@@ -22,9 +22,9 @@
 
 ### Phase 2: Loft Layout & Appliances
 1. Partition East side at x = 26' 0" and y = 16' 0" for Primary Bedroom and Primary Bath.
-2. Place a 60" x 84" Double Entry Door on the South wall and 96" x 60" Picture Windows on North and West walls.
+2. Place a 60" x 84" Double Entry Door on the South wall, a 36" x 36" kitchen casement window centered over the sink, and Picture Windows along the open North/West loft walls.
 3. Assemble the modern kitchen run (tall pantry, fridge, sink base, dishwasher, cooktop base + range hood, wall oven) and 72" island.
-4. Switch to 'Level 1 — Furniture' to place the living room sofa/coffee table/TV console and king bed.
+4. Switch to 'Level 1 — Furniture' to place the living room sofa/coffee table, TV console along the solid East loft divider wall, and king bed.
 
 ### Phase 3: Low-Slope Metal Roof
 1. Mark all 4 exterior walls as Eave and generate a 1/12 Metal roof with 24" overhangs.
@@ -54,9 +54,10 @@
 | Door | double (left, inswing) | 5' 0.0" | 7' 0.0" | (40' 0.0", 28' 0.0") -> (0' 0.0", 28' 0.0") |
 | Door | single (left, inswing) | 2' 10.0" | 7' 0.0" | (26' 0.0", 0' 0.0") -> (26' 0.0", 28' 0.0") |
 | Door | pocket (left, inswing) | 2' 8.0" | 7' 0.0" | (26' 0.0", 16' 0.0") -> (40' 0.0", 16' 0.0") |
-| Window | picture | 8' 0.0" | 5' 0.0" | (0' 0.0", 0' 0.0") -> (40' 0.0", 0' 0.0") |
+| Window | casement | 3' 0.0" | 3' 0.0" | (0' 0.0", 0' 0.0") -> (40' 0.0", 0' 0.0") |
+| Window | picture | 6' 0.0" | 5' 0.0" | (0' 0.0", 0' 0.0") -> (40' 0.0", 0' 0.0") |
 | Window | picture | 8' 0.0" | 5' 0.0" | (0' 0.0", 28' 0.0") -> (0' 0.0", 0' 0.0") |
-| Window | casement | 4' 0.0" | 5' 0.0" | (0' 0.0", 0' 0.0") -> (40' 0.0", 0' 0.0") |
+| Window | casement | 4' 0.0" | 4' 0.0" | (0' 0.0", 0' 0.0") -> (40' 0.0", 0' 0.0") |
 
 ## Manual QA Bug-Hunt Checklist
 - [ ] Does toggling visibility or locking 'Level 1 — Furniture' hide/protect furniture cleanly?

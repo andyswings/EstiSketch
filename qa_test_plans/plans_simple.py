@@ -54,8 +54,8 @@ def build_plan_01_tiny_studio_cabin() -> Tuple[PlanMetadata, QAPlanCanvas]:
     add_fixture(c, "refrigerator", 24.0, 18.0, 0.0, lyr.id)
     add_fixture(c, "sink_base_cabinet", 60.0, 15.0, 0.0, lyr.id)
     add_fixture(c, "range_stove", 93.0, 16.0, 0.0, lyr.id)
+    add_fixture(c, "range_hood", 93.0, 13.0, 0.0, lyr.id)
     add_fixture(c, "base_cabinet", 120.0, 15.0, 0.0, lyr.id)
-    add_fixture(c, "upper_cabinet", 60.0, 9.0, 0.0, lyr.id)
     add_fixture(c, "upper_cabinet", 120.0, 9.0, 0.0, lyr.id)
 
     # Queen bed in NE corner + sofa facing south
@@ -93,7 +93,7 @@ def build_plan_01_tiny_studio_cabin() -> Tuple[PlanMetadata, QAPlanCanvas]:
             ]),
             ("Kitchenette & Furniture", [
                 "Place a Refrigerator at the NW corner along the North wall, then snap a 36\" Sink Base Cabinet, 30\" Range/Stove, and 24\" Base Cabinet side-by-side to its right.",
-                "Place two 24\" Upper Cabinets above the sink base and base cabinet.",
+                "Place a Range Hood above the range/stove and a 24\" Upper Cabinet above the base cabinet (keeping the sink window unobstructed).",
                 "Place a Queen Bed in the NE corner and a Sofa along the SW wall facing inward.",
             ]),
             ("Roof, Dimensions & 3D Check", [
@@ -142,7 +142,7 @@ def build_plan_02_bisected_one_bed_cottage() -> Tuple[PlanMetadata, QAPlanCanvas
     # Pocket door on South half of vertical divider (y=132..240 -> 108" long, center at y=186)
     add_door(c, w_div_v, 186.0, "pocket", 30.0, 80.0, lyr.id, axis="y", swing="left")
 
-    add_window(c, w_top, 108.0, "double_hung", 48.0, 48.0, lyr.id, axis="x")
+    add_window(c, w_top, 108.0, "casement", 36.0, 36.0, lyr.id, axis="x")
     add_window(c, w_top, 288.0, "casement", 42.0, 48.0, lyr.id, axis="x")
     add_window(c, w_left, 120.0, "sliding", 48.0, 42.0, lyr.id, axis="y")
     add_window(c, w_right, 186.0, "awning", 30.0, 24.0, lyr.id, axis="y")
@@ -310,7 +310,7 @@ def build_plan_04_shotgun_narrow_tiny_home() -> Tuple[PlanMetadata, QAPlanCanvas
     add_door(c, w_left, 72.0, "sliding", 60.0, 80.0, lyr.id, axis="y")
     add_door(c, w_div1, 108.0, "single", 32.0, 80.0, lyr.id, axis="y", swing="left")
     add_door(c, w_div2, 108.0, "single", 30.0, 80.0, lyr.id, axis="y", swing="left")
-    add_window(c, w_top, 84.0, "picture", 48.0, 48.0, lyr.id, axis="x")
+    add_window(c, w_top, 84.0, "picture", 48.0, 42.0, lyr.id, axis="x")
     add_window(c, w_top, 186.0, "casement", 36.0, 36.0, lyr.id, axis="x")
     add_window(c, w_bot, 84.0, "picture", 48.0, 48.0, lyr.id, axis="x")
     add_window(c, w_top, 318.0, "casement", 36.0, 42.0, lyr.id, axis="x")
@@ -406,10 +406,11 @@ def build_plan_05_compact_square_hip_bungalow() -> Tuple[PlanMetadata, QAPlanCan
     add_door(c, w_mid_v, 258.0, "single", 32.0, 80.0, lyr.id, axis="y", swing="right")
 
     # All 5 window types across exterior walls
-    add_window(c, w_top, 96.0, "picture", 60.0, 48.0, lyr.id, axis="x")
+    add_window(c, w_top, 60.0, "casement", 36.0, 36.0, lyr.id, axis="x")
     add_window(c, w_top, 276.0, "double_hung", 36.0, 48.0, lyr.id, axis="x")
     add_window(c, w_right, 72.0, "casement", 36.0, 48.0, lyr.id, axis="y")
-    add_window(c, w_right, 186.0, "awning", 30.0, 24.0, lyr.id, axis="y")
+    add_window(c, w_right, 204.0, "awning", 24.0, 24.0, lyr.id, axis="y")
+    add_window(c, w_bot, 144.0, "picture", 48.0, 48.0, lyr.id, axis="x")
     add_window(c, w_left, 180.0, "sliding", 60.0, 42.0, lyr.id, axis="y")
 
     # Kitchen NW + Laundry SW + Living center
@@ -518,7 +519,7 @@ def build_plan_06_ranch_3bed_2bath_linear() -> Tuple[PlanMetadata, QAPlanCanvas]
     add_door(c, w_r_div, 260.0, "single", 32.0, 80.0, lyr.id, axis="y", swing="right")
 
     add_window(c, w_top, 90.0, "double_hung", 48.0, 48.0, lyr.id, axis="x")
-    add_window(c, w_top, 288.0, "picture", 72.0, 48.0, lyr.id, axis="x")
+    add_window(c, w_top, 315.5, "casement", 36.0, 36.0, lyr.id, axis="x")
     add_window(c, w_top, 486.0, "double_hung", 48.0, 48.0, lyr.id, axis="x")
     add_window(c, w_bot, 486.0, "double_hung", 48.0, 48.0, lyr.id, axis="x")
     add_window(c, w_left, 108.0, "casement", 36.0, 48.0, lyr.id, axis="y")
@@ -638,7 +639,7 @@ def build_plan_07_l_shaped_courtyard_ranch() -> Tuple[PlanMetadata, QAPlanCanvas
     add_door(c, w_s_h, 350.0, "single", 32.0, 80.0, lyr.id, axis="x", swing="left")
     add_door(c, w_s_bath, 410.0, "single", 30.0, 80.0, lyr.id, axis="y", swing="left")
 
-    add_window(c, w_top, 192.0, "picture", 60.0, 48.0, lyr.id, axis="x")
+    add_window(c, w_top, 156.0, "casement", 36.0, 36.0, lyr.id, axis="x")
     add_window(c, w_top, 432.0, "double_hung", 48.0, 48.0, lyr.id, axis="x")
     add_window(c, w_left, 120.0, "casement", 36.0, 48.0, lyr.id, axis="y")
     add_window(c, w_sbot, 372.0, "double_hung", 48.0, 48.0, lyr.id, axis="x")
@@ -750,7 +751,7 @@ def build_plan_08_u_shaped_atrium_ranch() -> Tuple[PlanMetadata, QAPlanCanvas]:
     add_door(c, w_rb, 486.0, "single", 32.0, 80.0, lyr.id, axis="x", swing="left")
 
     add_window(c, ext_walls[0], 90.0, "double_hung", 48.0, 48.0, lyr.id, axis="x")
-    add_window(c, ext_walls[0], 252.0, "picture", 72.0, 48.0, lyr.id, axis="x")
+    add_window(c, ext_walls[0], 252.0, "casement", 36.0, 36.0, lyr.id, axis="x")
     add_window(c, ext_walls[0], 486.0, "double_hung", 48.0, 48.0, lyr.id, axis="x")
     add_window(c, ext_walls[3], 312.0, "casement", 48.0, 48.0, lyr.id, axis="y")
 
@@ -833,9 +834,10 @@ def build_plan_09_modern_flat_roof_loft() -> Tuple[PlanMetadata, QAPlanCanvas]:
     add_door(c, w_bed_v, 144.0, "single", 34.0, 84.0, lyr.id, axis="y", swing="left")
     add_door(c, w_bath_h, 396.0, "pocket", 32.0, 84.0, lyr.id, axis="x")
 
-    add_window(c, w_top, 120.0, "picture", 96.0, 60.0, lyr.id, axis="x")
+    add_window(c, w_top, 90.0, "casement", 36.0, 36.0, lyr.id, axis="x")
+    add_window(c, w_top, 252.0, "picture", 72.0, 60.0, lyr.id, axis="x")
     add_window(c, w_left, 168.0, "picture", 96.0, 60.0, lyr.id, axis="y")
-    add_window(c, w_top, 396.0, "casement", 48.0, 60.0, lyr.id, axis="x")
+    add_window(c, w_top, 396.0, "casement", 48.0, 48.0, lyr.id, axis="x")
 
     # Modern kitchen run with tall pantry, wall oven, cooktop, hood, sink + island
     add_fixture(c, "tall_pantry", 24.0, 15.0, 0.0, lyr.id)
@@ -849,9 +851,9 @@ def build_plan_09_modern_flat_roof_loft() -> Tuple[PlanMetadata, QAPlanCanvas]:
     add_fixture(c, "island_cabinet", 120.0, 108.0, 0.0, lyr.id)
 
     # Furniture on dedicated layer for layer visibility/locking QA
-    add_fixture(c, "sofa", 100.0, 210.0, 0.0, furn_lyr.id)
-    add_fixture(c, "coffee_table", 100.0, 250.0, 0.0, furn_lyr.id)
-    add_fixture(c, "tv_console", 18.0, 210.0, 270.0, furn_lyr.id)
+    add_fixture(c, "sofa", 160.0, 240.0, 270.0, furn_lyr.id)
+    add_fixture(c, "coffee_table", 210.0, 240.0, 90.0, furn_lyr.id)
+    add_fixture(c, "tv_console", 300.0, 240.0, 90.0, furn_lyr.id)
     add_fixture(c, "bed_king", 420.0, 45.0, 0.0, furn_lyr.id)
 
     add_fixture(c, "shower_square", 456.0, 213.0, 0.0, lyr.id)
@@ -880,9 +882,10 @@ def build_plan_09_modern_flat_roof_loft() -> Tuple[PlanMetadata, QAPlanCanvas]:
             ]),
             ("Loft Layout & Appliances", [
                 "Partition East side at x = 26' 0\" and y = 16' 0\" for Primary Bedroom and Primary Bath.",
-                "Place a 60\" x 84\" Double Entry Door on the South wall and 96\" x 60\" Picture Windows on North and West walls.",
+                "Place a 60\" x 84\" Double Entry Door on the South wall, a 36\" x 36\" kitchen casement "
+                "window centered over the sink, and Picture Windows along the open North/West loft walls.",
                 "Assemble the modern kitchen run (tall pantry, fridge, sink base, dishwasher, cooktop base + range hood, wall oven) and 72\" island.",
-                "Switch to 'Level 1 — Furniture' to place the living room sofa/coffee table/TV console and king bed.",
+                "Switch to 'Level 1 — Furniture' to place the living room sofa/coffee table, TV console along the solid East loft divider wall, and king bed.",
             ]),
             ("Low-Slope Metal Roof", [
                 "Mark all 4 exterior walls as Eave and generate a 1/12 Metal roof with 24\" overhangs.",
@@ -926,7 +929,7 @@ def build_plan_10_accessible_inlaw_adu_suite() -> Tuple[PlanMetadata, QAPlanCanv
     add_door(c, w_div_v, 222.0, "pocket", 36.0, 80.0, lyr.id, axis="y")
 
     add_window(c, w_top, 60.0, "casement", 36.0, 36.0, lyr.id, axis="x")
-    add_window(c, w_top, 150.0, "double_hung", 48.0, 48.0, lyr.id, axis="x")
+    add_window(c, w_top, 168.0, "double_hung", 48.0, 48.0, lyr.id, axis="x")
     add_window(c, w_top, 300.0, "casement", 48.0, 48.0, lyr.id, axis="x")
     add_window(c, w_left, 144.0, "sliding", 60.0, 48.0, lyr.id, axis="y")
 

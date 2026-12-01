@@ -38,6 +38,31 @@ _KITCHEN_SINK_SYMBOLS = frozenset({
 _CIRCULATION_ROOM_TYPES = frozenset({"hallway", "corridor", "foyer", "entry"})
 _UTILITY_CLOSET_ROOM_TYPES = frozenset({"closet", "pantry", "utility", "laundry", "garage"})
 _LAUNDRY_SYMBOLS = frozenset({"washer", "dryer"})
+_WINDOW_FORBIDDEN_FIXTURES = frozenset({
+    "upper_cabinet",
+    "corner_upper_cabinet",
+    "range_hood",
+    "microwave",
+    "wall_oven",
+    "tall_pantry",
+    "refrigerator",
+    "range_stove",
+    "cooktop",
+    "shower_square",
+    "shower_corner",
+    "bookshelf",
+    "water_heater",
+    "furnace",
+    "tv_console",
+})
+_WINDOW_SILL_SENSITIVE_CATEGORIES = frozenset({
+    "kitchen_cabinet",
+    "kitchen_appliance",
+    "bathroom_fixture",
+    "bathroom_vanity",
+    "laundry_appliance",
+    "mechanical_utility",
+})
 _EPS = 1e-6
 
 
@@ -1273,6 +1298,132 @@ def kitchen_sink_window_violations(
     ]
 
 
+def _window_vertical_span_in(wall: Any, win: Any) -> tuple[float, float]:
+    """Return window ``(sill_in, head_in)`` elevation above level floor matching 3D SceneIR."""
+    wall_h = float(getattr(wall, "height", 96.0) or 96.0)
+    win_h = float(getattr(win, "height", 48.0) or 48.0)
+    max_sill = max(0.0, wall_h - win_h - 2.0)
+    target_head = min(80.0, max(win_h + 2.0, wall_h - 4.0))
+    sill = max(0.0, min(target_head - win_h, max_sill))
+    return (sill, sill + win_h)
+
+
+def _fixture_vertical_span_in(fx: Any) -> tuple[float, float]:
+    """Return fixture ``(z_min_in, z_max_in)`` elevation span above level floor."""
+    from ..fixtures_catalog import FIXTURE_CATALOG
+
+    sym = getattr(fx, "symbol_type", "")
+    spec = FIXTURE_CATALOG.get(sym) or {}
+    fx_elev = float(getattr(fx, "elevation", 0.0) or 0.0)
+    spec_elev = float(spec.get("elevation", 0.0))
+    z0 = fx_elev if fx_elev > 0.0 else spec_elev
+    fx_h = float(getattr(fx, "height", 0.0) or 0.0)
+    zh = fx_h if fx_h > 0.0 else float(spec.get("height", 36.0))
+    return (z0, z0 + zh)
+
+
+def _collect_fixture_window_issues(
+    fixtures: Iterable[Any],
+    windows: Iterable[tuple[Any, Any, float]],
+    layer_to_level: dict[str, str],
+    max_wall_gap_in: float = 6.0,
+    tolerance_in: float = 1.0,
+    z_tolerance_in: float = 0.5,
+) -> list[LayoutIssue]:
+    """Flag wall-adjacent upper cabinets, hoods, tall fixtures, or sill-blocking built-ins."""
+    issues: list[LayoutIssue] = []
+    fx_list = list(fixtures)
+    for wall, win, ratio in windows:
+        if wall is None:
+            continue
+        wx, wy = arc_wall_point(wall, ratio)
+        tx, ty = arc_wall_tangent(wall, ratio)
+        tlen = math.hypot(tx, ty)
+        if tlen <= _EPS:
+            continue
+        tx, ty = tx / tlen, ty / tlen
+        nx, ny = -ty, tx
+        win_w = float(getattr(win, "width", 36.0) or 36.0)
+        half_wt = float(getattr(wall, "width", 4.5) or 4.5) / 2.0
+        sill, head = _window_vertical_span_in(wall, win)
+        wlvl = layer_to_level.get(getattr(win, "layer_id", ""), "")
+        wtype = str(getattr(win, "window_type", "window") or "window")
+
+        for fx in fx_list:
+            flvl = layer_to_level.get(getattr(fx, "layer_id", ""), "")
+            if not _same_level(wlvl, flvl):
+                continue
+            pts = _fixture_polygon(fx)
+            ts = [(px - wx) * tx + (py - wy) * ty for px, py in pts]
+            ns = [(px - wx) * nx + (py - wy) * ny for px, py in pts]
+            t_ov = min(max(ts), win_w / 2.0) - max(min(ts), -win_w / 2.0)
+            if t_ov <= tolerance_in:
+                continue
+            dist_face = max(0.0, min(ns) - half_wt, -half_wt - max(ns))
+            if dist_face > max_wall_gap_in:
+                continue
+
+            sym = str(getattr(fx, "symbol_type", "") or "")
+            cat = str(getattr(fx, "category", "") or "")
+            if sym in _WINDOW_FORBIDDEN_FIXTURES:
+                issues.append(
+                    LayoutIssue(
+                        category="Window Obstruction",
+                        severity="error",
+                        message=(
+                            f"Fixture {sym} at ({fx.x:.1f}, {fx.y:.1f}) obstructs "
+                            f"{wtype} window at ({wx:.1f}, {wy:.1f}) by {t_ov:.1f}\""
+                        ),
+                        level_id=flvl,
+                        location_in=(float(fx.x), float(fx.y)),
+                        object_id=str(getattr(fx, "identifier", "") or ""),
+                    )
+                )
+                continue
+
+            z0, z1 = _fixture_vertical_span_in(fx)
+            z_ov = min(z1, head) - max(z0, sill)
+            if z_ov > z_tolerance_in and (
+                cat in _WINDOW_SILL_SENSITIVE_CATEGORIES or z_ov >= 12.0
+            ):
+                issues.append(
+                    LayoutIssue(
+                        category="Window Obstruction",
+                        severity="error",
+                        message=(
+                            f"Fixture {sym} ({z0:.0f}-{z1:.0f}\") extends above sill of "
+                            f"{wtype} window ({sill:.0f}-{head:.0f}\") at ({wx:.1f}, {wy:.1f})"
+                        ),
+                        level_id=flvl,
+                        location_in=(float(fx.x), float(fx.y)),
+                        object_id=str(getattr(fx, "identifier", "") or ""),
+                    )
+                )
+    return issues
+
+
+def fixture_window_violations(
+    fixtures: Iterable[Any],
+    windows: Iterable[tuple[Any, Any, float]],
+    layer_to_level: dict[str, str],
+    max_wall_gap_in: float = 6.0,
+    tolerance_in: float = 1.0,
+    z_tolerance_in: float = 0.5,
+) -> list[str]:
+    """Verify wall-adjacent fixtures do not obstruct window openings."""
+    return [
+        issue.message
+        for issue in _collect_fixture_window_issues(
+            fixtures,
+            windows,
+            layer_to_level,
+            max_wall_gap_in=max_wall_gap_in,
+            tolerance_in=tolerance_in,
+            z_tolerance_in=z_tolerance_in,
+        )
+    ]
+
+
 def _is_circulation_room(room: Any) -> bool:
     rtype = (getattr(room, "room_type", "") or "").lower()
     rname = (getattr(room, "name", "") or "").lower()
@@ -1975,6 +2126,9 @@ def validate_project_layout_detailed(canvas: Any) -> list[LayoutIssue]:
     _wrap("Laundry Clearance", laundry_appliance_violations(fixtures, doors, walls, layer_to_level))
     issues.extend(
         _collect_kitchen_sink_window_issues(fixtures, walls, windows, layer_to_level)
+    )
+    issues.extend(
+        _collect_fixture_window_issues(fixtures, windows, layer_to_level)
     )
     issues.extend(_collect_door_swing_direction_issues(doors, rooms, layer_to_level))
     issues.extend(

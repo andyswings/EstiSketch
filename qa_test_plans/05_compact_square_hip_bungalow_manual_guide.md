@@ -5,7 +5,7 @@
 - **Target Living/Footprint Area:** ~900 sq ft
 - **Stories / Levels:** 1
 - **Roof System:** 6/12 Hip Roof (all 4 walls Eave)
-- **Object Counts:** 7 walls | 4 rooms | 4 doors | 5 windows | 19 fixtures | 0 stairs | 1 roofs
+- **Object Counts:** 7 walls | 4 rooms | 4 doors | 6 windows | 19 fixtures | 0 stairs | 1 roofs
 
 ## Features Exercised
 - Full Hip roof generation (4 Eave walls meeting at pyramid/ridge)
@@ -57,10 +57,11 @@
 | Door | single (left, inswing) | 2' 8.0" | 6' 8.0" | (16' 0.0", 0' 0.0") -> (16' 0.0", 30' 0.0") |
 | Door | single (left, inswing) | 2' 6.0" | 6' 8.0" | (16' 0.0", 0' 0.0") -> (16' 0.0", 30' 0.0") |
 | Door | single (right, inswing) | 2' 8.0" | 6' 8.0" | (16' 0.0", 0' 0.0") -> (16' 0.0", 30' 0.0") |
-| Window | picture | 5' 0.0" | 4' 0.0" | (0' 0.0", 0' 0.0") -> (30' 0.0", 0' 0.0") |
+| Window | casement | 3' 0.0" | 3' 0.0" | (0' 0.0", 0' 0.0") -> (30' 0.0", 0' 0.0") |
 | Window | double_hung | 3' 0.0" | 4' 0.0" | (0' 0.0", 0' 0.0") -> (30' 0.0", 0' 0.0") |
 | Window | casement | 3' 0.0" | 4' 0.0" | (30' 0.0", 0' 0.0") -> (30' 0.0", 30' 0.0") |
-| Window | awning | 2' 6.0" | 2' 0.0" | (30' 0.0", 0' 0.0") -> (30' 0.0", 30' 0.0") |
+| Window | awning | 2' 0.0" | 2' 0.0" | (30' 0.0", 0' 0.0") -> (30' 0.0", 30' 0.0") |
+| Window | picture | 4' 0.0" | 4' 0.0" | (30' 0.0", 30' 0.0") -> (0' 0.0", 30' 0.0") |
 | Window | sliding | 5' 0.0" | 3' 6.0" | (0' 0.0", 30' 0.0") -> (0' 0.0", 0' 0.0") |
 
 ## Manual QA Bug-Hunt Checklist

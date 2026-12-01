@@ -29,7 +29,7 @@
 
 ### Phase 3: Kitchenette & Furniture
 1. Place a Refrigerator at the NW corner along the North wall, then snap a 36" Sink Base Cabinet, 30" Range/Stove, and 24" Base Cabinet side-by-side to its right.
-2. Place two 24" Upper Cabinets above the sink base and base cabinet.
+2. Place a Range Hood above the range/stove and a 24" Upper Cabinet above the base cabinet (keeping the sink window unobstructed).
 3. Place a Queen Bed in the NE corner and a Sofa along the SW wall facing inward.
 
 ### Phase 4: Roof, Dimensions & 3D Check

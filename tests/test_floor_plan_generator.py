@@ -562,3 +562,49 @@ def test_generated_plans_have_ensuite_primary_bath() -> None:
                     assert plan.layout_violations == [], (
                         f"L{levels} {concept} {beds}bd/{baths}ba: {plan.layout_violations}"
                     )
+
+
+def test_generated_compact_and_two_story_plans_never_block_windows() -> None:
+    """Compact 1-bed baths and 2-story living rooms never place blocking fixtures over windows."""
+    from EstiSketch.geometry.design_checks import validate_project_layout_detailed
+
+    configs = [
+        FloorPlanRequest(
+            bedrooms=1,
+            bathrooms=1.0,
+            levels=1,
+            garage_cars=0,
+            min_sqft=600,
+            max_sqft=900,
+            include_office=False,
+            include_dining=True,
+            include_laundry=False,
+            styles=("craftsman", "victorian"),
+            options_per_style=4,
+            seed=11,
+        ),
+        FloorPlanRequest(
+            bedrooms=3,
+            bathrooms=2.5,
+            levels=2,
+            garage_cars=2,
+            min_sqft=1800,
+            max_sqft=2500,
+            include_office=True,
+            include_dining=True,
+            include_laundry=True,
+            styles=("craftsman", "modern", "victorian"),
+            options_per_style=4,
+            seed=19,
+        ),
+    ]
+    for req in configs:
+        for plan in generate_floor_plans(req):
+            issues = validate_project_layout_detailed(plan.canvas)
+            win_issues = [i.message for i in issues if i.category == "Window Obstruction"]
+            assert win_issues == [], (
+                f"{plan.style_key} v{plan.option_index} ({plan.variant_name}): {win_issues}"
+            )
+            assert plan.layout_violations == [], (
+                f"{plan.style_key} v{plan.option_index}: {plan.layout_violations}"
+            )

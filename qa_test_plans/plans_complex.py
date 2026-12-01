@@ -109,7 +109,7 @@ def build_plan_11_bay_window_curved_sunroom() -> Tuple[PlanMetadata, QAPlanCanva
     add_door(c, w_right, 156.0, "frame", 96.0, 84.0, lyr.id, axis="y")
 
     add_window(c, w_top, 90.0, "double_hung", 48.0, 48.0, lyr.id, axis="x")
-    add_window(c, w_top, 252.0, "picture", 48.0, 48.0, lyr.id, axis="x")
+    add_window(c, w_top, 252.0, "casement", 36.0, 36.0, lyr.id, axis="x")
     add_window(c, w_left, 264.0, "double_hung", 42.0, 48.0, lyr.id, axis="y")
     # Curved wall windows along the sunroom arc
     add_window(c, w_arc, 0.25, "casement", 36.0, 54.0, lyr.id)
@@ -329,7 +329,7 @@ def build_plan_13_simple_two_story_colonial() -> Tuple[PlanMetadata, QAPlanCanva
     add_door(c, w1_bot, 270.0, "single", 36.0, 80.0, lyr1.id, axis="x", swing="left")
     add_door(c, w1_div_v, 60.0, "frame", 48.0, 80.0, lyr1.id, axis="y")
     add_door(c, w1_bath, 100.0, "single", 30.0, 80.0, lyr1.id, axis="x", swing="left")
-    add_window(c, w1_top, 78.0, "casement", 36.0, 42.0, lyr1.id, axis="x")
+    add_window(c, w1_top, 60.0, "casement", 36.0, 36.0, lyr1.id, axis="x")
     add_window(c, w1_top, 270.0, "double_hung", 48.0, 48.0, lyr1.id, axis="x")
 
     add_fixture(c, "refrigerator", 24.0, 18.0, 0.0, lyr1.id)
@@ -476,7 +476,7 @@ def build_plan_14_two_story_attached_garage_hip() -> Tuple[PlanMetadata, QAPlanC
     add_door(c, wg_bot, 552.0, "garage", 192.0, 84.0, lyr1.id, axis="x")
 
     add_window(c, w1_top, 120.0, "picture", 72.0, 48.0, lyr1.id, axis="x")
-    add_window(c, w1_top, 336.0, "casement", 42.0, 42.0, lyr1.id, axis="x")
+    add_window(c, w1_top, 300.0, "casement", 36.0, 36.0, lyr1.id, axis="x")
     add_window(c, w1_left, 156.0, "double_hung", 48.0, 48.0, lyr1.id, axis="y")
 
     add_fixture(c, "refrigerator", 264.0, 18.0, 0.0, lyr1.id)
@@ -611,15 +611,15 @@ def build_plan_15_t_shaped_farmhouse_porch() -> Tuple[PlanMetadata, QAPlanCanvas
         h, lyr.id, room_type="bathroom", floor_pattern="tile_grid", room_number="106",
     )
 
-    add_door(c, w_ext[5], 312.0, "double", 60.0, 80.0, lyr.id, axis="x")
+    add_door(c, w_ext[4], 312.0, "double", 60.0, 80.0, lyr.id, axis="x")
     add_door(c, w_div_l, 72.0, "single", 32.0, 80.0, lyr.id, axis="y", swing="left")
     add_door(c, w_l_bath, 132.0, "single", 30.0, 80.0, lyr.id, axis="x", swing="left")
     add_door(c, w_div_r, 72.0, "single", 32.0, 80.0, lyr.id, axis="y", swing="right")
     add_door(c, w_div_r, 192.0, "single", 30.0, 80.0, lyr.id, axis="y", swing="right")
 
-    add_window(c, w_ext[0], 252.0, "picture", 72.0, 48.0, lyr.id, axis="x")
-    add_window(c, w_ext[4], 372.0, "double_hung", 48.0, 48.0, lyr.id, axis="y")
-    add_window(c, w_ext[6], 372.0, "double_hung", 48.0, 48.0, lyr.id, axis="y")
+    add_window(c, w_ext[0], 252.0, "casement", 36.0, 36.0, lyr.id, axis="x")
+    add_window(c, w_ext[3], 372.0, "double_hung", 48.0, 48.0, lyr.id, axis="y")
+    add_window(c, w_ext[5], 372.0, "double_hung", 48.0, 48.0, lyr.id, axis="y")
 
     # Peninsula kitchen
     add_fixture(c, "refrigerator", 216.0, 18.0, 0.0, lyr.id)
@@ -708,7 +708,7 @@ def build_plan_16_two_story_open_to_below_foyer() -> Tuple[PlanMetadata, QAPlanC
 
     add_door(c, w1_bot, 96.0, "double", 60.0, 80.0, lyr1.id, axis="x")
     add_door(c, w1_v1, 72.0, "single", 32.0, 80.0, lyr1.id, axis="y", swing="left")
-    add_window(c, w1_top, 324.0, "picture", 72.0, 48.0, lyr1.id, axis="x")
+    add_window(c, w1_top, 300.0, "casement", 36.0, 36.0, lyr1.id, axis="x")
     add_window(c, w1_right, 168.0, "sliding", 72.0, 54.0, lyr1.id, axis="y")
 
     add_fixture(c, "desk", 48.0, 42.0, 0.0, lyr1.id)
@@ -1197,7 +1197,7 @@ def build_plan_20_executive_two_story_custom_estate() -> Tuple[PlanMetadata, QAP
     add_door(c, wg_bot, 708.0, "garage", 192.0, 84.0, lyr1.id, axis="x")
 
     add_window(c, w1_top, 78.0, "casement", 42.0, 48.0, lyr1.id, axis="x")
-    add_window(c, w1_top, 480.0, "awning", 42.0, 24.0, lyr1.id, axis="x")
+    add_window(c, w1_top, 494.5, "casement", 36.0, 36.0, lyr1.id, axis="x")
     add_window(c, w1_left, 264.0, "picture", 72.0, 54.0, lyr1.id, axis="y")
     add_window(c, wg_right, 216.0, "sliding", 48.0, 42.0, lyr1.id, axis="y")
     add_window(c, w1_bot, 96.0, "double_hung", 48.0, 48.0, lyr1.id, axis="x")

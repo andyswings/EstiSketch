@@ -29,6 +29,7 @@ from EstiSketch.geometry.design_checks import (  # noqa: E402
     door_swing_direction_violations,
     fixture_door_violations,
     fixture_wall_violations,
+    fixture_window_violations,
     kitchen_island_and_walkway_violations,
     kitchen_sink_window_violations,
     laundry_appliance_violations,
@@ -412,3 +413,60 @@ def test_primary_bath_access_violations_flags_hallway_only_and_passes_ensuite() 
     viols_l2 = primary_bath_access_violations([pbed, pbath_l2], walls, [], layer_map)
     assert len(viols_l2) == 1
     assert "none found on this level" in viols_l2[0]
+
+
+def test_fixture_window_violations_and_sill_clearance() -> None:
+    w_n = Wall((0.0, 0.0), (240.0, 0.0), 6.0, 96.0, exterior_wall=True, layer_id="l1")
+    w_s = Wall((240.0, 180.0), (0.0, 180.0), 6.0, 96.0, exterior_wall=True, layer_id="l1")
+    win_kitchen = Window(width=36.0, height=36.0, window_type="casement", layer_id="l1")
+    win_low_sill = Window(width=48.0, height=48.0, window_type="double_hung", layer_id="l1")
+    layer_map = {"l1": "lvl1", "l2": "lvl2"}
+
+    # 1. Base-height sink cabinet & dishwasher beneath 36" kitchen window (sill 44") -> allowed
+    sink = Fixture("sink_base_cabinet", x=100.0, y=15.0, width=36.0, depth=24.0, layer_id="l1")
+    dw = Fixture("dishwasher", x=130.0, y=15.0, width=24.0, depth=24.0, layer_id="l1")
+    assert fixture_window_violations([sink, dw], [(w_n, win_kitchen, 100.0 / 240.0)], layer_map) == []
+
+    # 2. Sink base cabinet (34.5" tall) beneath low-sill 48" window (sill 32") -> flagged
+    assert len(
+        fixture_window_violations([sink], [(w_n, win_low_sill, 100.0 / 240.0)], layer_map)
+    ) == 1
+
+    # 3. Forbidden wall-blocking symbols directly in front of kitchen window -> flagged
+    for sym in (
+        "upper_cabinet",
+        "corner_upper_cabinet",
+        "range_hood",
+        "microwave",
+        "refrigerator",
+        "tall_pantry",
+        "range_stove",
+        "shower_square",
+        "tv_console",
+    ):
+        fx = Fixture(sym, x=100.0, y=15.0, layer_id="l1")
+        viols = fixture_window_violations([fx], [(w_n, win_kitchen, 100.0 / 240.0)], layer_map)
+        assert len(viols) == 1, f"Expected {sym} to be flagged in front of window"
+
+    # 4. Validate surfaced category in validate_project_layout_detailed
+    hood = Fixture("range_hood", x=100.0, y=13.0, layer_id="l1")
+    proj = SimpleNamespace(
+        layers=[Layer(id="l1", name="L1", level_id="lvl1")],
+        levels=[Level(id="lvl1", name="Level 1", elevation=0.0)],
+        wall_sets=[[w_n, w_s]],
+        walls=[],
+        fixtures=[hood],
+        doors=[],
+        windows=[(w_n, win_kitchen, 100.0 / 240.0)],
+        rooms=[],
+        stairs=[],
+    )
+    detailed = validate_project_layout_detailed(proj)
+    assert any(issue.category == "Window Obstruction" for issue in detailed)
+
+    # 5. Opposite wall or different level does not trigger window obstruction
+    opp_hood = Fixture("range_hood", x=100.0, y=167.0, rotation=180.0, layer_id="l1")
+    l2_hood = Fixture("range_hood", x=100.0, y=13.0, layer_id="l2")
+    assert fixture_window_violations(
+        [opp_hood, l2_hood], [(w_n, win_kitchen, 100.0 / 240.0)], layer_map
+    ) == []
