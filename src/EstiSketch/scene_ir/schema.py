@@ -128,6 +128,7 @@ class RoomIR:
     outer_m: list[Point2D]
     floor_holes_m: list[list[Point2D]] = field(default_factory=list)
     ceiling_holes_m: list[list[Point2D]] = field(default_factory=list)
+    ceiling_facets_m: list[list[Point3D]] = field(default_factory=list)
     z_top_m: float = 0.0
     thickness_m: float = 0.254
     ceiling_z_m: float = 2.4384

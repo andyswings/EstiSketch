@@ -518,18 +518,38 @@ def solve_and_clean_roof(
                     line.pitch_rise = p_rise
                     line.overhang = oh
 
+        curved_eave_walls = [
+            (wall, p_rise, oh)
+            for wall, p_rise, oh in marked_eaves
+            if getattr(wall, "is_curved", False)
+        ]
+
         # Add perimeter RoofLines for all marked wall edges if not already present
         if not any(l.line_type == "eave" for l in sketched):
             for wall, p_rise, oh in marked_eaves:
-                sketched.append(RoofLine(
-                    start=wall.start,
-                    end=wall.end,
-                    line_type="eave",
-                    pitch_rise=p_rise,
-                    overhang=oh,
-                    is_auto_generated=True,
-                    wall_identifier=wall.identifier,
-                ))
+                if getattr(wall, "is_curved", False):
+                    # Preserve segmented outer arc eaves rather than emitting a straight chord.
+                    if roof.eave_lines:
+                        for es, ee in roof.eave_lines:
+                            sketched.append(RoofLine(
+                                start=es,
+                                end=ee,
+                                line_type="eave",
+                                pitch_rise=p_rise,
+                                overhang=oh,
+                                is_auto_generated=True,
+                                wall_identifier=wall.identifier,
+                            ))
+                else:
+                    sketched.append(RoofLine(
+                        start=wall.start,
+                        end=wall.end,
+                        line_type="eave",
+                        pitch_rise=p_rise,
+                        overhang=oh,
+                        is_auto_generated=True,
+                        wall_identifier=wall.identifier,
+                    ))
         if not any(l.line_type == "rake" for l in sketched):
             for wall, p_rise, oh in marked_gables:
                 sketched.append(RoofLine(
@@ -594,8 +614,12 @@ def solve_and_clean_roof(
                     is_auto_generated=True
                 ))
 
-        # If still no ridge or hip lines, run complex roof geometry solver
-        if not any(l.line_type in ("ridge", "hip") for l in sketched):
+        # If still no ridge or hip lines (or curved arc eaves not yet generated),
+        # run complex roof geometry solver.
+        needs_curved_eaves = bool(curved_eave_walls) and not any(
+            l.line_type == "eave" for l in sketched
+        )
+        if not any(l.line_type in ("ridge", "hip") for l in sketched) or needs_curved_eaves:
             from .complex_roof import calculate_complex_roof_geometry, group_opposite_eave_sides
             markings = {e.wall_identifier: e.edge_type for e in roof.edges if e.wall_identifier}
             edge_pitches: Dict[str, float] = {}
@@ -615,7 +639,7 @@ def solve_and_clean_roof(
                     zs = float(getattr(mw, 'height', 96.0) or 96.0)
                     ze = float(getattr(mw, 'height_at_end', zs) or zs)
                 edge_elevations[mw.identifier] = (zs + ze) / 2.0
-            if len(marked_walls) >= 3:
+            if len(marked_walls) >= 3 or bool(curved_eave_walls):
                 ratio = 0.5
                 side_a_ids, side_b_ids = group_opposite_eave_sides(marked_walls, markings)
                 if side_a_ids and side_b_ids and len(marked_eaves) >= 2:
@@ -663,6 +687,20 @@ def solve_and_clean_roof(
                         start=s, end=e, line_type="rake",
                         pitch_rise=roof.pitch_rise, overhang=roof.overhang, is_auto_generated=True
                     ))
+                if ev_lines and not any(l.line_type == "eave" for l in sketched):
+                    c_wid = curved_eave_walls[0][0].identifier if curved_eave_walls else ""
+                    c_pitch = curved_eave_walls[0][1] if curved_eave_walls else roof.pitch_rise
+                    c_oh = curved_eave_walls[0][2] if curved_eave_walls else roof.overhang
+                    for s, e in ev_lines:
+                        sketched.append(RoofLine(
+                            start=s,
+                            end=e,
+                            line_type="eave",
+                            pitch_rise=c_pitch,
+                            overhang=c_oh,
+                            is_auto_generated=True,
+                            wall_identifier=c_wid,
+                        ))
                 if outline and not roof.outline_points:
                     roof.outline_points = outline
 

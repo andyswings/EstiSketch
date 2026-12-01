@@ -631,6 +631,98 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
         parts.push(p);
     }
 
+    if !room.ceiling_facets_m.is_empty() {
+        let mut ceil_mb = MeshBuilder::new();
+        for facet in &room.ceiling_facets_m {
+            if facet.len() < 3 {
+                continue;
+            }
+            let pts: Vec<Vec3> = facet
+                .iter()
+                .map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32))
+                .collect();
+            let mut clean: Vec<Vec3> = Vec::with_capacity(pts.len());
+            for pt in pts {
+                if clean.last().is_none_or(|prev| prev.distance(pt) > 1e-4) {
+                    clean.push(pt);
+                }
+            }
+            if clean.len() >= 2 && clean[0].distance(clean[clean.len() - 1]) <= 1e-4 {
+                clean.pop();
+            }
+            if clean.len() < 3 {
+                continue;
+            }
+
+            let mut avg_n = Vec3::ZERO;
+            let centroid = clean.iter().copied().sum::<Vec3>() / (clean.len() as f32);
+            for i in 0..clean.len() {
+                let a = clean[i] - centroid;
+                let b = clean[(i + 1) % clean.len()] - centroid;
+                avg_n += a.cross(b);
+            }
+            if avg_n.z < 0.0 {
+                clean.reverse();
+            }
+
+            // Tuck pitched ceiling cleanly below the roof soffit to avoid Z-fighting.
+            let top: Vec<Vec3> = clean
+                .iter()
+                .map(|p| Vec3::new(p.x, p.y, p.z - 0.005))
+                .collect();
+            let bot: Vec<Vec3> = clean
+                .iter()
+                .map(|p| Vec3::new(p.x, p.y, p.z - 0.045))
+                .collect();
+
+            let xy_pts: Vec<[f64; 2]> = clean.iter().map(|p| [p.x as f64, p.y as f64]).collect();
+            let coords: Vec<f64> = xy_pts.iter().flat_map(|p| [p[0], p[1]]).collect();
+            let tris = earcutr::earcut(&coords, &[], 2).unwrap_or_default();
+            if !tris.is_empty() {
+                for &[i0, i1, i2] in tris.as_chunks::<3>().0 {
+                    let ta = top[i0];
+                    let tb = top[i1];
+                    let tc = top[i2];
+                    ceil_mb.push_tri(ta, tb, tc, [[ta.x, ta.y], [tb.x, tb.y], [tc.x, tc.y]]);
+                    let ba = bot[i0];
+                    let bb = bot[i1];
+                    let bc = bot[i2];
+                    ceil_mb.push_tri(ba, bc, bb, [[ba.x, ba.y], [bc.x, bc.y], [bb.x, bb.y]]);
+                }
+            } else {
+                for i in 1..(clean.len() - 1) {
+                    let ta = top[0];
+                    let tb = top[i];
+                    let tc = top[i + 1];
+                    ceil_mb.push_tri(ta, tb, tc, [[ta.x, ta.y], [tb.x, tb.y], [tc.x, tc.y]]);
+                    let ba = bot[0];
+                    let bb = bot[i];
+                    let bc = bot[i + 1];
+                    ceil_mb.push_tri(ba, bc, bb, [[ba.x, ba.y], [bc.x, bc.y], [bb.x, bb.y]]);
+                }
+            }
+
+            for i in 0..clean.len() {
+                let j = (i + 1) % clean.len();
+                ceil_mb.push_quad(bot[i], bot[j], top[j], top[i]);
+            }
+        }
+        if let Some(p) = ceil_mb.into_part(
+            &room.id,
+            "room",
+            &room.level_id,
+            "Ceiling",
+            PartFlags {
+                is_roof_or_ceiling: true,
+                is_wall: false,
+            },
+            ceiling_material(),
+        ) {
+            parts.push(p);
+        }
+        return;
+    }
+
     let z_ceil = room.ceiling_z_m as f32;
     if z_ceil > z_top + 0.1 {
         let mut ceil_mb = MeshBuilder::new();
@@ -1221,6 +1313,7 @@ mod tests {
                 outer_m: vec![[-3.0, -2.0], [3.0, -2.0], [3.0, 2.0], [-3.0, 2.0]],
                 floor_holes_m: vec![vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]],
                 ceiling_holes_m: vec![],
+                ceiling_facets_m: vec![],
                 z_top_m: 0.0,
                 thickness_m: 0.254,
                 ceiling_z_m: 2.4384,
@@ -1991,6 +2084,83 @@ mod tests {
         assert!(
             max_z < 0.876 + 0.02,
             "sink must not be a raised block, max z={max_z}"
+        );
+    }
+
+    #[test]
+    fn test_cathedral_ceiling_facets_mesh() {
+        let state = SceneIR {
+            schema_version: crate::scene_ir::SCENE_IR_SCHEMA_VERSION,
+            plan_center_in: [0.0, 0.0],
+            sun: SunIR::default(),
+            levels: vec![LevelIR {
+                id: "lvl_1".into(),
+                name: "Level 1".into(),
+                elevation_m: 0.0,
+                height_m: 2.4384,
+                floor_thickness_m: 0.254,
+            }],
+            walls: vec![],
+            openings: vec![],
+            rooms: vec![RoomIR {
+                id: "room_cathedral".into(),
+                level_id: "lvl_1".into(),
+                name: "Great Room".into(),
+                outer_m: vec![[-3.0, -4.0], [3.0, -4.0], [3.0, 4.0], [-3.0, 4.0]],
+                floor_holes_m: vec![],
+                ceiling_holes_m: vec![],
+                ceiling_facets_m: vec![
+                    vec![
+                        [-3.0, 0.0, 5.0],
+                        [3.0, 0.0, 5.0],
+                        [3.0, 4.0, 2.4384],
+                        [-3.0, 4.0, 2.4384],
+                    ],
+                    vec![
+                        [-3.0, -4.0, 2.4384],
+                        [3.0, -4.0, 2.4384],
+                        [3.0, 0.0, 5.0],
+                        [-3.0, 0.0, 5.0],
+                    ],
+                ],
+                z_top_m: 0.0,
+                thickness_m: 0.254,
+                ceiling_z_m: 2.4384,
+                floor_pattern: "none".into(),
+                pattern_rotation_deg: 0.0,
+                pattern_scale: 1.0,
+            }],
+            roofs: vec![],
+            footers: vec![],
+            rim_bands: vec![],
+            stairs: vec![],
+            fixtures: vec![],
+            custom_assets: vec![],
+        };
+        let built = build_scene_mesh(&state);
+        let ceil = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "room_cathedral" && p.sub_part == "Ceiling")
+            .expect("cathedral ceiling part");
+        assert!(!ceil.indices.is_empty());
+        let min_z = ceil
+            .vertices
+            .iter()
+            .map(|v| v.pos[2])
+            .fold(f32::INFINITY, f32::min);
+        let max_z = ceil
+            .vertices
+            .iter()
+            .map(|v| v.pos[2])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            min_z < 2.4384 && min_z > 2.35,
+            "unexpected min ceiling z: {min_z}"
+        );
+        assert!(
+            max_z < 5.0 && max_z > 4.98,
+            "expected ceiling tucked just below 5.0m ridge: {max_z}"
         );
     }
 }

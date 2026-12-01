@@ -82,6 +82,7 @@ class ParsedRoom:
     pattern_scale: float = 1.0
     room_type: str = ""
     wall_finish: str = "Paint"
+    ceiling_type: str = "flat"
 
 
 @dataclass
@@ -587,6 +588,9 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                     ),
                     room_type=_elem_text(room_el, "RoomType", ""),
                     wall_finish=_elem_text(room_el, "WallFinish", "Paint") or "Paint",
+                    ceiling_type=(
+                        (_elem_text(room_el, "CeilingType", "flat") or "flat").strip().lower()
+                    ),
                 )
             )
 
@@ -1048,6 +1052,9 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 pattern_scale=pat_scale,
                 room_type=_coerce_str(getattr(room, "room_type", "")),
                 wall_finish=_coerce_str(getattr(room, "wall_finish", "Paint")) or "Paint",
+                ceiling_type=(
+                    _coerce_str(getattr(room, "ceiling_type", "flat"), "flat") or "flat"
+                ).strip().lower(),
             )
         )
 

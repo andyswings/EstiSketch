@@ -4,11 +4,12 @@
 - **Reference Archive:** `11_bay_window_curved_sunroom.esk`
 - **Target Living/Footprint Area:** ~1,036 sq ft
 - **Stories / Levels:** 1
-- **Roof System:** 6/12 Gable Roof over Main Volume
-- **Object Counts:** 8 walls | 5 rooms | 5 doors | 6 windows | 11 fixtures | 0 stairs | 1 roofs
+- **Roof System:** 6/12 Gable Main Roof + 5/12 Conical Sunroom Roof
+- **Object Counts:** 8 walls | 5 rooms | 5 doors | 6 windows | 11 fixtures | 0 stairs | 2 roofs
 
 ## Features Exercised
 - Curved arc wall (Shift+C while drawing) hosting 3 curved-wall windows
+- Conical/radial curved-wall roof automatically tessellated over the sunroom bow
 - Wide 96" cased frame opening separating main house & curved sunroom
 - 2D drafting primitives (Polyline patio, Circle planter, Arc paver border)
 
@@ -26,7 +27,8 @@
 3. Draw the SE patio outline with Polylines, plus a Circle and Arc detail.
 
 ### Phase 3: Roof & Check
-1. Mark main North & South walls as Eave and main West & East header walls as Gable, then solve a 6/12 roof.
+1. Mark main North & South walls as Eave and main West & East header walls as Gable, then generate a 6/12 roof (18" overhang).
+2. Select only the curved sunroom arc wall, mark it as Eave, and generate a 5/12 conical roof (12" overhang) over the sunroom.
 
 ## Exact Reference Geometry Schedule
 
@@ -69,3 +71,4 @@
 ## Manual QA Bug-Hunt Checklist
 - [ ] Do all 3 windows follow the curved wall tangent and cut clean curved openings in 3D?
 - [ ] Does the curved sunroom room polygon align cleanly with the arc wall?
+- [ ] Does the 5/12 conical sunroom roof cleanly cover the curved sunroom bay in both 2D and 3D?

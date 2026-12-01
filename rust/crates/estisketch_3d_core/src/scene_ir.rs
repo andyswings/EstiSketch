@@ -116,6 +116,9 @@ pub struct RoomIR {
     pub floor_holes_m: Vec<Vec<Point2D>>,
     #[serde(default)]
     pub ceiling_holes_m: Vec<Vec<Point2D>>,
+    /// Optional pitched/sloped ceiling facet polygons in 3D world meters (Z-up).
+    #[serde(default)]
+    pub ceiling_facets_m: Vec<Vec<Point3D>>,
     pub z_top_m: f64,
     pub thickness_m: f64,
     pub ceiling_z_m: f64,

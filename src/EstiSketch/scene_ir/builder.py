@@ -52,6 +52,7 @@ from .solvers import (
     resolve_curved_wall_segment,
     resolve_opening_chain_placement,
     solve_roof_3d,
+    solve_room_ceiling_facets_3d,
     tessellate_curved_wall_points,
 )
 
@@ -345,6 +346,9 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 orientation="",
             )
 
+    # Pre-solve roofs so cathedral/sloped room ceilings can align to roof planes cleanly.
+    solved_roofs = [solve_roof_3d(roof, work) for roof in work.roofs]
+
     # Rooms & cutouts
     cutouts_by_room = compute_room_hole_cutouts(work)
     rooms_ir: list[RoomIR] = []
@@ -362,6 +366,15 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             for cut in room_cuts
             if cut.cuts_ceiling
         ]
+        ceiling_facets_m: list[list[Point3D]] = []
+        if room.ceiling_type == "cathedral" or not ceiling_holes_m:
+            ceil_polys_in = solve_room_ceiling_facets_3d(room, lvl.elevation, solved_roofs)
+            for poly_in in ceil_polys_in:
+                poly_m: list[Point3D] = []
+                for x_in, y_in, z_in in poly_in:
+                    xm, ym = inches_to_blender_xy(x_in, y_in, cx, cy)
+                    poly_m.append((xm, ym, z_in * INCH_TO_M))
+                ceiling_facets_m.append(poly_m)
         thick_in = room.slab_thickness if room.is_slab else lvl.floor_thickness
         rooms_ir.append(
             RoomIR(
@@ -371,6 +384,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 outer_m=outer_m,
                 floor_holes_m=floor_holes_m,
                 ceiling_holes_m=ceiling_holes_m,
+                ceiling_facets_m=ceiling_facets_m,
                 z_top_m=lvl.elevation * INCH_TO_M,
                 thickness_m=max(0.02, thick_in * INCH_TO_M),
                 ceiling_z_m=(lvl.elevation + room.height) * INCH_TO_M,
@@ -387,8 +401,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             ext_siding = pw.exterior_finish
             break
     roofs_ir: list[RoofIR] = []
-    for roof in work.roofs:
-        solved = solve_roof_3d(roof, work)
+    for solved in solved_roofs:
         facets_ir: list[RoofFacetIR] = []
         for facet in solved.facets:
             verts_m = []

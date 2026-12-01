@@ -421,6 +421,7 @@ class Room:
         # List of (x, y) tuples defining the room vertices
         self.points = points
         self.height = height  # Room height in inches
+        self.ceiling_type: str = "flat"  # "flat" or "cathedral"
         self.floor_type = "default"
         self.floor_pattern = "none"
         self.pattern_rotation = 0.0

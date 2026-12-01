@@ -78,6 +78,7 @@ from .solvers import (
     resolve_opening_chain_placement,
     solve_hb5_miter_angles,
     solve_roof_3d,
+    solve_room_ceiling_facets_3d,
     tessellate_curved_wall_points,
 )
 
@@ -151,5 +152,6 @@ __all__ = [
     "resolve_opening_chain_placement",
     "solve_hb5_miter_angles",
     "solve_roof_3d",
+    "solve_room_ceiling_facets_3d",
     "tessellate_curved_wall_points",
 ]

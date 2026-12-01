@@ -303,6 +303,7 @@ mod tests {
                 outer_m: vec![[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]],
                 floor_holes_m: Vec::new(),
                 ceiling_holes_m: Vec::new(),
+                ceiling_facets_m: Vec::new(),
                 z_top_m: 0.0,
                 thickness_m: 0.254,
                 ceiling_z_m: 2.4384,

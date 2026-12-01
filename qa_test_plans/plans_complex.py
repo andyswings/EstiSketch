@@ -142,6 +142,7 @@ def build_plan_11_bay_window_curved_sunroom() -> Tuple[PlanMetadata, QAPlanCanva
     )
 
     add_roof(c, [w_top, w_bot], [w_left, w_right], pitch_rise=6, overhang=18.0)
+    add_roof(c, [w_arc], [], pitch_rise=5, overhang=12.0)
 
     meta = PlanMetadata(
         number=11,
@@ -150,9 +151,10 @@ def build_plan_11_bay_window_curved_sunroom() -> Tuple[PlanMetadata, QAPlanCanva
         tier="Intermediate-Complex",
         target_sqft=1036,
         stories=1,
-        roof_summary="6/12 Gable Roof over Main Volume",
+        roof_summary="6/12 Gable Main Roof + 5/12 Conical Sunroom Roof",
         features_tested=[
             "Curved arc wall (Shift+C while drawing) hosting 3 curved-wall windows",
+            "Conical/radial curved-wall roof automatically tessellated over the sunroom bow",
             "Wide 96\" cased frame opening separating main house & curved sunroom",
             "2D drafting primitives (Polyline patio, Circle planter, Arc paver border)",
         ],
@@ -171,12 +173,14 @@ def build_plan_11_bay_window_curved_sunroom() -> Tuple[PlanMetadata, QAPlanCanva
                 "Draw the SE patio outline with Polylines, plus a Circle and Arc detail.",
             ]),
             ("Roof & Check", [
-                "Mark main North & South walls as Eave and main West & East header walls as Gable, then solve a 6/12 roof.",
+                "Mark main North & South walls as Eave and main West & East header walls as Gable, then generate a 6/12 roof (18\" overhang).",
+                "Select only the curved sunroom arc wall, mark it as Eave, and generate a 5/12 conical roof (12\" overhang) over the sunroom.",
             ]),
         ],
         qa_checklist=[
             "Do all 3 windows follow the curved wall tangent and cut clean curved openings in 3D?",
             "Does the curved sunroom room polygon align cleanly with the arc wall?",
+            "Does the 5/12 conical sunroom roof cleanly cover the curved sunroom bay in both 2D and 3D?",
         ],
     )
     return meta, c
@@ -987,6 +991,7 @@ def build_plan_18_split_wing_curved_gallery_villa() -> Tuple[PlanMetadata, QAPla
     add_fixture(c, "vanity_double", 150.0, 370.0, 90.0, lyr.id)
 
     add_roof(c, [w_top, w_r1, w_h_step, w_v_step, w_bot, w_left], [], pitch_rise=5, overhang=18.0, material="tile")
+    add_roof(c, [w_rotunda], [], pitch_rise=5, overhang=12.0, material="tile")
     add_dimension_chain(c, [(0.0, 0.0), (240.0, 0.0), (528.0, 0.0)], -24.0, lyr.id)
     add_leader(c, (432.0, 312.0), (470.0, 350.0), (500.0, 350.0), "Curved Rotunda Entry", lyr.id)
 
@@ -997,7 +1002,7 @@ def build_plan_18_split_wing_curved_gallery_villa() -> Tuple[PlanMetadata, QAPla
         tier="Complex",
         target_sqft=1700,
         stories=1,
-        roof_summary="5/12 Tile Hip Roof over Main Stepped Wings",
+        roof_summary="5/12 Tile Hip Main Roof + 5/12 Conical Rotunda Roof",
         features_tested=[
             "Curved wall hosting BOTH a 60\" double entry door AND flanking casement windows",
             "Multiple decorative floor patterns (wood_herringbone, tile_diamond, tile_hex)",
@@ -1010,7 +1015,8 @@ def build_plan_18_split_wing_curved_gallery_villa() -> Tuple[PlanMetadata, QAPla
             ]),
             ("Rooms, Patterns, Fixtures & Tile Hip Roof", [
                 "Create Office, Kitchen & Dining, Primary Bath, Primary Bedroom, and Curved Rotunda Foyer with distinct herringbone/diamond/hex patterns.",
-                "Set North Azimuth to 135 deg, add exterior dimension chain and leader callout, and generate a 5/12 Tile Hip roof.",
+                "Set North Azimuth to 135 deg, add exterior dimension chain and leader callout, and generate a 5/12 Tile Hip roof over the L-shell.",
+                "Select the curved Rotunda wall as Eave and generate a matching 5/12 conical Tile roof (12\" overhang) over the rotunda.",
             ]),
         ],
         qa_checklist=[

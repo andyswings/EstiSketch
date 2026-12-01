@@ -10,7 +10,9 @@ on complex home footprints, including:
 """
 
 import math
-from typing import List, Tuple, Dict, Optional, Any
+from typing import Any, Dict, List, Optional, Tuple
+
+from ..geometry.arc_wall import arc_wall_params
 from ..roof_components import RoofLine
 
 
@@ -1182,6 +1184,51 @@ def _item_walls(item: Dict[str, Any]) -> List[Any]:
     return [w] if w is not None else []
 
 
+def generate_curved_wall_roof(
+    wall: Any,
+    overhang: float,
+    pitch_rise: float = 6.0,
+    pitch_run: float = 12.0,
+    max_seg_deg: float = 15.0,
+) -> Tuple[List, List, List, List, List, List]:
+    """Generate conical/radial roof line geometry (inches) for a single curved wall.
+
+    Returns ``(ridge_lines, hip_lines, valley_lines, rake_lines, eave_lines, outline_points)``
+    where ``eave_lines`` tessellates the outer overhang arc in ``max_seg_deg`` degree steps and
+    ``hip_lines`` radiates from the arc center ``(cx, cy)`` to the intermediate arc vertices.
+    """
+    params = arc_wall_params(wall)
+    if params is None:
+        return [], [], [], [], [], []
+    cx, cy, radius, start_angle, angle_diff = params
+    if abs(angle_diff) < 1e-4:
+        return [], [], [], [], [], []
+
+    wall_w = float(getattr(wall, "width", 0.0) or 0.0)
+    r_out = radius + 0.5 * wall_w + float(overhang)
+    steps = max(4, math.ceil(math.degrees(abs(angle_diff)) / max_seg_deg))
+    arc_pts = [
+        (
+            cx + r_out * math.cos(start_angle + angle_diff * (i / steps)),
+            cy + r_out * math.sin(start_angle + angle_diff * (i / steps)),
+        )
+        for i in range(steps + 1)
+    ]
+    apex = (cx, cy)
+
+    if abs(abs(angle_diff) - 2.0 * math.pi) < 1e-3:
+        ring = arc_pts[:-1]
+        outline_points = list(ring)
+        eave_lines = [(ring[i], ring[(i + 1) % steps]) for i in range(steps)]
+        hip_lines = [(apex, pt) for pt in ring]
+    else:
+        outline_points = list(arc_pts) + [apex]
+        eave_lines = [(arc_pts[i], arc_pts[i + 1]) for i in range(steps)]
+        hip_lines = [(apex, arc_pts[i]) for i in range(1, steps)]
+
+    return [], hip_lines, [], [], eave_lines, outline_points
+
+
 def calculate_complex_roof_geometry(
     walls: list,
     markings: Dict[str, str],
@@ -1197,6 +1244,35 @@ def calculate_complex_roof_geometry(
     Returns:
     (ridge_lines, hip_lines, valley_lines, rake_lines, eave_lines, outline_points)
     """
+    effective_markings = markings or {}
+    curved_eaves = [
+        w for w in walls
+        if getattr(w, "is_curved", False) and (
+            effective_markings.get(getattr(w, "identifier", ""), "eave") == "eave"
+        )
+    ]
+    if len(curved_eaves) == 1 and len(walls) <= 2:
+        other_walls = [w for w in walls if w is not curved_eaves[0]]
+        other_ok = all(
+            (not getattr(w, "is_curved", False)) and (
+                effective_markings.get(getattr(w, "identifier", ""), "") in ("tie_in", "gable")
+            )
+            for w in other_walls
+        )
+        if other_ok:
+            wid = getattr(curved_eaves[0], "identifier", "")
+            eff_pitch = (
+                float(edge_pitches[wid])
+                if edge_pitches and wid in edge_pitches
+                else pitch_rise
+            )
+            return generate_curved_wall_roof(
+                curved_eaves[0],
+                overhang,
+                pitch_rise=eff_pitch,
+                pitch_run=pitch_run,
+            )
+
     ordered_walls = order_walls_into_loop(walls, markings)
     if not ordered_walls:
         return [], [], [], [], [], []

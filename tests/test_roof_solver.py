@@ -1171,3 +1171,120 @@ def test_build_plane_equations_concave_u_inward_normals() -> None:
     assert planes[4].inward_normal[1] == pytest.approx(-1.0, abs=1e-6)
     # Seg 5 (x=180, left courtyard inner wall): must point -X into left wing, not +X into courtyard
     assert planes[5].inward_normal[0] == pytest.approx(-1.0, abs=1e-6)
+
+
+def test_curved_wall_conical_roof_generation_and_3d() -> None:
+    from types import SimpleNamespace
+    from EstiSketch import config
+    from EstiSketch.Canvas.canvas_area import CanvasArea
+    from EstiSketch.components import Wall
+    from EstiSketch.scene_ir.parsed import (
+        ParsedLevel,
+        ParsedProject,
+        ParsedRoof,
+        ParsedRoofEdge,
+        ParsedWall,
+    )
+    from EstiSketch.scene_ir.solvers import solve_roof_3d
+
+    cfg = SimpleNamespace(**config.load_config())
+    canvas = CanvasArea(cfg)
+
+    w_arc = Wall(
+        start=(432.0, 60.0),
+        end=(432.0, 252.0),
+        width=6.0,
+        height=96.0,
+        is_curved=True,
+        arc_center=(432.0, 156.0),
+        arc_radius=96.0,
+        exterior_wall=True,
+    )
+    canvas.wall_sets = [[w_arc]]
+    canvas.mark_walls_as_eave([w_arc])
+
+    valid, rtype, err = canvas.validate_roof_configuration()
+    assert valid is True, err
+    assert rtype == "hip"
+
+    roof = canvas.generate_roof_from_marked_walls(pitch_rise=5, overhang=12.0)
+    assert roof is not None
+    assert len(roof.eave_lines) == 12
+    assert len(roof.hip_lines) == 11
+    assert len(roof.outline_points) == 14
+    assert len(roof.roof_planes) >= 1
+
+    # Verify 3D reconstruction yields 12 watertight triangular facets matching outline area & apex.
+    def _build_3d(target_roof):
+        pw = ParsedWall(
+            identifier=w_arc.identifier,
+            set_index=0,
+            wall_index=0,
+            start=w_arc.start,
+            end=w_arc.end,
+            width=w_arc.width,
+            height=96.0,
+            height_at_end=96.0,
+            is_curved=True,
+            arc_center=w_arc.arc_center,
+            arc_radius=w_arc.arc_radius,
+            exterior_wall=True,
+            level_id="lvl1",
+            layer_id="lyr1",
+        )
+        p_roof = ParsedRoof(
+            identifier=target_roof.identifier,
+            level_id="lvl1",
+            layer_id="lyr1",
+            roof_type=target_roof.roof_type,
+            pitch_rise=target_roof.pitch_rise,
+            pitch_run=target_roof.pitch_run,
+            overhang=target_roof.overhang,
+            material=target_roof.material,
+            outline_points=target_roof.outline_points,
+            ridge_lines=target_roof.ridge_lines,
+            hip_lines=target_roof.hip_lines,
+            valley_lines=target_roof.valley_lines,
+            eave_lines=target_roof.eave_lines,
+            edges=[ParsedRoofEdge(wall_identifier=w_arc.identifier, edge_type="eave")],
+        )
+        proj = ParsedProject(
+            levels=[ParsedLevel(id="lvl1", name="Level 1", elevation=0.0, height=96.0)],
+            walls=[pw],
+            roofs=[p_roof],
+        )
+        return solve_roof_3d(p_roof, proj)
+
+    solved = _build_3d(roof)
+    assert len(solved.facets) == 12
+    assert _roof_coverage_ratio_3d(solved.facets, roof.outline_points) == pytest.approx(1.0, abs=0.01)
+
+    expected_apex_z = 96.0 + (5.0 / 12.0) * (96.0 + 3.0 + 12.0) * math.cos(math.radians(7.5))
+    max_z = max(v[2] for f in solved.facets for v in f.vertices_3d)
+    assert max_z == pytest.approx(expected_apex_z, abs=0.25)
+
+    # Recalculate with updated pitch/overhang and confirm updated radial eave/hip geometry.
+    roof.pitch_rise = 8
+    roof.overhang = 18.0
+    canvas.recalculate_roof(roof, force_auto_geometry=True)
+    solved_updated = _build_3d(roof)
+    expected_r = 96.0 + 3.0 + 18.0
+    max_r = max(math.hypot(pt[0] - 432.0, pt[1] - 156.0) for pt in roof.outline_points)
+    assert max_r == pytest.approx(expected_r, abs=0.1)
+    expected_apex_z2 = 96.0 + (8.0 / 12.0) * expected_r * math.cos(math.radians(7.5))
+    max_z2 = max(v[2] for f in solved_updated.facets for v in f.vertices_3d)
+    assert max_z2 == pytest.approx(expected_apex_z2, abs=0.25)
+
+    # Curved eave + 1 straight tie-in wall must also validate and solve cleanly.
+    w_tie = Wall(start=(432.0, 60.0), end=(432.0, 252.0), width=6.0, height=96.0)
+    canvas.wall_sets = [[w_arc, w_tie]]
+    canvas.clear_roof_markings()
+    canvas.mark_walls_as_eave([w_arc])
+    canvas.mark_walls_as_tie_in([w_tie])
+    valid_tie, rtype_tie, err_tie = canvas.validate_roof_configuration()
+    assert valid_tie is True, err_tie
+    assert rtype_tie == "hip"
+    roof_tie = canvas.generate_roof_from_marked_walls(pitch_rise=5, overhang=12.0)
+    assert roof_tie is not None
+    assert len(roof_tie.eave_lines) == 12
+    assert len(roof_tie.hip_lines) == 11

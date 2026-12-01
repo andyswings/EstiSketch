@@ -10,6 +10,12 @@ import math
 from dataclasses import dataclass
 
 from ..geometry.arc_wall import normalize_signed_angle
+from ..geometry.room_holes import (
+    clip_polygon_convex,
+    is_convex_polygon,
+    polygon_area,
+    triangulate_polygon,
+)
 from .parsed import (
     INCH_TO_M,
     Line2D,
@@ -1033,9 +1039,14 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
             w = wall_by_id.get(edge.wall_identifier)
             if w is None:
                 continue
-            wmx = (w.start[0] + w.end[0]) / 2.0
-            wmy = (w.start[1] + w.end[1]) / 2.0
-            d_mid = math.hypot(mx - wmx, my - wmy)
+            if w.is_curved and w.arc_center is not None and w.arc_radius is not None:
+                d_mid = abs(
+                    math.hypot(mx - w.arc_center[0], my - w.arc_center[1]) - w.arc_radius
+                )
+            else:
+                wmx = (w.start[0] + w.end[0]) / 2.0
+                wmy = (w.start[1] + w.end[1]) / 2.0
+                d_mid = math.hypot(mx - wmx, my - wmy)
             if d_mid < best_score and d_mid <= max(24.0, w.width + roof.overhang):
                 best_score = d_mid
                 matched_edge = edge
@@ -1262,6 +1273,139 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
         facets=facets,
         gable_infills=gable_infills,
     )
+
+
+def _facet_plane_equation(verts_3d: list[Point3D]) -> tuple[float, float, float] | None:
+    """Return plane coefficients ``(a, b, c)`` with ``z = a*x + b*y + c`` (inches)."""
+    if len(verts_3d) < 3:
+        return None
+    p0 = verts_3d[0]
+    best_nz = 0.0
+    best_n: tuple[float, float, float] | None = None
+    for i in range(1, len(verts_3d) - 1):
+        p1 = verts_3d[i]
+        p2 = verts_3d[i + 1]
+        ux, uy, uz = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+        vx, vy, vz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+        nx = uy * vz - uz * vy
+        ny = uz * vx - ux * vz
+        nz = ux * vy - uy * vx
+        if abs(nz) > abs(best_nz):
+            best_nz = nz
+            best_n = (nx, ny, nz)
+    if best_n is None or abs(best_nz) < 1e-6:
+        return None
+    nx, ny, nz = best_n
+    a = -nx / nz
+    b = -ny / nz
+    c = (nx * p0[0] + ny * p0[1] + nz * p0[2]) / nz
+    return (a, b, c)
+
+
+def _clip_convex_by_plane_z(
+    poly: list[Point2D],
+    a: float,
+    b: float,
+    c: float,
+    z_flat: float,
+    *,
+    keep_below: bool,
+) -> list[Point2D]:
+    """Clip convex 2D polygon against half-space ``z_plane <= z_flat`` or ``>= z_flat``."""
+    if len(poly) < 3:
+        return []
+    out: list[Point2D] = []
+    prev = poly[-1]
+    prev_d = a * prev[0] + b * prev[1] + c - z_flat
+    prev_in = (prev_d <= 1e-6) if keep_below else (prev_d >= -1e-6)
+    for cur in poly:
+        cur_d = a * cur[0] + b * cur[1] + c - z_flat
+        cur_in = (cur_d <= 1e-6) if keep_below else (cur_d >= -1e-6)
+        if cur_in != prev_in and abs(prev_d - cur_d) > 1e-9:
+            t = max(0.0, min(1.0, prev_d / (prev_d - cur_d)))
+            out.append((
+                prev[0] + t * (cur[0] - prev[0]),
+                prev[1] + t * (cur[1] - prev[1]),
+            ))
+        if cur_in:
+            out.append(cur)
+        prev, prev_d, prev_in = cur, cur_d, cur_in
+    return _clean_polygon_pts(out, tol=0.05)
+
+
+def solve_room_ceiling_facets_3d(
+    room: ParsedRoom,
+    level_elevation: float,
+    solved_roofs: list[SolvedRoofGeometry],
+) -> list[list[Point3D]]:
+    """Compute pitched or roof-clipped 3D ceiling facet polygons (inches) for ``room``.
+
+    Returns an empty list when ``room`` should render as a standard flat horizontal
+    ceiling (no cathedral flag and ``level_elevation + room.height`` stays clear below
+    all overlying roof facets on the same level).
+    """
+    level_roofs = [sr for sr in solved_roofs if sr.level_id == room.level_id and sr.facets]
+    if not level_roofs:
+        return []
+
+    room_clean = _clean_polygon_pts(room.points, tol=0.25)
+    if len(room_clean) < 3:
+        return []
+    room_pieces = (
+        [room_clean]
+        if is_convex_polygon(room_clean)
+        else triangulate_polygon(room_clean)
+    )
+    if not room_pieces:
+        return []
+
+    clipped_pieces: list[tuple[list[Point2D], tuple[float, float, float]]] = []
+    for sr in level_roofs:
+        for facet in sr.facets:
+            plane = _facet_plane_equation(facet.vertices_3d)
+            if plane is None:
+                continue
+            f_2d = _clean_polygon_pts([(v[0], v[1]) for v in facet.vertices_3d], tol=0.25)
+            if len(f_2d) < 3:
+                continue
+            f_pieces = (
+                [f_2d]
+                if is_convex_polygon(f_2d)
+                else triangulate_polygon(f_2d)
+            )
+            for r_poly in room_pieces:
+                for f_poly in f_pieces:
+                    clipped = _clean_polygon_pts(clip_polygon_convex(r_poly, f_poly), tol=0.05)
+                    if len(clipped) >= 3 and polygon_area(clipped) > 1.0:
+                        clipped_pieces.append((clipped, plane))
+
+    if not clipped_pieces:
+        return []
+
+    if room.ceiling_type == "cathedral":
+        return [
+            [(x, y, a * x + b * y + c) for x, y in poly]
+            for poly, (a, b, c) in clipped_pieces
+        ]
+
+    z_flat = level_elevation + room.height
+    protrudes = any(
+        (a * x + b * y + c) < z_flat - 1.0
+        for poly, (a, b, c) in clipped_pieces
+        for x, y in poly
+    )
+    if not protrudes:
+        return []
+
+    result: list[list[Point3D]] = []
+    for poly, (a, b, c) in clipped_pieces:
+        sloped_poly = _clip_convex_by_plane_z(poly, a, b, c, z_flat, keep_below=True)
+        if len(sloped_poly) >= 3 and polygon_area(sloped_poly) > 1.0:
+            result.append([(x, y, a * x + b * y + c) for x, y in sloped_poly])
+        flat_poly = _clip_convex_by_plane_z(poly, a, b, c, z_flat, keep_below=False)
+        if len(flat_poly) >= 3 and polygon_area(flat_poly) > 1.0:
+            result.append([(x, y, z_flat) for x, y in flat_poly])
+    return result
 
 
 def _l_stair_layout_in(

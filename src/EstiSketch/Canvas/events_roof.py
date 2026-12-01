@@ -5,7 +5,9 @@ This mixin provides methods for marking walls as roof edges (eave/gable)
 and generating roof geometry from marked walls.
 """
 import math
-from typing import List, Tuple, Optional
+from typing import List, Optional, Tuple
+
+from ..geometry.arc_wall import arc_wall_params
 from ..roof_components import Roof, RoofEdge, RoofLine
 
 
@@ -101,23 +103,49 @@ class CanvasRoofEventsMixin:
         # Get marked walls
         eave_ids = [wid for wid, etype in markings.items() if etype == "eave"]
         gable_ids = [wid for wid, etype in markings.items() if etype == "gable"]
-        
+
+        marked_entries = [
+            (wid, etype, self.get_wall_by_identifier(wid))
+            for wid, etype in markings.items()
+        ]
+        curved_entries = [
+            (wid, etype, w)
+            for wid, etype, w in marked_entries
+            if w and getattr(w, "is_curved", False)
+        ]
+        if curved_entries:
+            if len(curved_entries) == 1 and curved_entries[0][1] == "eave":
+                other_entries = [
+                    (wid, etype, w)
+                    for wid, etype, w in marked_entries
+                    if wid != curved_entries[0][0]
+                ]
+                one_straight_tie = (
+                    len(other_entries) == 1 and (
+                        other_entries[0][1] in ("tie_in", "gable")
+                    ) and not getattr(other_entries[0][2], "is_curved", False)
+                )
+                if (len(marked_entries) == 1 or one_straight_tie) and (
+                    arc_wall_params(curved_entries[0][2]) is not None
+                ):
+                    return True, "hip", ""
+            return (
+                False,
+                "",
+                "Curved walls are only supported as a standalone eave or with one straight tie-in wall. "
+                f"Wall: {curved_entries[0][0]}",
+            )
+
         total_marked = len(eave_ids) + len(gable_ids)
-        
+
         # Need at least 3 walls to form a roof
         if total_marked < 3:
             return False, "", f"Need at least 3 walls for a roof. Currently marked: {total_marked}"
-        
+
         # Check that walls form a closed loop
         if not self._walls_form_closed_loop(list(markings.keys())):
             return False, "", "Marked walls must form a closed loop (connected polygon)"
-        
-        # Check for curved walls
-        for wid in list(markings.keys()):
-            wall = self.get_wall_by_identifier(wid)
-            if wall and getattr(wall, 'is_curved', False):
-                return False, "", f"Curved walls not supported for roofs. Wall: {wid}"
-        
+
         # Determine roof type
         if len(gable_ids) == 0 and len(eave_ids) >= 3:
             # All eaves - hip roof (works for any polygon)

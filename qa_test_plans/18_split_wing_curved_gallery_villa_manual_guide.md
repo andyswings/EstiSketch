@@ -4,8 +4,8 @@
 - **Reference Archive:** `18_split_wing_curved_gallery_villa.esk`
 - **Target Living/Footprint Area:** ~1,700 sq ft
 - **Stories / Levels:** 1
-- **Roof System:** 5/12 Tile Hip Roof over Main Stepped Wings
-- **Object Counts:** 10 walls | 5 rooms | 6 doors | 5 windows | 16 fixtures | 0 stairs | 1 roofs
+- **Roof System:** 5/12 Tile Hip Main Roof + 5/12 Conical Rotunda Roof
+- **Object Counts:** 10 walls | 5 rooms | 6 doors | 5 windows | 16 fixtures | 0 stairs | 2 roofs
 
 ## Features Exercised
 - Curved wall hosting BOTH a 60" double entry door AND flanking casement windows
@@ -22,7 +22,8 @@
 
 ### Phase 2: Rooms, Patterns, Fixtures & Tile Hip Roof
 1. Create Office, Kitchen & Dining, Primary Bath, Primary Bedroom, and Curved Rotunda Foyer with distinct herringbone/diamond/hex patterns.
-2. Set North Azimuth to 135 deg, add exterior dimension chain and leader callout, and generate a 5/12 Tile Hip roof.
+2. Set North Azimuth to 135 deg, add exterior dimension chain and leader callout, and generate a 5/12 Tile Hip roof over the L-shell.
+3. Select the curved Rotunda wall as Eave and generate a matching 5/12 conical Tile roof (12" overhang) over the rotunda.
 
 ## Exact Reference Geometry Schedule
 

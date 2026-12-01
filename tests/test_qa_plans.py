@@ -20,7 +20,16 @@ from EstiSketch.geometry.arc_wall import arc_wall_point  # noqa: E402
 from EstiSketch.geometry.design_checks import validate_project_layout_detailed  # noqa: E402
 from EstiSketch.geometry.room_holes import polygon_area  # noqa: E402
 from EstiSketch.project_io import open_project  # noqa: E402
-from EstiSketch.scene_ir.builder import INCH_TO_M, build_scene_ir_from_canvas  # noqa: E402
+from EstiSketch.scene_ir.builder import (  # noqa: E402
+    INCH_TO_M,
+    build_scene_ir_from_canvas,
+    parse_estisketch_canvas,
+)
+from EstiSketch.scene_ir.solvers import (  # noqa: E402
+    _pt_in_poly_2d,
+    compute_plan_center,
+    inches_to_blender_xy,
+)
 
 QA_DIR = Path(__file__).resolve().parent.parent / "qa_test_plans"
 
@@ -107,6 +116,30 @@ def test_qa_plan_loads_validates_renders_and_builds_3d(esk_path: Path) -> None:
             assert 0.95 <= (facet_2d_area / outline_area) <= 1.05, (
                 f"{esk_path.name}: roof 3D coverage {facet_2d_area / outline_area:.2f}x"
             )
+
+    if esk_path.stem in ("11_bay_window_curved_sunroom", "18_split_wing_curved_gallery_villa"):
+        assert len(scene.roofs) == 2
+        parsed = parse_estisketch_canvas(canvas)
+        cx_in, cy_in = compute_plan_center(parsed)
+        for room in canvas.rooms:
+            if "Curved" not in room.name:
+                continue
+            rcx = sum(p[0] for p in room.points) / len(room.points)
+            rcy = sum(p[1] for p in room.points) / len(room.points)
+            rmx, rmy = inches_to_blender_xy(rcx, rcy, cx_in, cy_in)
+            covered = any(
+                _pt_in_poly_2d(rmx, rmy, [(v[0], v[1]) for v in f.vertices_m])
+                for s_roof in scene.roofs
+                for f in s_roof.facets
+            )
+            assert covered, f"{esk_path.name}: {room.name} centroid has no 3D roof facet above it"
+
+        if esk_path.stem == "11_bay_window_curved_sunroom":
+            main_roof, sunroom_roof = scene.roofs[0], scene.roofs[1]
+            assert len(sunroom_roof.facets) == 12
+            main_peak_m = max(v[2] for f in main_roof.facets for v in f.vertices_m)
+            sun_peak_m = max(v[2] for f in sunroom_roof.facets for v in f.vertices_m)
+            assert sun_peak_m < main_peak_m
 
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 800, 600)
     cr = cairo.Context(surf)

@@ -241,6 +241,9 @@ def build_project_xml_tree(
         for pt in room.points:
             ET.SubElement(points_elem, "Point", x=str(pt[0]), y=str(pt[1]))
         ET.SubElement(room_elem, "Height").text = str(room.height)
+        ET.SubElement(room_elem, "CeilingType").text = (
+            getattr(room, "ceiling_type", "flat") or "flat"
+        )
         ET.SubElement(room_elem, "FloorType").text = room.floor_type
         ET.SubElement(room_elem, "FloorPattern").text = getattr(room, "floor_pattern", "none")
         ET.SubElement(room_elem, "PatternRotation").text = str(float(getattr(room, "pattern_rotation", 0.0)))
@@ -1058,6 +1061,8 @@ def load_project_xml_root(
                 or _get_elem_text(room_elem, "Identifier", "")
             )
             room = Room(points, height, identifier=room_id)
+            raw_ceil = (_get_elem_text(room_elem, "CeilingType", "flat") or "flat").strip().lower()
+            room.ceiling_type = raw_ceil if raw_ceil in ("flat", "cathedral") else "flat"
             room.floor_type = _get_elem_text(room_elem, "FloorType", "Hardwood")
             room.floor_pattern = _get_elem_text(room_elem, "FloorPattern", "none") or "none"
             room.pattern_rotation = _get_elem_float(room_elem, "PatternRotation", 0.0) % 360.0

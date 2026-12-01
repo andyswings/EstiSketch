@@ -94,6 +94,15 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Conical / Radial Roof Support for Curved Walls & QA Plan 11/18 Sunroom Roofs (2026-11-30)
+- [x] Added end-to-end conical/radial roof support for curved circular-arc walls and added the missing roofs over the curved sunroom (`11_bay_window_curved_sunroom.esk`) and curved rotunda foyer (`18_split_wing_curved_gallery_villa.esk`):
+  - `src/EstiSketch/Canvas/complex_roof.py`: added `generate_curved_wall_roof()` generating 15°-stepped arc eave chords, radial hip lines meeting at `arc_center`, and the closed conical `outline_points` polygon (`arc_pts + [apex]`), wired into `calculate_complex_roof_geometry()` for a standalone curved eave wall or a curved eave paired with one straight tie-in/gable wall.
+  - `src/EstiSketch/Canvas/events_roof.py`: updated `validate_roof_configuration()` to allow valid curved-wall conical roofs while still rejecting unsupported curved-wall combinations clearly.
+  - `src/EstiSketch/Canvas/roof_solver.py`: preserved segmented arc `eave` lines on curved walls in `solve_and_clean_roof()` rather than flattening them to straight start-to-end chords, enabling `recalculate_roof()` pitch/overhang updates.
+  - `src/EstiSketch/scene_ir/solvers.py`: updated `solve_roof_3d()` eave edge matching to compute radial distance to curved wall arcs (`abs(dist(mid, center) - radius)`) for accurate per-edge pitch/plate lookup across 3D conical facets.
+  - `qa_test_plans/plans_complex.py`: added the 5/12 conical sunroom roof to Plan 11 and the 5/12 conical tile rotunda roof to Plan 18, updated their manual drawing guides, and regenerated all 20 `.esk` archives and guides via `qa_test_plans/generate_qa_plans.py`.
+  - Added regression tests in `tests/test_roof_solver.py` (`test_curved_wall_conical_roof_generation_and_3d`) and `tests/test_qa_plans.py`.
+
 ### Curved Wall 3D 180-Degree Arc Sweep Fix (2026-11-30)
 - [x] Fixed curved semicircular wall inversion in 3D (`11_bay_window_curved_sunroom.esk` and `18_split_wing_curved_gallery_villa.esk`):
   - `src/EstiSketch/geometry/arc_wall.py`: updated `normalize_signed_angle()` so signed angular spans wrap to closed `[-pi, pi]` (`while delta < -math.pi:`), preserving exact `+pi` vs. `-pi` sweep direction consistently with all 2D Cairo renderers.

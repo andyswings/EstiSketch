@@ -3239,6 +3239,16 @@ class RoomPropertiesWidget(Gtk.Box):
         floor_row.append(self.floor_combo)
         basic_box.append(floor_row)
 
+        # Ceiling Type
+        ceiling_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        ceiling_row.append(Gtk.Label(label="Ceiling:"))
+        self.ceiling_type_combo = Gtk.ComboBoxText()
+        self.ceiling_type_combo.append("flat", "Flat")
+        self.ceiling_type_combo.append("cathedral", "Cathedral (Follow Roof)")
+        self.ceiling_type_combo.set_active_id("flat")
+        ceiling_row.append(self.ceiling_type_combo)
+        basic_box.append(ceiling_row)
+
         # Floor Pattern
         pattern_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         pattern_row.append(Gtk.Label(label="Pattern:"))
@@ -3321,6 +3331,7 @@ class RoomPropertiesWidget(Gtk.Box):
         self.show_perimeter_check.connect("toggled", self.on_show_perimeter_toggled)
         self.type_combo.connect("changed", self.on_type_changed)
         self.floor_combo.connect("changed", self.on_floor_changed)
+        self.ceiling_type_combo.connect("changed", self.on_ceiling_type_changed)
         self.pattern_combo.connect("changed", self.on_pattern_changed)
         self.pattern_rotation_spin.connect("value-changed", self.on_pattern_rotation_changed)
         self.pattern_scale_spin.connect("value-changed", self.on_pattern_scale_changed)
@@ -3392,6 +3403,14 @@ class RoomPropertiesWidget(Gtk.Box):
         floor_type = combo.get_active_text()
         for room in self.current_rooms:
             room.floor_type = floor_type
+        self.emit_property_changed()
+
+    def on_ceiling_type_changed(self, combo) -> None:
+        if self._block_updates or not self.current_rooms:
+            return
+        ceiling_type = combo.get_active_id() or "flat"
+        for room in self.current_rooms:
+            room.ceiling_type = ceiling_type
         self.emit_property_changed()
 
     def on_pattern_changed(self, combo):
@@ -3498,6 +3517,9 @@ class RoomPropertiesWidget(Gtk.Box):
         )
         self.type_combo.set_active(self._find_combo_index(self.type_combo, first_room.room_type or "undefined"))
         self.floor_combo.set_active(self._find_combo_index(self.floor_combo, first_room.floor_type or "default"))
+        ctype = (getattr(first_room, "ceiling_type", "flat") or "flat").strip().lower()
+        if not self.ceiling_type_combo.set_active_id(ctype):
+            self.ceiling_type_combo.set_active_id("flat")
         pat = getattr(first_room, "floor_pattern", "none") or "none"
         if not self.pattern_combo.set_active_id(pat):
             self.pattern_combo.set_active_id("none")
