@@ -26,6 +26,7 @@ from EstiSketch.fixtures_catalog import (
     generate_kitchen_or_vanity_layout,
     pack_cabinet_run,
     resolve_fixture_surface,
+    snap_fixture_to_fixtures,
     snap_fixture_to_walls,
     snap_layout_to_walls,
     snap_point_to_wall_face,
@@ -75,8 +76,10 @@ def _to_device(canvas, mx: float, my: float):
 
 
 def test_catalog_and_fixture_dataclass_properties():
-    assert len(FIXTURE_CATALOG) == 30
-    assert len(FIXTURE_CATEGORIES) >= 5
+    assert len(FIXTURE_CATALOG) == 46
+    assert len(FIXTURE_CATEGORIES) >= 9
+    for cat_key in ("living_furniture", "bedroom_furniture", "dining_furniture", "office_furniture"):
+        assert any(k == cat_key for k, _ in FIXTURE_CATEGORIES)
     assert "quartz" in COUNTERTOP_MATERIALS
     assert "floor" in MOUNT_SURFACES and "slab" in MOUNT_SURFACES
 
@@ -376,10 +379,19 @@ def test_fixtures_takeoff_and_supplier_quotes():
     # L-corner cabinet (36x36 minus 12x12 inner notch = 8.0 sq ft, 4.0 LF)
     c1 = Fixture(symbol_type="corner_base_cabinet", x=150.0, y=18.0, width=36.0, depth=36.0, countertop_material="quartz", countertop_overhang=0.0)
     wc = Fixture(symbol_type="toilet", x=200.0, y=50.0)
-    canvas.fixtures.extend([b1, b2, u1, t1, c1, wc])
+    # Furniture items should be excluded from construction takeoff/quotes
+    sofa = Fixture(symbol_type="sofa", x=300.0, y=50.0)
+    bed = Fixture(symbol_type="bed_queen", x=300.0, y=150.0)
+    canvas.fixtures.extend([b1, b2, u1, t1, c1, wc, sofa, bed])
 
     summary = extract_fixtures_takeoff(canvas)
     assert summary["total_fixtures"] == 6
+
+    # Verify preview icon rendering succeeds for all catalog symbols including furniture
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 64, 64)
+    cr = cairo.Context(surf)
+    for sym in ("sofa", "bed_king", "dining_table", "desk", "office_chair", "tv_console", "bookshelf"):
+        draw_fixture_preview_icon(cr, sym, 64, 64)
     assert pytest.approx(summary["base_cabinet_lf"], rel=1e-3) == 10.0
     assert pytest.approx(summary["upper_cabinet_lf"], rel=1e-3) == 3.0
     assert summary["tall_cabinet_count"] == 1
@@ -566,3 +578,271 @@ def test_fixture_browser_keeps_open_and_switches_symbols_live():
     assert committed == ["toilet", "refrigerator"]
     assert closed == [True]
 
+
+def test_fixture_placement_snaps_to_wall_and_adjacent_cabinet():
+    """Placing a cabinet near a wall and existing cabinet snaps flush to both."""
+    canvas = _make_canvas()
+    w_top = Wall(start=(0.0, 0.0), end=(200.0, 0.0), width=4.0, height=96.0)
+    canvas.wall_sets = [[w_top]]
+    existing = Fixture(
+        symbol_type="base_cabinet",
+        x=50.0,
+        y=14.0,
+        width=24.0,
+        depth=24.0,
+        rotation=0.0,
+        layer_id=canvas.active_layer_id,
+    )
+    canvas.fixtures.append(existing)
+    canvas.tool_mode = "add_fixture"
+    canvas.active_fixture_type = "base_cabinet"
+
+    # Place to the right of existing (50 + 12 + 12 = 74.0)
+    ghost_right = canvas._build_fixture_preview(77.0, 16.0)
+    assert ghost_right.x == pytest.approx(74.0)
+    assert ghost_right.y == pytest.approx(14.0)
+    assert ghost_right.rotation == pytest.approx(0.0)
+    assert canvas.fixture_snap_guide is not None
+
+    # Place to the left of existing (50 - 12 - 12 = 26.0)
+    ghost_left = canvas._build_fixture_preview(23.0, 16.0)
+    assert ghost_left.x == pytest.approx(26.0)
+    assert ghost_left.y == pytest.approx(14.0)
+    assert ghost_left.rotation == pytest.approx(0.0)
+    assert canvas.fixture_snap_guide is not None
+
+    # Clicking commits the snapped cabinet and clears the active snap guide
+    dx, dy = _to_device(canvas, 77.0, 16.0)
+    canvas._handle_fixture_click(1, dx, dy)
+    assert len(canvas.fixtures) == 2
+    assert canvas.fixtures[1].x == pytest.approx(74.0)
+    assert canvas.fixtures[1].y == pytest.approx(14.0)
+    assert canvas.fixture_snap_guide is None
+
+
+def test_fixture_snapping_handles_different_depths_corners_and_upper_vs_base():
+    """Depth differences, corner cabinets, upper cabinets, and countertop sinks snap properly."""
+    canvas = _make_canvas()
+    w_top = Wall(start=(0.0, 0.0), end=(200.0, 0.0), width=4.0, height=96.0)
+    w_left = Wall(start=(0.0, 160.0), end=(0.0, 0.0), width=4.0, height=96.0)
+    canvas.wall_sets = [[w_top, w_left]]
+
+    # 1. Corner cabinet at (20, 20) (spans x=2..38, y=2..38)
+    corner = Fixture(
+        symbol_type="corner_base_cabinet",
+        x=20.0,
+        y=20.0,
+        width=36.0,
+        depth=36.0,
+        rotation=0.0,
+        layer_id=canvas.active_layer_id,
+    )
+    canvas.fixtures.append(corner)
+
+    # Base cabinet along top wall next to corner cabinet -> x = 38 + 12 = 50, y = 14
+    canvas.active_fixture_type = "base_cabinet"
+    ghost_top = canvas._build_fixture_preview(53.0, 15.0)
+    assert ghost_top.x == pytest.approx(50.0)
+    assert ghost_top.y == pytest.approx(14.0)
+    assert ghost_top.rotation == pytest.approx(0.0)
+
+    # Base cabinet along left wall next to corner cabinet -> x = 14, y = 38 + 12 = 50
+    ghost_left = canvas._build_fixture_preview(15.0, 53.0)
+    assert ghost_left.x == pytest.approx(14.0)
+    assert ghost_left.y == pytest.approx(50.0)
+    assert ghost_left.rotation == pytest.approx(270.0)
+
+    # 2. Refrigerator (width=36, depth=30) next to base_cabinet at (50, 14)
+    base_top = Fixture(
+        symbol_type="base_cabinet",
+        x=50.0,
+        y=14.0,
+        width=24.0,
+        depth=24.0,
+        rotation=0.0,
+        layer_id=canvas.active_layer_id,
+    )
+    canvas.fixtures.append(base_top)
+    canvas.active_fixture_type = "refrigerator"
+    ghost_fridge = canvas._build_fixture_preview(83.0, 19.0)
+    assert ghost_fridge.x == pytest.approx(80.0)  # 62 + 18 = 80
+    assert ghost_fridge.y == pytest.approx(17.0)  # 2 (wall face) + 15 (half depth)
+    assert ghost_fridge.rotation == pytest.approx(0.0)
+
+    # 3. Upper cabinet centered over base_top (50, 8) is NOT pushed off by base_top,
+    #    and DOES snap side-to-side to an adjacent upper cabinet.
+    canvas.active_fixture_type = "upper_cabinet"
+    ghost_upper_over_base = canvas._build_fixture_preview(50.0, 8.0)
+    assert ghost_upper_over_base.x == pytest.approx(50.0)
+    assert ghost_upper_over_base.y == pytest.approx(8.0)
+
+    existing_upper = Fixture(
+        symbol_type="upper_cabinet",
+        x=50.0,
+        y=8.0,
+        width=24.0,
+        depth=12.0,
+        rotation=0.0,
+        layer_id=canvas.active_layer_id,
+    )
+    canvas.fixtures.append(existing_upper)
+    ghost_upper_next = canvas._build_fixture_preview(77.0, 9.0)
+    assert ghost_upper_next.x == pytest.approx(74.0)
+    assert ghost_upper_next.y == pytest.approx(8.0)
+
+    # 4. Countertop sink over base_top is NOT pushed sideways by base_top
+    canvas.active_fixture_type = "kitchen_sink_single"
+    ghost_sink = canvas._build_fixture_preview(50.0, 14.0)
+    assert ghost_sink.x == pytest.approx(50.0)
+
+
+def test_fixture_freestanding_object_snapping_and_occupied_slot_rejection():
+    """Freestanding fixtures snap side-by-side and back-to-back without overlapping neighbors."""
+    cab1 = Fixture(symbol_type="base_cabinet", x=100.0, y=100.0, width=24.0, depth=24.0, rotation=0.0)
+    cab2 = Fixture(symbol_type="base_cabinet", x=124.0, y=100.0, width=24.0, depth=24.0, rotation=0.0)
+    cab3 = Fixture(symbol_type="base_cabinet", x=148.0, y=100.0, width=24.0, depth=24.0, rotation=0.0)
+
+    # Side-by-side with slight Y offset aligns back/front flush to y=100
+    sx, sy, srot, hit, guide = snap_fixture_to_fixtures(
+        175.0, 102.5, 24.0, 24.0, 0.0, [cab1], snap_dist=10.0, align_dist=6.0, wall_snapped=False
+    )
+    assert hit is None  # too far from cab1 (175 - 100 = 75)
+    sx, sy, srot, hit, guide = snap_fixture_to_fixtures(
+        127.0, 102.5, 24.0, 24.0, 0.0, [cab1], snap_dist=10.0, align_dist=6.0, wall_snapped=False
+    )
+    assert hit is cab1
+    assert sx == pytest.approx(124.0)
+    assert sy == pytest.approx(100.0)
+    assert srot == pytest.approx(0.0)
+    assert guide is not None
+
+    # Back-to-back island snapping (below cab1 at y=124)
+    bx, by, _brot, bhit, _bguide = snap_fixture_to_fixtures(
+        102.0, 127.0, 24.0, 24.0, 0.0, [cab1], snap_dist=10.0, align_dist=6.0, wall_snapped=False
+    )
+    assert bhit is cab1
+    assert bx == pytest.approx(100.0)
+    assert by == pytest.approx(124.0)
+
+    # Middle slot between cab1 and cab3 is occupied by cab2 -> snapping to cab1's right side
+    # must NOT land on top of cab2; if near cab2's center it won't snap onto cab2/cab1 overlap.
+    ox, oy, _or, ohit, _og = snap_fixture_to_fixtures(
+        124.0, 100.0, 24.0, 24.0, 0.0, [cab1, cab2, cab3], snap_dist=10.0, wall_snapped=False
+    )
+    assert ohit is None
+    assert (ox, oy) == pytest.approx((124.0, 100.0))
+
+
+def test_fixture_drag_single_and_multi_snaps_to_neighbor_fixtures():
+    """Dragging single or multiple fixtures snaps to adjacent fixtures in 2D and 3D."""
+    canvas = _make_canvas()
+    w_top = Wall(start=(0.0, 0.0), end=(240.0, 0.0), width=4.0, height=96.0)
+    canvas.wall_sets = [[w_top]]
+    anchor_cab = Fixture(
+        symbol_type="base_cabinet",
+        x=50.0,
+        y=14.0,
+        width=24.0,
+        depth=24.0,
+        rotation=0.0,
+        layer_id=canvas.active_layer_id,
+    )
+    drag_cab1 = Fixture(
+        symbol_type="base_cabinet",
+        x=110.0,
+        y=14.0,
+        width=24.0,
+        depth=24.0,
+        rotation=0.0,
+        layer_id=canvas.active_layer_id,
+    )
+    drag_cab2 = Fixture(
+        symbol_type="base_cabinet",
+        x=134.0,
+        y=14.0,
+        width=24.0,
+        depth=24.0,
+        rotation=0.0,
+        layer_id=canvas.active_layer_id,
+    )
+    canvas.fixtures.extend([anchor_cab, drag_cab1, drag_cab2])
+    canvas.tool_mode = "pointer"
+    canvas.save_state()
+
+    # 1. Single-fixture drag toward anchor_cab (110 -> 78 should snap to 74)
+    canvas.selected_items = [{"type": "fixture", "object": drag_cab1}]
+    start_d = _to_device(canvas, drag_cab1.x, drag_cab1.y)
+    canvas.on_drag_begin(_DummyGesture(), start_d[0], start_d[1])
+    end_d = _to_device(canvas, 78.0, 15.0)
+    canvas.on_drag_update(_DummyGesture(), end_d[0] - start_d[0], end_d[1] - start_d[1])
+    assert drag_cab1.x == pytest.approx(74.0)
+    assert drag_cab1.y == pytest.approx(14.0)
+    assert canvas.fixture_snap_guide is not None
+    canvas.on_drag_end(_DummyGesture(), end_d[0] - start_d[0], end_d[1] - start_d[1])
+    assert canvas.fixture_snap_guide is None
+
+    # Respects snap_enabled = False
+    canvas.snap_manager.snap_enabled = False
+    drag_cab1.x = 110.0
+    start_d = _to_device(canvas, 110.0, 14.0)
+    canvas.on_drag_begin(_DummyGesture(), start_d[0], start_d[1])
+    end_d = _to_device(canvas, 78.0, 14.0)
+    canvas.on_drag_update(_DummyGesture(), end_d[0] - start_d[0], 0.0)
+    assert drag_cab1.x == pytest.approx(78.0)
+    canvas.on_drag_end(_DummyGesture(), end_d[0] - start_d[0], 0.0)
+
+    # 2. Multi-fixture drag snaps whole group cleanly against anchor_cab
+    canvas.snap_manager.snap_enabled = True
+    drag_cab1.x = 110.0
+    drag_cab2.x = 134.0
+    canvas.selected_items = [
+        {"type": "fixture", "object": drag_cab1},
+        {"type": "fixture", "object": drag_cab2},
+    ]
+    start_d = _to_device(canvas, drag_cab1.x, drag_cab1.y)
+    canvas.on_drag_begin(_DummyGesture(), start_d[0], start_d[1])
+    end_d = _to_device(canvas, 78.0, 14.0)
+    canvas.on_drag_update(_DummyGesture(), end_d[0] - start_d[0], 0.0)
+    assert drag_cab1.x == pytest.approx(74.0)
+    assert drag_cab2.x == pytest.approx(98.0)
+    assert canvas.fixture_snap_guide is not None
+    canvas.on_drag_end(_DummyGesture(), end_d[0] - start_d[0], 0.0)
+    assert canvas.fixture_snap_guide is None
+
+    # 3. 3D Editor3DController fixture drag also snaps to adjacent same-level fixture
+    from EstiSketch.View3D.editor import Editor3DController, canvas_in_to_world_m
+    from EstiSketch.native_3d import PickHit
+    from EstiSketch.scene_ir.builder import build_scene_ir_from_canvas
+
+    drag_cab1.x = 110.0
+    drag_cab1.y = 60.0
+    anchor_cab.x = 50.0
+    anchor_cab.y = 60.0
+    scene = build_scene_ir_from_canvas(canvas)
+    plan_center = scene.plan_center_in
+    ctrl = Editor3DController()
+    start_world = canvas_in_to_world_m((110.0, 60.0, 18.0), plan_center)
+    hit = PickHit(
+        entity_id=drag_cab1.identifier,
+        entity_kind="fixture",
+        sub_part="CabinetBody",
+        world_pos_m=start_world,
+        normal=(0.0, 0.0, 1.0),
+        distance_m=2.0,
+    )
+    ctrl.begin_drag(
+        canvas,
+        hit,
+        ray_origin=(start_world[0], start_world[1], start_world[2] + 3.0),
+        ray_dir=(0.0, 0.0, -1.0),
+        plan_center_in=plan_center,
+    )
+    target_world = canvas_in_to_world_m((78.0, 60.0, 18.0), plan_center)
+    ctrl.update_drag(
+        canvas,
+        ray_origin=(target_world[0], target_world[1], target_world[2] + 3.0),
+        ray_dir=(0.0, 0.0, -1.0),
+        plan_center_in=plan_center,
+    )
+    assert drag_cab1.x == pytest.approx(74.0)
+    assert drag_cab1.y == pytest.approx(60.0)

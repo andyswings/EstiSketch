@@ -5,11 +5,13 @@ from typing import List, Optional, Tuple
 
 from ..Resources.tool_hints import TOOL_HINTS
 from ..components import Fixture
+from ..geometry.design_checks import clamp_fixture_out_of_walls
 from ..fixtures_catalog import (
     generate_kitchen_or_vanity_layout,
     get_fixture_spec,
     pack_cabinet_run,
     resolve_fixture_surface,
+    snap_fixture_to_fixtures,
     snap_fixture_to_walls,
     snap_layout_to_walls,
     snap_point_to_wall_face,
@@ -33,6 +35,7 @@ class CanvasFixtureMixin:
         self.dragging_fixture = None
         self.dragging_fixtures = None
         self.rotating_fixture = None
+        self.fixture_snap_guide = None
 
     def _reset_fixture_interaction_state(self) -> None:
         self.fixture_ghost = None
@@ -44,18 +47,44 @@ class CanvasFixtureMixin:
         self.dragging_fixture = None
         self.dragging_fixtures = None
         self.rotating_fixture = None
+        self.fixture_snap_guide = None
 
-    def _get_visible_walls(self) -> List[object]:
+    def _get_visible_fixtures(self, exclude=None) -> List[object]:
+        """Return visible fixtures on visible layers, excluding any in ``exclude``."""
+        excluded_ids = {id(obj) for obj in (exclude or ())}
+        out: List[object] = []
+        for fix in getattr(self, "fixtures", []) or []:
+            if id(fix) in excluded_ids:
+                continue
+            if getattr(fix, "visible", True) is False:
+                continue
+            if hasattr(self, "is_object_on_visible_layer") and not self.is_object_on_visible_layer(
+                fix
+            ):
+                continue
+            out.append(fix)
+        return out
+
+    def _get_structural_visible_walls(self) -> List[object]:
+        """Return only visible, non-symbolic walls (excluding synthetic room edges)."""
         walls: List[object] = []
         for ws in getattr(self, "wall_sets", []):
             for w in ws:
+                if getattr(w, "symbolic", False):
+                    continue
                 if not hasattr(self, "is_object_on_visible_layer") or self.is_object_on_visible_layer(w):
                     walls.append(w)
         for w in getattr(self, "walls", []):
+            if getattr(w, "symbolic", False):
+                continue
             if w not in walls and (
                 not hasattr(self, "is_object_on_visible_layer") or self.is_object_on_visible_layer(w)
             ):
                 walls.append(w)
+        return walls
+
+    def _get_visible_walls(self) -> List[object]:
+        walls = self._get_structural_visible_walls()
 
         # Also include visible room boundary edges when not already backed by structural walls
         for room in getattr(self, "rooms", []):
@@ -101,9 +130,10 @@ class CanvasFixtureMixin:
         d = float(spec["depth"])
         cur_rot = float(getattr(self, "active_fixture_rotation", 0.0) or 0.0)
 
+        self.fixture_snap_guide = None
         snap_enabled = bool(getattr(getattr(self, "snap_manager", None), "snap_enabled", True))
         if snap_enabled:
-            sx, sy, rot, _ = snap_fixture_to_walls(
+            sx, sy, rot, wall_hit = snap_fixture_to_walls(
                 model_x,
                 model_y,
                 w,
@@ -113,6 +143,21 @@ class CanvasFixtureMixin:
                 current_rotation=cur_rot,
                 symbol_type=sym,
             )
+            sx, sy, rot, _fix_hit, snap_guide = snap_fixture_to_fixtures(
+                sx,
+                sy,
+                w,
+                d,
+                rot,
+                self._get_visible_fixtures(),
+                snap_dist=10.0,
+                wall_snapped=(wall_hit is not None),
+                allow_rotate=(wall_hit is None),
+                symbol_type=sym,
+                elevation=float(spec["elevation"]),
+                height=float(spec["height"]),
+            )
+            self.fixture_snap_guide = snap_guide
         else:
             sx, sy, rot = model_x, model_y, cur_rot
 
@@ -122,6 +167,9 @@ class CanvasFixtureMixin:
             y=sy,
             rotation=rot,
             layer_id=getattr(self, "active_layer_id", ""),
+        )
+        clamp_fixture_out_of_walls(
+            fix, self._get_structural_visible_walls(), orig_pos=(model_x, model_y)
         )
         resolve_fixture_surface(fix, getattr(self, "rooms", []))
         return fix
@@ -159,14 +207,17 @@ class CanvasFixtureMixin:
             layer_id=getattr(self, "active_layer_id", ""),
         )
         rooms = getattr(self, "rooms", [])
+        structural_walls = self._get_structural_visible_walls()
         for it in items:
+            clamp_fixture_out_of_walls(it, structural_walls, orig_pos=(model_x, model_y))
             resolve_fixture_surface(it, rooms)
         return items
 
     def rotate_active_fixture_preview(self, step_deg: float = 90.0) -> None:
         self.active_fixture_rotation = (float(getattr(self, "active_fixture_rotation", 0.0)) + step_deg) % 360.0
-        if getattr(self, "pending_layout_config", None) is not None:
-            self.pending_layout_config["rotation_deg"] = self.active_fixture_rotation
+        cfg = getattr(self, "pending_layout_config", None)
+        if cfg is not None:
+            cfg["rotation_deg"] = self.active_fixture_rotation
         pos = getattr(self, "_last_mouse_pos", None)
         if pos is not None:
             mx, my = pos
@@ -199,6 +250,7 @@ class CanvasFixtureMixin:
         if not hasattr(self, "fixtures"):
             self.fixtures = []
         self.fixtures.append(fix)
+        self.fixture_snap_guide = None
         self.selected_items = [{"type": "fixture", "object": fix}]
         self.save_state()
         self.emit("selection-changed", self.selected_items)
@@ -269,7 +321,8 @@ class CanvasFixtureMixin:
         mx, my = self.device_to_model(x, y, pixels_per_inch)
         sx, sy, out_n = self._snap_run_endpoint_with_normal(mx, my)
 
-        if getattr(self, "cabinet_run_start", None) is None:
+        start = getattr(self, "cabinet_run_start", None)
+        if start is None:
             self.cabinet_run_start = (sx, sy)
             self.cabinet_run_preview = (sx, sy)
             self._cabinet_run_start_normal = out_n
@@ -279,7 +332,6 @@ class CanvasFixtureMixin:
             self.queue_draw()
             return
 
-        start = self.cabinet_run_start
         end = (sx, sy)
         # Keep orthogonal snap if nearly H or V
         if abs(end[0] - start[0]) > 4.0 and abs(end[1] - start[1]) < 4.0:
@@ -319,12 +371,12 @@ class CanvasFixtureMixin:
         self.queue_draw()
 
     def _handle_cabinet_run_motion(self, x: float, y: float) -> None:
-        if getattr(self, "cabinet_run_start", None) is None:
+        start = getattr(self, "cabinet_run_start", None)
+        if start is None:
             return
         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
         mx, my = self.device_to_model(x, y, pixels_per_inch)
         sx, sy, out_n = self._snap_run_endpoint_with_normal(mx, my)
-        start = self.cabinet_run_start
         if abs(sx - start[0]) > 4.0 and abs(sy - start[1]) < 4.0:
             sy = start[1]
         elif abs(sy - start[1]) > 4.0 and abs(sx - start[0]) < 4.0:

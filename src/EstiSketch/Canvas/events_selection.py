@@ -9,7 +9,7 @@ class CanvasSelectionMixin:
     zoom: float
     offset_x: float
     offset_y: float
-    tool_mode: Any
+    tool_mode: Optional[str]
     config: Any
     selected_items: List[Dict[str, Any]]
     clipboard: List[Any]
@@ -26,7 +26,7 @@ class CanvasSelectionMixin:
     stairs: List[Any]
     roofs: List[Any]
     blueprints: List[Any]
-    handle_radius: float
+    handle_radius: int
 
     # Transient editing and dragging state
     editing_wall: Any
@@ -65,6 +65,31 @@ class CanvasSelectionMixin:
     box_select_extend: bool
     drag_start_x: float
     drag_start_y: float
+
+    def _selection_contains_item(self, candidate: dict) -> bool:
+        """Return True if ``candidate`` (or its enclosing room/opening vertices) is selected."""
+        ctype = candidate.get("type")
+        cobj = candidate.get("object")
+        for existing in self.selected_items:
+            if existing.get("type") == ctype and self.same_selection(existing.get("object"), cobj):
+                return True
+        if ctype == "room" and getattr(cobj, "points", None):
+            verts = [
+                it["object"][1]
+                for it in self.selected_items
+                if it.get("type") == "vertex" and it["object"][0] is cobj
+            ]
+            if len(verts) >= len(cobj.points):
+                return True
+        if ctype == "floor_opening" and getattr(cobj, "points", None):
+            verts = [
+                it["object"][1]
+                for it in self.selected_items
+                if it.get("type") == "opening_vertex" and it["object"][0] is cobj
+            ]
+            if len(verts) >= len(cobj.points):
+                return True
+        return False
 
     def _handle_pointer_click(
             self,
@@ -989,18 +1014,6 @@ class CanvasSelectionMixin:
                  if selected_item:
                      break
 
-                 # Convert outline to widget coords
-                 if getattr(roof, 'outline_points', None):
-                     poly_widget = [
-                         self.model_to_device(pt[0], pt[1], pixels_per_inch)
-                         for pt in roof.outline_points
-                     ]
-                     
-                     if self._point_in_polygon(click_pt, poly_widget):
-                         selected_item = {"type": "roof", "object": roof}
-                         self.update_hint("Click to select roof")
-                         break
-
 
         # Check Stairs  
         if selected_item is None:
@@ -1262,12 +1275,30 @@ class CanvasSelectionMixin:
                     self.update_hint(TOOL_HINTS["select_room"])
                     break
 
+        # Roof surface is a large filled area that covers the whole building, so it is
+        # hit-tested last; otherwise it would swallow clicks on everything beneath it.
+        if selected_item is None:
+            for roof in getattr(self, 'roofs', []):
+                if self.is_object_on_locked_layer(roof) or not self.is_object_on_visible_layer(roof):
+                    continue
+                if not getattr(roof, 'outline_points', None):
+                    continue
+                poly_widget = [
+                    self.model_to_device(pt[0], pt[1], pixels_per_inch)
+                    for pt in roof.outline_points
+                ]
+                if self._point_in_polygon(click_pt, poly_widget):
+                    selected_item = {"type": "roof", "object": roof}
+                    self.update_hint("Click to select roof")
+                    break
+
         event = gesture.get_current_event()
         state = event.get_modifier_state() if hasattr(
             event, "get_modifier_state") else event.state
         shift_pressed = bool(state & Gdk.ModifierType.SHIFT_MASK)
 
         self._last_pressed_item = selected_item
+        self._pending_single_select_item = None
 
         if selected_item:
             # If the clicked object belongs to an ObjectGroup, select/toggle the entire group as a unit
@@ -1303,7 +1334,12 @@ class CanvasSelectionMixin:
                     # Add to selection
                     self.selected_items.append(selected_item)
             else:
-                self.selected_items = [selected_item]
+                # Preserve multi-selection when pressing an already-selected item so dragging
+                # moves all selected objects; release without drag collapses to that item.
+                if len(self.selected_items) > 1 and self._selection_contains_item(selected_item):
+                    self._pending_single_select_item = selected_item
+                else:
+                    self.selected_items = [selected_item]
         else:
             if not shift_pressed:
                 self.selected_items = []
@@ -1408,14 +1444,16 @@ class CanvasSelectionMixin:
                                      (self.zoom *
                                       pixels_per_inch))
             self.box_select_end = self.box_select_start
-            event = gesture.get_current_event()
-            state = event.get_modifier_state() if hasattr(
-                event, "get_modifier_state") else event.state
-            self.box_select_end = self.box_select_start
-            event = gesture.get_current_event()
-            state = event.get_modifier_state() if hasattr(
-                event, "get_modifier_state") else event.state
-            self.box_select_extend = bool(state & Gdk.ModifierType.SHIFT_MASK)
+            event = gesture.get_current_event() if gesture is not None else None
+            has_get_mod = event is not None and hasattr(event, "get_modifier_state")
+            state = event.get_modifier_state() if has_get_mod else getattr(event, "state", 0)
+            shift_pressed = bool(state & Gdk.ModifierType.SHIFT_MASK)
+            self.box_select_extend = shift_pressed
+
+            # Shift+click on an object is a selection toggle, never an object drag or box select.
+            if shift_pressed and isinstance(getattr(self, "_last_pressed_item", None), dict):
+                self.box_selecting = False
+                return
 
             # If we are moving or rotating text, cancel box selection
             if getattr(
@@ -1433,23 +1471,62 @@ class CanvasSelectionMixin:
                 # Handle single selection drag for doors/windows
                 item = self._last_pressed_item if isinstance(getattr(self, "_last_pressed_item", None), dict) and self._last_pressed_item in self.selected_items else self.selected_items[0]
 
-                # If the pressed item belongs to a selected, unlocked ObjectGroup, drag the whole group as a unit
+                # If the pressed item belongs to a selected, unlocked ObjectGroup (and no extra
+                # non-group items are selected), drag the whole group as a unit
                 pressed_group = (
                     self.get_group_for_selection_item(item)
                     if hasattr(self, "get_group_for_selection_item")
                     else None
                 )
                 if pressed_group is not None and not pressed_group.locked:
-                    self.dragging_group = pressed_group
-                    self._group_drag_last_model = self.device_to_model(
-                        start_x, start_y, pixels_per_inch
+                    group_member_objs = {id(m_obj) for _, m_obj in self.get_group_members(pressed_group)}
+                    extra_selected = any(
+                        id(it.get("object")) not in group_member_objs
+                        for it in self.selected_items
                     )
-                    self.box_selecting = False
-                    try:
-                        self.save_state()
-                    except Exception:
-                        pass
-                    return
+                    if not extra_selected:
+                        self.dragging_group = pressed_group
+                        self._group_drag_moved = False
+                        self._group_drag_last_model = self.device_to_model(
+                            start_x, start_y, pixels_per_inch
+                        )
+                        self.box_selecting = False
+                        try:
+                            self.save_state()
+                        except Exception:
+                            pass
+                        return
+
+                # Unified multi-object drag for mixed selections and types without multi-handlers
+                sel_types = {it.get("type") for it in self.selected_items}
+                homogeneous_existing = (
+                    {"vertex"},
+                    {"opening_vertex"},
+                    {"roof_line"},
+                    {"dimension"},
+                    {"dimension_chain"},
+                    {"leader_callout"},
+                    {"polyline"},
+                    {"fixture"},
+                )
+                if len(self.selected_items) > 1 and sel_types not in homogeneous_existing:
+                    from .multi_move import capture_multi_drag_snapshot
+                    self.moving_text = None
+                    self.moving_text_start_pos = None
+                    tol = getattr(self.config, "JOINT_SNAP_TOLERANCE", 0.25)
+                    snapshot = capture_multi_drag_snapshot(
+                        self, self.selected_items, joint_tol=tol
+                    )
+                    if not snapshot.is_empty():
+                        self.dragging_multi_snapshot = snapshot
+                        self.drag_start_x = start_x
+                        self.drag_start_y = start_y
+                        self.multi_drag_start_model = self.device_to_model(
+                            start_x, start_y, pixels_per_inch
+                        )
+                        self._multi_drag_moved = False
+                        self.box_selecting = False
+                        return
 
                 if item["type"] in ["door", "window"]:
                     wall, obj, ratio = item["object"]
@@ -1487,6 +1564,7 @@ class CanvasSelectionMixin:
                     wall = item["object"]
                     if not self.is_object_on_locked_layer(wall):
                         self.dragging_wall = wall
+                        self._wall_drag_moved = False
     
                         # Store original wall positions
                         self.wall_drag_original_start = wall.start
@@ -1693,6 +1771,7 @@ class CanvasSelectionMixin:
                     if not self.is_object_on_locked_layer(room):
                         # Store all original vertex positions
                         self.dragging_room = room
+                        self._room_drag_moved = False
                         self.dragging_room_original_points = [
                             pt for pt in room.points]
     
@@ -1869,11 +1948,38 @@ class CanvasSelectionMixin:
 
         # Finalize ObjectGroup move
         if getattr(self, "dragging_group", None):
+            moved = getattr(self, "_group_drag_moved", True)
             self.dragging_group = None
+            self._group_drag_moved = False
             self._group_drag_last_model = None
-            self.save_state()
-            self.emit('content-changed')
+            if moved:
+                self.save_state()
+                self.emit('content-changed')
             self.queue_draw()
+            return
+
+        # Finalize unified multi-object move
+        snapshot = getattr(self, "dragging_multi_snapshot", None)
+        if snapshot is not None:
+            was_moved = getattr(self, "_multi_drag_moved", False)
+            moved = was_moved or math.hypot(offset_x, offset_y) > 4.0
+            self.dragging_multi_snapshot = None
+            self.multi_drag_start_model = None
+            self._multi_drag_moved = False
+            if moved:
+                from .multi_move import finalize_multi_drag
+                self._pending_single_select_item = None
+                finalize_multi_drag(self, snapshot)
+                self.save_state()
+                self.emit('content-changed')
+                self.queue_draw()
+            else:
+                pending = getattr(self, "_pending_single_select_item", None)
+                if pending is not None:
+                    self._pending_single_select_item = None
+                    self.selected_items = [pending]
+                    self.emit('selection-changed', self.selected_items)
+                    self.queue_draw()
             return
 
         # If we were editing a wall endpoint, just clear that state and stop.
@@ -1891,6 +1997,7 @@ class CanvasSelectionMixin:
                     self.recalculate_roofs_for_wall(wall_id)
             self.editing_wall = None
             self.editing_handle = None
+            self._wall_handle_drag_moved = False
             self.connected_endpoints = []
             self.joint_drag_origin = None
             self.edit_face_guide = None
@@ -2096,13 +2203,10 @@ class CanvasSelectionMixin:
             return
 
         if getattr(self, "dragging_wall", None):
-            # Finalize wall drag and clear dragging state
-            # Recalculate any roofs that depend on this wall
-            if hasattr(self, 'recalculate_roofs_for_wall'):
-                wall_id = getattr(self.dragging_wall, 'identifier', None)
-                if wall_id:
-                    self.recalculate_roofs_for_wall(wall_id)
+            moved = getattr(self, "_wall_drag_moved", True)
+            dragged_wall = self.dragging_wall
             self.dragging_wall = None
+            self._wall_drag_moved = False
             self.wall_drag_original_start = None
             self.wall_drag_original_end = None
             self.wall_drag_start_model = None
@@ -2113,16 +2217,24 @@ class CanvasSelectionMixin:
             self.snap_type = "none"
             self.alignment_candidate = None
             self.raw_current_end = None
-            self.save_state()
+            if moved:
+                if hasattr(self, 'recalculate_roofs_for_wall'):
+                    wall_id = getattr(dragged_wall, 'identifier', None)
+                    if wall_id:
+                        self.recalculate_roofs_for_wall(wall_id)
+                self.save_state()
+                self.emit('content-changed')
             self.queue_draw()
             return
 
         if getattr(self, "dragging_room", None):
-            # Finalize room drag and clear dragging state
+            moved = getattr(self, "_room_drag_moved", True)
             self.dragging_room = None
+            self._room_drag_moved = False
             self.dragging_room_original_points = None
             self.room_drag_start_model = None
-            self.save_state()
+            if moved:
+                self.save_state()
             self.queue_draw()
             return
 
@@ -2141,6 +2253,7 @@ class CanvasSelectionMixin:
             self.dragging_fixtures = None
             self.dragging_fixture_start_pos = None
             self.fixture_drag_start_model = None
+            self.fixture_snap_guide = None
             self.save_state()
             self.emit("selection-changed", self.selected_items)
             self.emit("content-changed")
@@ -2531,6 +2644,7 @@ class CanvasSelectionMixin:
             self.box_selecting = False
             self.editing_wall = None
             self.editing_handle = None
+            self._wall_handle_drag_moved = False
             self.queue_draw()
         elif self.tool_mode == "add_text" and hasattr(self, "drag_start_x"):
             if hasattr(self, "current_text_preview"):
@@ -2556,6 +2670,7 @@ class CanvasSelectionMixin:
             self.box_selecting = False
             self.editing_wall = None
             self.editing_handle = None
+            self._wall_handle_drag_moved = False
             self.queue_draw()
 
     def show_rotate_group_dialog(self, group) -> None:
@@ -3040,6 +3155,15 @@ class CanvasSelectionMixin:
             split_button.connect(
                 "clicked", lambda btn: self.split_wall(parent_popover))
             box.append(split_button)
+
+        # Merge Walls button (two selected collinear, connected walls)
+        if len(selected_walls) == 2 and hasattr(self, "merge_selected_walls"):
+            from ..geometry.wall_merge import can_merge_walls
+            if can_merge_walls(selected_walls[0]["object"], selected_walls[1]["object"]):
+                merge_button = Gtk.Button(label="Merge Walls")
+                merge_button.connect(
+                    "clicked", lambda btn: self.merge_selected_walls(parent_popover))
+                box.append(merge_button)
 
         # Snap Length to Nearest Foot button (when any selected wall is not already a whole foot)
         if len(selected_walls) > 0 and hasattr(self, "snap_selected_walls_to_nearest_foot"):

@@ -63,6 +63,76 @@ def compute_polygon_signed_area_2d(pts: List[Tuple[float, float]]) -> float:
     return 0.5 * sum(pts[i][0] * pts[(i + 1) % n][1] - pts[(i + 1) % n][0] * pts[i][1] for i in range(n))
 
 
+def _pt_in_poly_2d(px: float, py: float, poly: List[Tuple[float, float]]) -> bool:
+    """Return True when ``(px, py)`` lies inside closed 2D polygon ``poly``."""
+    n = len(poly)
+    if n < 3:
+        return False
+    inside = False
+    j = n - 1
+    for i in range(n):
+        xi, yi = poly[i]
+        xj, yj = poly[j]
+        if ((yi > py) != (yj > py)) and (
+            px < (xj - xi) * (py - yi) / (yj - yi + 1e-12) + xi
+        ):
+            inside = not inside
+        j = i
+    return inside
+
+
+def _ordered_loop_polygon(segments: List[Tuple[Tuple[float, float], Tuple[float, float]]]) -> List[Tuple[float, float]]:
+    """Order connected segments into a closed polygon vertex list, or return ``[]``."""
+    if len(segments) < 3:
+        return []
+    ordered: List[Tuple[Tuple[float, float], Tuple[float, float]]] = [segments[0]]
+    remaining = list(segments[1:])
+    while remaining:
+        last_end = ordered[-1][1]
+        matched = False
+        for i, (s, e) in enumerate(remaining):
+            if pt_distance_2d(s, last_end) <= 1.0:
+                ordered.append((s, e))
+                remaining.pop(i)
+                matched = True
+                break
+            if pt_distance_2d(e, last_end) <= 1.0:
+                ordered.append((e, s))
+                remaining.pop(i)
+                matched = True
+                break
+        if not matched:
+            return []
+    if pt_distance_2d(ordered[-1][1], ordered[0][0]) > 2.0:
+        return []
+    return [seg[0] for seg in ordered]
+
+
+def _resolve_inward_normal(
+    mx: float,
+    my: float,
+    tx: float,
+    ty: float,
+    cx: float,
+    cy: float,
+    loop_poly: List[Tuple[float, float]],
+) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+    """Return ``(n_in, n_out)`` using polygon interior test for concave loops."""
+    n1 = (-ty, tx)
+    n2 = (ty, -tx)
+    if len(loop_poly) >= 3:
+        in1 = _pt_in_poly_2d(mx + 4.0 * n1[0], my + 4.0 * n1[1], loop_poly)
+        in2 = _pt_in_poly_2d(mx + 4.0 * n2[0], my + 4.0 * n2[1], loop_poly)
+        if in1 and not in2:
+            return n1, n2
+        if in2 and not in1:
+            return n2, n1
+    to_c = (cx - mx, cy - my)
+    if n1[0] * to_c[0] + n1[1] * to_c[1] >= 0.0:
+        return n1, n2
+    return n2, n1
+
+
 def compute_polygon_area_3d(vertices: List[RoofVertex]) -> float:
     """
     Calculate 3D surface area of a planar 3D polygon using Stokes' theorem / cross-product sum.
@@ -109,11 +179,15 @@ def build_plane_equations(
     if isinstance(eaves[0], RoofPlane):
         planes_out = []
         # Extract 2D polygon of eave points to determine inward/outward normals
-        pts_for_centroid = []
-        for rp in eaves:
-            s = (rp.eave_start[0], rp.eave_start[1])
-            e = (rp.eave_end[0], rp.eave_end[1])
-            pts_for_centroid.extend([s, e])
+        eave_segs_case1 = [
+            (
+                (float(rp.eave_start[0]), float(rp.eave_start[1])),
+                (float(rp.eave_end[0]), float(rp.eave_end[1])),
+            )
+            for rp in eaves
+        ]
+        loop_poly_case1 = _ordered_loop_polygon(eave_segs_case1)
+        pts_for_centroid = [p for seg in eave_segs_case1 for p in seg]
 
         cx = sum(p[0] for p in pts_for_centroid) / len(pts_for_centroid) if pts_for_centroid else 0.0
         cy = sum(p[1] for p in pts_for_centroid) / len(pts_for_centroid) if pts_for_centroid else 0.0
@@ -128,18 +202,8 @@ def build_plane_equations(
                 continue
 
             tx, ty = dx / length, dy / length
-            # Candidate inward normal (CCW perpendicular)
-            n_in_cand = (-ty, tx)
-            # Midpoint of eave
             mx, my = (sx + ex) / 2.0, (sy + ey) / 2.0
-            # Centroid vector
-            to_c = (cx - mx, cy - my)
-            if n_in_cand[0] * to_c[0] + n_in_cand[1] * to_c[1] >= 0:
-                n_in = n_in_cand
-                n_out = (ty, -tx)
-            else:
-                n_in = (ty, -tx)
-                n_out = (-ty, tx)
+            n_in, n_out = _resolve_inward_normal(mx, my, tx, ty, cx, cy, loop_poly_case1)
 
             oh = float(rp.overhang) if rp.overhang is not None else 12.0
             half_w = float(getattr(rp, 'wall_half_width', 0.0) or 0.0)
@@ -193,6 +257,7 @@ def build_plane_equations(
     oh_list = [overhangs] * n if isinstance(overhangs, (int, float)) else (overhangs or [12.0] * n)
     p_list = [pitches] * n if isinstance(pitches, (int, float, str)) else (pitches or [6.0] * n)
 
+    loop_poly = _ordered_loop_polygon(eave_segments)
     pts_all = []
     for s, e in eave_segments:
         pts_all.extend([s, e])
@@ -207,14 +272,8 @@ def build_plane_equations(
         if length < 1e-6:
             continue
         tx, ty = dx / length, dy / length
-        n_in_cand = (-ty, tx)
         mx, my = (s[0] + e[0]) / 2.0, (s[1] + e[1]) / 2.0
-        if n_in_cand[0] * (cx - mx) + n_in_cand[1] * (cy - my) >= 0:
-            n_in = n_in_cand
-            n_out = (ty, -tx)
-        else:
-            n_in = (ty, -tx)
-            n_out = (-ty, tx)
+        n_in, n_out = _resolve_inward_normal(mx, my, tx, ty, cx, cy, loop_poly)
 
         oh = float(oh_list[i % len(oh_list)])
         raw_item = eaves[i]
@@ -559,8 +618,16 @@ def solve_roof_geometry(
                 z1 = (eave_planes[0].eave_z_start + eave_planes[0].eave_z_end) / 2.0
                 z2 = (eave_planes[1].eave_z_start + eave_planes[1].eave_z_end) / 2.0
                 from EstiSketch.Canvas.roof_solver import distance_point_to_segment
-                mid1 = ((eave_planes[0].eave_start[0] + eave_planes[0].eave_end[0]) / 2.0, (eave_planes[0].eave_start[1] + eave_planes[0].eave_end[1]) / 2.0)
-                span = distance_point_to_segment(mid1, eave_planes[1].eave_start, eave_planes[1].eave_end)[0] or 1.0
+                e0_s = eave_planes[0].eave_start
+                e0_e = eave_planes[0].eave_end
+                e1_s = eave_planes[1].eave_start
+                e1_e = eave_planes[1].eave_end
+                p0_s = (e0_s.x, e0_s.y) if isinstance(e0_s, RoofVertex) else e0_s
+                p0_e = (e0_e.x, e0_e.y) if isinstance(e0_e, RoofVertex) else e0_e
+                p1_s = (e1_s.x, e1_s.y) if isinstance(e1_s, RoofVertex) else e1_s
+                p1_e = (e1_e.x, e1_e.y) if isinstance(e1_e, RoofVertex) else e1_e
+                mid1 = ((p0_s[0] + p0_e[0]) / 2.0, (p0_s[1] + p0_e[1]) / 2.0)
+                span = distance_point_to_segment(mid1, p1_s, p1_e)[0] or 1.0
                 if s1 + s2 > 0:
                     raw_ratio = (s2 + (z2 - z1) / span) / (s1 + s2)
                     ratio = max(0.05, min(0.95, raw_ratio))

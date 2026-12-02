@@ -1,8 +1,11 @@
 import base64
 import json
+from pathlib import Path
+from typing import Callable
 import xml.etree.ElementTree as ET
 from .Canvas.utils import generate_identifier
-from .components import Wall, Room, FloorOpening, Fixture, Door, Window, Text, Dimension, Layer, Level, Polyline, Circle, Arc, Stair, BackgroundImage, DimensionChain, LeaderCallout, ObjectGroup
+from .components import Wall, Room, FloorOpening, Fixture, CustomAsset, Door, Window, Text, Dimension, Layer, Level, Polyline, Circle, Arc, Stair, BackgroundImage, DimensionChain, LeaderCallout, ObjectGroup
+from . import esk_archive
 from .geometry.room_holes import sync_stair_holes
 from .roof_components import Roof, RoofEdge, RoofLine
 
@@ -19,6 +22,9 @@ def _save_obj_meta(elem, obj):
     comment = getattr(obj, "comment", "") or ""
     if comment:
         elem.set("comment", comment)
+    override_path = getattr(obj, "custom_3d_override", "") or ""
+    if override_path:
+        elem.set("custom_3d_override", str(override_path))
 
 
 def _load_obj_meta(elem, obj):
@@ -29,15 +35,16 @@ def _load_obj_meta(elem, obj):
         obj.locked = elem.get("locked", "False") == "True"
     obj.custom_name = elem.get("custom_name", "") or ""
     obj.comment = elem.get("comment", "") or ""
+    obj.custom_3d_override = elem.get("custom_3d_override", "") or ""
 
 
 def _rgb_to_hex(color) -> str:
     """Serialize an optional (r, g, b) float tuple in 0..1 to '#RRGGBB', or ''."""
     if not isinstance(color, (tuple, list)) or len(color) < 3:
         return ""
-    r = max(0, min(255, int(round(float(color[0]) * 255.0))))
-    g = max(0, min(255, int(round(float(color[1]) * 255.0))))
-    b = max(0, min(255, int(round(float(color[2]) * 255.0))))
+    r = max(0, min(255, round(float(color[0]) * 255.0)))
+    g = max(0, min(255, round(float(color[1]) * 255.0)))
+    b = max(0, min(255, round(float(color[2]) * 255.0)))
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
@@ -55,19 +62,33 @@ def _hex_to_rgb(text: str):
         return None
 
 
-def save_project(canvas, window_width, window_height, filepath):
-    """ Save the entire project state to an XML file.
+def _format_silhouette_2d(points) -> str:
+    return ";".join(f"{float(pt[0]):.4f},{float(pt[1]):.4f}" for pt in points)
 
-    Parameters:
-    canvas: The CanvasArea instance holding project elements.
-    window_width: The current width of the project window.
-    window_height: The current height of the project window.
-    filepath: The destination filepath to write the XML.
 
-    The XML structure will include wall sets, rooms, doors, windows,
-    and the window size. Additionally, each Door and Window saves a reference
-    to the wall (set index and wall index) it is attached to.
-    """
+def _parse_silhouette_2d(raw: str) -> list[tuple[float, float]]:
+    pts: list[tuple[float, float]] = []
+    for chunk in (raw or "").split(";"):
+        chunk = chunk.strip()
+        if not chunk or "," not in chunk:
+            continue
+        x_s, y_s = chunk.split(",", 1)
+        try:
+            pts.append((float(x_s), float(y_s)))
+        except ValueError:
+            continue
+    return pts
+
+
+def build_project_xml_tree(
+    canvas,
+    window_width: int,
+    window_height: int,
+    embed_blueprints_inline: bool = True,
+) -> tuple[ET.Element, dict[str, bytes], dict[str, bytes]]:
+    """Build the canonical EstiSketch XML tree plus binary blueprint & `.glb` asset payloads."""
+    blueprint_files: dict[str, bytes] = {}
+    asset_files: dict[str, bytes] = {}
     # Create the XML root with window dimensions.
     root = ET.Element(
         "Project",
@@ -82,6 +103,7 @@ def save_project(canvas, window_width, window_height, filepath):
         level_elem.set("name", level.name)
         level_elem.set("elevation", str(level.elevation))
         level_elem.set("height", str(level.height))
+        level_elem.set("floor_thickness", str(getattr(level, "floor_thickness", 10.0)))
 
     # Save active level ID
     active_level_id = getattr(canvas, 'active_level_id', '')
@@ -111,13 +133,16 @@ def save_project(canvas, window_width, window_height, filepath):
     # Save wall sets (each wall in a wall set includes all construction
     # details)
     walls_elem = ET.SubElement(root, "WallSets")
-    # Build a mapping of wall objects to their wall set index and index within
-    # that set.
-    wall_mapping = {}
+    # Build mappings of wall objects (identity and identifier) to (set_index, wall_index).
+    wall_mapping: dict[int, tuple[int, int]] = {}
+    wall_id_mapping: dict[str, tuple[int, int]] = {}
     for set_index, wall_set in enumerate(canvas.wall_sets):
         ws_elem = ET.SubElement(walls_elem, "WallSet")
         for wall_index, wall in enumerate(wall_set):
             wall_mapping[id(wall)] = (set_index, wall_index)
+            wall_id = getattr(wall, "identifier", "")
+            if wall_id:
+                wall_id_mapping[wall_id] = (set_index, wall_index)
             wall_elem = ET.SubElement(ws_elem, "Wall")
             wall_elem.set("identifier", getattr(wall, "identifier", ""))
             _save_obj_meta(wall_elem, wall)
@@ -188,6 +213,21 @@ def save_project(canvas, window_width, window_height, filepath):
             ET.SubElement(wall_elem, "FooterDepth").text = str(wall.footer_depth)
             ET.SubElement(wall_elem, "Symbolic").text = str(getattr(wall, 'symbolic', False))
 
+            # Save curved wall geometry
+            is_curved = bool(getattr(wall, 'is_curved', False))
+            ET.SubElement(wall_elem, "IsCurved").text = str(is_curved)
+            arc_center = getattr(wall, 'arc_center', None)
+            arc_radius = getattr(wall, 'arc_radius', None)
+            if is_curved and arc_center is not None:
+                ET.SubElement(
+                    wall_elem,
+                    "ArcCenter",
+                    x=str(arc_center[0]),
+                    y=str(arc_center[1]),
+                )
+            if is_curved and arc_radius is not None:
+                ET.SubElement(wall_elem, "ArcRadius").text = str(arc_radius)
+
     # Save rooms along with their vertex points and other properties.
     rooms_elem = ET.SubElement(root, "Rooms")
     for room in canvas.rooms:
@@ -201,6 +241,9 @@ def save_project(canvas, window_width, window_height, filepath):
         for pt in room.points:
             ET.SubElement(points_elem, "Point", x=str(pt[0]), y=str(pt[1]))
         ET.SubElement(room_elem, "Height").text = str(room.height)
+        ET.SubElement(room_elem, "CeilingType").text = (
+            getattr(room, "ceiling_type", "flat") or "flat"
+        )
         ET.SubElement(room_elem, "FloorType").text = room.floor_type
         ET.SubElement(room_elem, "FloorPattern").text = getattr(room, "floor_pattern", "none")
         ET.SubElement(room_elem, "PatternRotation").text = str(float(getattr(room, "pattern_rotation", 0.0)))
@@ -208,6 +251,18 @@ def save_project(canvas, window_width, window_height, filepath):
         ET.SubElement(room_elem, "WallFinish").text = room.wall_finish
         ET.SubElement(room_elem, "RoomType").text = room.room_type
         ET.SubElement(room_elem, "Name").text = room.name
+        ET.SubElement(room_elem, "RoomNumber").text = str(
+            getattr(room, "room_number", "") or ""
+        )
+        ET.SubElement(room_elem, "ShowTag").text = str(
+            bool(getattr(room, "show_tag", True))
+        )
+        ET.SubElement(room_elem, "ShowArea").text = str(
+            bool(getattr(room, "show_area", True))
+        )
+        ET.SubElement(room_elem, "ShowPerimeter").text = str(
+            bool(getattr(room, "show_perimeter", False))
+        )
         ET.SubElement(
             room_elem,
             "LayerId").text = getattr(
@@ -240,6 +295,8 @@ def save_project(canvas, window_width, window_height, filepath):
         fo_elem.set("ceiling_only", str(bool(getattr(fo, "ceiling_only", False))))
         fo_elem.set("show_cross", str(bool(getattr(fo, "show_cross", True))))
         fo_elem.set("show_label", str(bool(getattr(fo, "show_label", True))))
+        fo_elem.set("has_railing", str(bool(getattr(fo, "has_railing", False))))
+        fo_elem.set("rail_height", str(float(getattr(fo, "rail_height", 36.0) or 36.0)))
         fo_elem.set("layer_id", getattr(fo, "layer_id", "") or "")
         pts_elem = ET.SubElement(fo_elem, "Points")
         for pt in getattr(fo, "points", []):
@@ -298,16 +355,19 @@ def save_project(canvas, window_width, window_height, filepath):
             door,
             'layer_id',
             '')
-        # Save the wall reference.
+        # Save the wall reference (fall back to identifier if wall object was cloned).
         wall_ref_elem = ET.SubElement(door_elem, "WallReference")
+        ref = None
         if attached_wall is not None:
             ref = wall_mapping.get(id(attached_wall))
-            if ref:
-                wall_ref_elem.set("set_index", str(ref[0]))
-                wall_ref_elem.set("wall_index", str(ref[1]))
-            else:
-                wall_ref_elem.set("set_index", "-1")
-                wall_ref_elem.set("wall_index", "-1")
+            attached_wid = getattr(attached_wall, "identifier", "")
+            if ref is None and attached_wid:
+                ref = wall_id_mapping.get(attached_wid)
+            if attached_wid:
+                wall_ref_elem.set("wall_id", attached_wid)
+        if ref is not None:
+            wall_ref_elem.set("set_index", str(ref[0]))
+            wall_ref_elem.set("wall_index", str(ref[1]))
         else:
             wall_ref_elem.set("set_index", "-1")
             wall_ref_elem.set("wall_index", "-1")
@@ -331,16 +391,19 @@ def save_project(canvas, window_width, window_height, filepath):
             window_obj,
             'layer_id',
             '')
-        # Save the wall reference.
+        # Save the wall reference (fall back to identifier if wall object was cloned).
         wall_ref_elem = ET.SubElement(win_elem, "WallReference")
+        ref = None
         if attached_wall is not None:
             ref = wall_mapping.get(id(attached_wall))
-            if ref:
-                wall_ref_elem.set("set_index", str(ref[0]))
-                wall_ref_elem.set("wall_index", str(ref[1]))
-            else:
-                wall_ref_elem.set("set_index", "-1")
-                wall_ref_elem.set("wall_index", "-1")
+            attached_wid = getattr(attached_wall, "identifier", "")
+            if ref is None and attached_wid:
+                ref = wall_id_mapping.get(attached_wid)
+            if attached_wid:
+                wall_ref_elem.set("wall_id", attached_wid)
+        if ref is not None:
+            wall_ref_elem.set("set_index", str(ref[0]))
+            wall_ref_elem.set("wall_index", str(ref[1]))
         else:
             wall_ref_elem.set("set_index", "-1")
             wall_ref_elem.set("wall_index", "-1")
@@ -637,6 +700,7 @@ def save_project(canvas, window_width, window_height, filepath):
         # Railings
         s_elem.set("has_left_rail", str(stair.has_left_rail))
         s_elem.set("has_right_rail", str(stair.has_right_rail))
+        s_elem.set("has_opening_railing", str(bool(getattr(stair, "has_opening_railing", False))))
         s_elem.set("rail_height", str(stair.rail_height))
         
         # Visual
@@ -649,6 +713,8 @@ def save_project(canvas, window_width, window_height, filepath):
         s_elem.set("steps_before_landing", str(getattr(stair, 'steps_before_landing', 0)))
         s_elem.set("winder_count", str(getattr(stair, 'winder_count', 0)))
         s_elem.set("opening_clearance", str(getattr(stair, 'opening_clearance', 0.0)))
+        s_elem.set("inner_radius", str(getattr(stair, 'inner_radius', 6.0)))
+        s_elem.set("rotation_degrees", str(getattr(stair, 'rotation_degrees', 270.0)))
         _save_obj_meta(s_elem, stair)
 
     # Save ObjectGroups
@@ -663,8 +729,7 @@ def save_project(canvas, window_width, window_height, filepath):
             m_elem = ET.SubElement(g_elem, "Member")
             m_elem.set("id", member_id)
 
-    # Save Blueprint underlays (image bytes are embedded so the project is
-    # self-contained and portable between machines).
+    # Save Blueprint underlays (inline base64 for standalone .xml, raw files for .esk)
     blueprints_elem = ET.SubElement(root, "Blueprints")
     for bp in getattr(canvas, 'blueprints', []):
         b_elem = ET.SubElement(blueprints_elem, "Blueprint")
@@ -680,8 +745,46 @@ def save_project(canvas, window_width, window_height, filepath):
         b_elem.set("visible", str(bp.visible))
         b_elem.set("locked", str(bp.locked))
         b_elem.set("level_id", bp.level_id)
-        data_elem = ET.SubElement(b_elem, "ImageData")
-        data_elem.text = base64.b64encode(bp.image_data).decode("ascii")
+        img_bytes = getattr(bp, "image_data", b"") or b""
+        if embed_blueprints_inline:
+            data_elem = ET.SubElement(b_elem, "ImageData")
+            data_elem.text = base64.b64encode(img_bytes).decode("ascii")
+        elif img_bytes:
+            arch_rel = esk_archive.blueprint_archive_relpath(
+                bp.identifier, img_bytes, getattr(bp, "image_path", "")
+            )
+            b_elem.set("archive_path", arch_rel)
+            blueprint_files[arch_rel] = bytes(img_bytes)
+
+    # Save Custom 3D Assets (embedded .glb meshes with 2D silhouettes)
+    custom_assets_elem = ET.SubElement(root, "CustomAssets")
+    for ca in getattr(canvas, "custom_assets", []):
+        ca_id = getattr(ca, "identifier", "") or ""
+        glb_rel = getattr(ca, "glb_rel_path", "") or f"assets/{ca_id}.glb"
+        ca_elem = ET.SubElement(custom_assets_elem, "CustomAsset")
+        ca_elem.set("identifier", ca_id)
+        ca_elem.set("name", str(getattr(ca, "name", "Custom 3D Asset") or ""))
+        ca_elem.set("glb", glb_rel)
+        ca_elem.set("x", str(float(getattr(ca, "x", 0.0))))
+        ca_elem.set("y", str(float(getattr(ca, "y", 0.0))))
+        ca_elem.set("z", str(float(getattr(ca, "z", 0.0))))
+        ca_elem.set("rotation", str(float(getattr(ca, "rotation", 0.0))))
+        scale = getattr(ca, "scale", (1.0, 1.0, 1.0))
+        ca_elem.set("scale_x", str(float(scale[0])))
+        ca_elem.set("scale_y", str(float(scale[1])))
+        ca_elem.set("scale_z", str(float(scale[2])))
+        ca_elem.set("level_id", str(getattr(ca, "level_id", "") or ""))
+        ca_elem.set("layer_id", str(getattr(ca, "layer_id", "") or ""))
+        ca_elem.set("silhouette_2d", _format_silhouette_2d(getattr(ca, "silhouette_2d", [])))
+        _save_obj_meta(ca_elem, ca)
+
+        raw_glb = getattr(ca, "glb_bytes", None)
+        if isinstance(raw_glb, (bytes, bytearray)) and raw_glb:
+            asset_files[glb_rel] = bytes(raw_glb)
+        else:
+            res_p = getattr(ca, "resolved_glb_path", "")
+            if isinstance(res_p, str) and Path(res_p).is_file():
+                asset_files[glb_rel] = Path(res_p).read_bytes()
 
     # Save TakeoffEngine project state (assumptions, overrides, custom items, reference)
     takeoff_state = getattr(canvas, "takeoff_state", None)
@@ -695,8 +798,19 @@ def save_project(canvas, window_width, window_height, filepath):
         ps_elem = ET.SubElement(root, "PrintSettings")
         ps_elem.text = json.dumps(print_settings, sort_keys=True)
 
-    # Write out the XML to the given file (with declaration and proper
-    # encoding).
+    return (root, blueprint_files, asset_files)
+
+
+def save_project(canvas, window_width, window_height, filepath, preview_png: bytes | None = None):
+    """Save the project state to an `.esk` archive or legacy standalone `.xml` file."""
+    if str(filepath).lower().endswith(".esk"):
+        esk_archive.save_esk_project(
+            canvas, window_width, window_height, filepath, preview_png=preview_png
+        )
+        return
+    root, _bp, _assets = build_project_xml_tree(
+        canvas, window_width, window_height, embed_blueprints_inline=True
+    )
     tree = ET.ElementTree(root)
     tree.write(filepath, encoding="utf-8", xml_declaration=True)
 
@@ -761,22 +875,29 @@ def _get_attr_float(elem, attr, default=0.0):
 
 
 def open_project(canvas, filepath):
-    """ Load a project from an XML file and update the canvas state.
-
-    Parameters:
-    canvas: The CanvasArea instance where project elements will be restored.
-    filepath: The file path of the XML project file.
-
-    Returns:
-    A tuple (window_width, window_height) as specified in the file.
-
-    This function reverses the save_project process by restoring wall sets, rooms,
-    doors, and windows. When restoring doors and windows, the attached wall is reattached
-    using the saved wall reference (set_index and wall_index).
-    """
-    # Parse the XML file.
+    """Load an `.esk` archive or legacy `.xml` project file into ``canvas``."""
+    if esk_archive.is_esk_archive(filepath):
+        return esk_archive.open_esk_project(canvas, filepath)
     tree = ET.parse(filepath)
     root = tree.getroot()
+    return load_project_xml_root(canvas, root)
+
+
+def load_project_xml_root(
+    canvas,
+    root: ET.Element,
+    archive_reader: Callable[[str], bytes | None] | None = None,
+):
+    """Populate ``canvas`` from a parsed ``Project`` XML element and optional archive reader."""
+    # Reset 3D-only metadata defaults (restored later for .esk or left clean for legacy .xml)
+    if hasattr(canvas, "custom_assets"):
+        canvas.custom_assets.clear()
+    else:
+        canvas.custom_assets = []
+    if archive_reader is None:
+        canvas.overrides_3d = {}
+        canvas.views_3d = {}
+        canvas.blender_sync_state = {}
 
     # Retrieve window dimensions (with fallback defaults if missing or invalid).
     window_width = _get_attr_int(root, "window_width", 800)
@@ -806,7 +927,8 @@ def open_project(canvas, filepath):
                 id=_get_attr_text(level_elem, "id", ""),
                 name=_get_attr_text(level_elem, "name", "Level"),
                 elevation=_get_attr_float(level_elem, "elevation", 0.0),
-                height=_get_attr_float(level_elem, "height", 96.0)
+                height=_get_attr_float(level_elem, "height", 96.0),
+                floor_thickness=_get_attr_float(level_elem, "floor_thickness", 10.0),
             )
             if hasattr(canvas, 'levels'):
                 canvas.levels.append(level)
@@ -875,6 +997,17 @@ def open_project(canvas, filepath):
                     _get_attr_text(wall_elem, "identifier", "")
                     or _get_elem_text(wall_elem, "Identifier", "")
                 )
+                is_curved = _get_elem_bool(wall_elem, "IsCurved", False)
+                arc_center = None
+                arc_radius = None
+                if is_curved:
+                    ac_el = wall_elem.find("ArcCenter")
+                    if ac_el is not None:
+                        arc_center = (
+                            _get_attr_float(ac_el, "x", 0.0),
+                            _get_attr_float(ac_el, "y", 0.0),
+                        )
+                    arc_radius = _get_elem_float(wall_elem, "ArcRadius", 0.0) or None
 
                 # Create a new Wall instance.
                 wall = Wall(
@@ -884,6 +1017,9 @@ def open_project(canvas, filepath):
                     height,
                     exterior_wall,
                     identifier=wall_id,
+                    is_curved=is_curved,
+                    arc_center=arc_center,
+                    arc_radius=arc_radius,
                     height_at_end=height_at_end,
                 )
                 wall.layer_id = _get_elem_text(wall_elem, "LayerId", "")
@@ -928,6 +1064,8 @@ def open_project(canvas, filepath):
                 or _get_elem_text(room_elem, "Identifier", "")
             )
             room = Room(points, height, identifier=room_id)
+            raw_ceil = (_get_elem_text(room_elem, "CeilingType", "flat") or "flat").strip().lower()
+            room.ceiling_type = raw_ceil if raw_ceil in ("flat", "cathedral") else "flat"
             room.floor_type = _get_elem_text(room_elem, "FloorType", "Hardwood")
             room.floor_pattern = _get_elem_text(room_elem, "FloorPattern", "none") or "none"
             room.pattern_rotation = _get_elem_float(room_elem, "PatternRotation", 0.0) % 360.0
@@ -935,6 +1073,10 @@ def open_project(canvas, filepath):
             room.wall_finish = _get_elem_text(room_elem, "WallFinish", "Paint")
             room.room_type = _get_elem_text(room_elem, "RoomType", "Living Room")
             room.name = _get_elem_text(room_elem, "Name", "Room")
+            room.room_number = _get_elem_text(room_elem, "RoomNumber", "")
+            room.show_tag = _get_elem_bool(room_elem, "ShowTag", True)
+            room.show_area = _get_elem_bool(room_elem, "ShowArea", True)
+            room.show_perimeter = _get_elem_bool(room_elem, "ShowPerimeter", False)
             room.layer_id = _get_elem_text(room_elem, "LayerId", "")
 
             # Restore slab properties (with defaults for legacy files)
@@ -946,6 +1088,28 @@ def open_project(canvas, filepath):
 
             canvas.rooms.append(room)
 
+    wall_by_id: dict[str, object] = {}
+    for ws in canvas.wall_sets:
+        for w in ws:
+            wid = getattr(w, "identifier", "")
+            if wid:
+                wall_by_id[wid] = w
+
+    def _resolve_wall_ref(opening_elem: ET.Element):
+        wall_ref_elem = opening_elem.find("WallReference")
+        if wall_ref_elem is None:
+            return None
+        set_index = _get_attr_int(wall_ref_elem, "set_index", -1)
+        wall_index = _get_attr_int(wall_ref_elem, "wall_index", -1)
+        if 0 <= set_index < len(canvas.wall_sets):
+            wall_set = canvas.wall_sets[set_index]
+            if 0 <= wall_index < len(wall_set):
+                return wall_set[wall_index]
+        wall_id = _get_attr_text(wall_ref_elem, "wall_id", "")
+        if wall_id and wall_id in wall_by_id:
+            return wall_by_id[wall_id]
+        return None
+
     # --- Restore Doors ---
     doors_elem = root.find("Doors")
     if doors_elem is not None:
@@ -956,10 +1120,8 @@ def open_project(canvas, filepath):
             swing = _get_elem_text(door_elem, "Swing", "left")
             orientation = _get_elem_text(door_elem, "Orientation", "inswing")
             ratio = _get_elem_float(door_elem, "AttachedToWallRatio", 0.5)
-            door_id = (
-                _get_attr_text(door_elem, "identifier", "")
-                or _get_elem_text(door_elem, "Identifier", "")
-            )
+            raw_door_id = _get_attr_text(door_elem, "identifier", "")
+            door_id = raw_door_id or _get_elem_text(door_elem, "Identifier", "")
 
             door = Door(
                 door_type,
@@ -971,16 +1133,7 @@ def open_project(canvas, filepath):
             )
             door.layer_id = _get_elem_text(door_elem, "LayerId", "")
             _load_obj_meta(door_elem, door)
-            attached_wall = None
-            wall_ref_elem = door_elem.find("WallReference")
-            if wall_ref_elem is not None:
-                set_index = _get_attr_int(wall_ref_elem, "set_index", -1)
-                wall_index = _get_attr_int(wall_ref_elem, "wall_index", -1)
-                if set_index >= 0 and wall_index >= 0 and set_index < len(
-                        canvas.wall_sets):
-                    wall_set = canvas.wall_sets[set_index]
-                    if wall_index < len(wall_set):
-                        attached_wall = wall_set[wall_index]
+            attached_wall = _resolve_wall_ref(door_elem)
             canvas.doors.append((attached_wall, door, ratio))
 
     # --- Restore Windows ---
@@ -991,26 +1144,15 @@ def open_project(canvas, filepath):
             win_height = _get_elem_float(win_elem, "Height", 48.0)
             window_type = _get_elem_text(win_elem, "WindowType", "sliding")
             ratio = _get_elem_float(win_elem, "AttachedToWallRatio", 0.5)
-            win_id = (
-                _get_attr_text(win_elem, "identifier", "")
-                or _get_elem_text(win_elem, "Identifier", "")
-            )
+            raw_win_id = _get_attr_text(win_elem, "identifier", "")
+            win_id = raw_win_id or _get_elem_text(win_elem, "Identifier", "")
 
             window_obj = Window(
                 win_width, win_height, window_type, identifier=win_id
             )
             window_obj.layer_id = _get_elem_text(win_elem, "LayerId", "")
             _load_obj_meta(win_elem, window_obj)
-            attached_wall = None
-            wall_ref_elem = win_elem.find("WallReference")
-            if wall_ref_elem is not None:
-                set_index = _get_attr_int(wall_ref_elem, "set_index", -1)
-                wall_index = _get_attr_int(wall_ref_elem, "wall_index", -1)
-                if set_index >= 0 and wall_index >= 0 and set_index < len(
-                        canvas.wall_sets):
-                    wall_set = canvas.wall_sets[set_index]
-                    if wall_index < len(wall_set):
-                        attached_wall = wall_set[wall_index]
+            attached_wall = _resolve_wall_ref(win_elem)
             canvas.windows.append((attached_wall, window_obj, ratio))
 
     # --- Restore Texts ---
@@ -1382,6 +1524,9 @@ def open_project(canvas, filepath):
 
             stair.has_left_rail = _get_attr_text(s_elem, "has_left_rail", "True") == "True"
             stair.has_right_rail = _get_attr_text(s_elem, "has_right_rail", "True") == "True"
+            stair.has_opening_railing = (
+                _get_attr_text(s_elem, "has_opening_railing", "False") == "True"
+            )
             stair.rail_height = _get_attr_float(s_elem, "rail_height", 36.0)
 
             stair.show_up_arrow = _get_attr_text(s_elem, "show_up_arrow", "True") == "True"
@@ -1392,6 +1537,8 @@ def open_project(canvas, filepath):
             stair.steps_before_landing = _get_attr_int(s_elem, "steps_before_landing", 0)
             stair.winder_count = _get_attr_int(s_elem, "winder_count", 0)
             stair.opening_clearance = _get_attr_float(s_elem, "opening_clearance", 0.0)
+            stair.inner_radius = _get_attr_float(s_elem, "inner_radius", 6.0)
+            stair.rotation_degrees = _get_attr_float(s_elem, "rotation_degrees", 270.0)
             _load_obj_meta(s_elem, stair)
 
             canvas.stairs.append(stair)
@@ -1424,12 +1571,19 @@ def open_project(canvas, filepath):
         blueprints_elem = root.find("Blueprints")
         if blueprints_elem is not None:
             for b_elem in blueprints_elem.findall("Blueprint"):
-                data_elem = b_elem.find("ImageData")
-                try:
-                    image_data = base64.b64decode(
-                        (data_elem.text or "") if data_elem is not None else "")
-                except Exception:
-                    image_data = b""
+                image_data = b""
+                arch_path = _get_attr_text(b_elem, "archive_path", "")
+                if arch_path and archive_reader is not None:
+                    raw_bp = archive_reader(arch_path)
+                    if raw_bp is not None:
+                        image_data = raw_bp
+                if not image_data:
+                    data_elem = b_elem.find("ImageData")
+                    try:
+                        image_data = base64.b64decode(
+                            (data_elem.text or "") if data_elem is not None else "")
+                    except Exception:
+                        image_data = b""
                 bp = BackgroundImage(
                     identifier=_get_attr_text(b_elem, "identifier", ""),
                     name=_get_attr_text(b_elem, "name", ""),
@@ -1471,6 +1625,8 @@ def open_project(canvas, filepath):
                 ceiling_only=fo_elem.get("ceiling_only", "False") == "True",
                 show_cross=fo_elem.get("show_cross", "True") == "True",
                 show_label=fo_elem.get("show_label", "True") == "True",
+                has_railing=fo_elem.get("has_railing", "False") == "True",
+                rail_height=_get_attr_float(fo_elem, "rail_height", 36.0),
                 identifier=fo_elem.get("identifier", ""),
                 layer_id=fo_elem.get("layer_id", "") or "",
             )
@@ -1510,6 +1666,37 @@ def open_project(canvas, filepath):
             )
             _load_obj_meta(fx_elem, fx)
             canvas.fixtures.append(fx)
+
+    # --- Restore Custom 3D Assets ---
+    ca_root = root.find("CustomAssets")
+    if ca_root is not None:
+        for ca_elem in ca_root.findall("CustomAsset"):
+            glb_rel = _get_attr_text(ca_elem, "glb", "")
+            glb_bytes = None
+            if glb_rel and archive_reader is not None:
+                glb_bytes = archive_reader(glb_rel)
+            ca = CustomAsset(
+                identifier=_get_attr_text(ca_elem, "identifier", ""),
+                name=_get_attr_text(ca_elem, "name", "Custom 3D Asset"),
+                glb_rel_path=glb_rel,
+                x=_get_attr_float(ca_elem, "x", 0.0),
+                y=_get_attr_float(ca_elem, "y", 0.0),
+                z=_get_attr_float(ca_elem, "z", 0.0),
+                rotation=_get_attr_float(ca_elem, "rotation", 0.0),
+                scale=(
+                    _get_attr_float(ca_elem, "scale_x", 1.0),
+                    _get_attr_float(ca_elem, "scale_y", 1.0),
+                    _get_attr_float(ca_elem, "scale_z", 1.0),
+                ),
+                silhouette_2d=_parse_silhouette_2d(_get_attr_text(ca_elem, "silhouette_2d", "")),
+                glb_bytes=glb_bytes,
+                level_id=_get_attr_text(ca_elem, "level_id", ""),
+                layer_id=_get_attr_text(ca_elem, "layer_id", ""),
+            )
+            _load_obj_meta(ca_elem, ca)
+            canvas.custom_assets.append(ca)
+    if canvas.custom_assets:
+        esk_archive.materialize_project_assets(canvas)
 
     # --- Restore Holes (derived) ---
     # Saved <Holes> only record the source link; geometry is recomputed from
@@ -1557,6 +1744,7 @@ def open_project(canvas, filepath):
         "stairs",
         "floor_openings",
         "fixtures",
+        "custom_assets",
         "blueprints",
         "groups",
     ):

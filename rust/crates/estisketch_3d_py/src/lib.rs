@@ -1,0 +1,359 @@
+use std::path::Path;
+
+use estisketch_3d_core::{
+    build_scene_mesh_with_assets, convert_3d_asset_to_glb, inspect_3d_asset_file, write_glb_file,
+    AssetLibrary, BuiltSceneMesh, SceneDeltaIR, SceneIR, ScenePicker, SceneState,
+    SCENE_IR_SCHEMA_VERSION,
+};
+use estisketch_3d_gl::{CameraMode, CameraPreset, GlRenderer, RenderStyle};
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::PyBytes;
+
+fn to_py_value_error(err: impl std::fmt::Display) -> PyErr {
+    PyValueError::new_err(err.to_string())
+}
+
+fn to_py_runtime_error(err: impl std::fmt::Display) -> PyErr {
+    PyRuntimeError::new_err(err.to_string())
+}
+
+#[pyfunction]
+fn echo_scene_ir(scene_json: &str) -> PyResult<String> {
+    let scene: SceneIR = serde_json::from_str(scene_json).map_err(to_py_value_error)?;
+    if scene.schema_version != SCENE_IR_SCHEMA_VERSION {
+        return Err(PyValueError::new_err(format!(
+            "Unsupported SceneIR schema_version {} (expected {})",
+            scene.schema_version, SCENE_IR_SCHEMA_VERSION
+        )));
+    }
+    serde_json::to_string(&scene).map_err(to_py_value_error)
+}
+
+#[pyfunction]
+fn summarize_scene_ir(scene_json: &str) -> PyResult<String> {
+    let scene: SceneIR = serde_json::from_str(scene_json).map_err(to_py_value_error)?;
+    let mut state = SceneState::new();
+    let summary = state.load_scene(scene).map_err(to_py_value_error)?;
+    serde_json::to_string(&summary).map_err(to_py_value_error)
+}
+
+#[pyfunction]
+fn scene_mesh_stats(scene_json: &str) -> PyResult<String> {
+    let scene: SceneIR = serde_json::from_str(scene_json).map_err(to_py_value_error)?;
+    let mut state = SceneState::new();
+    state.load_scene(scene).map_err(to_py_value_error)?;
+    let built = build_scene_mesh_with_assets(&state, None);
+    serde_json::to_string(&built.stats()).map_err(to_py_runtime_error)
+}
+
+#[pyfunction]
+fn export_scene_glb(scene_json: &str, output_path: &str) -> PyResult<usize> {
+    let scene: SceneIR = serde_json::from_str(scene_json).map_err(to_py_value_error)?;
+    let mut state = SceneState::new();
+    state.load_scene(scene).map_err(to_py_value_error)?;
+    let built = build_scene_mesh_with_assets(&state, None);
+    write_glb_file(Path::new(output_path), &built, &state.sun).map_err(to_py_runtime_error)
+}
+
+#[pyfunction]
+fn inspect_3d_asset(path: &str) -> PyResult<String> {
+    let info = inspect_3d_asset_file(Path::new(path)).map_err(to_py_runtime_error)?;
+    serde_json::to_string(&info).map_err(to_py_runtime_error)
+}
+
+#[pyfunction]
+fn import_3d_asset_to_glb(input_path: &str, output_glb_path: &str) -> PyResult<String> {
+    let info = convert_3d_asset_to_glb(Path::new(input_path), Path::new(output_glb_path))
+        .map_err(to_py_runtime_error)?;
+    serde_json::to_string(&info).map_err(to_py_runtime_error)
+}
+
+#[pyclass]
+pub struct NativeSceneSession {
+    state: SceneState,
+    renderer: GlRenderer,
+    assets: Option<AssetLibrary>,
+    cached_mesh: Option<BuiltSceneMesh>,
+    cached_picker: Option<ScenePicker>,
+    has_loaded_once: bool,
+}
+
+impl NativeSceneSession {
+    fn rebuild_mesh(&mut self) -> BuiltSceneMesh {
+        build_scene_mesh_with_assets(&self.state, self.assets.as_mut())
+    }
+
+    fn ensure_mesh(&mut self, auto_fit: bool) -> &BuiltSceneMesh {
+        if self.cached_mesh.is_none() {
+            let built = self.rebuild_mesh();
+            self.renderer
+                .set_scene_mesh(built.clone(), self.state.sun.clone(), auto_fit);
+            self.cached_mesh = Some(built);
+            self.cached_picker = None;
+        }
+        self.cached_mesh
+            .get_or_insert_with(|| build_scene_mesh_with_assets(&self.state, None))
+    }
+
+    fn ensure_picker(&mut self) -> &ScenePicker {
+        if self.cached_picker.is_none() {
+            let built = self.ensure_mesh(!self.has_loaded_once).clone();
+            self.cached_picker = Some(ScenePicker::from_mesh(&built));
+        }
+        self.cached_picker.get_or_insert_with(ScenePicker::default)
+    }
+
+    fn mark_mesh_dirty(&mut self, fit_camera: bool) {
+        let built = self.rebuild_mesh();
+        self.renderer
+            .set_scene_mesh(built.clone(), self.state.sun.clone(), fit_camera);
+        self.cached_mesh = Some(built);
+        self.cached_picker = None;
+    }
+}
+
+#[pymethods]
+impl NativeSceneSession {
+    #[new]
+    fn new() -> Self {
+        Self {
+            state: SceneState::new(),
+            renderer: GlRenderer::default(),
+            assets: None,
+            cached_mesh: None,
+            cached_picker: None,
+            has_loaded_once: false,
+        }
+    }
+
+    fn set_asset_root(&mut self, asset_root: &str) -> PyResult<usize> {
+        let lib =
+            AssetLibrary::load_from_dir(Path::new(asset_root)).map_err(to_py_runtime_error)?;
+        let count = lib.manifest_len();
+        self.assets = Some(lib);
+        if self.has_loaded_once {
+            self.mark_mesh_dirty(false);
+        }
+        Ok(count)
+    }
+
+    fn load_scene(&mut self, scene_json: &str) -> PyResult<String> {
+        let scene: SceneIR = serde_json::from_str(scene_json).map_err(to_py_value_error)?;
+        let active_level_missing = self
+            .renderer
+            .dollhouse_level_id
+            .as_deref()
+            .is_some_and(|active_lvl| !scene.levels.iter().any(|lvl| lvl.id == active_lvl));
+        let summary = self.state.load_scene(scene).map_err(to_py_value_error)?;
+        if active_level_missing {
+            self.renderer.dollhouse_level_id = None;
+        }
+        self.renderer.sync_summary(&summary);
+        let auto_fit = !self.has_loaded_once;
+        self.has_loaded_once = true;
+        self.mark_mesh_dirty(auto_fit);
+        serde_json::to_string(&summary).map_err(to_py_value_error)
+    }
+
+    fn upsert_entities(&mut self, delta_json: &str) -> PyResult<String> {
+        let delta: SceneDeltaIR = serde_json::from_str(delta_json).map_err(to_py_value_error)?;
+        let summary = self.state.apply_delta(delta).map_err(to_py_value_error)?;
+        self.renderer.sync_summary(&summary);
+        self.mark_mesh_dirty(false);
+        serde_json::to_string(&summary).map_err(to_py_value_error)
+    }
+
+    fn remove_entities(&mut self, ids: Vec<String>) -> PyResult<String> {
+        let summary = self.state.remove_ids(&ids);
+        self.renderer.sync_summary(&summary);
+        self.mark_mesh_dirty(false);
+        serde_json::to_string(&summary).map_err(to_py_value_error)
+    }
+
+    fn summary_json(&self) -> PyResult<String> {
+        serde_json::to_string(&self.state.summary()).map_err(to_py_value_error)
+    }
+
+    fn entity_count(&self) -> usize {
+        self.state.entity_count()
+    }
+
+    fn mesh_stats_json(&mut self) -> PyResult<String> {
+        let stats = self.ensure_mesh(false).stats();
+        serde_json::to_string(&stats).map_err(to_py_runtime_error)
+    }
+
+    fn export_glb(&mut self, output_path: &str) -> PyResult<usize> {
+        let sun = self.state.sun.clone();
+        let built = self.ensure_mesh(false).clone();
+        write_glb_file(Path::new(output_path), &built, &sun).map_err(to_py_runtime_error)
+    }
+
+    fn init_gl(&mut self) -> PyResult<()> {
+        self.ensure_mesh(!self.has_loaded_once);
+        self.renderer.init_gl().map_err(to_py_runtime_error)
+    }
+
+    fn destroy_gl(&mut self) {
+        self.renderer.destroy_gl();
+    }
+
+    fn resize_gl(&mut self, width: u32, height: u32) {
+        self.renderer.resize(width, height);
+    }
+
+    fn render_gl(&mut self) -> PyResult<()> {
+        self.renderer.render_gl().map_err(to_py_runtime_error)
+    }
+
+    fn set_camera_mode(&mut self, mode: &str) -> PyResult<()> {
+        let parsed = match mode.trim().to_lowercase().as_str() {
+            "orbit" => CameraMode::Orbit,
+            "walk" | "walkthrough" => CameraMode::Walkthrough,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "Unknown camera mode '{other}'"
+                )))
+            }
+        };
+        self.renderer.camera.set_mode(parsed);
+        Ok(())
+    }
+
+    fn orbit_drag(&mut self, dx: f32, dy: f32) {
+        self.renderer.camera.orbit_drag(dx, dy);
+    }
+
+    fn pan_drag(&mut self, dx: f32, dy: f32) {
+        self.renderer.camera.pan_drag(dx, dy);
+    }
+
+    fn zoom_scroll(&mut self, delta: f32) {
+        self.renderer.camera.zoom_scroll(delta);
+    }
+
+    fn walk_move(&mut self, forward: f32, right: f32, up: f32) {
+        self.renderer.camera.walk_move(forward, right, up);
+    }
+
+    fn set_camera_preset(&mut self, preset: &str) -> PyResult<()> {
+        let parsed = CameraPreset::parse(preset).map_err(to_py_value_error)?;
+        self.renderer.set_camera_preset(parsed);
+        Ok(())
+    }
+
+    fn fit_scene(&mut self) {
+        self.renderer.fit_scene();
+    }
+
+    fn jump_to_room(&mut self, x_m: f32, y_m: f32, floor_z_m: f32) {
+        self.renderer.camera.jump_to_point(x_m, y_m, floor_z_m);
+    }
+
+    fn set_render_style(&mut self, style: &str) -> PyResult<()> {
+        let parsed = RenderStyle::parse(style).map_err(to_py_value_error)?;
+        self.renderer.render_style = parsed;
+        Ok(())
+    }
+
+    fn set_time_of_day(&mut self, hour: f32) {
+        self.renderer.time_of_day_hour = hour.clamp(6.0, 20.0);
+    }
+
+    fn set_dollhouse_level(&mut self, level_id: Option<String>) {
+        self.renderer.dollhouse_level_id = level_id.filter(|s| !s.is_empty());
+    }
+
+    fn set_auto_hide_roofs(&mut self, enabled: bool) {
+        self.renderer.auto_hide_roofs = enabled;
+    }
+
+    fn set_ssao_enabled(&mut self, enabled: bool) {
+        self.renderer.ssao_enabled = enabled;
+    }
+
+    fn ssao_enabled(&self) -> bool {
+        self.renderer.ssao_enabled
+    }
+
+    fn render_offscreen_rgba<'py>(
+        &mut self,
+        py: Python<'py>,
+        width: u32,
+        height: u32,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        self.ensure_mesh(!self.has_loaded_once);
+        let img = self
+            .renderer
+            .render_offscreen_rgba(width, height)
+            .map_err(to_py_runtime_error)?;
+        Ok(PyBytes::new(py, &img.rgba))
+    }
+
+    fn screen_ray(&self, ndc_x: f32, ndc_y: f32) -> ([f32; 3], [f32; 3]) {
+        let (origin, dir) = self.renderer.screen_ray(ndc_x, ndc_y);
+        (origin.to_array(), dir.to_array())
+    }
+
+    fn pick_screen(&mut self, ndc_x: f32, ndc_y: f32) -> PyResult<Option<String>> {
+        let (origin, dir) = self.renderer.screen_ray(ndc_x, ndc_y);
+        let filter = self.renderer.active_pick_filter();
+        let hit = self.ensure_picker().pick_ray(origin, dir, &filter);
+        hit.map(|h| serde_json::to_string(&h).map_err(to_py_runtime_error))
+            .transpose()
+    }
+
+    fn pick_ray(&mut self, origin: [f32; 3], direction: [f32; 3]) -> PyResult<Option<String>> {
+        let filter = self.renderer.active_pick_filter();
+        let hit = self
+            .ensure_picker()
+            .pick_ray_coords(origin, direction, &filter);
+        hit.map(|h| serde_json::to_string(&h).map_err(to_py_runtime_error))
+            .transpose()
+    }
+
+    fn set_selected_entities(&mut self, entity_ids: Vec<String>) {
+        self.renderer.selected_entity_ids = entity_ids;
+    }
+
+    fn set_hovered_entity(
+        &mut self,
+        entity_id: Option<String>,
+        sub_part: Option<String>,
+        sub_part_only: bool,
+    ) {
+        self.renderer.hovered_entity_id = entity_id.filter(|s| !s.is_empty());
+        self.renderer.hovered_sub_part = sub_part.filter(|s| !s.is_empty());
+        self.renderer.hover_sub_part_only = sub_part_only;
+    }
+
+    fn set_transform_preview(
+        &mut self,
+        entity_id: String,
+        pivot_m: [f32; 3],
+        delta_pos_m: [f32; 3],
+        delta_rot_z_rad: f32,
+    ) {
+        self.renderer
+            .set_transform_preview(entity_id, pivot_m, delta_pos_m, delta_rot_z_rad);
+    }
+
+    fn clear_transform_preview(&mut self) {
+        self.renderer.transform_preview = None;
+    }
+}
+
+#[pymodule]
+fn _native_3d(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("NATIVE_3D_VERSION", env!("CARGO_PKG_VERSION"))?;
+    m.add("SCHEMA_VERSION", SCENE_IR_SCHEMA_VERSION)?;
+    m.add_function(wrap_pyfunction!(echo_scene_ir, m)?)?;
+    m.add_function(wrap_pyfunction!(summarize_scene_ir, m)?)?;
+    m.add_function(wrap_pyfunction!(scene_mesh_stats, m)?)?;
+    m.add_function(wrap_pyfunction!(export_scene_glb, m)?)?;
+    m.add_function(wrap_pyfunction!(inspect_3d_asset, m)?)?;
+    m.add_function(wrap_pyfunction!(import_3d_asset_to_glb, m)?)?;
+    m.add_class::<NativeSceneSession>()?;
+    Ok(())
+}

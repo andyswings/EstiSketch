@@ -2,6 +2,12 @@ import math
 import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk
+from ..geometry.wall_chain import resolve_opening_on_chain
+from ..geometry.wall_merge import (
+    can_merge_walls,
+    merge_walls,
+    reassign_openings_after_split,
+)
 from ..geometry.arc_wall import (
     arc_wall_project,
     clamp_opening_ratio,
@@ -9,7 +15,17 @@ from ..geometry.arc_wall import (
 )
 
 
+DRAG_THRESHOLD_PX = 4.0
+
+
 class EditEventsMixin:
+    @staticmethod
+    def _passed_drag_threshold(
+        offset_x: float,
+        offset_y: float,
+    ) -> bool:
+        """Return True once pointer movement exceeds the click-vs-drag threshold."""
+        return math.hypot(offset_x, offset_y) > DRAG_THRESHOLD_PX
     def join_selected_walls(self, popover: Gtk.Popover) -> None:
         """
         Join the wall sets that contain the selected walls.
@@ -122,6 +138,46 @@ class EditEventsMixin:
         except BaseException:
             pass
 
+    def merge_selected_walls(self, popover: Gtk.Popover | None = None) -> bool:
+        """Merge two selected collinear, touching walls into a single wall.
+
+        Openings on either wall keep their physical positions, so a door or window can then
+        be centred across the former junction. Roof edges that referenced the absorbed wall
+        are re-pointed at the surviving wall.
+
+        Returns:
+            True if the walls were merged.
+        """
+        selected = [i["object"] for i in self.selected_items if i.get("type") == "wall"]
+        if len(selected) != 2 or not can_merge_walls(selected[0], selected[1]):
+            self.update_hint("Select two straight, collinear, connected walls of equal thickness.")
+            return False
+        for wall in selected:
+            if self.is_object_on_locked_layer(wall):
+                self.update_hint("Cannot merge walls on a locked layer.")
+                return False
+        survivor, absorbed = selected
+        merge_walls(survivor, absorbed, self.wall_sets, self.doors, self.windows)
+        for roof in getattr(self, "roofs", []):
+            ids = {e.wall_identifier for e in roof.edges}
+            if absorbed.identifier in ids:
+                roof.edges = [e for e in roof.edges
+                              if e.wall_identifier != absorbed.identifier or survivor.identifier not in ids]
+                for edge in roof.edges:
+                    if edge.wall_identifier == absorbed.identifier:
+                        edge.wall_identifier = survivor.identifier
+        self.wall_sets = [ws for ws in self.wall_sets if ws]
+        self.selected_items = [{"type": "wall", "object": survivor}]
+        self.save_state()
+        self.emit('content-changed')
+        self.queue_draw()
+        if popover is not None:
+            try:
+                popover.popdown()
+            except BaseException:
+                pass
+        return True
+
     def split_wall(self, popover: Gtk.Popover) -> None:
         """
         Split a single selected wall into two connected walls at its midpoint.
@@ -198,9 +254,7 @@ class EditEventsMixin:
                 wall_set.insert(idx, w2)
                 wall_set.insert(idx, w1)
 
-                # Update any doors/windows on this wall?
-                # This is complex. For now, drop openings on the split wall or try to reassign.
-                # Moving forward without complex opening logic for now.
+                reassign_openings_after_split(wall, w1, w2, self.doors, self.windows)
                 found = True
                 break
 
@@ -293,6 +347,10 @@ class EditEventsMixin:
 
         # Handle ObjectGroup unit dragging
         if getattr(self, "dragging_group", None):
+            if not getattr(self, "_group_drag_moved", True):
+                if not self._passed_drag_threshold(offset_x, offset_y):
+                    return
+                self._group_drag_moved = True
             curr_dev_x = self.drag_start_x + offset_x
             curr_dev_y = self.drag_start_y + offset_y
             curr_model = self.device_to_model(curr_dev_x, curr_dev_y, pixels_per_inch)
@@ -305,6 +363,24 @@ class EditEventsMixin:
             self.queue_draw()
             return
 
+        # Handle unified multi-object dragging
+        if getattr(self, "dragging_multi_snapshot", None) is not None:
+            if not getattr(self, "_multi_drag_moved", False):
+                if not self._passed_drag_threshold(offset_x, offset_y):
+                    return
+                self._multi_drag_moved = True
+                self._pending_single_select_item = None
+            curr_dev_x = self.drag_start_x + offset_x
+            curr_dev_y = self.drag_start_y + offset_y
+            curr_model = self.device_to_model(curr_dev_x, curr_dev_y, pixels_per_inch)
+            start_model = getattr(self, "multi_drag_start_model", curr_model)
+            dx = curr_model[0] - start_model[0]
+            dy = curr_model[1] - start_model[1]
+            from .multi_move import apply_multi_drag_delta
+            apply_multi_drag_delta(self, self.dragging_multi_snapshot, dx, dy)
+            self.queue_draw()
+            return
+
         # Handle wall endpoint editing
         if getattr(
                 self,
@@ -313,6 +389,10 @@ class EditEventsMixin:
                 self,
                 "editing_handle",
                 None):
+            if not getattr(self, "_wall_handle_drag_moved", True):
+                if not self._passed_drag_threshold(offset_x, offset_y):
+                    return
+                self._wall_handle_drag_moved = True
             # Use the ORIGINAL joint position and the TOTAL drag offset
             T = self.zoom * pixels_per_inch
             origin = getattr(
@@ -349,6 +429,45 @@ class EditEventsMixin:
                     current_wall=primary, canvas_width=canvas_width,
                     zoom=self.zoom, new_wall_width=primary.width
                 )
+
+                if len(connected) <= 1 and snap_type in (
+                    "midpoint", "wall_centerline", "wall_edge"
+                ):
+                    align_tol = max(
+                        10.0 / (self.zoom or 1.0),
+                        float(getattr(self.snap_manager, "snap_threshold", 4.0) or 4.0),
+                    )
+                    dx_a = new_x - anchor[0]
+                    dy_a = new_y - anchor[1]
+                    is_h = abs(dy_a) <= align_tol
+                    is_v = abs(dx_a) <= align_tol
+                    if is_h and is_v:
+                        if abs(dx_a) >= abs(dy_a):
+                            is_v = False
+                        else:
+                            is_h = False
+                    ray_u: tuple[float, float] | None = None
+                    if is_h and abs(dx_a) > 1e-4:
+                        ray_u = (1.0 if dx_a > 0.0 else -1.0, 0.0)
+                    elif is_v and abs(dy_a) > 1e-4:
+                        ray_u = (0.0, 1.0 if dy_a > 0.0 else -1.0)
+                    if ray_u is not None:
+                        ux, uy = ray_u
+                        keep_mid = False
+                        if snap_type == "midpoint":
+                            vx = snapped_pt[0] - anchor[0]
+                            vy = snapped_pt[1] - anchor[1]
+                            along = vx * ux + vy * uy
+                            perp_d = abs(vx * (-uy) + vy * ux)
+                            if perp_d <= 1e-3 and along > 1e-4:
+                                keep_mid = True
+                        if not keep_mid:
+                            t_cursor = dx_a * ux + dy_a * uy
+                            ray_hit = self.snap_manager.snap_ray_to_walls(
+                                anchor[0], anchor[1], ux, uy, t_cursor, others
+                            )
+                            if ray_hit is not None:
+                                snapped_pt, snap_type = ray_hit
 
                 # Check angle snapping against any connected walls if snap_type was none
                 if snap_type == "none":
@@ -918,6 +1037,10 @@ class EditEventsMixin:
 
         # Handle whole-room dragging - moves all vertices together
         if getattr(self, "dragging_room", None):
+            if not getattr(self, "_room_drag_moved", True):
+                if not self._passed_drag_threshold(offset_x, offset_y):
+                    return
+                self._room_drag_moved = True
             pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
 
             # Calculate current position in model coordinates
@@ -998,6 +1121,11 @@ class EditEventsMixin:
             mx, my = self.device_to_model(current_device_x, current_device_y, pixels_per_inch)
             ang = math.degrees(math.atan2(my - fix.y, mx - fix.x)) - 90.0
             fix.rotation = (round(ang / 15.0) * 15.0) % 360.0
+            if hasattr(self, "_get_structural_visible_walls"):
+                from ..geometry.design_checks import clamp_fixture_out_of_walls
+                clamp_fixture_out_of_walls(
+                    fix, self._get_structural_visible_walls(), orig_pos=(fix.x, fix.y)
+                )
             self.queue_draw()
             return
 
@@ -1009,12 +1137,18 @@ class EditEventsMixin:
             dx = current_model[0] - self.fixture_drag_start_model[0]
             dy = current_model[1] - self.fixture_drag_start_model[1]
 
-            from ..fixtures_catalog import resolve_fixture_surface, snap_fixture_to_walls
+            from ..fixtures_catalog import (
+                resolve_fixture_surface,
+                snap_fixture_to_fixtures,
+                snap_fixture_to_walls,
+            )
 
+            self.fixture_snap_guide = None
             snap_shift = (0.0, 0.0)
             if getattr(getattr(self, "snap_manager", None), "snap_enabled", True):
                 walls = self._get_visible_walls() if hasattr(self, "_get_visible_walls") else []
                 best_mag = float("inf")
+                wall_snapped = False
                 for fix, ox, oy, orig_rot in self.dragging_fixtures:
                     cand_x, cand_y = ox + dx, oy + dy
                     sx, sy, _srot, wall_hit = snap_fixture_to_walls(
@@ -1022,16 +1156,64 @@ class EditEventsMixin:
                         snap_dist=14.0, current_rotation=orig_rot, symbol_type=fix.symbol_type,
                     )
                     if wall_hit is not None:
+                        wall_snapped = True
                         mag = math.hypot(sx - cand_x, sy - cand_y)
                         if mag < best_mag:
                             best_mag = mag
                             snap_shift = (sx - cand_x, sy - cand_y)
 
+                dragged_objs = [f for f, *_ in self.dragging_fixtures]
+                other_fixtures = (
+                    self._get_visible_fixtures(exclude=dragged_objs)
+                    if hasattr(self, "_get_visible_fixtures")
+                    else []
+                )
+                if other_fixtures:
+                    best_f_mag = float("inf")
+                    best_f_shift = (0.0, 0.0)
+                    best_guide = None
+                    for fix, ox, oy, orig_rot in self.dragging_fixtures:
+                        cand_x = ox + dx + snap_shift[0]
+                        cand_y = oy + dy + snap_shift[1]
+                        fsx, fsy, _frot, f_hit, guide = snap_fixture_to_fixtures(
+                            cand_x,
+                            cand_y,
+                            fix.width,
+                            fix.depth,
+                            orig_rot,
+                            other_fixtures,
+                            snap_dist=10.0,
+                            wall_snapped=wall_snapped,
+                            allow_rotate=False,
+                            symbol_type=fix.symbol_type,
+                            elevation=fix.elevation,
+                            height=fix.height,
+                        )
+                        if f_hit is not None:
+                            mag = math.hypot(fsx - cand_x, fsy - cand_y)
+                            if mag < best_f_mag:
+                                best_f_mag = mag
+                                best_f_shift = (fsx - cand_x, fsy - cand_y)
+                                best_guide = guide
+                    if best_guide is not None:
+                        snap_shift = (
+                            snap_shift[0] + best_f_shift[0],
+                            snap_shift[1] + best_f_shift[1],
+                        )
+                        self.fixture_snap_guide = best_guide
+
             rooms = getattr(self, "rooms", [])
+            structural_walls = (
+                self._get_structural_visible_walls()
+                if hasattr(self, "_get_structural_visible_walls")
+                else []
+            )
+            from ..geometry.design_checks import clamp_fixture_out_of_walls
             for fix, ox, oy, orig_rot in self.dragging_fixtures:
                 fix.x = ox + dx + snap_shift[0]
                 fix.y = oy + dy + snap_shift[1]
                 fix.rotation = orig_rot
+                clamp_fixture_out_of_walls(fix, structural_walls, orig_pos=(ox, oy))
                 resolve_fixture_surface(fix, rooms)
             self.queue_draw()
             return
@@ -1046,16 +1228,49 @@ class EditEventsMixin:
             dy = current_model[1] - self.fixture_drag_start_model[1]
             ox, oy, orig_rot = self.dragging_fixture_start_pos
             nx, ny = ox + dx, oy + dy
-            from ..fixtures_catalog import resolve_fixture_surface, snap_fixture_to_walls
+            from ..fixtures_catalog import (
+                resolve_fixture_surface,
+                snap_fixture_to_fixtures,
+                snap_fixture_to_walls,
+            )
+            from ..geometry.design_checks import clamp_fixture_out_of_walls
+            self.fixture_snap_guide = None
             if getattr(getattr(self, "snap_manager", None), "snap_enabled", True):
-                sx, sy, rot, _ = snap_fixture_to_walls(
+                sx, sy, rot, wall_hit = snap_fixture_to_walls(
                     nx, ny, fix.width, fix.depth,
                     self._get_visible_walls() if hasattr(self, "_get_visible_walls") else [],
                     snap_dist=20.0, current_rotation=orig_rot, symbol_type=fix.symbol_type,
                 )
+                other_fixtures = (
+                    self._get_visible_fixtures(exclude=[fix])
+                    if hasattr(self, "_get_visible_fixtures")
+                    else []
+                )
+                sx, sy, rot, _fix_hit, snap_guide = snap_fixture_to_fixtures(
+                    sx,
+                    sy,
+                    fix.width,
+                    fix.depth,
+                    rot,
+                    other_fixtures,
+                    snap_dist=10.0,
+                    wall_snapped=(wall_hit is not None),
+                    allow_rotate=(wall_hit is None),
+                    symbol_type=fix.symbol_type,
+                    elevation=fix.elevation,
+                    height=fix.height,
+                    exclude=[fix],
+                )
                 fix.x, fix.y, fix.rotation = sx, sy, rot
+                self.fixture_snap_guide = snap_guide
             else:
                 fix.x, fix.y = nx, ny
+            structural_walls = (
+                self._get_structural_visible_walls()
+                if hasattr(self, "_get_structural_visible_walls")
+                else []
+            )
+            clamp_fixture_out_of_walls(fix, structural_walls, orig_pos=(ox, oy))
             resolve_fixture_surface(fix, getattr(self, "rooms", []))
             self.queue_draw()
             return
@@ -1180,6 +1395,10 @@ class EditEventsMixin:
 
         # Handle wall dragging
         if getattr(self, "dragging_wall", None):
+            if not getattr(self, "_wall_drag_moved", True):
+                if not self._passed_drag_threshold(offset_x, offset_y):
+                    return
+                self._wall_drag_moved = True
             pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
             T = self.zoom * pixels_per_inch
 
@@ -1338,6 +1557,7 @@ class EditEventsMixin:
                         if hasattr(self, "is_object_on_locked_layer") and self.is_object_on_locked_layer(check_wall):
                             continue
 
+                    raw_ratio = 0.5
                     if is_curved_wall(check_wall):
                         raw_ratio, dist, _ = arc_wall_project(check_wall, (target_x, target_y))
                     else:
@@ -1361,7 +1581,19 @@ class EditEventsMixin:
                             if wall_len_sq > 0:
                                 dot = (
                                     target_x - check_wall.start[0]) * wx + (target_y - check_wall.start[1]) * wy
-                                best_ratio = clamp_opening_ratio(check_wall, dot / wall_len_sq, opening_width)
+                                left_ext = None
+                                right_ext = None
+                                is_pocket = item["type"] == "door" and getattr(obj, "door_type", "") == "pocket"
+                                if is_pocket and opening_width is not None:
+                                    from ..geometry.wall_chain import pocket_door_extents
+                                    left_ext, right_ext = pocket_door_extents(
+                                        float(opening_width), getattr(obj, "swing", "left")
+                                    )
+                                # Host is chosen by the opening's centre so it can straddle a split.
+                                best_wall, best_ratio = resolve_opening_on_chain(
+                                    check_wall, dot / wall_len_sq, opening_width,
+                                    self._opening_candidate_walls(),
+                                    left_ext=left_ext, right_ext=right_ext)
                             else:
                                 best_ratio = 0.5
 

@@ -1,5 +1,16 @@
+import math
+from types import SimpleNamespace
+
 import cairo
+from ..geometry.room_holes import sync_stair_holes
+from ..geometry.room_summary import format_room_tag_lines, polygon_label_anchor
 from ..geometry.wall_joins import wall_join_polygon
+from ..Printing.print_settings import resolve_stroke_width
+from ..scene_ir import (
+    compute_cutout_railing_segments,
+    compute_stair_footprint_parts,
+    parse_estisketch_canvas,
+)
 from .floor_patterns import draw_floor_pattern, pattern_base_color
 
 
@@ -42,7 +53,13 @@ def _fill_mismatched_wall_joins(cr, wall_set, is_visible, get_opacity):
         cr.restore()
 
 
-def _draw_wall_side_accents(cr, wall_set, is_visible, get_opacity):
+def _draw_wall_side_accents(
+    cr,
+    wall_set,
+    is_visible,
+    get_opacity,
+    bb_line_width: float = 0.7,
+):
     """Draw optional per-side finish colors and baseboard trim indicators on straight and curved walls."""
     import math
     from ..geometry.arc_wall import arc_wall_face_radii, arc_wall_params
@@ -90,7 +107,7 @@ def _draw_wall_side_accents(cr, wall_set, is_visible, get_opacity):
                     cr.stroke()
                 if has_bb:
                     r_bb = max(1e-3, face_r + rad_sign * 0.5)
-                    cr.set_line_width(0.7)
+                    cr.set_line_width(bb_line_width)
                     cr.set_source_rgba(0.55, 0.35, 0.18, opacity * 0.85)
                     if angle_diff < 0:
                         cr.arc_negative(cx, cy, r_bb, start_angle, end_angle)
@@ -128,7 +145,7 @@ def _draw_wall_side_accents(cr, wall_set, is_visible, get_opacity):
                 cr.stroke()
             if has_bb:
                 off = sign * (half_w + 0.5)
-                cr.set_line_width(0.7)
+                cr.set_line_width(bb_line_width)
                 cr.set_source_rgba(0.55, 0.35, 0.18, opacity * 0.85)
                 cr.move_to(x1 + nx * off, y1 + ny * off)
                 cr.line_to(x2 + nx * off, y2 + ny * off)
@@ -189,6 +206,9 @@ def draw_walls(self, cr):
                 continue
 
             width_user = wall.width
+            if width_user <= 0 and getattr(self, "_print_line_weights", None) is not None:
+                ppi = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+                width_user = resolve_stroke_width(self, "walls_outline", 1.0, self.zoom * ppi)
             opacity = get_opacity(wall)
 
             should_start_new = True
@@ -285,7 +305,11 @@ def draw_walls(self, cr):
             cr.stroke()
 
         _fill_mismatched_wall_joins(cr, wall_set, is_visible, get_opacity)
-        _draw_wall_side_accents(cr, wall_set, is_visible, get_opacity)
+        bb_lw = 0.7
+        if getattr(self, "_print_line_weights", None) is not None:
+            ppi = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+            bb_lw = resolve_stroke_width(self, "walls_outline", 0.7, self.zoom * ppi, factor=0.7)
+        _draw_wall_side_accents(cr, wall_set, is_visible, get_opacity, bb_line_width=bb_lw)
 
     # Draw active drawing chain
     active_chain = []
@@ -313,6 +337,9 @@ def draw_walls(self, cr):
                 continue
 
             width_user = wall.width
+            if width_user <= 0 and getattr(self, "_print_line_weights", None) is not None:
+                ppi = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+                width_user = resolve_stroke_width(self, "walls_outline", 1.0, self.zoom * ppi)
             opacity = get_opacity(wall)
 
             should_start_new = True
@@ -629,7 +656,8 @@ def _clip_outside_holes(cr, room, skip=None):
 def draw_rooms(self, cr, zoom_transform):
     from ..geometry.room_holes import sync_stair_holes
     sync_stair_holes(self)  # keep stair-derived holes current
-    cr.set_line_width(1.0 / zoom_transform)
+    room_lw = resolve_stroke_width(self, "rooms", 1.0, zoom_transform)
+    cr.set_line_width(room_lw)
 
     def is_visible(obj):
         if hasattr(self, 'is_object_on_visible_layer'):
@@ -666,6 +694,11 @@ def draw_rooms(self, cr, zoom_transform):
                 _clip_outside_holes(cr, room)
                 _poly_path(cr, room.points)
                 cr.clip()
+                pattern_lw = (
+                    resolve_stroke_width(self, "floor_patterns", 0.6, zoom_transform)
+                    if getattr(self, "_print_line_weights", None) is not None
+                    else None
+                )
                 draw_floor_pattern(
                     cr,
                     room.points,
@@ -674,6 +707,7 @@ def draw_rooms(self, cr, zoom_transform):
                     getattr(room, "pattern_scale", 1.0),
                     zoom_transform,
                     opacity=opacity,
+                    line_width_override=pattern_lw,
                 )
                 cr.restore()
 
@@ -714,7 +748,9 @@ def draw_rooms(self, cr, zoom_transform):
                 
                 # Draw diagonal hatching lines
                 cr.set_source_rgba(0.6, 0.6, 0.6, opacity * 0.5)
-                cr.set_line_width(0.5 / zoom_transform)
+                cr.set_line_width(
+                    resolve_stroke_width(self, "floor_patterns", 0.5, zoom_transform, factor=0.8)
+                )
                 spacing = 12  # inches between hatch lines
                 
                 # Diagonal lines from bottom-left to top-right
@@ -755,6 +791,156 @@ def draw_rooms(self, cr, zoom_transform):
         cr.restore()
 
 
+def _rounded_rect_path(
+    cr: cairo.Context,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    radius: float,
+) -> None:
+    """Trace a rounded rectangle path in current user coordinates."""
+    r = max(0.0, min(radius, width * 0.5, height * 0.5))
+    cr.new_sub_path()
+    cr.arc(x + width - r, y + r, r, -math.pi * 0.5, 0.0)
+    cr.arc(x + width - r, y + height - r, r, 0.0, math.pi * 0.5)
+    cr.arc(x + r, y + height - r, r, math.pi * 0.5, math.pi)
+    cr.arc(x + r, y + r, r, math.pi, math.pi * 1.5)
+    cr.close_path()
+
+
+def draw_room_tags(
+    self,
+    cr: cairo.Context,
+    zoom_transform: float,
+    printing: bool = False,
+) -> None:
+    """Render room tags (number, name, net area, optional perimeter) on 2D canvas and prints."""
+    cfg = getattr(self, "config", None)
+    if not getattr(cfg, "SHOW_ROOM_TAGS", True):
+        return
+
+    sync_stair_holes(self)
+
+    def is_visible(obj: object) -> bool:
+        if hasattr(self, "is_object_on_visible_layer"):
+            return bool(self.is_object_on_visible_layer(obj))
+        return True
+
+    def get_opacity(obj: object) -> float:
+        if hasattr(self, "get_object_opacity"):
+            return float(self.get_object_opacity(obj))
+        return 1.0
+
+    border_lw = resolve_stroke_width(self, "rooms", 0.45, zoom_transform, factor=0.5)
+
+    for room in getattr(self, "rooms", []) or []:
+        pts = getattr(room, "points", None) or []
+        if len(pts) < 3 or not is_visible(room):
+            continue
+        if not getattr(room, "show_tag", True):
+            continue
+
+        lines = format_room_tag_lines(
+            room,
+            show_name=True,
+            show_number=True,
+            show_area=bool(getattr(room, "show_area", True)),
+            show_perimeter=bool(getattr(room, "show_perimeter", False)),
+        )
+        if not lines:
+            continue
+
+        active_holes = [
+            hole.points
+            for hole in getattr(room, "holes", []) or []
+            if not getattr(hole, "ceiling_only", False)
+            and len(getattr(hole, "points", []) or []) >= 3
+        ]
+        ax, ay = polygon_label_anchor(pts, active_holes)
+
+        min_x = min(p[0] for p in pts)
+        max_x = max(p[0] for p in pts)
+        min_y = min(p[1] for p in pts)
+        max_y = max(p[1] for p in pts)
+        room_w = max(1.0, max_x - min_x)
+        room_h = max(1.0, max_y - min_y)
+
+        # Base text sizes in model inches, scaled down only for compact rooms.
+        title_size = 5.2
+        sub_size = 4.2
+        scale = 1.0
+        opacity = get_opacity(room)
+
+        cr.save()
+        try:
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(title_size)
+            title_ext = cr.text_extents(lines[0])
+            max_line_w = title_ext.width
+
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+            cr.set_font_size(sub_size)
+            for sub_line in lines[1:]:
+                max_line_w = max(max_line_w, cr.text_extents(sub_line).width)
+
+            raw_box_w = max_line_w + 5.0
+            raw_box_h = title_size + len(lines[1:]) * (sub_size + 1.6) + 4.4
+            fit_x = (room_w * 0.85) / raw_box_w if raw_box_w > 0 else 1.0
+            fit_y = (room_h * 0.85) / raw_box_h if raw_box_h > 0 else 1.0
+            scale = max(0.45, min(1.0, fit_x, fit_y))
+
+            t_sz = title_size * scale
+            s_sz = sub_size * scale
+            gap = 1.6 * scale
+            pad_x = 2.6 * scale
+            pad_y = 2.0 * scale
+
+            extents: list[tuple[str, float, float, bool]] = []
+            block_w = 0.0
+            block_h = 0.0
+            for idx, text in enumerate(lines):
+                is_title = idx == 0
+                font_sz = t_sz if is_title else s_sz
+                weight = cairo.FONT_WEIGHT_BOLD if is_title else cairo.FONT_WEIGHT_NORMAL
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, weight)
+                cr.set_font_size(font_sz)
+                ext = cr.text_extents(text)
+                block_w = max(block_w, ext.width)
+                block_h += font_sz + (gap if idx > 0 else 0.0)
+                extents.append((text, ext.width, ext.x_bearing, is_title))
+
+            pill_w = block_w + 2.0 * pad_x
+            pill_h = block_h + 2.0 * pad_y
+            pill_x = ax - pill_w * 0.5
+            pill_y = ay - pill_h * 0.5
+
+            _rounded_rect_path(cr, pill_x, pill_y, pill_w, pill_h, 2.2 * scale)
+            cr.set_source_rgba(1.0, 1.0, 1.0, (0.90 if printing else 0.82) * opacity)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.24, 0.30, 0.38, 0.35 * opacity)
+            cr.set_line_width(border_lw)
+            cr.stroke()
+
+            cursor_y = pill_y + pad_y
+            for idx, (text, text_w, x_bearing, is_title) in enumerate(extents):
+                font_sz = t_sz if is_title else s_sz
+                weight = cairo.FONT_WEIGHT_BOLD if is_title else cairo.FONT_WEIGHT_NORMAL
+                cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, weight)
+                cr.set_font_size(font_sz)
+                if is_title:
+                    cr.set_source_rgba(0.10, 0.14, 0.20, opacity)
+                else:
+                    cr.set_source_rgba(0.28, 0.35, 0.44, opacity)
+                baseline_y = cursor_y + font_sz * 0.84
+                text_x = ax - (text_w * 0.5) - x_bearing
+                cr.move_to(text_x, baseline_y)
+                cr.show_text(text)
+                cursor_y += font_sz + (gap if idx < len(extents) - 1 else 0.0)
+        finally:
+            cr.restore()
+
+
 def _polygon_centroid(pts):
     """Return ``(cx, cy)`` area-weighted centroid of a simple polygon, falling back to vertex mean."""
     n = len(pts)
@@ -787,8 +973,43 @@ def _pt_in_poly(pt, pts) -> bool:
     return inside
 
 
+def _draw_guardrail_segments(cr, segments, zoom_transform, opacity):
+    """Draw 2D guardrail double bars and corner/intermediate posts for ``segments`` (inches)."""
+    if not segments:
+        return
+    cr.save()
+    try:
+        cr.set_dash([])
+        rail_half_w = 1.15
+        bar_w = max(0.75 / zoom_transform, 0.35)
+        post_r = max(1.1 / zoom_transform, 1.0)
+        for p0, p1 in segments:
+            dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+            seg_len = math.hypot(dx, dy)
+            if seg_len < 1.0:
+                continue
+            nx, ny = (-dy / seg_len) * rail_half_w, (dx / seg_len) * rail_half_w
+            cr.set_source_rgba(0.28, 0.22, 0.16, opacity)
+            cr.set_line_width(bar_w)
+            for sgn in (-1.0, 1.0):
+                cr.move_to(p0[0] + sgn * nx, p0[1] + sgn * ny)
+                cr.line_to(p1[0] + sgn * nx, p1[1] + sgn * ny)
+            cr.stroke()
+
+            post_count = max(1, int(math.ceil(seg_len / 48.0)))
+            cr.set_source_rgba(0.18, 0.15, 0.12, opacity)
+            for idx in range(post_count + 1):
+                frac = idx / post_count
+                px = p0[0] + dx * frac
+                py = p0[1] + dy * frac
+                cr.arc(px, py, post_r, 0.0, 6.283185307179586)
+                cr.fill()
+    finally:
+        cr.restore()
+
+
 def draw_floor_openings(self, cr, zoom_transform, printing=False):
-    """Draw manual FloorOpening objects (dashed/solid border, architectural X-cross, label) and tool preview."""
+    """Draw manual FloorOpening objects, cutout guardrails, X-crosses, labels, and preview."""
     def is_visible(obj):
         if hasattr(self, 'is_object_on_visible_layer'):
             return self.is_object_on_visible_layer(obj)
@@ -799,7 +1020,17 @@ def draw_floor_openings(self, cr, zoom_transform, printing=False):
             return self.get_object_opacity(obj)
         return 1.0
 
-    for opening in getattr(self, "floor_openings", []):
+    raw_openings = list(getattr(self, "floor_openings", []))
+    raw_stairs = list(getattr(self, "stairs", []))
+    needs_guardrails = any(
+        getattr(op, "has_railing", False) and not getattr(op, "ceiling_only", False)
+        for op in raw_openings
+    ) or any(getattr(st, "has_opening_railing", False) for st in raw_stairs)
+    parsed = parse_estisketch_canvas(self) if needs_guardrails else None
+    parsed_fo_by_id = {fo.identifier: fo for fo in parsed.floor_openings} if parsed else {}
+    parsed_st_by_id = {st.identifier: st for st in parsed.stairs} if parsed else {}
+
+    for opening in raw_openings:
         pts = getattr(opening, "points", None) or []
         if len(pts) < 3 or not is_visible(opening):
             continue
@@ -821,7 +1052,7 @@ def draw_floor_openings(self, cr, zoom_transform, printing=False):
             cr.fill()
 
         # Crisp opening outline (dashed blue-slate for ceiling-only; dashed/charcoal for full floor cutout)
-        cr.set_line_width(1.5 / zoom_transform)
+        cr.set_line_width(resolve_stroke_width(self, "rooms", 1.5, zoom_transform))
         if ceiling_only:
             cr.set_source_rgba(0.22, 0.44, 0.68, opacity * 0.9)
             cr.set_dash([6.0 / zoom_transform, 4.0 / zoom_transform])
@@ -836,7 +1067,7 @@ def draw_floor_openings(self, cr, zoom_transform, printing=False):
             cr.save()
             _poly_path(cr, pts)
             cr.clip()
-            cr.set_line_width(0.9 / zoom_transform)
+            cr.set_line_width(resolve_stroke_width(self, "rooms", 0.9, zoom_transform, factor=0.6))
             if ceiling_only:
                 cr.set_source_rgba(0.28, 0.48, 0.70, opacity * 0.75)
                 cr.set_dash([5.0 / zoom_transform, 4.0 / zoom_transform])
@@ -893,6 +1124,45 @@ def draw_floor_openings(self, cr, zoom_transform, printing=False):
                 cr.restore()
 
         cr.restore()
+        if (
+            not ceiling_only
+            and getattr(opening, "has_railing", False)
+            and parsed is not None
+        ):
+            p_fo = parsed_fo_by_id.get(getattr(opening, "identifier", ""))
+            fo_lvl = p_fo.level_id if p_fo is not None else ""
+            segs = compute_cutout_railing_segments(
+                list(pts), fo_lvl, parsed.walls, parsed.stairs
+            )
+            _draw_guardrail_segments(cr, segs, zoom_transform, opacity)
+
+    # Guardrails around stair floor cutouts on the destination upper level
+    if parsed is not None:
+        layers = list(getattr(self, "layers", []))
+        for st in raw_stairs:
+            if not getattr(st, "has_opening_railing", False):
+                continue
+            p_st = parsed_st_by_id.get(getattr(st, "identifier", ""))
+            if p_st is None or not p_st.end_level_id:
+                continue
+            end_layers = [
+                lyr for lyr in layers if getattr(lyr, "level_id", "") == p_st.end_level_id
+            ]
+            if end_layers and not any(
+                is_visible(SimpleNamespace(layer_id=lyr.id, visible=getattr(lyr, "visible", True)))
+                for lyr in end_layers
+            ):
+                continue
+            opacity = (
+                get_opacity(SimpleNamespace(layer_id=end_layers[0].id))
+                if end_layers
+                else get_opacity(st)
+            )
+            for part in compute_stair_footprint_parts(p_st):
+                segs = compute_cutout_railing_segments(
+                    part, p_st.end_level_id, parsed.walls, parsed.stairs
+                )
+                _draw_guardrail_segments(cr, segs, zoom_transform, opacity)
 
     # In-progress rubber-band preview while drawing
     cur_pts = getattr(self, "current_opening_points", None)
@@ -980,7 +1250,7 @@ def draw_footers(self, cr):
     cr.save()
     # Earthy brown
     cr.set_source_rgba(0.5, 0.4, 0.3, 0.8)
-    cr.set_line_width(2.0 / zoom_transform) # consistent thin line
+    cr.set_line_width(resolve_stroke_width(self, "footers", 2.0, zoom_transform)) # consistent thin line
     
     # Dashed line
     dash_len = 6.0 / zoom_transform

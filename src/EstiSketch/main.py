@@ -1,11 +1,20 @@
 import gi
-import os
 import json
-from typing import Optional, Callable
+import os
+from pathlib import Path
+import sys
+from typing import Callable, Optional
+import warnings
+import xml.etree.ElementTree as ET
+import zipfile
 gi.require_version('Gtk', '4.0')
-from gi.repository import Gtk, Gdk, Gio, GdkPixbuf, GObject
+from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, GObject
+from .version import __version__
+from .autosave import AutoSaveManager, RecoveryEntry  # noqa: E402
 from .project_io import save_project, open_project
-from .sh3d_importer import import_sh3d
+from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
+from .sh3d_exporter import export_sh3d  # noqa: E402
+from .sh3d_importer import apply_sh3d_import_to_canvas, import_sh3d  # noqa: E402
 from .file_menu import create_file_menu
 from .Dialogs.properties_dock import PropertiesDock
 from .Dialogs import help_dialog
@@ -14,10 +23,25 @@ from .Dialogs import estimate_materials
 from .Dialogs import takeoff_dialog
 from .Dialogs import manage_materials
 from .Dialogs import settings_ui
+from .Dialogs import recovery_dialog  # noqa: E402
+from .Dialogs import bug_report_dialog  # noqa: E402
+from .Dialogs import image_export_dialog  # noqa: E402
+from .Dialogs import summary_panel  # noqa: E402
+from .Dialogs import layout_checks_dialog
+from .Dialogs import floor_plan_generator_dialog
+from .Dialogs.file_dialogs import open_file_dialog  # noqa: E402
+from .floor_plan_generator import GeneratedFloorPlan, populate_canvas_from_plan
 from .Printing import print_dialog
 from .Canvas import canvas_area
+from .Canvas.project_reset import reset_canvas_content
+from .components import CustomAsset
 from . import toolbar
 from . import config
+from . import blender_bridge
+from .blender_bridge.live_delta import DeltaWatcher, apply_live_delta
+from . import esk_archive
+from . import native_3d
+from .View3D import Viewport3DWidget
 from types import SimpleNamespace
 
 class EstimatorApp(Gtk.Application):
@@ -42,7 +66,15 @@ class EstimatorApp(Gtk.Application):
         # Track if the canvas is dirty (modified)
         self.is_dirty = False
         # This is a list of recently opened files.
-        self.recent_files = getattr(self.config, 'RECENT_FILES', [])
+        self.recent_files = list(getattr(self.config, 'RECENT_FILES', []) or [])
+        self._blender_watcher: Optional[DeltaWatcher] = None
+        self._blender_poll_id: Optional[int] = None
+        self.autosave_manager = AutoSaveManager()
+        self._autosave_timer_id: Optional[int] = None
+        self._content_revision: int = 0
+        self._last_autosaved_revision: int = 0
+        self._help_window: Optional[Gtk.Window] = None
+        self._summary_window: Optional[Gtk.Window] = None
 
     def do_startup(self) -> None:
         """
@@ -62,10 +94,35 @@ class EstimatorApp(Gtk.Application):
         new_action.connect("activate", self.on_new)
         self.add_action(new_action)
 
+        # Auto-populate multi-option / multi-style floor plan generator
+        gen_plan_action = Gio.SimpleAction.new("generate_floor_plan", None)
+        gen_plan_action.connect("activate", self.on_generate_floor_plan)
+        self.add_action(gen_plan_action)
+
         # Print / export PDF
         print_action = Gio.SimpleAction.new("print", None)
         print_action.connect("activate", lambda a, p: self.on_print())
         self.add_action(print_action)
+
+        # Export 2D / 3D image (PNG / JPG)
+        export_image_action = Gio.SimpleAction.new("export_image", None)
+        export_image_action.connect("activate", self.on_export_image)
+        self.add_action(export_image_action)
+
+        # Open 3D in Blender / Home Builder 5
+        open_blender_action = Gio.SimpleAction.new("open_in_blender", None)
+        open_blender_action.connect("activate", self.on_open_in_blender)
+        self.add_action(open_blender_action)
+
+        # Export 3D .glb
+        export_glb_action = Gio.SimpleAction.new("export_glb", None)
+        export_glb_action.connect("activate", self.on_export_glb)
+        self.add_action(export_glb_action)
+
+        # Import 3D asset (.glb / .gltf / .obj)
+        import_asset_action = Gio.SimpleAction.new("import_3d_asset", None)
+        import_asset_action.connect("activate", self.on_import_3d_asset)
+        self.add_action(import_asset_action)
 
         # Open project
         open_action = Gio.SimpleAction.new("open", None)
@@ -77,10 +134,33 @@ class EstimatorApp(Gtk.Application):
         settings_action.connect("activate", self.on_settings_clicked)
         self.add_action(settings_action)
 
+        # In-app bug reporter
+        report_bug_action = Gio.SimpleAction.new("report_bug", None)
+        report_bug_action.connect("activate", self.on_report_bug)
+        self.add_action(report_bug_action)
+
+        # Architectural layout checks
+        layout_checks_action = Gio.SimpleAction.new("layout_checks", None)
+        layout_checks_action.connect("activate", self.on_layout_checks)
+        self.add_action(layout_checks_action)
+
+        # Basic Project Summary window
+        summary_action = Gio.SimpleAction.new("project_summary", None)
+        summary_action.connect("activate", self.on_project_summary)
+        self.add_action(summary_action)
+
         # Open recent project
         recent_action = Gio.SimpleAction.new("open_recent", None)
         recent_action.connect("activate", self.on_open_recent)
         self.add_action(recent_action)
+
+        # Open built-in sample project
+        open_sample_action = Gio.SimpleAction.new(
+            "open_sample_project",
+            GLib.VariantType.new("s"),
+        )
+        open_sample_action.connect("activate", self.on_open_sample_project)
+        self.add_action(open_sample_action)
 
         # Clear recent files
         clear_recent_action = Gio.SimpleAction.new("clear_recent", None)
@@ -91,6 +171,11 @@ class EstimatorApp(Gtk.Application):
         import_action = Gio.SimpleAction.new("import_sh3d", None)
         import_action.connect("activate", self.on_import_sh3d)
         self.add_action(import_action)
+
+        # Export project as Sweet Home 3D (.sh3d)
+        export_sh3d_action = Gio.SimpleAction.new("export_sh3d", None)
+        export_sh3d_action.connect("activate", self.on_export_sh3d)
+        self.add_action(export_sh3d_action)
 
         # Import a blueprint image as a drawing underlay.
         import_bp_action = Gio.SimpleAction.new("import_blueprint", None)
@@ -191,19 +276,40 @@ class EstimatorApp(Gtk.Application):
         file_menu_button = create_file_menu(self)
         # save a reference so we can anchor the recent‑files popover
         self.file_menu_button = file_menu_button
-        # Pack the menu button in a horizontal box to simulate a menu bar area.
-        header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        header_box.append(file_menu_button)
+        # Top header bar with file menu on the left and 2D | Split | 3D switcher centered.
+        header_box = Gtk.CenterBox()
+        header_box.set_start_widget(file_menu_button)
+
+        view_switcher = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        view_switcher.add_css_class("linked")
+        self._view_mode_buttons: dict[str, Gtk.ToggleButton] = {}
+        first_view_btn: Optional[Gtk.ToggleButton] = None
+        for mode_key, mode_label in (("2d", "2D"), ("split", "Split"), ("3d", "3D")):
+            vbtn = Gtk.ToggleButton(label=mode_label)
+            if first_view_btn is None:
+                first_view_btn = vbtn
+                vbtn.set_active(True)
+            else:
+                vbtn.set_group(first_view_btn)
+            vbtn.connect(
+                "toggled",
+                lambda b, m=mode_key: self.set_view_mode(m) if b.get_active() else None,
+            )
+            view_switcher.append(vbtn)
+            self._view_mode_buttons[mode_key] = vbtn
+        header_box.set_center_widget(view_switcher)
         vbox.append(header_box)
 
         self.canvas = canvas_area.create_canvas_area(self.config)
+        self.viewport_3d = Viewport3DWidget(
+            self.canvas,
+            on_export_glb=self.show_export_glb_dialog,
+            on_export_image=lambda: self.show_image_export_dialog(initial_source="3d"),
+        )
+        self.view_mode: str = "2d"
+        self.canvas.connect("content-changed", self._on_canvas_content_changed)
 
-        self.canvas.connect(
-            'selection-changed',
-            lambda canvas, selected: (
-                hasattr(self, 'properties_dock') and 
-                self.properties_dock and 
-                self.properties_dock.refresh_tabs(selected)))
+        self.canvas.connect("selection-changed", self._on_canvas_selection_changed)
 
         # Define toggle callbacks.
 
@@ -377,8 +483,18 @@ class EstimatorApp(Gtk.Application):
         self.toolset_info["dropdown"].connect(
             "notify::selected", self.on_toolset_changed)
 
+        self.workspace_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.workspace_paned.set_hexpand(True)
+        self.workspace_paned.set_vexpand(True)
+        self.workspace_paned.set_resize_start_child(True)
+        self.workspace_paned.set_resize_end_child(True)
+        self.workspace_paned.set_shrink_start_child(True)
+        self.workspace_paned.set_shrink_end_child(True)
+        self.workspace_paned.set_start_child(self.canvas)
+        self.viewport_3d.set_visible(False)
+
         main_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
-        main_paned.set_start_child(self.canvas)
+        main_paned.set_start_child(self.workspace_paned)
         self.main_paned = main_paned
 
         # Only show properties panel if enabled in config
@@ -469,7 +585,8 @@ class EstimatorApp(Gtk.Application):
         key_controller.connect("key-pressed", self.on_key_pressed)
         self.window.add_controller(key_controller)
 
-        self.properties_dock.refresh_tabs(self.canvas.selected_items)
+        if hasattr(self, "properties_dock") and self.properties_dock:
+            self.properties_dock.refresh_tabs(self.canvas.selected_items)
 
         self.window.present()
 
@@ -488,7 +605,11 @@ class EstimatorApp(Gtk.Application):
         # Connect the "destroy" signal to check for unsaved changes.
         self.window.connect("close-request", self.on_close_request)
 
-    def on_status_update(self, canvas: canvas_area, message: str) -> None:
+        # Start periodic auto-save and check for crash-recovery snapshots.
+        self._configure_autosave_timer()
+        GLib.idle_add(self._check_crash_recovery)
+
+    def on_status_update(self, canvas: canvas_area.CanvasArea, message: str) -> None:
         """Update the status bar text."""
         self.status_label.set_label(message)
 
@@ -520,6 +641,11 @@ class EstimatorApp(Gtk.Application):
             self.toolset_info["set_visibility"](toolset_name)
             print(f"Switched to toolset: {toolset_name}")
     
+    def _on_canvas_content_changed(self, _canvas: object) -> None:
+        """Track content revision increments and mark the 3D viewport dirty."""
+        self._content_revision += 1
+        self.viewport_3d.mark_dirty()
+
     def update_dirty_state(self, is_dirty: bool) -> None:
         """
         Update the application's dirty state and visual indicator.
@@ -529,7 +655,11 @@ class EstimatorApp(Gtk.Application):
         shown in red, while a clean state is shown in green.
         """
         self.is_dirty = is_dirty
-        
+        if is_dirty:
+            self._content_revision += 1
+        else:
+            self._last_autosaved_revision = self._content_revision
+
         context = self.dirty_indicator.get_style_context()
         if context.has_class("success"):
             context.remove_class("success")
@@ -542,6 +672,111 @@ class EstimatorApp(Gtk.Application):
         else:
             context.add_class("success")
             self.dirty_indicator.set_tooltip_text("All changes saved")
+
+    def _stop_autosave_timer(self) -> None:
+        """Cancel any active periodic auto-save GLib timer."""
+        if self._autosave_timer_id is not None:
+            GLib.source_remove(self._autosave_timer_id)
+            self._autosave_timer_id = None
+
+    def _configure_autosave_timer(self) -> None:
+        """Start or reschedule the periodic auto-save timer from settings."""
+        self._stop_autosave_timer()
+        if not getattr(self.config, "ENABLE_AUTO_SAVE", True):
+            return
+        try:
+            interval_min = int(getattr(self.config, "AUTO_SAVE_INTERVAL", 5) or 5)
+        except (TypeError, ValueError):
+            interval_min = 5
+        interval_min = max(1, min(60, interval_min))
+        self._autosave_timer_id = GLib.timeout_add_seconds(
+            interval_min * 60,
+            self._on_autosave_tick,
+        )
+
+    def _on_autosave_tick(self) -> bool:
+        """Periodically snapshot unsaved edits for crash recovery."""
+        if not getattr(self.config, "ENABLE_AUTO_SAVE", True):
+            self._autosave_timer_id = None
+            return False
+        if not self.is_dirty or self._content_revision == self._last_autosaved_revision:
+            return True
+        try:
+            self.canvas.views_3d = self.viewport_3d.get_view_state()
+            win_w = self.window.get_width() if self.window else int(self.config.WINDOW_WIDTH)
+            win_h = self.window.get_height() if self.window else int(self.config.WINDOW_HEIGHT)
+            self.autosave_manager.write_autosave(
+                self.canvas,
+                win_w,
+                win_h,
+                source_filepath=self.current_filepath or "",
+            )
+            self._last_autosaved_revision = self._content_revision
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint("Auto-saved recovery snapshot")
+        except (OSError, ValueError, RuntimeError) as exc:
+            warnings.warn(f"Auto-save failed: {exc}", UserWarning)
+        return True
+
+    def _check_crash_recovery(self) -> bool:
+        """Check at startup for orphaned auto-save snapshots and prompt recovery."""
+        entries = self.autosave_manager.find_recoverable_sessions()
+        if not entries or not self.window:
+            return False
+        recovery_dialog.show_recovery_dialog(
+            self.window,
+            entries,
+            on_recover=self._recover_autosave_entry,
+            on_discard_all=self.autosave_manager.discard_all_recovery_entries,
+        )
+        return False
+
+    def _recover_autosave_entry(self, entry: RecoveryEntry) -> None:
+        """Load a crash-recovery snapshot into the editor as unsaved work."""
+        try:
+            self._stop_blender_watcher()
+            open_project(self.canvas, str(entry.snapshot_path))
+            if entry.source_filepath and os.path.exists(entry.source_filepath):
+                self.current_filepath = entry.source_filepath
+            else:
+                self.current_filepath = None
+            if hasattr(self.canvas, "undo_stack"):
+                self.canvas.undo_stack.clear()
+            if hasattr(self.canvas, "redo_stack"):
+                self.canvas.redo_stack.clear()
+            self.canvas.save_state()
+            self._refresh_sidebar_layers()
+            self.viewport_3d.reset_for_new_project(
+                getattr(self.canvas, "views_3d", {})
+            )
+            self.canvas.queue_draw()
+            self.update_dirty_state(True)
+
+            win_w = self.window.get_width() if self.window else int(self.config.WINDOW_WIDTH)
+            win_h = self.window.get_height() if self.window else int(self.config.WINDOW_HEIGHT)
+            self.autosave_manager.write_autosave(
+                self.canvas,
+                win_w,
+                win_h,
+                source_filepath=self.current_filepath or "",
+            )
+            self._last_autosaved_revision = self._content_revision
+            self.autosave_manager.discard_recovery_entry(entry)
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(
+                    f"Recovered unsaved work from {entry.project_name}"
+                )
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._show_message_dialog(
+                "Unable to Recover Project",
+                str(exc),
+                Gtk.MessageType.ERROR,
+            )
+
+    def _on_canvas_selection_changed(self, _canvas: object, selected: object) -> None:
+        if hasattr(self, "properties_dock") and self.properties_dock:
+            self.properties_dock.refresh_tabs(selected)
+        self.viewport_3d.sync_selection_from_canvas()
 
     def on_key_pressed(self, controller: Gtk.EventControllerKey, keyval: int, keycode: int, state: Gdk.ModifierType) -> bool:
         """
@@ -583,13 +818,13 @@ class EstimatorApp(Gtk.Application):
                 return True
             elif keyname == "f":
                 if self.tool_buttons["add_fixture"].get_active():
-                    open_fixture_browser()
+                    self._open_fixture_browser()
                 else:
                     self.tool_buttons["add_fixture"].set_active(True)
                 return True
             elif keyname == "k":
                 if self.tool_buttons["add_kitchen_layout"].get_active():
-                    open_kitchen_layout_dialog()
+                    self._open_kitchen_layout_dialog()
                 else:
                     self.tool_buttons["add_kitchen_layout"].set_active(True)
                 return True
@@ -843,6 +1078,12 @@ class EstimatorApp(Gtk.Application):
             elif keyname == "s":
                 self.show_save_as_dialog()
                 return True
+            elif keyname == "l":
+                self.on_layout_checks(None, None)
+                return True
+            elif keyname == "n":
+                self.on_generate_floor_plan(None, None)
+                return True
 
         return False
 
@@ -888,6 +1129,334 @@ class EstimatorApp(Gtk.Application):
             on_settings_changed=lambda: self.update_dirty_state(True),
         )
 
+    def on_export_image(self, action: Gio.SimpleAction, parameter: object) -> None:
+        """Handle File -> Export Image (PNG / JPG)... action."""
+        self.show_image_export_dialog()
+
+    def show_image_export_dialog(self, initial_source: Optional[str] = None) -> None:
+        """Open the PNG / JPG export dialog for 2D floor plans or 3D snapshots."""
+        src = initial_source or ("3d" if self.view_mode == "3d" else "2d")
+        stem = "project"
+        if self.current_filepath:
+            stem = os.path.splitext(os.path.basename(self.current_filepath))[0] or "project"
+
+        def _on_exported(path: str, nbytes: int) -> None:
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(f"Exported image ({nbytes} bytes): {path}")
+
+        image_export_dialog.show_image_export_dialog(
+            self.window,
+            self.canvas,
+            self.viewport_3d,
+            default_stem=stem,
+            initial_source=src,
+            on_exported=_on_exported,
+        )
+
+    def on_project_summary(self, action: object, parameter: object) -> None:
+        """Open or focus the non-modal Project Summary window."""
+        if self._summary_window is not None:
+            self._summary_window.present()
+            return
+        win = summary_panel.show_summary_dialog(self.window, self.canvas)
+        win.connect(
+            "close-request",
+            lambda _w: (setattr(self, "_summary_window", None), False)[1],
+        )
+        self._summary_window = win
+
+    def set_view_mode(self, mode: str) -> None:
+        """Switch central workspace between ``'2d'``, ``'split'``, and ``'3d'``."""
+        norm = mode.lower()
+        if norm not in ("2d", "split", "3d"):
+            return
+        self.view_mode = norm
+        self.workspace_paned.set_start_child(None)
+        self.workspace_paned.set_end_child(None)
+        if norm == "2d":
+            self.canvas.set_visible(True)
+            self.viewport_3d.set_visible(False)
+            self.workspace_paned.set_start_child(self.canvas)
+        elif norm == "3d":
+            self.canvas.set_visible(False)
+            self.viewport_3d.set_visible(True)
+            self.workspace_paned.set_end_child(self.viewport_3d)
+            self.viewport_3d.mark_dirty()
+        else:
+            self.canvas.set_visible(True)
+            self.viewport_3d.set_visible(True)
+            self.workspace_paned.set_start_child(self.canvas)
+            self.workspace_paned.set_end_child(self.viewport_3d)
+            alloc_w = self.workspace_paned.get_allocated_width()
+            if alloc_w > 100:
+                self.workspace_paned.set_position(alloc_w // 2)
+            self.viewport_3d.mark_dirty()
+
+    def on_export_glb(self, action: Gio.SimpleAction, parameter: object) -> None:
+        """Handle File -> Export 3D Model (.glb) action."""
+        self.show_export_glb_dialog()
+
+    def show_export_glb_dialog(self) -> None:
+        """Prompt user for a destination path and export the 3D scene as a `.glb` file."""
+        dlg = Gtk.FileDialog.new()
+        dlg.set_title("Export 3D Model (.glb)")
+        dlg.set_modal(True)
+        if self.current_filepath:
+            stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
+            dlg.set_initial_name(f"{stem}.glb")
+        else:
+            dlg.set_initial_name("house.glb")
+
+        glb_filter = Gtk.FileFilter()
+        glb_filter.set_name("glTF 2.0 Binary (*.glb)")
+        glb_filter.add_pattern("*.glb")
+        filter_store = Gio.ListStore.new(Gtk.FileFilter)
+        filter_store.append(glb_filter)
+        dlg.set_filters(filter_store)
+        dlg.set_default_filter(glb_filter)
+
+        dlg.save(self.window, None, self._on_export_glb_done, None)
+
+    def _on_export_glb_done(
+        self, obj: Gtk.FileDialog, result: Gio.AsyncResult, _user_data: object
+    ) -> None:
+        try:
+            file = obj.save_finish(result)
+        except Exception:
+            return
+        if not file:
+            return
+        path = file.get_path()
+        if not path:
+            return
+        if not path.lower().endswith(".glb"):
+            path += ".glb"
+        try:
+            nbytes = self.viewport_3d.export_glb_to_path(path)
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(f"Exported 3D model ({nbytes} bytes): {path}")
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._show_message_dialog(
+                "Unable to Export .glb", str(exc), Gtk.MessageType.ERROR
+            )
+
+    def _show_message_dialog(
+        self,
+        title: str,
+        message: str,
+        msg_type: Gtk.MessageType = Gtk.MessageType.INFO,
+    ) -> None:
+        """Display a simple modal status or error message dialog."""
+        dlg = Gtk.MessageDialog(
+            transient_for=self.window,
+            modal=True,
+            message_type=msg_type,
+            buttons=Gtk.ButtonsType.OK,
+            text=title,
+            secondary_text=message,
+        )
+        dlg.connect("response", lambda d, _r: d.destroy())
+        dlg.present()
+
+    def on_import_3d_asset(
+        self, action: Gio.SimpleAction, parameter: object
+    ) -> None:
+        """Handle File -> Import 3D Asset (.glb / .gltf / .obj)."""
+        self.show_import_3d_asset_dialog()
+
+    def show_import_3d_asset_dialog(self) -> None:
+        """Prompt user for a `.glb`, `.gltf`, or `.obj` model to place in the plan."""
+        asset_filter = Gtk.FileFilter()
+        asset_filter.set_name("3D Models (*.glb, *.gltf, *.obj)")
+        asset_filter.add_pattern("*.glb")
+        asset_filter.add_pattern("*.gltf")
+        asset_filter.add_pattern("*.obj")
+        open_file_dialog(
+            self.window,
+            "Import 3D Asset (.glb / .gltf / .obj)",
+            [asset_filter],
+            self._import_3d_asset_from_path,
+            default_filter=asset_filter,
+        )
+
+    def _import_3d_asset_from_path(self, src_path: str) -> None:
+        if not src_path:
+            return
+        try:
+            cache_dir = esk_archive.materialize_project_assets(self.canvas)
+            assets_dir = cache_dir / "assets"
+            assets_dir.mkdir(parents=True, exist_ok=True)
+            src = Path(src_path)
+            safe_stem = "".join(
+                ch if (ch.isalnum() or ch in ("-", "_")) else "_"
+                for ch in src.stem
+            ).strip("_") or "asset"
+            dest = assets_dir / f"{safe_stem}.glb"
+            counter = 1
+            while dest.exists():
+                dest = assets_dir / f"{safe_stem}_{counter}.glb"
+                counter += 1
+
+            inspection = native_3d.import_3d_asset_to_glb(src, dest)
+            glb_bytes = dest.read_bytes()
+            in_per_m = 1.0 / 0.0254
+            sil_in = [
+                (float(x) * in_per_m, float(y) * in_per_m)
+                for x, y in inspection.silhouette_2d_m
+            ]
+            asset = CustomAsset(
+                name=src.stem or "Custom 3D Asset",
+                glb_rel_path=f"assets/{dest.name}",
+                x=0.0,
+                y=0.0,
+                z=0.0,
+                rotation=0.0,
+                silhouette_2d=sil_in,
+                glb_bytes=glb_bytes,
+                level_id=getattr(self.canvas, "active_level_id", "") or "",
+                layer_id=getattr(self.canvas, "active_layer_id", "") or "",
+            )
+            self.canvas.custom_assets.append(asset)
+            self.canvas.selected_items = [
+                {"type": "custom_asset", "object": asset}
+            ]
+            self.canvas.save_state()
+            self.canvas.emit("content-changed")
+            self.canvas.queue_draw()
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(
+                    f"Imported 3D asset '{asset.name}' "
+                    f"({inspection.triangle_count} triangles)"
+                )
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._show_message_dialog(
+                "Unable to Import 3D Asset", str(exc), Gtk.MessageType.ERROR
+            )
+
+    def _stop_blender_watcher(self) -> None:
+        """Stop polling any active Blender live-sync session directory."""
+        if self._blender_poll_id is not None:
+            GLib.source_remove(self._blender_poll_id)
+            self._blender_poll_id = None
+        self._blender_watcher = None
+
+    def _start_blender_watcher(self, sync_dir: str) -> None:
+        """Begin watching ``sync_dir`` for Ctrl+S deltas written by Blender."""
+        self._stop_blender_watcher()
+        self._blender_watcher = DeltaWatcher(sync_dir)
+        self._blender_poll_id = GLib.timeout_add(750, self._poll_blender_sync)
+
+    def _poll_blender_sync(self) -> bool:
+        """Poll the active Blender sync session and apply any new save delta automatically."""
+        watcher = self._blender_watcher
+        if watcher is None:
+            self._blender_poll_id = None
+            return False
+        delta_path = watcher.poll()
+        if delta_path is None:
+            return True
+        try:
+            result = apply_live_delta(self.canvas, delta_path)
+            if result.applied > 0:
+                self._refresh_sidebar_layers()
+                self.viewport_3d.mark_dirty()
+                self.canvas.queue_draw()
+                self.update_dirty_state(True)
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(result.summary())
+        except (OSError, ValueError, RuntimeError) as exc:
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(f"Blender sync failed: {exc}")
+        return True
+
+    def on_open_in_blender(self, action: Gio.SimpleAction, parameter) -> None:
+        """Open the project in Blender and watch for Ctrl+S saves to sync back."""
+        ok, msg, sync_dir = blender_bridge.open_in_blender_session(
+            self.canvas,
+            self.window.get_width() if self.window else 1024,
+            self.window.get_height() if self.window else 900,
+            blender_path=getattr(self.config, "BLENDER_EXECUTABLE", ""),
+            project_filepath=self.current_filepath or "",
+            asset_source=getattr(self.config, "BLENDER_ASSET_SOURCE", "estisketch"),
+        )
+        if ok:
+            if sync_dir:
+                self._start_blender_watcher(sync_dir)
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(msg)
+            return
+
+        dlg = Gtk.MessageDialog(
+            transient_for=self.window,
+            modal=True,
+            message_type=Gtk.MessageType.ERROR,
+            buttons=Gtk.ButtonsType.OK,
+            text="Unable to Launch Blender",
+            secondary_text=msg,
+        )
+        dlg.connect("response", lambda d, _r: d.destroy())
+        dlg.present()
+
+    def on_generate_floor_plan(self, action: object, parameter: object) -> None:
+        """Open the Multi-Style / Multi-Option Floor Plan Generator dialog."""
+        floor_plan_generator_dialog.show_floor_plan_generator_dialog(
+            self.window,
+            on_apply_plan=self._apply_generated_floor_plan,
+        )
+
+    def _apply_generated_floor_plan(
+        self, plan: GeneratedFloorPlan, save_as: bool
+    ) -> None:
+        """Load a generated floor plan into the editor (confirming if unsaved)."""
+        def _do_load() -> None:
+            self._stop_blender_watcher()
+            populate_canvas_from_plan(plan, self.canvas)
+            self.canvas.save_state()
+            self.current_filepath = None
+            self.update_dirty_state(True)
+            self._refresh_sidebar_layers()
+            self.viewport_3d.reset_for_new_project(None)
+            self.canvas.queue_draw()
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(
+                    f"Loaded {plan.style_name} ({plan.variant_name}, {plan.living_sqft:,.0f} sq ft)"
+                )
+            if save_as:
+                self.show_save_as_dialog()
+
+        if not self.is_dirty:
+            _do_load()
+            return
+
+        dlg = Gtk.MessageDialog(
+            transient_for=self.window,
+            modal=True,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.NONE,
+            text="Unsaved Changes",
+            secondary_text="Replace your current unsaved drawing with the generated floor plan?",
+        )
+        dlg.add_buttons(
+            "Cancel", Gtk.ResponseType.CANCEL,
+            "Replace Drawing", Gtk.ResponseType.ACCEPT,
+        )
+
+        def _on_resp(d: Gtk.MessageDialog, response: Gtk.ResponseType) -> None:
+            d.destroy()
+            if response == Gtk.ResponseType.ACCEPT:
+                _do_load()
+
+        dlg.connect("response", _on_resp)
+        dlg.present()
+
+    def on_layout_checks(self, action: object, parameter: object) -> None:
+        """Open the non-modal architectural layout checks window."""
+        layout_checks_dialog.show_layout_checks_dialog(
+            self.window,
+            self.canvas,
+            on_navigate=self._refresh_sidebar_layers,
+        )
+
     def on_settings_clicked(self, button: Gtk.Button, *args) -> None:
         """
         Open the application settings dialog.
@@ -909,7 +1478,12 @@ class EstimatorApp(Gtk.Application):
         closes the dialog in all cases.
         """
         if response == Gtk.ResponseType.OK:
+            max_recent = max(1, int(getattr(self.config, "MAX_RECENT_FILES", 6) or 6))
+            if len(self.recent_files) > max_recent:
+                self.recent_files = self.recent_files[:max_recent]
+                self.config.RECENT_FILES = self.recent_files
             config.save_config(self.config.__dict__)
+            self._configure_autosave_timer()
         dialog.destroy()
 
     def on_manage_materials_clicked(self, button: Gtk.Button, *args) -> None:
@@ -956,100 +1530,243 @@ class EstimatorApp(Gtk.Application):
         dialog = estimate_cost.create_estimate_cost_dialog(self.window)
         dialog.present()
 
-    def on_help_clicked(self, button: Gtk.Button, *args) -> None:
-        """
-        Open the help dialog.
+    def on_help_clicked(self, button: Gtk.Button | None, *args) -> None:
+        """Open the searchable, contextual EstiSketch Help Center window."""
+        if self._help_window is not None:
+            self._help_window.close()
+            self._help_window = None
+        active_tool = getattr(self.canvas, "tool_mode", None)
+        win = help_dialog.create_help_dialog(
+            self.window,
+            active_tool=active_tool,
+            on_open_sample=self.open_sample_project,
+            on_report_bug=self.on_report_bug,
+        )
+        win.connect(
+            "close-request",
+            lambda _w: (setattr(self, "_help_window", None), False)[1],
+        )
+        self._help_window = win
+        win.present()
 
-        Presents a dialog containing information about the application.
-        """
-        dialog = help_dialog.create_help_dialog(self.window)
-        dialog.present()
+    def on_report_bug(self, *_args: object) -> None:
+        """Open the In-App Bug Reporter dialog with automatic current-view capture."""
+        win_w = self.window.get_width() or getattr(self.config, "WINDOW_WIDTH", 1024)
+        win_h = self.window.get_height() or getattr(self.config, "WINDOW_HEIGHT", 900)
+        dlg = bug_report_dialog.create_bug_report_dialog(
+            self.window,
+            canvas=self.canvas,
+            view_mode=self.view_mode,
+            viewport_3d=self.viewport_3d,
+            config=self.config,
+            current_filepath=str(self.current_filepath or ""),
+            window_size=(int(win_w), int(win_h)),
+        )
+        dlg.present()
+
+    def on_open_sample_project(
+        self, action: Gio.SimpleAction, parameter: GLib.Variant | None
+    ) -> None:
+        """Handle ``File > Sample Projects`` selection."""
+        if parameter is None:
+            return
+        self.open_sample_project(parameter.get_string())
+
+    def open_sample_project(self, sample_id: str) -> None:
+        """Load a bundled sample project as a clean unsaved copy (confirming if dirty)."""
+        sample = find_sample_by_id(sample_id)
+        if sample is None:
+            self._show_message_dialog(
+                "Sample Project Not Found",
+                f"Could not locate bundled sample '{sample_id}'.",
+                Gtk.MessageType.ERROR,
+            )
+            return
+
+        if not self.is_dirty:
+            self._load_sample_project(sample)
+            return
+
+        dlg = Gtk.MessageDialog(
+            transient_for=self.window,
+            modal=True,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.NONE,
+            text="Unsaved Changes",
+            secondary_text=(
+                f"Discard your current unsaved changes and open sample '{sample.title}'?"
+            ),
+        )
+        dlg.add_buttons(
+            "Cancel",
+            Gtk.ResponseType.CANCEL,
+            "Discard & Open Sample",
+            Gtk.ResponseType.ACCEPT,
+        )
+
+        def _on_resp(d: Gtk.MessageDialog, response: Gtk.ResponseType) -> None:
+            d.destroy()
+            if response == Gtk.ResponseType.ACCEPT:
+                self._load_sample_project(sample)
+
+        dlg.connect("response", _on_resp)
+        dlg.present()
+
+    def _load_sample_project(self, sample: SampleProject) -> None:
+        """Load ``sample`` onto the canvas without linking ``current_filepath``."""
+        try:
+            self._stop_blender_watcher()
+            self.autosave_manager.clear_session_autosave()
+            open_project(self.canvas, str(sample.path))
+            self.current_filepath = None
+            if hasattr(self.canvas, "undo_stack"):
+                self.canvas.undo_stack.clear()
+            if hasattr(self.canvas, "redo_stack"):
+                self.canvas.redo_stack.clear()
+            self.canvas.save_state()
+            self._refresh_sidebar_layers()
+            self.viewport_3d.reset_for_new_project(
+                getattr(self.canvas, "views_3d", {})
+            )
+            self.canvas.queue_draw()
+            self.update_dirty_state(False)
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(
+                    f"Loaded sample: {sample.title} (use Save to save your own copy)"
+                )
+        except (OSError, ValueError, RuntimeError) as exc:
+            self._show_message_dialog(
+                "Unable to Open Sample Project",
+                str(exc),
+                Gtk.MessageType.ERROR,
+            )
 
     def on_import_sh3d(self, action: Gio.SimpleAction, parameter) -> None:
-        """
-        Open a dialog to import a Sweet Home 3D (.sh3d) file.
-
-        Presents a file chooser restricted to SH3D files and delegates the
-        import handling to the response callback.
-        """
-        dialog = Gtk.FileChooserDialog(
-            title="Import SH3D File",
-            transient_for=self.window,
-            action=Gtk.FileChooserAction.OPEN
-        )
-        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        dialog.add_button("Open", Gtk.ResponseType.OK)
-
-        # Add a file filter for .sh3d files.
+        """Open a file chooser to import a Sweet Home 3D (.sh3d) file."""
         sh3d_filter = Gtk.FileFilter()
-        sh3d_filter.set_name("Sweet Home 3D Files")
+        sh3d_filter.set_name("Sweet Home 3D Files (*.sh3d)")
         sh3d_filter.add_pattern("*.sh3d")
-        dialog.add_filter(sh3d_filter)
+        open_file_dialog(
+            self.window,
+            "Import SH3D File",
+            [sh3d_filter],
+            self._import_sh3d_from_path,
+            default_filter=sh3d_filter,
+        )
 
-        dialog.connect("response", self.on_import_sh3d_response)
-        dialog.show()
+    def _import_sh3d_from_path(self, sh3d_file: str) -> None:
+        """Import the selected Sweet Home 3D file into the live canvas."""
+        if not sh3d_file:
+            return
+        try:
+            imported = import_sh3d(sh3d_file, self.canvas)
+            self._stop_blender_watcher()
+            self.autosave_manager.clear_session_autosave()
+            apply_sh3d_import_to_canvas(imported, self.canvas)
+            self.current_filepath = None
+            if hasattr(self.canvas, "undo_stack"):
+                self.canvas.undo_stack.clear()
+            if hasattr(self.canvas, "redo_stack"):
+                self.canvas.redo_stack.clear()
+            self.canvas.save_state()
+            self._refresh_sidebar_layers()
+            self.viewport_3d.reset_for_new_project(None)
+            self.canvas.queue_draw()
+            self.update_dirty_state(True)
+            if hasattr(self.canvas, "update_hint"):
+                wall_count = sum(
+                    len(ws) for ws in getattr(self.canvas, "wall_sets", [])
+                )
+                self.canvas.update_hint(
+                    f"Imported SH3D: {wall_count} walls, "
+                    f"{len(self.canvas.rooms)} rooms, "
+                    f"{len(self.canvas.fixtures)} fixtures"
+                )
+        except (
+            OSError,
+            ValueError,
+            RuntimeError,
+            zipfile.BadZipFile,
+            ET.ParseError,
+        ) as exc:
+            self._show_message_dialog(
+                "Unable to Import .sh3d",
+                str(exc),
+                Gtk.MessageType.ERROR,
+            )
 
-    def on_import_sh3d_response(self, dialog: Gtk.FileChooserDialog, response: Gtk.ResponseType) -> None:
-        """
-        Handle the response from the SH3D import dialog.
+    def on_export_sh3d(self, action: Gio.SimpleAction, parameter: object) -> None:
+        """Handle ``File > Export Sweet Home 3D (.sh3d)...``."""
+        self.show_export_sh3d_dialog()
 
-        When accepted, imports the selected SH3D file, replaces the current
-        canvas contents with the imported data, marks the project as dirty,
-        and redraws the canvas.
-        """
-        if response == Gtk.ResponseType.OK:
-            file = dialog.get_file()
-            sh3d_file = file.get_path()
-            try:
-                imported = import_sh3d(sh3d_file, self.canvas)
-                # Clear the current canvas content.
-                self.canvas.wall_sets.clear()
-                self.canvas.walls.clear()
-                self.canvas.rooms.clear()
-                # Populate the canvas with imported data.
-                self.canvas.wall_sets.extend(imported["wall_sets"])
-                self.canvas.rooms.extend(imported["rooms"])
-                self.canvas.doors.extend(imported["doors"])
-                self.canvas.windows.extend(imported["windows"])
-                self.canvas.existing_ids.extend(imported["identifiers"])
-                # Mark the canvas as dirty since it has new content.
-                self.update_dirty_state(True)
-                self._refresh_sidebar_layers()
-                # Request redraw of canvas
-                self.canvas.queue_draw()
-            except Exception as e:
-                print(f"Error importing SH3D file: {e}")
-        dialog.destroy()
+    def show_export_sh3d_dialog(self) -> None:
+        """Prompt user for a destination path and export as ``.sh3d``."""
+        dlg = Gtk.FileDialog.new()
+        dlg.set_title("Export Sweet Home 3D (.sh3d)")
+        dlg.set_modal(True)
+        if self.current_filepath:
+            stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
+            dlg.set_initial_name(f"{stem}.sh3d")
+        else:
+            dlg.set_initial_name("project.sh3d")
+
+        sh3d_filter = Gtk.FileFilter()
+        sh3d_filter.set_name("Sweet Home 3D Archive (*.sh3d)")
+        sh3d_filter.add_pattern("*.sh3d")
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(sh3d_filter)
+        dlg.set_filters(store)
+        dlg.set_default_filter(sh3d_filter)
+        dlg.save(self.window, None, self._on_export_sh3d_done, None)
+
+    def _on_export_sh3d_done(
+        self, obj: Gtk.FileDialog, result: Gio.AsyncResult, _user_data: object
+    ) -> None:
+        try:
+            file = obj.save_finish(result)
+        except Exception:
+            return
+        if not file:
+            return
+        path = file.get_path()
+        if not path:
+            return
+        if not path.lower().endswith(".sh3d"):
+            path += ".sh3d"
+        try:
+            nbytes = export_sh3d(self.canvas, path)
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(f"Exported Sweet Home 3D ({nbytes} bytes): {path}")
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._show_message_dialog(
+                "Unable to Export .sh3d",
+                str(exc),
+                Gtk.MessageType.ERROR,
+            )
 
     def on_import_blueprint(self, action: Gio.SimpleAction, parameter) -> None:
         """Choose an image to use as a blueprint underlay, then calibrate it."""
-        dialog = Gtk.FileChooserDialog(
-            title="Import Blueprint Image",
-            transient_for=self.window,
-            action=Gtk.FileChooserAction.OPEN
-        )
-        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        dialog.add_button("Open", Gtk.ResponseType.OK)
-
         image_filter = Gtk.FileFilter()
         image_filter.set_name("Images (PNG, JPG, BMP, GIF, TIFF)")
         for mime in ("image/png", "image/jpeg", "image/bmp", "image/gif", "image/tiff"):
             image_filter.add_mime_type(mime)
-        dialog.add_filter(image_filter)
+        open_file_dialog(
+            self.window,
+            "Import Blueprint Image",
+            [image_filter],
+            self._import_blueprint_from_path,
+            default_filter=image_filter,
+        )
 
-        dialog.connect("response", self.on_import_blueprint_response)
-        dialog.show()
-
-    def on_import_blueprint_response(self, dialog: Gtk.FileChooserDialog, response: Gtk.ResponseType) -> None:
+    def _import_blueprint_from_path(self, path: str) -> None:
         """Import the chosen image and start the two-click calibration."""
-        if response == Gtk.ResponseType.OK:
-            path = dialog.get_file().get_path()
-            try:
-                self.canvas.import_blueprint(path)
-            except Exception as e:
-                print(f"Error importing blueprint: {e}")
-                self.canvas.update_hint(f"Could not import blueprint: {e}")
-        dialog.destroy()
+        if not path:
+            return
+        try:
+            self.canvas.import_blueprint(path)
+        except Exception as e:
+            print(f"Error importing blueprint: {e}")
+            self.canvas.update_hint(f"Could not import blueprint: {e}")
 
     def on_new(self, action: Gio.SimpleAction, parameter) -> None:
         """
@@ -1101,18 +1818,17 @@ class EstimatorApp(Gtk.Application):
         Removes all drawing content, resets the current file path, marks the
         project as clean, and redraws the canvas.
         """
-        # Clear all canvas content
-        self.canvas.wall_sets.clear()
-        self.canvas.walls.clear()
-        self.canvas.rooms.clear()
-        self.canvas.doors.clear()
-        self.canvas.windows.clear()
-        self.canvas.texts.clear()
+        self._stop_blender_watcher()
+        self.autosave_manager.clear_session_autosave()
+        reset_canvas_content(self.canvas)
+        # Seed the fresh undo history with the empty state
+        self.canvas.save_state()
         # Reset the current file path
         self.current_filepath = None
         # Reset the dirty state
         self.update_dirty_state(False)
         self._refresh_sidebar_layers()
+        self.viewport_3d.reset_for_new_project(None)
         # Redraw the canvas
         self.canvas.queue_draw()
 
@@ -1123,63 +1839,120 @@ class EstimatorApp(Gtk.Application):
         Moves the path to the front of the list if it already exists and
         trims the list to the maximum allowed number of entries.
         """
+        max_recent = max(1, int(getattr(self.config, "MAX_RECENT_FILES", 6) or 6))
         if path in self.recent_files:
             self.recent_files.remove(path)
         self.recent_files.insert(0, path)
-        if len(self.recent_files) > 6:
-            self.recent_files.pop()
+        if len(self.recent_files) > max_recent:
+            del self.recent_files[max_recent:]
+
+    def _default_project_extension(self) -> str:
+        """Return ``'.xml'`` or ``'.esk'`` according to ``DEFAULT_FILE_FORMAT``."""
+        fmt = str(getattr(self.config, "DEFAULT_FILE_FORMAT", "esk") or "esk").lower()
+        return ".xml" if fmt == "xml" else ".esk"
+
+    def _build_project_filters(
+        self, *, opening: bool = False
+    ) -> tuple[list[Gtk.FileFilter], Gtk.FileFilter]:
+        """Build ordered GTK FileFilters and default filter for `.esk` / `.xml` projects."""
+        esk_filter = Gtk.FileFilter()
+        esk_filter.set_name("EstiSketch Project Bundle (*.esk)")
+        esk_filter.add_pattern("*.esk")
+
+        xml_filter = Gtk.FileFilter()
+        xml_filter.set_name("Legacy XML Project (*.xml)")
+        xml_filter.add_pattern("*.xml")
+
+        if opening:
+            both_filter = Gtk.FileFilter()
+            both_filter.set_name("EstiSketch Projects (*.esk, *.xml)")
+            both_filter.add_pattern("*.esk")
+            both_filter.add_pattern("*.xml")
+            return [both_filter, esk_filter, xml_filter], both_filter
+
+        if self._default_project_extension() == ".xml":
+            return [xml_filter, esk_filter], xml_filter
+        return [esk_filter, xml_filter], esk_filter
+
+    def _configure_project_filters(
+        self, dlg: Gtk.FileDialog, *, opening: bool = False
+    ) -> Gtk.FileFilter:
+        """Attach `.esk` and `.xml` filters to a project FileDialog."""
+        filters, default_flt = self._build_project_filters(opening=opening)
+        filter_store = Gio.ListStore.new(Gtk.FileFilter)
+        for flt in filters:
+            filter_store.append(flt)
+        dlg.set_filters(filter_store)
+        dlg.set_default_filter(default_flt)
+        return default_flt
+
+    def _save_project_to_path(self, path: str) -> None:
+        """Create a rolling backup if overwriting, sync 3D state, and save project."""
+        if getattr(self.config, "ENABLE_ROLLING_BACKUPS", True) and os.path.isfile(path):
+            max_backups = max(1, int(getattr(self.config, "MAX_BACKUP_COUNT", 5) or 5))
+            try:
+                self.autosave_manager.create_rolling_backup(path, max_backups=max_backups)
+            except OSError as exc:
+                warnings.warn(f"Rolling backup failed for '{path}': {exc}", UserWarning)
+
+        self.canvas.views_3d = self.viewport_3d.get_view_state()
+        save_project(
+            self.canvas,
+            self.window.get_width(),
+            self.window.get_height(),
+            path,
+        )
+        self.autosave_manager.clear_session_autosave()
+
+    def _load_project_from_path(self, path: str) -> None:
+        """Load `.esk` or `.xml` project and synchronize 2D/3D UI state."""
+        self._stop_blender_watcher()
+        self.autosave_manager.clear_session_autosave()
+        self.current_filepath = path
+        open_project(self.canvas, path)
+        self._refresh_sidebar_layers()
+        self.viewport_3d.reset_for_new_project(
+            getattr(self.canvas, "views_3d", {})
+        )
+        self.canvas.queue_draw()
+        self.update_dirty_state(False)
 
     def show_save_dialog(self, callback: Optional[Callable[[], None]] = None) -> None:
         """
         Save the current project or prompt for a save location.
 
         If a file path already exists, saves immediately. Otherwise, presents
-        a file save dialog restricted to project (.xml) files. An optional
+        a file save dialog for project (`.esk` or `.xml`) files. An optional
         callback is invoked after a successful save.
         """
         if self.current_filepath:
-            # Save directly if a file path is already set
-            save_project(
-                self.canvas,
-                self.window.get_width(),
-                self.window.get_height(),
-                self.current_filepath
-            )
+            self._save_project_to_path(self.current_filepath)
             self.update_dirty_state(False)
             if callback:
                 callback()
             return
-        # Otherwise, show a file save dialog
         dlg = Gtk.FileDialog.new()
         dlg.set_title("Save Project")
         dlg.set_modal(True)
-        xml_filter = Gtk.FileFilter()
-        xml_filter.set_name("Project Files (*.xml)")
-        xml_filter.add_pattern("*.xml")
-        filter_store = Gio.ListStore.new(Gtk.FileFilter)
-        filter_store.append(xml_filter)
-        dlg.set_filters(filter_store)
-        dlg.set_default_filter(xml_filter)
+        dlg.set_initial_name(f"project{self._default_project_extension()}")
+        self._configure_project_filters(dlg, opening=False)
         dlg.save(
             self.window,
             None,
-            lambda obj,
-            result,
-            user_data: self.on_file_dialog_save_done(
-                obj,
-                result,
-                user_data,
-                callback),
-            None)
+            lambda obj, result, user_data: self.on_file_dialog_save_done(
+                obj, result, user_data, callback
+            ),
+            None,
+        )
 
-    def on_file_dialog_save_done(self, obj: Gtk.FileDialog, result: Gio.AsyncResult, user_data: Optional[Callable[[], None]], callback: Optional[Callable[[], None]] = None) -> None:
-        """
-        Handle completion of the save file dialog.
-
-        Finalizes the selected file path, ensures a .xml extension, saves the
-        project, updates recent files and dirty state, and invokes the optional
-        callback on success.
-        """
+    def on_file_dialog_save_done(
+        self,
+        obj: Gtk.FileDialog,
+        result: Gio.AsyncResult,
+        user_data: Optional[Callable[[], None]],
+        callback: Optional[Callable[[], None]] = None,
+    ) -> None:
+        """Finalize save dialog path (`.esk` or `.xml`) and save project."""
         try:
             file = obj.save_finish(result)
         except Exception:
@@ -1187,51 +1960,38 @@ class EstimatorApp(Gtk.Application):
         if not file:
             return
         path = file.get_path()
-        if not path.lower().endswith(".xml"):
-            path += ".xml"
+        if not path:
+            return
+        if not path.lower().endswith((".esk", ".xml")):
+            path += self._default_project_extension()
         self.current_filepath = path
-        save_project(
-            self.canvas,
-            self.window.get_width(),
-            self.window.get_height(),
-            path
-        )
+        self._save_project_to_path(path)
         self.add_to_recent(path)
         self.update_dirty_state(False)
         if callback:
             callback()
 
     def show_save_as_dialog(self) -> None:
-        """
-        Show a save dialog to save the project as a new file.
-
-        Presents a file save dialog restricted to project (.xml) files. The
-        dialog is modal and ensures a .xml extension. On successful save,
-        updates recent files and marks the project as clean.
-        """
+        """Show a save dialog to save the project as a `.esk` bundle or `.xml`."""
         dlg = Gtk.FileDialog.new()
         dlg.set_title("Save Project As")
         dlg.set_modal(True)
-
-        # Set XML filter
-        xml_filter = Gtk.FileFilter()
-        xml_filter.set_name("Project Files (*.xml)")
-        xml_filter.add_pattern("*.xml")
-        filter_store = Gio.ListStore.new(Gtk.FileFilter)
-        filter_store.append(xml_filter)
-        dlg.set_filters(filter_store)
-        dlg.set_default_filter(xml_filter)
-
+        ext = self._default_project_extension()
+        if self.current_filepath:
+            stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
+            dlg.set_initial_name(f"{stem}{ext}")
+        else:
+            dlg.set_initial_name(f"project{ext}")
+        self._configure_project_filters(dlg, opening=False)
         dlg.save(self.window, None, self.on_file_dialog_save_as_done, None)
 
-    def on_file_dialog_save_as_done(self, obj: Gtk.FileDialog, result: Gio.AsyncResult, user_data: Optional[Callable[[], None]]) -> None:
-        """
-        Handle completion of the save file dialog.
-
-        Finalizes the selected file path, ensures a .xml extension, saves the
-        project, updates recent files and dirty state, and invokes the optional
-        callback on success.
-        """
+    def on_file_dialog_save_as_done(
+        self,
+        obj: Gtk.FileDialog,
+        result: Gio.AsyncResult,
+        user_data: Optional[Callable[[], None]],
+    ) -> None:
+        """Handle completion of Save As dialog for `.esk` or `.xml` projects."""
         try:
             file = obj.save_finish(result)
         except Exception:
@@ -1239,62 +1999,32 @@ class EstimatorApp(Gtk.Application):
         if not file:
             return
         path = file.get_path()
-        # Ensure .xml extension
-        if not path.lower().endswith(".xml"):
-            path += ".xml"
+        if not path:
+            return
+        if not path.lower().endswith((".esk", ".xml")):
+            path += self._default_project_extension()
         self.current_filepath = path
-        save_project(
-            self.canvas,
-            self.window.get_width(),
-            self.window.get_height(),
-            path
-        )
+        self._save_project_to_path(path)
         self.update_dirty_state(False)
         self.add_to_recent(path)
 
     def show_open_dialog(self) -> None:
-        """
-        Prompt the user to open an existing project file.
+        """Prompt the user to open an existing `.esk` or `.xml` project file."""
+        filters, default_flt = self._build_project_filters(opening=True)
+        initial_dir = os.path.dirname(self.current_filepath) if self.current_filepath else None
 
-        Presents a file chooser dialog restricted to project (.xml) files and
-        delegates loading to the open dialog completion handler.
-        """
-        dlg = Gtk.FileDialog.new()
-        dlg.set_title("Open Project")
-        dlg.set_modal(True)
+        def _on_picked(path: str) -> None:
+            self.add_to_recent(path)
+            self._load_project_from_path(path)
 
-        # Set XML filter
-        xml_filter = Gtk.FileFilter()
-        xml_filter.set_name("Project Files (*.xml)")
-        xml_filter.add_pattern("*.xml")
-        filter_store = Gio.ListStore.new(Gtk.FileFilter)
-        filter_store.append(xml_filter)
-        dlg.set_filters(filter_store)
-        dlg.set_default_filter(xml_filter)
-
-        dlg.open(self.window, None, self.on_file_dialog_open_done, None)
-
-    def on_file_dialog_open_done(self, obj: Gtk.FileDialog, result: Gio.AsyncResult, user_data: Optional[Callable[[], None]]) -> None:
-        """
-        Handle completion of the open file dialog.
-
-        Finalizes the selected file path, ensures a .xml extension, loads the
-        project, updates recent files and dirty state, and invokes the optional
-        callback on success.
-        """
-        try:
-            file = obj.open_finish(result)
-        except Exception:
-            return
-        if not file:
-            return
-        path = file.get_path()
-        self.add_to_recent(path)
-        self.current_filepath = path
-        open_project(self.canvas, path)
-        self._refresh_sidebar_layers()
-        self.canvas.queue_draw()
-        self.update_dirty_state(False)
+        open_file_dialog(
+            self.window,
+            "Open Project",
+            filters,
+            _on_picked,
+            default_filter=default_flt,
+            initial_folder=initial_dir,
+        )
 
     def _refresh_sidebar_layers(self) -> None:
         """Refresh level, ghost, and layer controls in the sidebar after project load/reset."""
@@ -1333,11 +2063,7 @@ class EstimatorApp(Gtk.Application):
                     label=Gio.File.new_for_path(path).get_basename())
 
                 def _on_click(button, p=path):
-                    self.current_filepath = p
-                    open_project(self.canvas, p)
-                    self._refresh_sidebar_layers()
-                    self.canvas.queue_draw()
-                    self.update_dirty_state(False)
+                    self._load_project_from_path(p)
                     popover.popdown()
                 btn.connect("clicked", _on_click)
                 box.append(btn)
@@ -1542,18 +2268,15 @@ class EstimatorApp(Gtk.Application):
         dialog.destroy()
         if response == Gtk.ResponseType.ACCEPT:  # Save
             if self.current_filepath:
-                save_project(
-                    self.canvas,
-                    self.window.get_width(),
-                    self.window.get_height(),
-                    self.current_filepath,
-                )
+                self._save_project_to_path(self.current_filepath)
+                self.update_dirty_state(False)
                 self.window.destroy()
             else:
                 def after_save(*args):
                     self.window.destroy()
                 self.show_save_dialog(callback=lambda: after_save())
         elif response == Gtk.ResponseType.CLOSE:  # Discard
+            self.autosave_manager.clear_session_autosave()
             self.window.destroy()
         else:
             # Cancel or closed dialog
@@ -1566,17 +2289,26 @@ class EstimatorApp(Gtk.Application):
         This method overrides Gtk.Application.do_shutdown() to save recent
         files to the configuration before shutting down the application.
         """
+        self._stop_autosave_timer()
+        self._stop_blender_watcher()
+        self.autosave_manager.clear_session_autosave()
         self.config.RECENT_FILES = self.recent_files
         config.save_config(self.config.__dict__)
         Gtk.Application.do_shutdown(self)
 
 
-def main() -> None:
+def main(argv: Optional[list[str]] = None) -> None:
     """
     Entry point for the application.
 
-    Loads configuration, creates the application instance, and runs it.
+    Handles CLI flags like ``--version`` and otherwise loads configuration,
+    creates the application instance, and runs it.
     """
+    args = sys.argv[1:] if argv is None else argv
+    if "--version" in args or "-V" in args:
+        print(f"EstiSketch {__version__}")
+        return
+
     config_dict = config.load_config()
     settings = SimpleNamespace(**config_dict)
     app = EstimatorApp(settings)

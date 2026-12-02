@@ -4,9 +4,13 @@ Kept free of GTK/Cairo so geometry, snapping, packing, and takeoff helpers
 can be unit-tested headlessly.
 """
 import math
-from typing import Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
+
+if TYPE_CHECKING:
+    from .components import Fixture
 
 from .geometry.arc_wall import arc_wall_project, arc_wall_tangent, is_curved_wall
+from .geometry.design_checks import _sat_overlap
 
 COUNTERTOP_MATERIALS = [
     "quartz",
@@ -33,7 +37,18 @@ FIXTURE_CATEGORIES = [
     ("kitchen_appliance", "Kitchen Appliances"),
     ("laundry_appliance", "Laundry Appliances"),
     ("mechanical_utility", "HVAC & Mechanical"),
+    ("living_furniture", "Living Room Furniture"),
+    ("bedroom_furniture", "Bedroom Furniture"),
+    ("dining_furniture", "Dining Furniture"),
+    ("office_furniture", "Office Furniture"),
 ]
+
+FURNITURE_CATEGORIES = {
+    "living_furniture",
+    "bedroom_furniture",
+    "dining_furniture",
+    "office_furniture",
+}
 
 # Standard AIA dimensions in model inches
 FIXTURE_CATALOG: Dict[str, Dict] = {
@@ -433,6 +448,218 @@ FIXTURE_CATALOG: Dict[str, Dict] = {
         "is_upper": False,
         "short_tag": "A/C",
     },
+    # ── Living Room Furniture ──
+    "sofa": {
+        "label": "Sofa (3-Seat)",
+        "category": "living_furniture",
+        "width": 84.0,
+        "depth": 36.0,
+        "height": 34.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "SOFA",
+    },
+    "loveseat": {
+        "label": "Loveseat (2-Seat)",
+        "category": "living_furniture",
+        "width": 60.0,
+        "depth": 36.0,
+        "height": 34.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "LOVE",
+    },
+    "armchair": {
+        "label": "Armchair",
+        "category": "living_furniture",
+        "width": 34.0,
+        "depth": 34.0,
+        "height": 34.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "CHR",
+    },
+    "coffee_table": {
+        "label": "Coffee Table",
+        "category": "living_furniture",
+        "width": 48.0,
+        "depth": 24.0,
+        "height": 18.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "CT",
+    },
+    "end_table": {
+        "label": "End Table",
+        "category": "living_furniture",
+        "width": 22.0,
+        "depth": 22.0,
+        "height": 24.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "ET",
+    },
+    "tv_console": {
+        "label": "TV / Media Console",
+        "category": "living_furniture",
+        "width": 60.0,
+        "depth": 18.0,
+        "height": 24.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "TV",
+    },
+    # ── Bedroom Furniture ──
+    "bed_king": {
+        "label": "King Bed",
+        "category": "bedroom_furniture",
+        "width": 76.0,
+        "depth": 80.0,
+        "height": 24.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "KING",
+    },
+    "bed_queen": {
+        "label": "Queen Bed",
+        "category": "bedroom_furniture",
+        "width": 60.0,
+        "depth": 80.0,
+        "height": 24.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "QUEEN",
+    },
+    "bed_twin": {
+        "label": "Twin Bed",
+        "category": "bedroom_furniture",
+        "width": 39.0,
+        "depth": 75.0,
+        "height": 24.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "TWIN",
+    },
+    "nightstand": {
+        "label": "Nightstand",
+        "category": "bedroom_furniture",
+        "width": 22.0,
+        "depth": 18.0,
+        "height": 24.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "NS",
+    },
+    "dresser": {
+        "label": "Dresser",
+        "category": "bedroom_furniture",
+        "width": 54.0,
+        "depth": 20.0,
+        "height": 34.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "DRS",
+    },
+    # ── Dining Furniture ──
+    "dining_table": {
+        "label": "Dining Table (6-Seat)",
+        "category": "dining_furniture",
+        "width": 72.0,
+        "depth": 36.0,
+        "height": 30.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "DIN",
+    },
+    "dining_chair": {
+        "label": "Dining Chair",
+        "category": "dining_furniture",
+        "width": 18.0,
+        "depth": 18.0,
+        "height": 34.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "DC",
+    },
+    # ── Office Furniture ──
+    "desk": {
+        "label": "Office Desk",
+        "category": "office_furniture",
+        "width": 60.0,
+        "depth": 30.0,
+        "height": 30.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "DESK",
+    },
+    "office_chair": {
+        "label": "Office Chair",
+        "category": "office_furniture",
+        "width": 24.0,
+        "depth": 24.0,
+        "height": 38.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "OC",
+    },
+    "bookshelf": {
+        "label": "Bookshelf",
+        "category": "office_furniture",
+        "width": 36.0,
+        "depth": 12.0,
+        "height": 72.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "BKSH",
+    },
 }
 
 LAYOUT_PRESETS = [
@@ -693,6 +920,253 @@ def snap_layout_to_walls(
     return ((fx, fy), rot_deg, True)
 
 
+def _fixture_body_corners(
+    cx: float,
+    cy: float,
+    width: float,
+    depth: float,
+    rotation_deg: float,
+) -> List[Tuple[float, float]]:
+    """Return 4 world-coordinate box corners (inches, excluding countertop overhang)."""
+    hw = width / 2.0
+    hd = depth / 2.0
+    rad = math.radians(rotation_deg)
+    ca, sa = math.cos(rad), math.sin(rad)
+    return [
+        (cx + lx * ca - ly * sa, cy + lx * sa + ly * ca)
+        for lx, ly in ((-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd))
+    ]
+
+
+def _fixture_z_span(
+    symbol_type: str,
+    elevation: Optional[float],
+    height: Optional[float],
+) -> Tuple[float, float]:
+    """Return ``(z_min, z_max)`` elevation span in inches relative to room floor."""
+    spec = get_fixture_spec(symbol_type)
+    z_min = float(spec["elevation"] if elevation is None else elevation)
+    h = float(spec["height"] if height is None else height)
+    return (z_min, z_min + max(0.0, h))
+
+
+def _flush_align_offset(
+    raw_offset: float,
+    half_b: float,
+    half_a: float,
+    align_dist: float,
+) -> Optional[float]:
+    """Return best flush/center alignment offset within ``align_dist``, or None."""
+    targets = (-half_b + half_a, half_b - half_a, 0.0)
+    best_t = min(targets, key=lambda t: abs(raw_offset - t))
+    if abs(raw_offset - best_t) <= align_dist:
+        return best_t
+    return None
+
+
+def snap_fixture_to_fixtures(
+    x: float,
+    y: float,
+    width: float,
+    depth: float,
+    rotation: float,
+    fixtures,
+    *,
+    snap_dist: float = 10.0,
+    align_dist: float = 6.0,
+    wall_snapped: bool = False,
+    allow_rotate: bool = True,
+    symbol_type: str = "",
+    elevation: Optional[float] = None,
+    height: Optional[float] = None,
+    exclude=None,
+) -> Tuple[
+    float,
+    float,
+    float,
+    Optional[object],
+    Optional[Tuple[Tuple[float, float], Tuple[float, float]]],
+]:
+    """Snap a fixture flush against an adjacent fixture's side, back, or front edge.
+
+    All coordinates and dimensions are in **inches** and angles in **degrees**.
+    When ``wall_snapped`` is True, the fixture keeps its wall-aligned orientation and
+    depth offset and only slides tangentially along the wall to abut neighboring
+    fixtures cleanly. When ``wall_snapped`` is False, both side-to-side and
+    back-to-back/front-to-back abutments are considered with optional flush edge
+    alignment. Candidates overlapping any same-height-band neighbor are rejected.
+
+    Returns:
+        ``(snapped_x, snapped_y, snapped_rotation_deg, hit_fixture, guide_segment)``.
+    """
+    rot_a = float(rotation) % 360.0
+    if not fixtures or width <= 1e-6 or depth <= 1e-6:
+        return (x, y, rot_a, None, None)
+
+    excluded_ids = {id(obj) for obj in (exclude or ())}
+    z_min_a, z_max_a = _fixture_z_span(symbol_type, elevation, height)
+
+    z_neighbors = []
+    for other in fixtures:
+        if id(other) in excluded_ids:
+            continue
+        if getattr(other, "visible", True) is False:
+            continue
+        other_sym = str(getattr(other, "symbol_type", "") or "")
+        z_min_b, z_max_b = _fixture_z_span(
+            other_sym,
+            getattr(other, "elevation", None),
+            getattr(other, "height", None),
+        )
+        if z_min_a >= z_max_b - 1e-3 or z_min_b >= z_max_a - 1e-3:
+            continue
+        ow = float(getattr(other, "width", 0.0) or 0.0)
+        od = float(getattr(other, "depth", 0.0) or 0.0)
+        if ow <= 1e-6 or od <= 1e-6:
+            continue
+        ox = float(getattr(other, "x", 0.0))
+        oy = float(getattr(other, "y", 0.0))
+        orot = float(getattr(other, "rotation", 0.0) or 0.0) % 360.0
+        opoly = _fixture_body_corners(ox, oy, ow, od, orot)
+        z_neighbors.append((other, ox, oy, ow, od, orot, opoly))
+
+    if not z_neighbors:
+        return (x, y, rot_a, None, None)
+
+    candidates = []
+    if wall_snapped:
+        rad_a = math.radians(rot_a)
+        ux = (math.cos(rad_a), math.sin(rad_a))
+        uy = (-math.sin(rad_a), math.cos(rad_a))
+        cu_a = x * ux[0] + y * ux[1]
+        cv_a = x * uy[0] + y * uy[1]
+        hu_a, hv_a = width / 2.0, depth / 2.0
+
+        for other, bx, by, bw, bd, rot_b, _opoly in z_neighbors:
+            rel = (rot_a - rot_b) % 90.0
+            if min(rel, 90.0 - rel) > 15.0:
+                continue
+            rad_b = math.radians(rot_b)
+            bux = (math.cos(rad_b), math.sin(rad_b))
+            buy = (-math.sin(rad_b), math.cos(rad_b))
+            hu_b = abs(bux[0] * ux[0] + bux[1] * ux[1]) * (bw / 2.0)
+            hu_b += abs(buy[0] * ux[0] + buy[1] * ux[1]) * (bd / 2.0)
+            hv_b = abs(bux[0] * uy[0] + bux[1] * uy[1]) * (bw / 2.0)
+            hv_b += abs(buy[0] * uy[0] + buy[1] * uy[1]) * (bd / 2.0)
+            cu_b = bx * ux[0] + by * ux[1]
+            cv_b = bx * uy[0] + by * uy[1]
+            v_lo = max(cv_a - hv_a, cv_b - hv_b)
+            v_hi = min(cv_a + hv_a, cv_b + hv_b)
+            if v_hi - v_lo <= 1.0:
+                continue
+            for sign_u in (1.0, -1.0):
+                target_du = sign_u * (hu_b + hu_a)
+                delta_u = target_du - (cu_a - cu_b)
+                gap = abs(delta_u)
+                if gap <= snap_dist:
+                    cand_x = x + delta_u * ux[0]
+                    cand_y = y + delta_u * ux[1]
+                    u_seam = cu_b + sign_u * hu_b
+                    g0 = (u_seam * ux[0] + v_lo * uy[0], u_seam * ux[1] + v_lo * uy[1])
+                    g1 = (u_seam * ux[0] + v_hi * uy[0], u_seam * ux[1] + v_hi * uy[1])
+                    candidates.append((gap, gap, cand_x, cand_y, rot_a, other, (g0, g1)))
+    else:
+        for other, bx, by, bw, bd, rot_b, _opoly in z_neighbors:
+            rel = (rot_a - rot_b) % 90.0
+            orth_diff = min(rel, 90.0 - rel)
+            if orth_diff > 10.0 and not allow_rotate:
+                continue
+            if allow_rotate:
+                cand_rot = (rot_b + round((rot_a - rot_b) / 90.0) * 90.0) % 360.0
+            else:
+                cand_rot = rot_a
+
+            rad_b = math.radians(rot_b)
+            ux = (math.cos(rad_b), math.sin(rad_b))
+            uy = (-math.sin(rad_b), math.cos(rad_b))
+            hu_b, hv_b = bw / 2.0, bd / 2.0
+
+            rad_ca = math.radians(cand_rot)
+            aux = (math.cos(rad_ca), math.sin(rad_ca))
+            auy = (-math.sin(rad_ca), math.cos(rad_ca))
+            hu_a = abs(aux[0] * ux[0] + aux[1] * ux[1]) * (width / 2.0)
+            hu_a += abs(auy[0] * ux[0] + auy[1] * ux[1]) * (depth / 2.0)
+            hv_a = abs(aux[0] * uy[0] + aux[1] * uy[1]) * (width / 2.0)
+            hv_a += abs(auy[0] * uy[0] + auy[1] * uy[1]) * (depth / 2.0)
+
+            dx_ab, dy_ab = x - bx, y - by
+            du = dx_ab * ux[0] + dy_ab * ux[1]
+            dv = dx_ab * uy[0] + dy_ab * uy[1]
+
+            # Side-to-side abutment along B's local X axis
+            if abs(dv) <= hv_b + hv_a + align_dist:
+                aligned_dv = _flush_align_offset(dv, hv_b, hv_a, align_dist)
+                use_dv = aligned_dv if aligned_dv is not None else dv
+                v_lo = max(use_dv - hv_a, -hv_b)
+                v_hi = min(use_dv + hv_a, hv_b)
+                if v_hi - v_lo > 1.0:
+                    for sign_u in (1.0, -1.0):
+                        target_du = sign_u * (hu_b + hu_a)
+                        gap = abs(du - target_du)
+                        if gap <= snap_dist:
+                            cand_x = bx + target_du * ux[0] + use_dv * uy[0]
+                            cand_y = by + target_du * ux[1] + use_dv * uy[1]
+                            dist = math.hypot(cand_x - x, cand_y - y)
+                            u_seam = sign_u * hu_b
+                            g0 = (
+                                bx + u_seam * ux[0] + v_lo * uy[0],
+                                by + u_seam * ux[1] + v_lo * uy[1],
+                            )
+                            g1 = (
+                                bx + u_seam * ux[0] + v_hi * uy[0],
+                                by + u_seam * ux[1] + v_hi * uy[1],
+                            )
+                            candidates.append(
+                                (dist, gap, cand_x, cand_y, cand_rot, other, (g0, g1))
+                            )
+
+            # Back/front abutment along B's local Y axis
+            if abs(du) <= hu_b + hu_a + align_dist:
+                aligned_du = _flush_align_offset(du, hu_b, hu_a, align_dist)
+                use_du = aligned_du if aligned_du is not None else du
+                u_lo = max(use_du - hu_a, -hu_b)
+                u_hi = min(use_du + hu_a, hu_b)
+                if u_hi - u_lo > 1.0:
+                    for sign_v in (-1.0, 1.0):
+                        target_dv = sign_v * (hv_b + hv_a)
+                        gap = abs(dv - target_dv)
+                        if gap <= snap_dist:
+                            cand_x = bx + use_du * ux[0] + target_dv * uy[0]
+                            cand_y = by + use_du * ux[1] + target_dv * uy[1]
+                            dist = math.hypot(cand_x - x, cand_y - y)
+                            v_seam = sign_v * hv_b
+                            g0 = (
+                                bx + u_lo * ux[0] + v_seam * uy[0],
+                                by + u_lo * ux[1] + v_seam * uy[1],
+                            )
+                            g1 = (
+                                bx + u_hi * ux[0] + v_seam * uy[0],
+                                by + u_hi * ux[1] + v_seam * uy[1],
+                            )
+                            candidates.append(
+                                (dist, gap, cand_x, cand_y, cand_rot, other, (g0, g1))
+                            )
+
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    for _dist, _gap, cand_x, cand_y, cand_rot, hit_other, seam in candidates:
+        cand_poly = _fixture_body_corners(cand_x, cand_y, width, depth, cand_rot)
+        overlaps = False
+        for _o, _bx, _by, _bw, _bd, _brot, opoly in z_neighbors:
+            ov = _sat_overlap(cand_poly, opoly)
+            if ov is not None and ov[0] > 0.5:
+                overlaps = True
+                break
+        if not overlaps:
+            return (cand_x, cand_y, cand_rot, hit_other, seam)
+
+    return (x, y, rot_a, None, None)
+
+
 def _modular_widths(total_len: float, min_width: float = 6.0) -> List[float]:
     """Split ``total_len`` into standard cabinet widths (36, 30, 24, 18, 15, 12)."""
     widths: List[float] = []
@@ -735,7 +1209,7 @@ def _make_fixture(
     ident = generate_identifier("fixture", existing_ids)
     if existing_ids is not None:
         existing_ids.append(ident)
-    ct_flag = spec["has_countertop"] if has_countertop is None else bool(has_countertop)
+    ct_flag = spec["has_countertop"] if has_countertop is None else has_countertop
     return Fixture(
         symbol_type=symbol_type,
         x=x,
@@ -763,7 +1237,7 @@ def pack_cabinet_run(
     depth: float = 24.0,
     side: float = 1.0,
     existing_ids: Optional[List[str]] = None,
-) -> List[object]:
+) -> List["Fixture"]:
     """Generate modular base (and optional upper) cabinets along a run line ``start -> end``."""
     dx = end[0] - start[0]
     dy = end[1] - start[1]
@@ -861,7 +1335,7 @@ def generate_kitchen_or_vanity_layout(
     countertop_material: str = "quartz",
     layer_id: str = "",
     existing_ids: Optional[List[str]] = None,
-) -> List[object]:
+) -> List["Fixture"]:
     """Build an individually-editable kitchen or bath vanity layout anchored at ``origin``."""
     items_local: List[Tuple[str, float, float, float, Optional[float], Optional[float]]] = []
     base_d = 24.0

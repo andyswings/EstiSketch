@@ -1,152 +1,268 @@
 # TODO / Backlog
 
-## 🚀 High Priority (do next)
-- [ ] Real printer support: add a "Print..." button to the Print dialog that sends the sheets to a physical printer via `Gtk.PrintOperation` (system print dialog, paper/printer selection), reusing `print_renderer.render_page` so output matches the preview. Needs testing on actual hardware (including large-format plotters and paper-size mapping).
-- [ ] Print line weights: lines currently print at a constant ~2 pt regardless of drawing scale. Add a line-weight setting (per-object-type pen weights / global multiplier) in the Print dialog so plots look right at any scale.
-- [ ] Print tiling: a drawing larger than the sheet at a fixed scale is clipped. Add an option to tile it across multiple pages (with overlap/registration marks and page numbering), and show the tile grid in the preview.
+> See [docs/unified_master_plan.md](docs/unified_master_plan.md) for the canonical product roadmap, Free/Pro/AI tier boundaries, codebase audit, and release stages (Stages 1–6).
 
+## 🚀 Stage 1 — v1.0 Free Public Launch (Testing Underway)
+*Core Stage 1 features are implemented; addressing items found during pre-launch testing:*
+- [ ] Update application description across packaging and metadata (`.deb` `packaging/build_deb.py`, `pyproject.toml`, `conda-recipe/meta.yaml`, `README.md`, `estisketch.desktop`, etc.) — replace the weak "lightweight 2D floor plan sketcher" wording with a stronger description reflecting 2D/3D architectural drafting and estimation.
+- [ ] Restrict wall footers to the ground-floor level only — currently multi-story auto-generated homes (`floor_plan_generator/`) and multi-story QA models (`qa_test_plans/`) have footers on every level.
+- [ ] Display the active project name alongside the application name in the main window title bar.
+- [ ] Expose the running EstiSketch version inside the app UI (e.g., About dialog and/or Help Center).
 
-## Ideas to think about
-- [ ] Clean up the code base. I feel like we have a few things that are redundant, or code that is basically duplicates and needs to be reworked avoid having duplicates.
+## 💰 Stage 2 — v1.0 Pro Commercial Launch
+*Goal: Separate existing Pro features into the private `estisketch-pro` plugin repository and launch the $99–$149 one-time Pro edition (waste-optimized takeoffs, bid pricing, PDF plan sets, DXF/Excel exports).*
+- [ ] **Open-Core Plugin Host API & `.esk` Extension Passthrough (`EstiSketch` public MIT repo):** Build `src/EstiSketch/plugins/` (`PluginContext`, `estisketch.plugins` entry-point & user plugin folder discovery, menu/action/toolbar/dock/exporter registration hooks) and non-destructive `extensions/<plugin_id>/` passthrough in `esk_archive.py` / `project_io.py`.
+- [ ] **Decouple & Separate Existing Pro Modules into Private `estisketch-pro` Repo:**
+  - Extract shared Free helpers out of Pro packages: `resolve_stroke_width` (`Printing/print_settings.py` → `Canvas/stroke_utils.py`), `_print_state` & `content_bounds` (`Printing/print_renderer.py` → `Canvas/export_bounds.py`), and replace `format_ft_in` in `Dialogs/properties_dock.py` with `measurement_utils.py`.
+  - Migrate `Takeoff/`, `TakeoffEngine/`, `Printing/`, `floor_plan_generator/`, and `Dialogs/{takeoff_dialog,estimate_materials,manage_materials,estimate_cost,floor_plan_generator_dialog}.py` (plus their unit tests & `reportlab` dependency) into the private `estisketch-pro` repository, wiring them back via `estisketch.plugins` hooks so public `EstiSketch` stays 100% clean MIT Free.
+- [ ] (`estisketch-pro`) Consolidate `Takeoff/` (`building_takeoff.py`) and `TakeoffEngine/` into one canonical takeoff pipeline with lumber-waste cut-list minimization (`lumber.py`).
+- [ ] (`estisketch-pro`) Cost, Labor & Markup Pricing Engine (replace `"Coming Soon"` stub in `estimate_cost.py` with editable unit costs, labor rates, waste/tax/overhead/markup rules, and contractor vs. client bid views).
+- [ ] (`estisketch-pro`) DXF import and export (2D floor plan CAD interoperability).
+- [ ] (`estisketch-pro`) Native Excel (`.xlsx`) BOM & Cost export (CSV/JSON takeoff & supplier quote CSV already exist).
+- [ ] (`estisketch-pro`) Schedules & Drawing Tags (formal door/window/room/material schedule tables paired with plan tags `D1`, `W1` across 2D, PDF, DXF, and Excel; opening counts and fixture/material reports already exist).
+- [ ] (`estisketch-pro`) Custom Wall Assemblies & Reusable Project Templates UI (save/load custom wall build-ups and prebuilt design templates; `floor_plan_generator/` & `examples/` already exist).
+- [ ] (`estisketch-pro` candidate) Blender 3D auto-render setup: when opening a model in Blender, automatically configure a camera rig, lighting setup, and complete materials/textures so projects produce polished renders out of the box.
+- [ ] (`estisketch-pro`) Offline-friendly Ed25519 license key verification & activation UI, Pro CI installers (bundling pinned `EstiSketch` + `estisketch-pro` for Windows/Linux), product website + Merchant of Record checkout (Lemon Squeezy / Paddle), and trade-focused YouTube walkthroughs.
 
-## ✨ Core Features (essential functionality)
+## 🏗️ Stage 3 — v1.1 Pro Builder Expansion
+*Goal: Free minor update for v1.0 Pro owners adding 1–4 unit light multi-family, core architectural/MEP elements, and Asset Library Phases A1–A3.*
+- [ ] Light Multi-Family Mode (1–4 units: duplexes, triplexes, quadplexes with unit tagging, mirrored/linked unit layouts, and combined multi-unit framing, material, and cost takeoffs).
+- [ ] Columns/Posts (rectangular, round, square) (Select an edge of a room and specify approximate spacing or number of posts/columns to auto-draw with even spacing; each post remains independently editable for location/size, plus constraints such as centering two posts on a door so moving one or the door moves the other automatically).
+- [ ] Beams (load bearing, decorative, cantilever, etc.; specify material and dimensions or auto-calculate dimensions based on load).
+- [ ] Ceiling types (per-room dropped, vaulted, cathedral 3D geometry & UI; `TAKEOFF_CEILING_TYPE` flat/vaulted and angled walls already exist).
+- [ ] Railings/Guardrails (standalone deck, porch, and balcony guardrails; all stair railings in 2D/3D/takeoff already complete).
+- [ ] Electrical symbols (outlets, switches, lights, panels).
+- [ ] HVAC registers & controls (supply vents, returns, thermostats; major units `water_heater`, `furnace`, `air_conditioner` already exist).
+- [ ] Wall cleanup (detect and merge/clean overlapping collinear walls).
+- [ ] Auto-heal (detect and fix tiny gaps between near-miss wall endpoints).
+- [ ] Automatic wall join improvements (3-way T-junctions and complex mixed-thickness joins; miter joins & face-flush snapping already exist).
+- [ ] 3D Asset Library Phases A1–A3 (`docs/3d_asset_library_plan.md`: build `tools/asset_pipeline/`, `manifest.json` v2, expand core catalog from 46 to ~120–150 stylized models `< 10 MB`, auto-projected `"polylines"` 2D symbols, and upgrade `Dialogs/fixture_browser.py` with grid/2D/3D previews, tags, Favorites, and Recents).
 
-### Architectural Elements (all elements should be procedural so that once created they can easily be modified)
-- [ ] Columns/Posts (rectangular, round, square) (Maybe we should be able to select an edge of a room, and specify approximate spacing or number of posts/columns and the app should automatically draw them with the correct spacing. Once drawn though, each post should be able to be independently edited (location, size, etc...). We should be able to place constraints on posts as well, like constraining two posts to be centered on a door for example, so that if you adjust one post the other will move automatically to preserve it's being centered on the door or if the door is moved the posts move with it.)
-- [ ] Beams (load bearing, decorative, cantilever, etc...) (should be able to specify material and dimensions or let it auto calculate dimensions based on load)
-- [ ] Ceiling types (dropped, vaulted, cathedral)
-- [ ] Railings/Guardrails (deck, stair, balcony)
-- [ ] Moldings (crown, base, chair rail, casing)
+## 🤖 Stage 4 — v1.2 Dual-Mode AI & Credit Add-On
+*Goal: Local AI (0 credits, free with Pro) + optional Hosted Cloud AI credit packs.*
+- [ ] Standardize `floor_plan_generator/` on a unified OpenAI-compatible / JSON-schema interface supporting single-family and paid 2–4 unit multi-family presets.
+- [ ] In-App Guided Local AI Installer (detect RAM/GPU VRAM, recommend a quantized model, and automatically install/configure Ollama or `llama.cpp` with zero terminal commands).
+- [ ] Hosted Cloud AI serverless backend, credit metering, and Merchant of Record credit-pack checkout (strictly optional; zero impact on offline drafting/export).
 
-### Dimensions & Annotations
-- [ ] Add automatic room area calculations
-- [ ] Radial/diameter dimensions
-- [ ] Text styles (save and reuse formatting)
-- [ ] Area/Perimeter labels
-- [ ] Schedules (door/window/material)
-- [ ] Tags/Labels (room names, numbers)
+## ✨ Stage 5 — v1.3 Asset Ecosystem & Presentation Polish
+*Goal: User-extensible 3D asset ecosystem (`A4–A5`), studio drafting/documentation polish, and codebase modularization.*
+- [ ] 3D Asset Library Phases A4–A5 (`docs/3d_asset_library_plan.md`: 4-step `.glb`/`.obj` Import Wizard with zero Blender dependency + `.esk` asset embedding + `.esk-pack` Pack Manager & initial downloadable release packs).
+- [ ] Dark mode toggle & UI/canvas Themes.
+- [ ] Colors by layer.
+- [ ] Line weights/types control on screen (10-category print line weights already complete in `Printing/print_settings.py`).
+- [ ] 2D rendering styles (sketch, blueprint, presentation; 3D `Textured`/`Clay`/`Sketch`/`X-Ray` styles already complete).
+- [ ] Ceiling texture patterns in 3D (deferred from 2D Phase 4).
+- [ ] Saved named 3D camera views / perspectives (active camera/style state saves in `views.json` + 6 standard presets; add multi-bookmark UI).
+- [ ] Vertical / angled 3D section cuts (slice through building; horizontal dollhouse level slicing & auto-hide roofs already complete).
+- [ ] Photorealistic in-app 3D rendering polish (optional; real-time SSAO + one-click live Blender sync already complete).
+- [ ] OBJ export for 3D models (if still desired alongside existing `.glb` export).
+- [ ] Radial/diameter dimensions.
+- [ ] Text styles (save and reuse formatting).
+- [ ] Live associative dimension updates (live drawing preview & chain segment editing exist; link dimensions to walls).
+- [ ] Moldings (crown, chair rail, selectable casing/baseboard profiles; 2D/3D/takeoff baseboards & 3D casings already exist).
+- [ ] Backsplash patterns & wall tile layouts (floor tile patterns already complete).
+- [ ] Volume calculations (footer concrete & excavation/cut-fill; slab & thickened-edge concrete volume already complete).
+- [ ] Sheet management (multi-sheet index/organization; per-level & tiled sheets already exist).
+- [ ] Title blocks (customizable templates & logos; editable title block already exists).
+- [ ] Revision tracking.
+- [ ] Custom drawing numbering schemes (`sheet_prefix` `A-1` & `R#C#` already exist).
+- [ ] Detail libraries.
+- [ ] Print layouts with multiple views.
+- [ ] Favorites/palette (quick access to tools & fixtures).
+- [ ] Global command/object search palette (`Ctrl+K`; Layers panel & Fixture browser search already exist).
+- [ ] Inline modeless measurement input (type exact dimensions directly while drawing; `LengthInputDialog` & chain double-click already exist).
+- [ ] Customizable UI.
+- [ ] Parametric objects with general user-defined rules & constraints (doors/windows/stairs/roofs/cabinets are already parametric).
+- [ ] Smart guides (equal-spacing / distribution suggestions; alignment, face-flush, & tangent guides already exist).
+- [ ] Polar object snap tracking.
+- [ ] Clean up and split oversized codebase modules (`Dialogs/properties_dock.py`, `Canvas/events_selection.py`, `Canvas/canvas_draw.py`, and legacy roof solver wrappers).
 
-### 3D Visualization (long term) (I wonder if this part might better be done in Rust for speed?)
-- [ ] Basic 3D modeling/view
-- [ ] 3D navigation (orbit, walk through)
-- [ ] Material textures in 3D
-- [ ] Ceiling texture patterns (deferred from 2D Phase 4)
-- [ ] Lighting (sun position , artificial lights)
-- [ ] Rendering (photorealistic)
-- [ ] Camera views (save perspectives)
-- [ ] Section cuts (slice through building)
+## ⚡ Stage 6 — v2.0 Paid Major Upgrade
+*Goal: Foundational performance & structural upgrades (30–40% loyalty discount for v1.x owners).*
+- [ ] Benchmark critical paths and selectively migrate hot 2D geometry, snapping, and file I/O paths to Rust.
+- [ ] Multi-layer structural framing assemblies.
+- [ ] Header sizes and controls autocalculation based on structural loads (span-table header sizing already exists in `TakeoffEngine/wall_framing.py`).
+- [ ] Expanded IRC/IBC code compliance checking (11 architectural layout checks already complete in `geometry/design_checks.py`).
+- [ ] Artificial interior 3D lighting (sun position, north azimuth, PCF shadows, and SSAO already complete).
+- [ ] Advanced roof join tools.
+- [ ] Native macOS packaging & notarization (contingent on Windows Pro revenue).
 
-## 📊 Analysis & Documentation
-
-### Calculations
-- [ ] Header sizes and controls autocalculation based on loads (for window/door header calculations)
-- [ ] Volume calculations (concrete, excavation)
-- [ ] Live dimension updates
-- [ ] Energy analysis (heating/cooling loads)
-- [ ] Code compliance checking
-
-### Documentation
-- [ ] Sheet management
-- [ ] Title blocks (customizable templates)
-- [ ] Revision tracking
-- [ ] Drawing numbering
-- [ ] Detail libraries
-- [ ] Print layouts with multiple views
-
-## 🔄 Import/Export
-
-### Import
-- [ ] DWG/DXF import (AutoCAD files)
-- [ ] IFC import (BIM standard)
-- [ ] SketchUp (.skp)
-- [ ] CSV data import
-
-### Export  
-- [ ] Export to SweetHome3d
-- [ ] Export to PDF
-- [ ] Export to DXF
-- [ ] DWG export
-- [ ] IFC export (BIM)
-- [ ] Images (PNG, JPG) export
-- [ ] 3DS/OBJ export (3D models)
-- [ ] CSV/Excel export (schedules, takeoffs)
-
-## ⚡ Productivity & Workflow
-
-### Productivity Features
-- [ ] Templates (start from prebuilt designs)
-- [ ] Favorites/palette (quick access)
-- [ ] Search (find objects, commands)
-- [ ] Measurement input (type exact dimensions) (rudimentary implementation complete)
-- [ ] Auto-save
-- [ ] Backup system
-- [ ] Recovery (unsaved work)
-- [ ] Customizable UI
-
-### Smart Features
-- [ ] Parametric objects (objects with rules)
-- [ ] Constraints (enforce relationships)
-- [ ] Automatic wall join improvements
-- [ ] Wall cleanup (overlapping walls)
-- [ ] Auto-heal (fix gaps)
-- [ ] Smart guides (alignment suggestions)
-- [ ] Object snap tracking
-
-## 🏗️ Specialized Tools
-
-### Engineering
-- [ ] Structural analysis (loads, stresses)
-- [ ] Material properties (steel, concrete, wood)
-- [ ] Load calculations
-- [ ] Stress/strain analysis
-
-### Electrical/Plumbing/HVAC
-- [ ] Electrical symbols (outlets, switches, lights, panels)
-- [ ] HVAC (vents, returns, units)
-- [ ] Circuit calculations
-- [ ] Pipe routing
-- [ ] Duct design
-
-### Site/Landscape
-- [ ] Site plans (property boundaries)
-- [ ] Terrain modeling (contours, slopes)
-- [ ] Landscaping (trees, plants, hardscape)
-- [ ] Parking/driveways
-- [ ] Fencing
-- [ ] Pools/water features
-- [ ] Grading (elevation changes)
-
-### Kitchen/Bath Specialized
-- [ ] Living/bedroom furniture library (sofas, beds, dining tables, chairs — architectural kitchen/bath fixtures & appliances done, see Done)
-- [ ] Backsplash patterns
-- [ ] Tile layouts
-
-## 🎓 Help & Learning
-- [ ] Keyboard shortcuts cheat sheet
-- [ ] Built-in tutorials
-- [ ] Video tutorials
-- [ ] Sample projects
-- [ ] Help documentation
-- [ ] Community forum
-
-## 🎨 Presentation & Visualization
-- [ ] Line weights/types control
-- [ ] Colors by layer
-- [ ] Rendering styles (sketch, blueprint, presentation)
-- [ ] Dark mode toggle
-- [ ] Themes
+## ⚪ Deferred / Out-of-Scope (Beyond v1.x 1–4 Unit Residential Guardrail)
+*Explicitly parked to keep EstiSketch fast, focused, and free of enterprise/civil bloat.*
+- [ ] Structural analysis (FEA, loads, stresses), Material properties database (steel, concrete, wood), Full structural load calculations, Stress/strain analysis.
+- [ ] Energy analysis (Manual J heating/cooling loads), Circuit calculations (electrical), Pipe routing (plumbing), Duct design (HVAC).
+- [ ] Site plans (property boundaries), Terrain modeling (contours, slopes), Landscaping (trees, plants, hardscape), Parking/driveways, Fencing, Pools/water features, Grading (elevation changes).
+- [ ] Heavy / proprietary CAD-BIM formats: DWG import & export, IFC import & export (BIM), SketchUp (`.skp`) import, CSV data import.
+- [ ] External community forum & non-marketing video tutorials.
 
 ## 🐛 Known Bugs / FIXMEs
-- [ ] Double clicking in a closed loop of walls to create a room, draws a room to the center of the walls instead of drawing to the inside edge of the walls as was intended.
-- [ ] Unable to select objects under a roof.
-- [ ] When selecting "New" from the file menu, not all canvas data is deleted. This is a problem.
-- [ ] Doors and windows are not able to be placed in the center of a wall after a wall is split because a window or door cannot span multiple walls.
-- [ ] If a roof is created after a wall is already split, it messes up the entire roof calculation and ridge and hip lines go every which way.
-- [ ] Asymetrical pitch settings do not seem to affect where the ridge is drawn like it should. Only the labels change.
-- [ ] Unable to select and move a room once created.
-- [ ] Trying to move multiple objects at the same time does not always work properly.
+*No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Windows OpenGL 3.3 WGL Loader Fix & `0.5.0-beta` Windows Installer (2026-12-01)
+- [x] Fixed Windows `wglGetProcAddress` sentinel-pointer handling (`0..=3`, `usize::MAX`) in `rust/crates/estisketch_3d_gl/src/loader.rs` (with unit test) and gated Linux-only imports in `rust/crates/estisketch_3d_gl/src/offscreen.rs`; configured `Gtk.GLArea` desktop GL (`Gdk.GLAPI.GL`) and Windows OpenGL fallback guidance in `src/EstiSketch/View3D/viewport.py`; verified live GTK4 + `NativeSceneSession` 3D rendering on Windows 11 via OpenGL-on-D3D12 (`OpenGL 4.6 Core`).
+- [x] Removed `examples/` bundling and sample-count assertions from `conda-recipe/bld.bat`, `conda-recipe/meta.yaml`, `packaging/build_windows_installer.ps1`, `packaging/build_deb.py`, `packaging/estisketch.spec`, and `packaging/qa_packaging.py`; updated `packaging/build_native_3d.py` to support `CARGO_BUILD_TARGET` target-triple output directories for conda-build; built and silent-install verified `dist/EstiSketch-0.5.0-beta-Windows-x86_64.exe` (245.77 MB) via `pixi` + MSVC Build Tools (`packaging/qa_packaging.py --verify-windows ... --silent-install-windows`) (2026-12-01).
+
+### Release Versioning Policy & `0.5.0-beta` Prep (2026-12-01)
+- [x] Updated `AGENTS.md` to bump versions once per release rather than per platform installer build, synchronized version metadata to `0.5.0-beta` (`0.5.0b0`) across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `README.md`, and `tests/test_basic.py`, and built/verified Linux `.deb` (`estisketch_0.5.0~beta_amd64.deb`) and AppImage (`EstiSketch-0.5.0-beta-x86_64.AppImage`) installers via `packaging/qa_packaging.py` (2026-12-01).
+
+### File Chooser Double-Click, Floor Cutout Guardrails & 3D Roof Reload Fix (2026-11-30)
+- [x] Resolved three UX, safety-railing, and 3D viewport reload issues:
+  - `src/EstiSketch/Dialogs/file_dialogs.py` & `src/EstiSketch/main.py`: added `open_file_dialog()` (`Gtk.FileChooserDialog` on Linux with `ResponseType.ACCEPT` default and `ColumnView`/`GridView` `activate` double-click opening for regular files while preserving directory navigation and Win32 `Gtk.FileDialog`).
+  - Floor & stair cutout guardrails: added optional `has_railing` / `rail_height` on `FloorOpening` and `has_opening_railing` on `Stair` (`components.py`, `project_io.py`, `scene_ir/parsed.py`, `Dialogs/properties_dock.py`, `Dialogs/properties_stair.py`), implemented `compute_stair_top_exit_zone()` and `compute_cutout_railing_segments()` in `src/EstiSketch/scene_ir/solvers.py` to keep walled edges and upper-level stair arrival landings open for ingress/egress, and rendered them in 2D (`Canvas/wall_room_renderer.py`), SceneIR + native 3D (`RoomIR.guardrail_paths_m`, `rust/crates/estisketch_3d_core/src/mesher.rs`), and Blender (`blender_bridge/estisketch_to_hb5.py`).
+  - 3D roof visibility across project reloads: adjusted `Camera3D::default()` and `CameraPreset::Iso` pitch to `0.48` rad (`!is_looking_down()`), cleared stale `dollhouse_level_id` in `Native3DSession.load_scene()`, added `Viewport3DWidget.reset_for_new_project()` across project reset/load paths (`View3D/viewport.py`, `main.py`), rebuilt `src/EstiSketch/_native_3d.abi3.so`, and added regression tests in `tests/test_cutout_railings_and_dialogs.py`.
+
+### 3D Winder Treads, Conical Roof Tie-In & Spiral Stair Sweep/Center Fix (2026-11-30)
+- [x] Fixed 3D stair and roof geometry reported against QA Plans 17, 18, and 19:
+  - `rust/crates/estisketch_3d_core/src/mesher.rs`: replaced the flat landing box on L-shaped winder stairs with `winder_count` pie-shaped wedge prisms (`_winder_tread_polys_local` math) and fixed the `rb` / `td2` Flight 1 & Flight 2 step offset so upper treads align flush with upper railings on both left and right turns (Plan 17); reversed the 3D spiral stair angular sweep direction to match Y-up railings and added the center structural pole (Plan 19).
+  - `src/EstiSketch/scene_ir/solvers.py`: fixed `compute_hb5_stair_transform` so spiral stairs use the center pole directly without a half-width shift; added `solve_project_roofs_3d()` & `_tie_in_conical_roof_facets()` (wired into `scene_ir/builder.py` and `blender_bridge/estisketch_to_hb5.py`) so partial-arc conical roofs whose apex rises above an adjacent roof extend along their complementary back arc to meet the lower roof planes seamlessly without leaving top-down openings (Plan 18), while leaving lower inset sunroom cones under taller gables unchanged (Plan 11).
+  - Rebuilt and staged `src/EstiSketch/_native_3d.abi3.so` via `python3 packaging/build_native_3d.py`, added Rust regression tests in `rust/crates/estisketch_3d_core/src/mesher.rs`, and added SceneIR/Plan 17/18/19 tests in `tests/test_scene_ir.py`.
+
+### Roof Drainage into Taller Walls & Furniture-on-Cutout Checks (2026-11-30)
+- [x] Added architectural checks preventing roofs from pitching into taller walls without a cricket and preventing floor-standing fixtures from overlapping floor cutouts, added 3-eave + 1-gable half-hip / flush tie-in roof support, and fixed attached 2-story garage roofs in both the floor plan generator and QA plans:
+  - `src/EstiSketch/Canvas/complex_roof.py` & `src/EstiSketch/Canvas/events_roof.py`: added `edge_offsets` support to `calculate_complex_roof_geometry()`, implemented 4-wall 3-eave + 1-gable half-hip topology (including shallow wings), and detected abutting taller walls so non-eave roof ties terminate flush (`offset = 0.0`) rather than protruding into upper stories.
+  - `src/EstiSketch/geometry/design_checks.py`: added `fixture_floor_cutout_violations()` (triangulating concave room holes and floor openings plus `stair_footprint_parts` on `end_level_id`, while honoring `ceiling_only=True`) and `roof_pitch_into_wall_violations()` (flagging roof eave edges pitching into taller upper-story walls unless `has_cricket` is set), wired into `validate_project_layout_detailed()`.
+  - `src/EstiSketch/floor_plan_generator/builder.py`: forced the shared 2-story tie-in wall to remain `"gable"` even for hip styles so attached 2-story garage roofs drain away from the main house, and recalculated Level 1 roofs after Level 2 walls exist.
+  - `qa_test_plans/plans_complex.py`: reoriented the Level 1 attached garage gable roofs on Plans 14 (`14_two_story_attached_garage_hip.esk`) and 20 (`20_executive_two_story_custom_estate.esk`) perpendicular to the 2-story wall (North/South eaves, East/shared West gables), updated Plan 14 manual steps & QA checklist, and regenerated all 20 QA `.esk` archives and guides.
+  - Added unit tests in `tests/test_design_checks.py`.
+
+### Roof/Gable Level Isolation, Bathroom Wall Enclosure & Colonial Stair/Door Checks (2026-11-30)
+- [x] Fixed floating Level 2 gables in 3D level isolation, enforced full wall enclosure for bathrooms/powder rooms and stair-vs-door clearance across both stair levels, and redesigned QA Plan 13 + stairs on Plans 14, 17, and 20:
+  - `src/EstiSketch/Canvas/events_roof.py`, `src/EstiSketch/scene_ir/parsed.py`, `src/EstiSketch/scene_ir/schema.py`, `src/EstiSketch/scene_ir/builder.py`, `rust/crates/estisketch_3d_core/src/scene_ir.rs`, `rust/crates/estisketch_3d_core/src/mesher.rs`: resolved roof `layer_id`/`level_id` from bound walls (picking highest wall elevation rather than `active_layer_id`) and carried `GableInfillIR.level_id` through to `MeshPart`, hiding Level 2 roofs and gable infills cleanly when isolating Level 1.
+  - `src/EstiSketch/geometry/design_checks.py`: added `bathroom_enclosure_violations()` requiring bathrooms/powder rooms to be bounded by walls on all sides, and extended `stair_landing_and_access_violations()` to check operable doors for both swing and 24" ingress/egress clearance on BOTH `start_level_id` and `end_level_id` (also fixing a tight 17.75" U-stair back clearance in `src/EstiSketch/floor_plan_generator/builder.py`).
+  - `qa_test_plans/plans_complex.py`: enclosed Level 1 Powder Room in Plan 13 (`13_simple_two_story_colonial.esk`), hugged the straight stair against the North exterior wall with generous door clearance on Levels 1 & 2, tucked stairs flush against walls with clean door clearances on Plans 14, 17, and 20, and regenerated all 20 QA `.esk` archives and guides.
+  - Rebuilt staged native extension via `python3 packaging/build_native_3d.py` and added regression tests in `rust/crates/estisketch_3d_core/src/mesher.rs`, `tests/test_design_checks.py`, and `tests/test_qa_plans.py`.
+
+### Cathedral Pitched Ceilings & Chalet Gable Pitch Fix (2026-11-30)
+- [x] Added pitched/cathedral ceiling support end-to-end and fixed `12_cathedral_sloped_wall_chalet.esk` so sloped walls and vaulted ceiling match the 10/12 gable roof:
+  - `Room` (`src/EstiSketch/components.py`), XML serialization (`src/EstiSketch/project_io.py`), `ParsedRoom` (`src/EstiSketch/scene_ir/parsed.py`), and `RoomPropertiesWidget` (`src/EstiSketch/Dialogs/properties_dock.py`): added backwards-compatible `ceiling_type` (`"flat"` | `"cathedral"`) persisted via `<CeilingType>`.
+  - `src/EstiSketch/scene_ir/solvers.py`: added `solve_room_ceiling_facets_3d()` to intersect each room polygon with overlying level roof facets—emitting pitched roof-following ceiling facets when `ceiling_type == "cathedral"` and auto-clipping any legacy flat ceiling that protrudes through an overlying roof slope.
+  - `src/EstiSketch/scene_ir/schema.py`, `src/EstiSketch/scene_ir/builder.py`, Rust `estisketch_3d_core` (`scene_ir.rs`, `mesher.rs`), and `src/EstiSketch/blender_bridge/estisketch_to_hb5.py`: wired `ceiling_facets_m` and built downward-extruded pitched ceiling geometry tucked just below the roof soffit.
+  - `qa_test_plans/plans_complex.py`: updated Plan 12's sloped gable walls and divider peak from `168"` (`14' 0"`) to `246"` (`20' 6"`) to match `10/12` pitch over the `15' 0"` half-span, set `"Vaulted Great Room"` to `ceiling_type="cathedral"`, and regenerated all 20 QA `.esk` archives and guides.
+  - Rebuilt staged native extension via `python3 packaging/build_native_3d.py` and added regression tests in `rust/crates/estisketch_3d_core/src/mesher.rs`, `tests/test_scene_ir.py`, and `tests/test_qa_plans.py`.
+
+### Conical / Radial Roof Support for Curved Walls & QA Plan 11/18 Sunroom Roofs (2026-11-30)
+- [x] Added end-to-end conical/radial roof support for curved circular-arc walls and added the missing roofs over the curved sunroom (`11_bay_window_curved_sunroom.esk`) and curved rotunda foyer (`18_split_wing_curved_gallery_villa.esk`):
+  - `src/EstiSketch/Canvas/complex_roof.py`: added `generate_curved_wall_roof()` generating 15°-stepped arc eave chords, radial hip lines meeting at `arc_center`, and the closed conical `outline_points` polygon (`arc_pts + [apex]`), wired into `calculate_complex_roof_geometry()` for a standalone curved eave wall or a curved eave paired with one straight tie-in/gable wall.
+  - `src/EstiSketch/Canvas/events_roof.py`: updated `validate_roof_configuration()` to allow valid curved-wall conical roofs while still rejecting unsupported curved-wall combinations clearly.
+  - `src/EstiSketch/Canvas/roof_solver.py`: preserved segmented arc `eave` lines on curved walls in `solve_and_clean_roof()` rather than flattening them to straight start-to-end chords, enabling `recalculate_roof()` pitch/overhang updates.
+  - `src/EstiSketch/scene_ir/solvers.py`: updated `solve_roof_3d()` eave edge matching to compute radial distance to curved wall arcs (`abs(dist(mid, center) - radius)`) for accurate per-edge pitch/plate lookup across 3D conical facets.
+  - `qa_test_plans/plans_complex.py`: added the 5/12 conical sunroom roof to Plan 11 and the 5/12 conical tile rotunda roof to Plan 18, updated their manual drawing guides, and regenerated all 20 `.esk` archives and guides via `qa_test_plans/generate_qa_plans.py`.
+  - Added regression tests in `tests/test_roof_solver.py` (`test_curved_wall_conical_roof_generation_and_3d`) and `tests/test_qa_plans.py`.
+
+### Curved Wall 3D 180-Degree Arc Sweep Fix (2026-11-30)
+- [x] Fixed curved semicircular wall inversion in 3D (`11_bay_window_curved_sunroom.esk` and `18_split_wing_curved_gallery_villa.esk`):
+  - `src/EstiSketch/geometry/arc_wall.py`: updated `normalize_signed_angle()` so signed angular spans wrap to closed `[-pi, pi]` (`while delta < -math.pi:`), preserving exact `+pi` vs. `-pi` sweep direction consistently with all 2D Cairo renderers.
+  - `src/EstiSketch/scene_ir/solvers.py`: replaced `(a1 - a0 + math.pi) % (2.0 * math.pi) - math.pi` in `tessellate_curved_wall_points()` (which wrapped `+pi` to `-pi` and flipped 180° curved walls inward in `SceneIR` and Blender export) with `normalize_signed_angle(a1 - a0)`.
+  - Added regression tests in `tests/test_blender_bridge.py` (`test_tessellate_curved_wall_points_semicircle_direction`) and `tests/test_qa_plans.py` validating curved wall 3D `SceneIR` vertices/midpoints match 2D `arc_wall_point(wall, 0.5)`.
+
+### U-Shaped Multi-Wing Roof Solver & Concave Roof Normal Fix (2026-11-30)
+- [x] Fixed broken U-shaped roof geometry reported on `08_u_shaped_atrium_ranch.esk` (`Canvas/complex_roof.py`, `Canvas/roof_solver.py`, `geometry/roof_solver.py`, `qa_test_plans/plans_complex.py`): added `'u_shape'` classification and exact 3-plane intersection `generate_u_shaped_roof()` solver (handling equal, narrower/wider unequal wings, hip and gable wing ends, and arbitrary rotations), preserved exact auto-generated roof junctions in `intersect_and_clean_lines()`, fixed `build_plane_equations()` concave courtyard inward normals via point-in-polygon detection, fixed Plan 15's swapped T-roof eave/gable wall indices, and regenerated all 20 QA `.esk` archives with 1.00x 3D facet coverage verification in `tests/test_roof_solver.py` and `tests/test_qa_plans.py`.
+
+### Window Obstruction Prevention Across Layout Checks, Floor Plan Generator & Sample Plans (2026-11-30)
+- [x] Added `"Window Obstruction"` architectural layout check (`geometry/design_checks.py`): implemented `fixture_window_violations()` and `_collect_fixture_window_issues()` in `validate_project_layout_detailed()`, flagging wall-adjacent upper cabinets, corner upper cabinets, range hoods, microwaves, wall ovens, tall pantries, refrigerators, ranges/cooktops, showers, bookshelves, mechanical units, and TV consoles in front of windows as well as sill-conflicting cabinets/appliances, while allowing base-height sinks/dishwashers beneath kitchen windows with proper sill height (`>= 36"`); verified with `tests/test_design_checks.py`.
+- [x] Guarded auto-generated floor plans against window obstructions (`floor_plan_generator/builder.py`): added `_fixture_blocks_window()` and `_has_solid_backing_wall()`, clamped kitchen sink windows clear of corner upper cabinets, guarded upper cabinets/hoods/appliances and `tv_console` placements, positioned compact full-bath awning windows clear of `shower_square`, and moved `_build_attached_garage()` prior to `_room_door_zones()`; verified with `tests/test_floor_plan_generator.py`.
+- [x] Audited and fixed window obstructions across all 20 QA house plans (`qa_test_plans/plans_simple.py`, `qa_test_plans/plans_complex.py`, regenerated 20 `.esk` archives & manual guides) and the 3 demo houses (`examples/demo_houses/generate_demo_houses.py`, regenerated `.xml` projects), including fixing the T-shaped exterior wall opening indices in Plan 15; verified with `tests/test_qa_plans.py` and `tests/test_demo_houses.py`.
+
+### Versioning Guidelines & 20 Progressive QA House Plans (2026-11-30)
+- [x] Added mandatory **Release & Installer Build Versioning** policy to `AGENTS.md` (Section 6), requiring version increments prior to every installer/package build across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, and `construct.yaml` enforced by `packaging/qa_packaging.py --preflight`.
+- [x] Created 20 progressive QA house plans (`.esk` archives + detailed step-by-step manual drawing guides + `README.md`) in `qa_test_plans/` (`builder_helpers.py`, `plans_simple.py`, `plans_complex.py`, `generate_qa_plans.py`) covering simple cabins, bisecting walls, garages/slabs, L/U/T footprints, curved walls & windows, sloped walls, 2- and 3-story stairs (straight, L-shaped, U-shaped, 3-winder, stacked spiral), double-height floor openings, dual roofs, layers, and groups; verified all 20 plans load, render, pass zero-error `validate_project_layout_detailed`, and build 3D `SceneIR` via `tests/test_qa_plans.py`.
+
+### Wall Ray-Target Snapping & Object-to-Object Fixture Snapping (2026-11-30)
+- [x] Fixed wall drawing and single-endpoint editing losing 90°/angle snapping when approaching a target wall (`snapping_manager.py`, `Canvas/events_wall.py`, `Canvas/events_edit.py`): added `SnappingManager.snap_ray_to_walls()` so active orthogonal/angle/perpendicular rays intersect straight and curved target walls (centerline, on-ray midpoint, or face edge) while preserving the snapped ray direction, ignoring self-intersections inside the starting wall's thickness, and keeping exact endpoint snaps highest priority; verified with `tests/test_wall_length_snapping.py`.
+- [x] Added object-to-object fixture & cabinet snapping during placement and moving (`fixtures_catalog.py`, `Canvas/events_fixture.py`, `Canvas/events_edit.py`, `Canvas/events_selection.py`, `Canvas/render_fixtures.py`, `View3D/editor.py`): implemented `snap_fixture_to_fixtures()` with Z-band filtering (separating base cabinets, upper cabinets, and countertop fixtures), wall-tangent side abutment when wall-snapped, freestanding side/back/front abutment with flush edge alignment, SAT overlap rejection, cyan seam highlight guide (`fixture_snap_guide`) in 2D canvas, single- and multi-fixture 2D drag snapping, and 3D `Editor3DController` fixture-move snapping; verified with `tests/test_fixtures_and_cabinetry.py`.
+
+### Open-Core Plugin Architecture Plan Update (2026-11-29)
+- [x] Updated [docs/unified_master_plan.md](docs/unified_master_plan.md) and `TODO.md` (Stage 2) to adopt the two-repo Open-Core model (`EstiSketch` public MIT core + `estisketch-pro` private commercial plugin) and documented the decoupling & migration plan for existing Pro modules (`Takeoff/`, `TakeoffEngine/`, `Printing/`, `floor_plan_generator/`, and their Pro dialogs).
+
+### Bug Fix — Wall Selection & Shift-Click Jumping Around Rooms (2026-11-29)
+- [x] Fixed walls jumping onto nearby room corners on single click or Shift-click multi-selection (`Canvas/canvas_events.py`, `Canvas/events_selection.py`, `Canvas/events_edit.py`, `bug_report.py`): added a 4 px click-vs-drag threshold (`DRAG_THRESHOLD_PX`) before snapping/translating in single-wall, wall-handle, multi-object, room, and group drags; skipped drag/handle initiation when Shift-clicking an item (`SHIFT_MASK`); gated undo snapshots on actual drag movement; and unwrapped dict-formatted `selected_items` in bug-report diagnostics; verified with `tests/test_selection_click_no_jump.py`.
+
+### Bug Fix — Door & Window Persistence / 3D Visibility Across Undo/Redo (2026-11-28)
+- [x] Fixed doors & windows vanishing from 3D and saving with `<WallReference set_index="-1" wall_index="-1" />` (`Canvas/canvas_state.py`, `project_io.py`, `scene_ir/parsed.py`): switched `save_state()` and `restore_state()` to a single shared `copy.deepcopy(state)` memo pass so `(wall, opening, ratio)` tuples keep live `Wall` object identity across Undo/Redo, added `_rebind_opening_walls()` recovery on state restore, and added `wall.identifier` (`wall_id`) fallback mapping in `project_io.py` and `scene_ir/parsed.py`; verified with `tests/test_opening_wall_identity_undo.py`.
+
+### Stage 1 — In-App Bug Reporter & End-to-End Packaging QA (2026-11-28)
+- [x] Added In-App Bug Reporter (`bug_report.py`, `bug_report_capture.py`, `Dialogs/bug_report_dialog.py`, `file_menu.py`, `Dialogs/help_dialog.py`, `main.py`): automatically captures current view (`2d` Cairo viewport, `3d` EGL snapshot, or `split` side-by-side composite), gathers system/canvas/levels/layers/object counts/selection/sanitized settings diagnostics, lets users preview & recapture screenshot, copy GitHub-ready Markdown, open GitHub Issues, or export an atomic `.zip` bug bundle (with optional `project.esk`); verified with `tests/test_bug_report.py`.
+- [x] Added End-to-End `v1.0 Free` Packaging Fixes & QA Script (`packaging/qa_packaging.py`, `pyproject.toml`, `packaging/estisketch.spec`, `packaging/build_windows_installer.ps1`, `conda-recipe/bld.bat`, `conda-recipe/meta.yaml`, `sample_projects.py`, `.github/workflows/release.yml`): bundled `assets_3d/` and `examples/` across PyInstaller, setuptools, Conda/Constructor, and `.deb`, added `<sys.prefix>/share/estisketch/examples` discovery, fixed Windows `rust/` staging and hardcoded workflow version checks, and built `packaging/qa_packaging.py` for preflight, `.deb` extraction smoke testing, AppImage verification, and Windows installer validation; verified with `tests/test_packaging_qa.py` and `python3 packaging/qa_packaging.py --preflight --deb --cleanup`.
+
+### Stage 1 — Sweet Home 3D (.sh3d) Export & Importer Upgrade (2026-11-28)
+- [x] Implemented headless Sweet Home 3D (`.sh3d`) export (`sh3d_exporter.py`, `file_menu.py`, `main.py`): writes `Home.xml` (cm/radians) with embedded `.obj` placeholder models and blueprint images covering levels, straight/sloped/curved walls (colors, finishes, baseboards), rooms, doors/windows, fixtures/cabinets/furniture, stairs, dimensions/chains, text labels, polylines, and compass under `File > Export Sweet Home 3D (.sh3d)...`.
+- [x] Upgraded and verified `.sh3d` importer (`sh3d_importer.py`, `main.py`): expanded `import_sh3d` + `apply_sh3d_import_to_canvas` to restore levels, layers, compass, per-layer wall chains (fixing directional swaps on wall reversal), rooms, all door/window subtypes (per-level wall matching), 46-symbol keyword-inferred fixtures, stairs with automatic floor cutouts, dimensions, texts, polylines, and background blueprint images, plus error dialogs on failure; verified with `tests/test_sh3d_roundtrip.py` and `tests/test_bugs_sh3d_and_room.py`.
+
+### Stage 1 — Room Tags, Basic Summary Panel & PNG/JPG Image Export (2026-11-28)
+- [x] Added On-canvas & Print Room Tags + Free-tier Basic Summary Panel (`geometry/room_summary.py`, `components.py`, `project_io.py`, `config.py`, `settings_schema.py`, `Canvas/wall_room_renderer.py`, `Canvas/canvas_draw.py`, `Dialogs/properties_dock.py`, `Dialogs/summary_panel.py`, `file_menu.py`, `main.py`): added persistent `room_number`, `show_tag`, `show_area`, `show_perimeter`, global `SHOW_ROOM_TAGS` toggle, hole-avoiding & concave-safe `polygon_label_anchor`, rounded room tag pills on 2D canvas & prints, `RoomPropertiesWidget` tag/metric controls, live `BasicSummaryPanel` inside the dock idle view + pop-out `File > Project Summary...` window (with per-level filtering and clipboard copy); verified with `tests/test_room_tags_and_summary.py` and `tests/test_properties_dock_tabs.py`.
+- [x] Added 2D & 3D PNG / JPG Image Export (`image_export.py`, `Dialogs/image_export_dialog.py`, `View3D/viewport.py`, `file_menu.py`, `main.py`): added Cairo 2D floor plan export (with transparent PNG option and North compass), 3D EGL offscreen RGBA/PNG/JPEG snapshot export (`render_snapshot_rgba` + `Snapshot` HUD button), and `File > Export Image (PNG / JPG)...` dialog with presets, custom resolution, level selector, and JPEG quality; verified with `tests/test_image_export.py`.
+
+### Stage 1 — Help Center & Built-in Sample Projects (2026-11-28)
+- [x] Replaced placeholder Help dialog with searchable Help Center (`help_content.py`, `Dialogs/help_dialog.py`, `main.py`): added 8 structured documentation guides, live contextual active-tool banner & filterable Tool Reference reusing `Resources/tool_hints.py`, complete 2D/3D keyboard shortcuts cheat sheet, 3 step-by-step Starter Tutorials with direct sample-project launch buttons, and multi-token search across all entries; verified with `tests/test_help_and_samples.py`.
+- [x] Surfaced built-in Sample Projects in-app (`sample_projects.py`, `file_menu.py`, `main.py`, `packaging/estisketch.spec`, `packaging/build_deb.py`): added `File > Sample Projects` submenu categorized into `Demo Houses` and `Bathroom Remodel Options` (10 bundled projects), safe unsaved-copy loading (`current_filepath = None` with dirty-state prompt), and packaging rules for `.deb` and PyInstaller bundles; verified with `tests/test_help_and_samples.py`.
+
+### Stage 1 — Settings Reorganization, Auto-Save & Crash Recovery (2026-11-28)
+- [x] Reworked Settings UI (`settings_schema.py`, `Dialogs/settings_ui.py`, `config.py`, `Canvas/canvas_state.py`, `Canvas/canvas_draw.py`, `snapping_manager.py`, `main.py`): replaced the flat 43-row dialog with a 5-category `Gtk.StackSidebar` + `Gtk.Stack` interface (`General & Canvas`, `Files & Recovery`, `Snapping & Precision`, `Drawing Defaults`, `3D & Integrations`), added `Restore Defaults` and `depends_on` sensitivity wiring, removed unwired/dead controls (`UNITS`, `DEFAULT_ROOM_HEIGHT`, `WALL_DISPLAY_PATTERN`, `CONSTRUCTION_TYPE`, etc.), and wired `ENABLE_UNDO_REDO_LIMIT`, `SNAP_TO_ANGLE_INCREMENT`, `SHOW_MEASUREMENT_HINTS`, `DEFAULT_FILE_FORMAT` (`.esk`/`.xml`), and `MAX_RECENT_FILES`; verified with `tests/test_settings_and_schema.py`.
+- [x] Implemented periodic auto-save, rolling project backups, and startup crash recovery (`autosave.py`, `Dialogs/recovery_dialog.py`, `config.py`, `main.py`): added per-session `.esk` + `.json` recovery snapshots under the per-user config directory (`autosave/`), live-PID and archive validation filtering, startup `Recover Unsaved Work` prompt (`Recover Selected`, `Decide Later`, `Discard All`), collision-free rolling backups before overwriting existing `.esk`/`.xml` files (`backups/` with configurable `MAX_BACKUP_COUNT`), and clean session teardown; verified with `tests/test_autosave_and_recovery.py`.
+
+### Backlog Audit & Roadmap Triage (2026-11-27)
+- [x] Created [docs/unified_master_plan.md](docs/unified_master_plan.md) unifying the Monetization Roadmap, 3D Asset Library Plan, Native 3D/Blender/SH3D specs, and backlog audit, and aligned `TODO.md` to Stages 1–6.
+- [x] Checked off 6 previously completed backlog items verified against the codebase: automatic room area calculations (`geometry/room_holes.py`, `Takeoff/building_takeoff.py`), basic 3D modeling/view (`View3D/`, `rust/crates/estisketch_3d_core`), 3D orbit & walkthrough navigation (`estisketch_3d_gl/src/camera.rs`), 3D material textures (`estisketch_3d_gl/src/shaders.rs`), scaled/tiled PDF export (`Printing/print_renderer.py`), and living/bedroom/dining/office furniture library (`fixtures_catalog.py`, `estisketch_3d_core/src/fixtures.rs`).
+
+### High Priority Feature Completion (2026-11-27)
+- [x] Added Primary Suite Direct Access architectural layout check (`geometry/design_checks.py`, `floor_plan_generator/builder.py`): enforced that any primary/master/en-suite bathroom must have a direct door, pocket door, or >=30" open passage to a primary/master bedroom on the same level (`primary_bath_access_violations`, `"Primary Suite Access"` category in `LayoutChecksDialog`), and updated `floor_plan_generator` so generated plans with a primary bath place it adjacent to `Primary Bedroom` with an en-suite door across all 1-story/2-story, open/traditional, and seed-varied layouts; verified with `tests/test_design_checks.py` and `tests/test_floor_plan_generator.py`.
+- [x] Auto-populate Multi-Option / Multi-Style Floor Plan Generator (`floor_plan_generator/` `{specs,styles,builder}.py`, `Dialogs/floor_plan_generator_dialog.py`, `file_menu.py`, `main.py`): added headless parametric generator supporting 1–5 bedrooms, 1.0–3.5 baths, 1–2 stories, 0–3 car garages, strict proportional `[min_sqft, max_sqft]` range solving across both 1-story rectangular/L-shaped and 2-story layouts, optional office/dining/laundry, a Layout Concept selector (`Style Default`, `Open Floor Plan` with minimal/zero hallways and open foyer/loft, `Traditional (Divided)`), 6 architectural styles (`craftsman`, `modern`, `victorian`, `ranch`, `colonial`, `farmhouse`), and 4 seed-varied layout variants (`Classic Wing`, `Split-Suite`, `L-Shaped Courtyard`, `Front-Kitchen Open`) with hard caps (`MAX_STYLES=4`, `MAX_OPTIONS_PER_STYLE=4`, `MAX_TOTAL_PLANS=12`), Cairo 2D preview cards with Level 1/2 toggle, bidirectional Min/Max Sq Ft synchronization + out-of-range guidance, debounced auto-refresh when any option changes, a `"Refresh / New Plans"` button for generating fresh seed variations, one-click `"Load Into Editor"` for modification, and `"Load & Save As New Project..."`; verified with `tests/test_floor_plan_generator.py`.
+- [x] Completed remaining architectural layout checks & GUI (`geometry/design_checks.py`, `Dialogs/layout_checks_dialog.py`, `file_menu.py`, `main.py`, `examples/demo_houses/generate_demo_houses.py`): added `opening_ingress_egress_violations`, `kitchen_sink_window_violations`, `door_swing_direction_violations`, `kitchen_island_and_walkway_violations`, `room_access_violations`, and `validate_project_layout_detailed` (`LayoutIssue`); added non-modal `"Check Architectural Layout..."` window (`Ctrl+Shift+L`) with category filtering and click-to-focus; resolved all newly caught issues in the 3 demo houses; verified with `tests/test_design_checks.py` and `tests/test_demo_houses.py`.
+- [x] Standalone Blender integration using EstiSketch's own 3D assets (`docs/blender_standalone_plan.md`, `blender_bridge/estisketch_to_blender.py`, `blender_bridge/launcher.py`, `config.py`, `Dialogs/settings_ui.py`, `main.py`): exports `project.glb` + `scene_manifest.json` from `native_3d` / `assets_3d` (no Home Builder 5 add-on required), imports and groups meshes cleanly in Blender with full `Ctrl+S` live delta sync back into EstiSketch, and adds `BLENDER_ASSET_SOURCE` (`estisketch` / `auto` / `hb5`) in Settings so Home Builder 5 remains an optional feature when installed; verified with `tests/test_blender_standalone.py` (including live `blender --factory-startup`).
+### 3D Rendering & Geometry Bug Fixes (2026-11-27)
+- [x] Procedural sinks now look like real sink bowls (`estisketch_3d_core/src/sinks.rs`, `cabinets.rs`, `fixtures.rs`, `mesher.rs`): vanity/sink-base/drop-in kitchen sinks have a sloped-wall bowl with flat floor, raised rim flange, chrome drain and faucet; the countertop slab and cabinet carcass are cut open at each bowl (single/double bowls), and pedestal/utility sinks carve a recessed basin cavity instead of a flat raised panel (`sink_base_cabinet_has_countertop_cutout_and_deep_bowl`, `kitchen_sink_fixture_hangs_below_counter_instead_of_raised_block`).
+### 3D Rendering & Geometry Bug Fixes (2026-11-26)
+- [x] Replaced manual "Push to Blender" / "Pull from Blender" menu items with a seamless one-click `"Open 3D in Blender..."` live sync workflow (`blender_bridge/launcher.py`, `blender_bridge/blender_live_sync.py`, `blender_bridge/live_delta.py`, `blender_bridge/estisketch_to_hb5.py`, `file_menu.py`, `main.py`): launches Blender with custom `.glb` assets loaded, adds solid placeholder geometry for any fixture missing solid faces, saves `model.blend` into the session folder, and automatically syncs object moves, mesh edits, and new modeled objects back into EstiSketch (as one atomic undo step) every time the user saves (`Ctrl+S`) in Blender (`tests/test_blender_live_sync.py`).
+- [x] Fixed 3D stair floor/ceiling cutouts (`scene_ir/solvers.py::compute_stair_footprint_parts`, `estisketch_3d_core/src/mesh.rs::push_extruded_polygon`): unified `l-shaped`, `u-shaped`, `straight`, and `spiral` stair cutouts into single simple non-overlapping polygons (avoiding `earcutr` seam/overlap artifacts across stair wells and landings) and added supporting-edge room boundary clipping so wall-flush stair openings triangulate cleanly (`test_stair_floor_cutouts_are_single_clean_polygons_and_match_house2_net_area`, `stair_cutout_flush_against_room_wall_is_clipped_not_dropped`).
+- [x] Fixed corner base cabinet countertops and backsplashes (`estisketch_3d_core/src/cabinets.rs`): added dedicated L-notched countertop extrusion (`emit_corner_countertop`) so corner countertops match the inside corner notch instead of jutting into the kitchen space, added dual-wall backsplashes along both `-X` and `+Y` host walls, and aligned 3D L-carcass/door arms with 2D 24"/12" geometry (`corner_base_cabinet_countertop_is_notched_with_dual_backsplash`).
+- [x] Fixed concrete floor rendering with roof shingle shader lines (`mesh.rs`, `materials.rs`, `estisketch_3d_gl/src/shaders.rs`): added distinct `MaterialStyle::Concrete = 8` for `concrete_stipple` garage floors, concrete wall finishes, and foundation footers with troweled aggregate stipple + expansion joint grooves separated from `MaterialStyle::Shingle` and `MaterialStyle::Stone` (`concrete_floor_uses_concrete_material_style_not_shingle_or_stone`).
+- [x] Fixed U-shaped and L-shaped stair upper flight alignment (`estisketch_3d_core/src/mesher.rs`): aligned Flight 1 step count/run, stair well gap (`inner_radius_m`), landing bounds, and Flight 2 left/right turn origin & orientation with `compute_stair_railing_paths_3d` so upper steps sit inside the upper railings (`u_shaped_stair_upper_flight_aligns_with_railing_bounds`).
+### Native 3D Engine — Phases 5 & 6 (2026-11-26)
+- [x] Implemented portable `.esk` ZIP project bundle (`esk_archive.py`, `project_io.py`, `Canvas/`, `View3D/viewport.py`, `main.py`) packing `manifest.json`, `project.xml`, `views.json`, `overrides_3d.json`, file-backed `blueprints/`, embedded `assets/*.glb`, `sync/blender_state.json`, and optional `preview.png` with automatic ZIP-magic & extension detection and full backwards-compatible `.xml` save/load (`tests/test_esk_archive.py`) (2026-11-26).
+- [x] Added `.glb`, `.gltf`, and `.obj` 3D model import (`estisketch_3d_core/src/{assets,glb_export}.rs`, `estisketch_3d_py`, `native_3d.py`, `CustomAsset`, `File > Import 3D Asset`) with pure-Rust Andrew monotone chain 2D convex-hull footprint projection, FNV-1a mesh hashing, 2D plan silhouette rendering (`Canvas/canvas_draw.py`), and `SceneIR` 3D instantiation (`scene_ir/{parsed,builder}.py`, `mesher.rs`) (2026-11-26).
+- [x] Implemented the Two-Tier Blender Sync protocol (`blender_bridge/blender_sync.py`, `blender_bridge/estisketch_sync_addon.py`, `Dialogs/blender_import_dialog.py`): glTF scene export with embedded `estisketch_id` extras, MIT Blender N-panel add-on (`ESTISKETCH_OT_export_delta`), `.esk-delta.zip` classification into Tier 1 parametric updates / Tier 2A `override_3d` / Tier 2B `custom_asset` with boilerplate filtering, atomic single-Undo application, locked-object enforcement, and parametric override reset (`tests/test_blender_sync.py`) (2026-11-26).
+- [x] Updated Debian `.deb` (`packaging/build_deb.py`), PyInstaller AppImage (`packaging/estisketch.spec`, `packaging/build_pyinstaller_appimage.sh`), Conda/Pixi/Windows (`pyproject.toml`, `conda-recipe/`, `pixi.toml`), and GitHub Actions release pipelines (`.github/workflows/release.yml`) to compile and bundle `_native_3d` and recompiled `src/EstiSketch/_native_3d.abi3.so` (2026-11-26).
+### Native 3D Engine — Phase 4 (2026-11-26)
+- [x] Implemented MRT Screen-Space Ambient Occlusion (SSAO) with 16-tap depth/normal sampling, depth-aware bilateral blur, and screen-space crease outline composite pass (`estisketch_3d_gl/src/{shaders,lib}.rs`), headless Linux EGL offscreen renderer (`estisketch_3d_gl/src/offscreen.rs`), PyO3 offscreen RGBA8 capture & `Viewport3DWidget` SSAO toggle/PNG snapshot helper (`native_3d.py`, `View3D/viewport.py`), and automated visual regression tests rendering all 3 demo houses (`tests/test_view_3d_render.py`) (2026-11-26).
+### Native 3D Engine — Phase 3 (2026-11-26)
+- [x] Implemented pure-Rust triangle BVH raycast picking (`picking.rs::ScenePicker`, honoring `Auto-Hide Roofs` and Dollhouse level visibility), OpenGL selection/hover shader highlighting & 60 FPS GPU `TransformPreview` transforms (`estisketch_3d_gl`), PyO3 bindings, headless `Editor3DController` (`View3D/editor.py`), bidirectional 2D↔3D selection synchronization, constrained door/window chain sliding with live clearance HUD, floor-constrained & wall-clamped fixture drag/rotation (`R`/`Shift+R`/`Alt+Drag`), 3D Paint / Material Brush + room-wide `Shift+Click` + `Alt+Click` eyedropper, and direct wall-height & roof-pitch dragging with single-snapshot undo/dirty safety; verified with `tests/test_view_3d_editing.py` and recompiled `_native_3d.abi3.so` (2026-11-26).
+### Native 3D Engine — Phase 2 (2026-11-26)
+- [x] Fixed 3D wall outer-corner miter sign & baseboard corner extensions (mitering exterior corners to exact closing points instead of 45° chamfers) and upward roof-deck extrusion above eave top plates in `estisketch_3d_core/src/mesher.rs`; added regression tests and recompiled `_native_3d.abi3.so` (2026-11-26).
+- [x] Implemented clean-room multi-part parametric doors, windows & garage doors (`openings.rs`: casing/jambs/sill nose, paneled/glazed leaves, patio sliders, bi-folds, hardware handles) and mitered 2-tier beveled baseboards (`mesher.rs`) (2026-11-26).
+- [x] Implemented wall-aware shaker cabinets & vanities with automatic collinear/L-corner cabinet-run detection (`cabinets.rs`), merging adjacent countertops and backsplashes seamlessly and suppressing interior end panels (`tests/test_scene_ir.py`) (2026-11-26).
+- [x] Implemented detailed multi-part procedural builders for all remaining non-cabinet plumbing, appliance, laundry, HVAC, and furniture symbols (`fixtures.rs` covering all 46 `fixtures_catalog.py` symbols with zero box placeholders), plus pure-Rust `.glb` asset loading (`assets.rs`) and `CC0-1.0` asset pack (`assets_3d/manifest.json`, `LICENSES.md`) (2026-11-26).
+### Native 3D Engine — Phase 1 (2026-11-26)
+- [x] Implemented structural 3D procedural mesher (`estisketch_3d_core`: `mesh.rs`, `materials.rs`, `mesher.rs`) supporting mitered/sloped walls with 2D opening cutouts & reveals, baseboards, doors/windows with glass, `earcutr`-holed room slabs & ceilings, pitched roof decks & gable infills, footers, rim bands, stairs & railings, and cabinets/fixtures; added binary glTF 2.0 `.glb` export (`glb_export.rs`, `File > Export 3D Model (.glb)...`) (2026-11-26).
+- [x] Implemented OpenGL 3.3 Core stylized renderer (`estisketch_3d_gl`: `camera.rs`, `loader.rs`, `shaders.rs`, `lib.rs`) with 2048x2048 PCF sun shadows, procedural GLSL material shaders (`Wood`, `Tile`, `Brick`, `Siding`, `Stone`, `Shingle`, `Glass`), `Textured` / `Clay` / `Sketch` / `X-Ray` visual styles, Orbit & Walkthrough cameras, and Dollhouse level slicing + Auto-Hide Roofs (2026-11-26).
+- [x] Embedded live GTK4 `Gtk.GLArea` viewport (`View3D/viewport.py`, `main.py` `[ 2D | Split | 3D ]` header switcher & lazy delta sync), extended PyO3 bindings (`estisketch_3d_py`, `native_3d.py`), compiled `_native_3d.abi3.so`, and added mesh/GLB/viewport tests in `tests/test_scene_ir.py` & `tests/test_view_3d.py` (2026-11-26).
+### Native 3D Engine — Phase 0 (2026-11-26)
+- [x] Extracted shared pure-Python Layer 1 parsing and geometry solvers from `blender_bridge/estisketch_to_hb5.py` into `scene_ir/` (`parsed.py`, `solvers.py`, `schema.py`, `builder.py`), added `parse_estisketch_canvas`, canonical `SceneIR` v1 / `SceneDeltaIR` serialization, and `diff_scene_ir`, and kept `estisketch_to_hb5.py` Layer 2 + standalone CLI parity intact via re-exports (`tests/test_blender_bridge.py`, `tests/test_scene_ir.py`) (2026-11-26).
+- [x] Scaffolded Rust 3D workspace under `rust/` (`crates/estisketch_3d_core`, `crates/estisketch_3d_gl`, `crates/estisketch_3d_py` PyO3 `abi3-py310` module `_native_3d`), added `packaging/build_native_3d.py`, optional Python wrapper `native_3d.py`, `.gitignore` rules, and `.github/workflows/release.yml` Rust test/build CI steps; verified with `cargo test`, `pyrefly`, `pytest`, and `flake8` (2026-11-26).
+### Printing Suite Completion (2026-11-26)
+- [x] Real printer support (`Printing/gtk_printer.py`, `Printing/print_dialog.py`): added `"Print..."` button backed by `Gtk.PrintOperation` (`Gtk.Unit.POINTS`, full-page rendering), standard + custom `Gtk.PaperSize` mapping for all 14 paper/plotter sizes (Letter through Arch E / ANSI E), zero hardware margins, and `print_renderer.render_page` reuse; unit-tested with `tests/test_printing.py` (hardware/plotter output ready for manual printer verification) (2026-11-26).
+- [x] Print tiling (`Printing/print_settings.py`, `Printing/print_renderer.py`, `Printing/print_dialog.py`): added fixed-scale multi-page tiling with configurable overlap, dashed trim & crosshair registration marks, `R#C#` sheet numbering/badges, multi-tile PDF/SVG export, and interactive clickable `Tile Grid` overview preview; tests in `tests/test_printing.py` (2026-11-26).
+- [x] Print line weights (`Printing/print_settings.py`, `Printing/print_renderer.py`, `Printing/print_dialog.py`, `Canvas/*`): added `LineWeights` (10 object categories in pt, global multiplier, `Standard AIA` / `Fine` / `Bold` / `Legacy Uniform` / `Custom` presets), `resolve_stroke_width` wired across 2D renderers for `printing=True` while keeping screen behavior and structural wall thicknesses intact, plus the `Line Weights` tab in `PrintDialog`; tests in `tests/test_printing.py` (2026-11-26).
+### Code Quality & Tooling (2026-11-26)
+- [x] Added Section 7 (`Rust Coding Guidelines`) and mandatory native extension rebuild/staging verification rules (`cargo fmt`, `cargo clippy`, `cargo test`, and `packaging/build_native_3d.py` for immediate testing after Rust changes) to `AGENTS.md` (2026-11-26).
+- [x] Cleared all Pyrefly diagnostics across `src/EstiSketch/` (196 errors and 58 warnings down to 0/0): added `ArcOpeningCutout` `TypedDict` in `geometry/arc_wall.py`, aligned `CanvasArea` and mixin attribute annotations (`CanvasDrawMixin`, `CanvasEventsMixin`, `CanvasSelectionMixin`, `CanvasToolMixin`, `CanvasToolsMixin`, `CanvasWallMixin`), fixed `NameError` shortcut calls (`_open_fixture_browser` / `_open_kitchen_layout_dialog`) and `on_status_update` annotation in `main.py`, added null/bounds narrowing across `Canvas/`, `Dialogs/takeoff_dialog.py`, `TakeoffEngine/`, `Takeoff/framing_takeoff.py`, `geometry/roof_solver.py`, and `blender_bridge/estisketch_to_hb5.py`, typed `fixtures_catalog.py` builders as `List[Fixture]`, and removed redundant `int`/`bool`/`str` conversions (2026-11-26).
+- [x] Updated `AGENTS.md` to require logging all completed fixes/features in `TODO.md` under `## Done ✅` and to forbid `Any` type hints unless no other single correct type hint exists (2026-11-26).
+### Bug fixes (2026-11-26)
+- [x] Expanded architectural layout checks (`geometry/design_checks.py`) and demo houses (`examples/demo_houses/generate_demo_houses.py` + regenerated XMLs): added pocket door cavity clearance (`pocket_door_violations`), bathroom door ingress/egress and toilet front clearance (`bathroom_clearance_violations`), sink/vanity front clearance (`sink_and_vanity_clearance_violations`), bathtub drain-end plumbing-wall check (`bathtub_drain_wall_violations`), laundry appliance front door-opening clearance (`laundry_appliance_violations`), and corrected bi-fold orientation in `door_swing_polygon`; tests in `tests/test_design_checks.py` and `tests/test_demo_houses.py` (2026-11-26).
+- [x] Pocket doors now reserve a total rough frame width of ``2 * callout + 2"`` (e.g., `6' 2"` for a `3' 0"` door): added `pocket_door_total_width` & `pocket_door_extents` and extended `resolve_opening_on_chain` (`geometry/wall_chain.py`), wired clamping into door placement/ghost/dragging (`Canvas/events_tools.py`, `Canvas/canvas_events.py`, `Canvas/events_edit.py`), drew the dashed pocket cavity frame (`Canvas/door_window_renderer.py`), added a Pocket Frame Width readout in `DoorPropertiesWidget` (`Dialogs/properties_dock.py`), and updated framing rough-opening counts & wall reports (`Takeoff/building_takeoff.py`); tests in `tests/test_wall_chain_openings.py` and `tests/test_wall_finishes.py` (2026-11-26).
+- [x] Multi-object dragging (`Canvas/multi_move.py`, `Canvas/events_selection.py`, `Canvas/events_edit.py`, `Canvas/canvas_events.py`) now translates heterogeneous and multi-item selections together without collapsing selection on press, double-moving hosted openings/room vertices, or losing connected adjoining wall joints; tests in `tests/test_multi_object_move.py` (2026-11-26).
+- [x] Asymmetric roof pitch settings now move the ridge cleanly across rectangular gables (including reordered or split eaves), rectangular/square hip roofs (weighted straight-skeleton wavefront), L-shaped, and T-shaped roofs even when custom/edited roof lines exist (`Canvas/complex_roof.py`, `Canvas/events_roof.py`, `Canvas/roof_solver.py`, `Dialogs/properties_dock.py`, `Canvas/canvas_draw.py`); tests in `tests/test_roof_solver.py` (2026-11-26).
+- [x] Double-clicking inside any closed wall loop now reliably creates a room to the interior wall faces across single/multi wall sets, split walls, and interior partition T-junctions without duplicating manually finalized rooms (`geometry/room_loop.py`, `Canvas/canvas_geometry.py`, `Canvas/events_room.py`); tests in `tests/test_room_inner_polygon.py` (2026-11-26).
+- [x] Takeoff now splits opening deductions across all overlapped collinear walls (`opening_chain_overlaps` in `geometry/wall_chain.py`, used by `extract_walls_from_canvas`, `generate_sheathing_report`, and `extract_wall_finishes` in `Takeoff/building_takeoff.py`) so sheathing, wall finishes, and baseboards deduct only each wall's overlapped width/area without double-counting host opening inventory or framing studs; tests in `tests/test_wall_chain_openings.py` and `tests/test_wall_finishes.py` (2026-11-26).
+- [x] Added architectural layout checks (`geometry/design_checks.py`) verifying furniture/fixture wall clearance, door-swing clearance, stair top/bottom landings, second-story flushness, and unobstructed stair access; wired live wall clamping into 2D fixture placement/dragging/rotation (`Canvas/events_fixture.py`, `Canvas/events_edit.py`), aligned U-shaped stairs in Blender export (`blender_bridge/estisketch_to_hb5.py`), and fixed all violations in the 3 demo houses (`examples/demo_houses/generate_demo_houses.py` + regenerated XMLs); tests in `tests/test_design_checks.py` and `tests/test_demo_houses.py` (2026-11-26).
+- [x] Mitered 3D footers at wall corners (`compute_mitered_strip_polygons`, `_build_level_footers` in `blender_bridge/estisketch_to_hb5.py`); tests in `tests/test_blender_bridge.py` (2026-11-26).
+- [x] Exterior rim-band walls cover upper-level floor perimeter grooves (`_build_level_rim_bands` in `blender_bridge/estisketch_to_hb5.py`) matching the exterior wall finish; verified on House 2 in Blender (2026-11-26).
+- [x] Interior L-/Z-wall chains now orient head-to-tail and compute per-level miters (`orient_interior_wall_chains`, `compute_level_wall_miters` in `blender_bridge/estisketch_to_hb5.py`) without flipping T-junctions or cross-level seams; tests in `tests/test_blender_bridge.py` and verified in Blender (2026-11-26).
+- [x] Blender export now supports doors and windows that straddle collinear split walls (`collinear_parsed_wall_chain`, `resolve_opening_chain_placement`, and `_apply_neighbor_opening_cuts` in `blender_bridge/estisketch_to_hb5.py`): openings keep their un-clamped position across the wall chain, preserve interpolated heights, cut neighboring overlapped walls (including reversed-direction segments), and exclude baseboards across all overlapped segments; tests in `tests/test_blender_bridge.py` (2026-11-26).
+- [x] Doors/windows can now be placed (and dragged) anywhere along a run of collinear split walls, straddling the junction, without merging walls (so per-wall asymmetric heights are kept): the host is the wall containing the opening's centre and the jambs may extend onto the neighbour (`geometry/wall_chain.py`, used by `_locate_on_wall` and door/window dragging). Split Wall now re-homes doors/windows onto the correct half, and an optional right-click **Merge Walls** exists (`geometry/wall_merge.py`). Tests in `tests/test_wall_chain_openings.py`, `tests/test_wall_merge.py` (2026-11-26).
+- [x] Roofs over split walls: collinear consecutive walls are merged into one side before shape classification/solving (`merge_collinear_items` in `Canvas/complex_roof.py`), so ridge/hip lines match the unsplit building; tests in `tests/test_roof_split_walls.py` (2026-11-26).
+- [x] File > New now fully resets the canvas (all object lists, levels/layers, selection, undo history, project settings) via headless `Canvas/project_reset.py`; tests in `tests/test_project_reset.py` (2026-11-26).
+- [x] Objects under a roof (rooms, and by extension stairs/fixtures) can be selected and moved again: the roof surface is now hit-tested last; tests in `tests/test_selection_under_roof.py` (2026-11-26).
 ### v0.4.0-beta (2026-11-23)
 - [x] Release prep for `0.4.0-beta`: bumped version from `0.3.0-alpha` to `0.4.0-beta`, consolidated Python packaging metadata in `pyproject.toml` (removed `setup.cfg`), fixed `EstimatorApp._save_settings` & `config.py` to write to per-user writable config (`~/.config/estisketch` / `%APPDATA%\EstiSketch`) and merge defaults on load, updated `.deb` (`packaging/build_deb.py`), AppImage (`packaging/estisketch.spec`, `packaging/build_pyinstaller_appimage.sh`), and Windows Conda `constructor` `.exe` (`conda-recipe/`, `construct.yaml`, `menu/`, `packaging/make_ico.py`, `packaging/build_windows_installer.ps1`, `pixi.toml`) pipelines, added `.github/workflows/release.yml`, and updated `RELEASE_NOTES.md` & `README.md` (2026-11-23).
 - [x] Ignore and untrack Windows & Linux package build artifacts (`build_deb/`, `build_pyinstaller/`, `dist/`, `pixi.zip`, `build/`, `.build_venv/`, `.flatpak-builder/`, `.venv/`, `.pytest_cache/`, and package/installer binary extensions) from `origin/Dev` while keeping packaging recipes/scripts tracked (2026-11-23).
@@ -305,4 +421,4 @@
 - [x] Enable changing text color (2025-12-07)
 
 
-_Last updated: 2026-11-23_
+_Last updated: 2026-11-27_

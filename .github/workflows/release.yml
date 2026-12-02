@@ -15,41 +15,70 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Install system dependencies and test tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             python3-gi \
+            python3-gi-cairo \
             gir1.2-gtk-4.0 \
             python3-cairo \
             python3-numpy \
             python3-reportlab \
             python3-pytest \
+            python3-dev \
             xvfb
 
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check Rust formatting and clippy lints
+        env:
+          PYO3_USE_ABI3_FORWARD_COMPATIBILITY: "1"
+        run: |
+          cargo fmt --manifest-path rust/Cargo.toml --check
+          cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run Rust unit tests
+        env:
+          PYO3_USE_ABI3_FORWARD_COMPATIBILITY: "1"
+        run: cargo test --manifest-path rust/Cargo.toml
+
+      - name: Build native 3D Python extension
+        run: /usr/bin/python3 packaging/build_native_3d.py
+
       - name: Run test suite
-        run: xvfb-run -a pytest -v
+        env:
+          GDK_BACKEND: x11
+          GSK_RENDERER: cairo
+          GTK_A11Y: none
+        run: xvfb-run -a /usr/bin/python3 -m pytest -v
 
   build-deb:
     runs-on: ubuntu-latest
     needs: test
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-dev libgl1
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Build .deb package
         run: python3 packaging/build_deb.py
 
       - name: Verify .deb package
-        run: |
-          DEB_FILE="$(ls dist/*.deb | head -n 1)"
-          dpkg-deb --info "$DEB_FILE"
-          dpkg-deb --contents "$DEB_FILE"
+        run: python3 packaging/qa_packaging.py --deb --skip-build
 
       - name: Upload .deb artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: deb-package
           path: dist/*.deb
@@ -60,26 +89,34 @@ jobs:
     needs: test
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Install GTK4, Python, and AppImage build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             python3-gi \
+            python3-gi-cairo \
             gir1.2-gtk-4.0 \
             python3-cairo \
             python3-numpy \
             python3-reportlab \
+            python3-dev \
+            libgl1 \
             python3-venv \
             python3-pip \
             wget \
-            file
+            file \
+            xvfb
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Set up PyInstaller build environment
         run: |
-          python3 -m venv --system-site-packages .build_venv
+          /usr/bin/python3 -m venv --system-site-packages .build_venv
           .build_venv/bin/pip install --upgrade pip pyinstaller
+          .build_venv/bin/pip install --no-deps --no-build-isolation .
 
       - name: Build AppImage
         env:
@@ -88,8 +125,19 @@ jobs:
           export PATH="$PWD/.build_venv/bin:$PATH"
           bash packaging/build_pyinstaller_appimage.sh
 
+      - name: Smoke-test AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          GDK_BACKEND: x11
+          GSK_RENDERER: cairo
+          GTK_A11Y: none
+        run: |
+          APPIMAGE="$(ls dist/*.AppImage | head -n 1)"
+          chmod +x "$APPIMAGE"
+          python3 packaging/qa_packaging.py --verify-appimage "$APPIMAGE"
+
       - name: Upload AppImage artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: appimage-package
           path: dist/*.AppImage
@@ -103,25 +151,32 @@ jobs:
         shell: pwsh
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
-      - name: Set up Miniconda with conda-forge
-        uses: conda-incubator/setup-miniconda@v3
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Miniforge with conda-forge
+        uses: conda-incubator/setup-miniconda@v4
         with:
-          python-version: "3.10"
+          miniforge-version: latest
+          miniforge-variant: Miniforge3
           channels: conda-forge
           channel-priority: strict
-          activate-environment: build
-          auto-activate-base: false
+          activate-environment: base
+          auto-activate: true
 
       - name: Install conda-build and constructor
-        run: conda install -y conda-build constructor
+        run: conda install -n base -y -c conda-forge conda-build constructor
 
       - name: Build Windows .exe installer
         run: ./packaging/build_windows_installer.ps1
 
+      - name: Verify Windows installer
+        run: python packaging/qa_packaging.py --windows --skip-build
+
       - name: Upload Windows installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-installer
           path: dist/*.exe
@@ -133,10 +188,10 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Download release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
@@ -158,7 +213,7 @@ jobs:
           fi
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           prerelease: ${{ steps.tag_meta.outputs.prerelease }}
           generate_release_notes: true

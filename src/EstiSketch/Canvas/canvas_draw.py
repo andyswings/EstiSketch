@@ -7,6 +7,7 @@ from . import wall_room_renderer as wr
 from . import render_fixtures as rf
 from .label_utils import upright_angle
 from .compass import draw_north_arrow
+from ..Printing.print_settings import resolve_stroke_width
 
 
 class CanvasDrawMixin:
@@ -14,10 +15,10 @@ class CanvasDrawMixin:
     zoom: float
     offset_x: float
     offset_y: float
-    tool_mode: str
+    tool_mode: Optional[str]
     config: Any
     converter: Any
-    handle_radius: float
+    handle_radius: int
     snap_type: str
     drawing_wall: bool
     drawing_circle: bool
@@ -135,7 +136,7 @@ class CanvasDrawMixin:
         cr.restore()  # Return to device coordinates.
 
         # Draw rulers in device coordinates.
-        if self.config.SHOW_RULERS:
+        if getattr(self.config, "SHOW_RULERS", True):
             self.draw_rulers(cr, width, height, pixels_per_inch)
 
         # Draw interactive compass rose overlay in device coordinates.
@@ -259,6 +260,54 @@ class CanvasDrawMixin:
         cr.paint_with_alpha(opacity)
         cr.restore()
 
+    def _draw_custom_assets(self, cr) -> None:
+        """Draw imported 3D custom asset 2D silhouettes on the canvas."""
+        assets = getattr(self, "custom_assets", None)
+        if not assets:
+            return
+        selected_items = getattr(self, "selected_items", ())
+        visible_fn = getattr(self, "is_object_on_visible_layer", None)
+        for asset in assets:
+            if not getattr(asset, "visible", True):
+                continue
+            if callable(visible_fn) and not visible_fn(asset):
+                continue
+            poly = asset.world_silhouette()
+            if len(poly) < 3:
+                continue
+            selected = any(
+                isinstance(item, dict) and item.get("object") is asset
+                for item in selected_items
+            )
+            cr.save()
+            try:
+                cr.move_to(poly[0][0], poly[0][1])
+                for px, py in poly[1:]:
+                    cr.line_to(px, py)
+                cr.close_path()
+                cr.set_source_rgba(0.32, 0.55, 0.72, 0.16)
+                cr.fill_preserve()
+                if selected:
+                    cr.set_source_rgb(0.0, 0.48, 0.85)
+                    cr.set_line_width(2.0)
+                else:
+                    cr.set_source_rgb(0.20, 0.36, 0.50)
+                    cr.set_line_width(1.2)
+                cr.stroke()
+
+                cx = sum(p[0] for p in poly) / len(poly)
+                cy = sum(p[1] for p in poly) / len(poly)
+                label = getattr(asset, "custom_name", "") or getattr(
+                    asset, "name", "3D Asset"
+                )
+                cr.set_source_rgb(0.15, 0.25, 0.35)
+                cr.select_font_face("Sans", 0, 0)
+                cr.set_font_size(5.0)
+                ext = cr.text_extents(label)
+                cr.move_to(cx - ext.width / 2.0, cy + ext.height / 2.0)
+                cr.show_text(label)
+            finally:
+                cr.restore()
 
     def draw_scene(self, cr, zoom_transform, pixels_per_inch, printing=False):
         """
@@ -288,6 +337,7 @@ class CanvasDrawMixin:
 
         # Draw fixtures, cabinetry, countertops, and appliances (masks floor patterns)
         rf.draw_fixtures(self, cr, zoom_transform, printing=printing)
+        self._draw_custom_assets(cr)
 
         # Draw footers (before walls to appear underneath)
         wr.draw_footers(self, cr)
@@ -309,6 +359,9 @@ class CanvasDrawMixin:
                 dwr.draw_doors(self, cr, pixels_per_inch, items=[item], opacity_override=0.4)
             else:
                 dwr.draw_windows(self, cr, pixels_per_inch, items=[item], opacity_override=0.4)
+
+        # Draw on-canvas / print room tags (name, number, net area, perimeter)
+        wr.draw_room_tags(self, cr, zoom_transform, printing=printing)
 
         # Draw texts
         self.draw_texts(cr)
@@ -371,7 +424,9 @@ class CanvasDrawMixin:
         
         # Draw finished polylines
         cr.save()
-        cr.set_line_width(1.0 / self.zoom)
+        cr.set_line_width(
+            resolve_stroke_width(self, "drafting", pixels_per_inch, zoom_transform)
+        )
         for poly_list in self.polyline_sets:
             for pl in poly_list:
                 # Skip if polyline is on hidden layer
@@ -929,7 +984,8 @@ class CanvasDrawMixin:
             cr.restore()
 
         self.draw_group_overlays(cr, pixels_per_inch)
-        self.draw_live_measurements(cr, pixels_per_inch)
+        if getattr(self.config, "SHOW_MEASUREMENT_HINTS", True):
+            self.draw_live_measurements(cr, pixels_per_inch)
         self.draw_alignment_guide(cr, pixels_per_inch)
         self.draw_snap_indicator(cr, pixels_per_inch)
         self.draw_edit_face_guide(cr, pixels_per_inch)
@@ -1771,7 +1827,9 @@ class CanvasDrawMixin:
                     opacity = self.get_object_opacity(dimension)
                 cr.set_source_rgba(color[0], color[1], color[2], opacity)
 
-        line_width = 1.0 / (self.zoom * pixels_per_inch)
+        line_width = resolve_stroke_width(
+            self, "dimensions", 1.0, self.zoom * pixels_per_inch
+        )
         if is_selected:
             line_width *= 2.5  # Thicker line for selected dimensions
         cr.set_line_width(line_width)
@@ -1806,7 +1864,11 @@ class CanvasDrawMixin:
         ext2_end_pt = (end[0] + (offset + extension_overhang) * px,
                        end[1] + (offset + extension_overhang) * py)
 
-        cr.set_line_width(0.5 / (self.zoom * pixels_per_inch))
+        cr.set_line_width(
+            resolve_stroke_width(
+                self, "dimensions", 0.5, self.zoom * pixels_per_inch, factor=0.5
+            )
+        )
         cr.move_to(ext1_start_pt[0], ext1_start_pt[1])
         cr.line_to(ext1_end_pt[0], ext1_end_pt[1])
         cr.move_to(ext2_start_pt[0], ext2_start_pt[1])
@@ -2038,7 +2100,9 @@ class CanvasDrawMixin:
                 opacity = self.get_object_opacity(chain)
             cr.set_source_rgba(color[0], color[1], color[2], opacity)
 
-        line_width = 1.0 / (self.zoom * pixels_per_inch)
+        line_width = resolve_stroke_width(
+            self, "dimensions", 1.0, self.zoom * pixels_per_inch
+        )
         if is_selected:
             line_width *= 2.0
         cr.set_line_width(line_width)
@@ -2063,7 +2127,11 @@ class CanvasDrawMixin:
         cr.stroke()
 
         # 2. Witness Lines
-        cr.set_line_width(0.5 / (self.zoom * pixels_per_inch))
+        cr.set_line_width(
+            resolve_stroke_width(
+                self, "dimensions", 0.5, self.zoom * pixels_per_inch, factor=0.5
+            )
+        )
         summary_active = summary_dimension and len(unique_proj) >= 2
         sum_off = offset + s_off * summary_offset
 
@@ -2083,13 +2151,19 @@ class CanvasDrawMixin:
             cr.stroke()
 
         # 3. Ticks or Arrows at each witness intersection
+        slash_vec_x = 0.0
+        slash_vec_y = 0.0
         if show_arrows:
             slash_len = 6.0 / (self.zoom * pixels_per_inch)
             slash_vec_x = (ux + px) * 0.7071 * slash_len
             slash_vec_y = (uy + py) * 0.7071 * slash_len
 
             if arrow_style == 'architectural_tick':
-                cr.set_line_width(1.8 / (self.zoom * pixels_per_inch))
+                cr.set_line_width(
+                    resolve_stroke_width(
+                        self, "dimensions", 1.8, self.zoom * pixels_per_inch, factor=1.5
+                    )
+                )
                 for t, _ in unique_proj:
                     d_pt = dim_pt(t)
                     cr.move_to(d_pt[0] - slash_vec_x, d_pt[1] - slash_vec_y)
@@ -2175,7 +2249,11 @@ class CanvasDrawMixin:
             # Summary ticks or arrows
             if show_arrows:
                 if arrow_style == 'architectural_tick':
-                    cr.set_line_width(2.0 / (self.zoom * pixels_per_inch))
+                    cr.set_line_width(
+                        resolve_stroke_width(
+                            self, "dimensions", 2.0, self.zoom * pixels_per_inch, factor=1.5
+                        )
+                    )
                     for pt_ in (sum_start, sum_end):
                         cr.move_to(pt_[0] - slash_vec_x, pt_[1] - slash_vec_y)
                         cr.line_to(pt_[0] + slash_vec_x, pt_[1] + slash_vec_y)
@@ -2302,7 +2380,9 @@ class CanvasDrawMixin:
                 opacity = self.get_object_opacity(callout)
             cr.set_source_rgba(color[0], color[1], color[2], opacity)
 
-        line_width = 1.0 / (self.zoom * pixels_per_inch)
+        line_width = resolve_stroke_width(
+            self, "dimensions", 1.0, self.zoom * pixels_per_inch
+        )
         if is_selected:
             line_width *= 2.0
         cr.set_line_width(line_width)
@@ -2440,7 +2520,9 @@ class CanvasDrawMixin:
             )
 
         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
-        line_width = 1.0 / (self.zoom * pixels_per_inch)
+        line_width = resolve_stroke_width(
+            self, "drafting", 1.0, self.zoom * pixels_per_inch
+        )
         
         if is_selected:
             cr.set_source_rgb(1, 0, 0)
@@ -2500,7 +2582,9 @@ class CanvasDrawMixin:
             )
 
         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
-        line_width = 1.0 / (self.zoom * pixels_per_inch)
+        line_width = resolve_stroke_width(
+            self, "drafting", 1.0, self.zoom * pixels_per_inch
+        )
         
         if is_selected:
             cr.set_source_rgb(1, 0, 0)
@@ -2669,8 +2753,8 @@ class CanvasDrawMixin:
         if not hasattr(self, 'roofs') or not self.roofs:
             return
         
-        line_width = 3.0 / zoom_transform
-        thin_line_width = 1.2 / zoom_transform
+        line_width = resolve_stroke_width(self, "roofs", 3.0, zoom_transform)
+        thin_line_width = resolve_stroke_width(self, "roofs", 1.2, zoom_transform, factor=0.55)
         dash_pattern = [8.0 / zoom_transform, 4.0 / zoom_transform]
         OUTLINE_COLOR = (0.4, 0.4, 0.4)
         
@@ -2738,9 +2822,19 @@ class CanvasDrawMixin:
                 cr.stroke()
 
             # Draw pitch annotation near ridge or peak center
-            eave_pitches = [e.pitch_rise for e in getattr(roof, 'edges', []) if e.edge_type == 'eave' and e.pitch_rise is not None]
-            if len(eave_pitches) >= 2 and abs(eave_pitches[0] - eave_pitches[1]) > 0.05:
+            eaves_with_pitch = [
+                e for e in getattr(roof, 'edges', [])
+                if e.edge_type == 'eave' and e.pitch_rise is not None
+            ]
+            eave_pitches = []
+            for e in eaves_with_pitch:
+                val = float(e.pitch_rise)
+                if not any(abs(val - existing) <= 0.05 for existing in eave_pitches):
+                    eave_pitches.append(val)
+            if len(eave_pitches) >= 2:
                 pitch_text = f"{eave_pitches[0]:g}/{roof.pitch_run:.0f} & {eave_pitches[1]:g}/{roof.pitch_run:.0f}"
+            elif len(eave_pitches) == 1:
+                pitch_text = f"{eave_pitches[0]:g}/{roof.pitch_run:.0f}"
             else:
                 pitch_text = f"{roof.pitch_rise:g}/{roof.pitch_run:.0f}"
 

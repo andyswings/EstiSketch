@@ -893,8 +893,398 @@ def test_l_shaped_unequal_wings_non_45_degree_hip_valley():
     assert abs(hip_dx - hip_dy) > 20.0
 
 
+def test_asymmetric_pitch_moves_ridge_on_hip_roof_and_custom_lines():
+    from types import SimpleNamespace
+    from EstiSketch import config
+    from EstiSketch.Canvas.canvas_area import CanvasArea
+    from EstiSketch.Dialogs.properties_dock import RoofPropertiesWidget
+
+    cfg = SimpleNamespace(**config.load_config())
+    canvas = CanvasArea(cfg)
+
+    # 360" x 240" rectangular hip roof (all 4 walls marked as eave)
+    w1 = DummyWall("W1", (0.0, 0.0), (360.0, 0.0))
+    w2 = DummyWall("W2", (360.0, 0.0), (360.0, 240.0))
+    w3 = DummyWall("W3", (360.0, 240.0), (0.0, 240.0))
+    w4 = DummyWall("W4", (0.0, 240.0), (0.0, 0.0))
+    canvas.wall_sets = [[w1, w2, w3, w4]]
+
+    canvas.mark_walls_as_eave([w1, w2, w3, w4])
+    roof = canvas.generate_roof_from_marked_walls(pitch_rise=6, overhang=12.0)
+
+    # Initially symmetric: ridge at Y = 120.0
+    ridge = next(l for l in roof.solved_lines if l.line_type == "ridge")
+    assert ridge.start[1] == pytest.approx(120.0, abs=1.0)
+
+    # Simulate a custom/edited line existing (or loaded from XML where is_auto=False)
+    for ml in roof.manual_lines:
+        if ml.line_type == "ridge":
+            ml.is_auto_generated = False
+
+    widget = RoofPropertiesWidget()
+    widget.canvas = canvas
+    widget.set_roof([roof])
+
+    # Switch to Asymmetric (8/12 vs 4/12) -> ridge must move to 240 * 4 / (8 + 4) = 80.0
+    widget.pitch_mode_combo.set_active(1)
+    widget.pitch_a_spin.set_value(8.0)
+    widget.pitch_b_spin.set_value(4.0)
+
+    moved_ridge = next(l for l in roof.solved_lines if l.line_type == "ridge")
+    assert moved_ridge.start[1] == pytest.approx(80.0, abs=1.0)
+    assert moved_ridge.end[1] == pytest.approx(80.0, abs=1.0)
+    edge_map = {e.wall_identifier: e.pitch_rise for e in roof.edges}
+    assert edge_map["W1"] == pytest.approx(8.0)
+    assert edge_map["W3"] == pytest.approx(4.0)
+
+    # Revert to Uniform -> ridge must return to center Y = 120.0
+    widget.pitch_mode_combo.set_active(0)
+    recentered_ridge = next(l for l in roof.solved_lines if l.line_type == "ridge")
+    assert recentered_ridge.start[1] == pytest.approx(120.0, abs=1.0)
 
 
+def test_asymmetric_pitch_split_eave_gable_and_l_t_shapes():
+    from types import SimpleNamespace
+    from EstiSketch import config
+    from EstiSketch.Canvas.canvas_area import CanvasArea
+    from EstiSketch.Canvas.complex_roof import calculate_complex_roof_geometry
+    from EstiSketch.Dialogs.properties_dock import RoofPropertiesWidget
+
+    cfg = SimpleNamespace(**config.load_config())
+    canvas = CanvasArea(cfg)
+
+    # Top eave split into W1a + W1b; W3 is opposite bottom eave
+    w1a = DummyWall("W1a", (0.0, 0.0), (120.0, 0.0))
+    w1b = DummyWall("W1b", (120.0, 0.0), (240.0, 0.0))
+    w2 = DummyWall("W2", (240.0, 0.0), (240.0, 360.0))
+    w3 = DummyWall("W3", (240.0, 360.0), (0.0, 360.0))
+    w4 = DummyWall("W4", (0.0, 360.0), (0.0, 0.0))
+    canvas.wall_sets = [[w1a, w1b, w2, w3, w4]]
+    canvas.mark_walls_as_eave([w1a, w1b, w3])
+    canvas.mark_walls_as_gable([w2, w4])
+    roof = canvas.generate_roof_from_marked_walls(pitch_rise=6, overhang=12.0)
+
+    widget = RoofPropertiesWidget()
+    widget.canvas = canvas
+    widget.set_roof([roof])
+    widget.pitch_mode_combo.set_active(1)
+    widget.pitch_a_spin.set_value(8.0)
+    widget.pitch_b_spin.set_value(4.0)
+
+    ridge = next(l for l in roof.solved_lines if l.line_type == "ridge")
+    assert ridge.start[1] == pytest.approx(120.0, abs=1.0)
+    assert ridge.end[1] == pytest.approx(120.0, abs=1.0)
+
+    # L-shaped roof asymmetric pitches shift the ridge off center
+    l_pts = [(0.0, 0.0), (400.0, 0.0), (400.0, 200.0), (200.0, 200.0), (200.0, 500.0), (0.0, 500.0)]
+    l_walls = [DummyWall(f"L{i}", l_pts[i], l_pts[(i + 1) % 6]) for i in range(6)]
+    l_mark = {f"L{i}": ("gable" if i in (1, 4) else "eave") for i in range(6)}
+    sym_r, _, _, _, _, _ = calculate_complex_roof_geometry(l_walls, l_mark, 12.0, 6.0, 12.0)
+    asym_r, _, _, _, _, _ = calculate_complex_roof_geometry(
+        l_walls, l_mark, 12.0, 6.0, 12.0,
+        edge_pitches={"L0": 8.0, "L2": 4.0, "L3": 6.0, "L5": 6.0},
+    )
+    assert sym_r[0][0][1] == pytest.approx(100.0, abs=1.0)
+    assert asym_r[0][0][1] == pytest.approx(200.0 * 4.0 / 12.0, abs=1.0)
+
+    # Square hip roof with asymmetric pitch shifts away from centroid (120, 120)
+    sq_pts = [(0.0, 0.0), (240.0, 0.0), (240.0, 240.0), (0.0, 240.0)]
+    sq_walls = [DummyWall(f"S{i}", sq_pts[i], sq_pts[(i + 1) % 4]) for i in range(4)]
+    sq_mark = {f"S{i}": "eave" for i in range(4)}
+    sq_r, sq_h, _, _, _, _ = calculate_complex_roof_geometry(
+        sq_walls, sq_mark, 12.0, 6.0, 12.0,
+        edge_pitches={"S0": 8.0, "S1": 6.0, "S2": 4.0, "S3": 6.0},
+    )
+    assert len(sq_r) == 1
+    assert sq_r[0][0][1] == pytest.approx(80.0, abs=1.0)
+    assert len(sq_h) == 4
 
 
+def _u_shape_walls(
+    w_total: float = 576.0,
+    d_back: float = 216.0,
+    w_left: float = 180.0,
+    w_right: float = 180.0,
+    d_wings: float = 408.0,
+    wall_t: float = 6.0,
+) -> list[DummyWall]:
+    pts = [
+        (0.0, 0.0),
+        (w_total, 0.0),
+        (w_total, d_wings),
+        (w_total - w_right, d_wings),
+        (w_total - w_right, d_back),
+        (w_left, d_back),
+        (w_left, d_wings),
+        (0.0, d_wings),
+    ]
+    return [
+        DummyWall(f"U{i}", pts[i], pts[(i + 1) % 8], width=wall_t, height=96.0)
+        for i in range(8)
+    ]
 
+
+def _roof_coverage_ratio_3d(roof_3d_facets, outline_pts) -> float:
+    from EstiSketch.geometry.room_holes import polygon_area
+
+    out_area = abs(polygon_area(outline_pts))
+    facet_area = sum(
+        abs(polygon_area([(v[0], v[1]) for v in f.vertices_3d]))
+        for f in roof_3d_facets
+    )
+    return (facet_area / out_area) if out_area > 0 else 0.0
+
+
+def _solve_u_roof_3d(walls, gable_idxs: set[int], pitch_rise: float = 6.0, overhang: float = 18.0):
+    from EstiSketch.Canvas.roof_solver import solve_and_clean_roof
+    from EstiSketch.scene_ir.parsed import (
+        ParsedLevel,
+        ParsedProject,
+        ParsedRoof,
+        ParsedRoofEdge,
+        ParsedWall,
+    )
+    from EstiSketch.scene_ir.solvers import solve_roof_3d
+
+    roof = Roof(
+        identifier="ROOF-U-TEST",
+        roof_type="hip",
+        edges=[
+            RoofEdge(w.identifier, "gable" if i in gable_idxs else "eave")
+            for i, w in enumerate(walls)
+        ],
+        pitch_rise=pitch_rise,
+        overhang=overhang,
+    )
+    solve_and_clean_roof(roof, walls, force_auto_geometry=True)
+    p_walls = [
+        ParsedWall(
+            identifier=w.identifier,
+            set_index=0,
+            wall_index=i,
+            start=w.start,
+            end=w.end,
+            width=w.width,
+            height=96.0,
+            height_at_end=96.0,
+            exterior_wall=True,
+            level_id="lvl1",
+            layer_id="lyr1",
+        )
+        for i, w in enumerate(walls)
+    ]
+    p_roof = ParsedRoof(
+        identifier=roof.identifier,
+        level_id="lvl1",
+        layer_id="lyr1",
+        roof_type=roof.roof_type,
+        pitch_rise=pitch_rise,
+        pitch_run=12.0,
+        overhang=overhang,
+        material="shingles",
+        outline_points=roof.outline_points,
+        ridge_lines=roof.ridge_lines,
+        hip_lines=roof.hip_lines,
+        valley_lines=roof.valley_lines,
+        eave_lines=roof.eave_lines,
+        edges=[
+            ParsedRoofEdge(
+                wall_identifier=w.identifier,
+                edge_type="gable" if i in gable_idxs else "eave",
+            )
+            for i, w in enumerate(walls)
+        ],
+    )
+    proj = ParsedProject(
+        levels=[ParsedLevel(id="lvl1", name="Level 1", elevation=0.0, height=96.0)],
+        walls=p_walls,
+        roofs=[p_roof],
+    )
+    return roof, solve_roof_3d(p_roof, proj)
+
+
+def test_u_shaped_roof_hip_all_eaves() -> None:
+    from EstiSketch.Canvas.complex_roof import (
+        calculate_complex_roof_geometry,
+        classify_polygon_shape,
+        order_walls_into_loop,
+    )
+
+    walls = _u_shape_walls()
+    markings = {w.identifier: "eave" for w in walls}
+    shape, reflex, _ = classify_polygon_shape(order_walls_into_loop(walls, markings))
+    assert shape == "u_shape"
+    assert len(reflex) == 2
+
+    r_lines, h_lines, v_lines, rk_lines, _ev, _out = calculate_complex_roof_geometry(
+        walls, markings, overhang=18.0, pitch_rise=6.0, pitch_run=12.0
+    )
+    assert len(r_lines) == 3
+    assert len(h_lines) == 8
+    assert len(v_lines) == 2
+    assert len(rk_lines) == 0
+
+    roof, solved = _solve_u_roof_3d(walls, gable_idxs=set())
+    assert len(roof.ridge_lines) == 3
+    assert len(roof.hip_lines) == 8
+    assert len(roof.valley_lines) == 2
+    assert len(solved.facets) == 8
+    assert _roof_coverage_ratio_3d(solved.facets, roof.outline_points) == pytest.approx(1.0, abs=0.01)
+    max_z = max(v[2] for f in solved.facets for v in f.vertices_3d)
+    assert max_z == pytest.approx(150.0, abs=0.2)
+
+
+def test_u_shaped_roof_gable_wings_and_unequal_wings() -> None:
+    # (a) Gable wing ends (walls 2 and 6) -> 6 sloped facets + 2 gable infills
+    roof_g, solved_g = _solve_u_roof_3d(_u_shape_walls(), gable_idxs={2, 6})
+    assert len(solved_g.facets) == 6
+    assert len(solved_g.gable_infills) == 2
+    assert _roof_coverage_ratio_3d(solved_g.facets, roof_g.outline_points) == pytest.approx(1.0, abs=0.01)
+
+    # (b) Unequal wing widths: left wing 240" (> bar 216") and right wing 168" (< bar 216")
+    roof_u, solved_u = _solve_u_roof_3d(
+        _u_shape_walls(w_total=624.0, d_back=216.0, w_left=240.0, w_right=168.0, d_wings=420.0),
+        gable_idxs=set(),
+    )
+    assert len(solved_u.facets) == 8
+    assert _roof_coverage_ratio_3d(solved_u.facets, roof_u.outline_points) == pytest.approx(1.0, abs=0.01)
+
+    # (c) Rotated 90 degrees (courtyard facing East)
+    rot_walls = [
+        DummyWall(w.identifier, (-w.start[1], w.start[0]), (-w.end[1], w.end[0]), width=w.width, height=96.0)
+        for w in _u_shape_walls()
+    ]
+    roof_r, solved_r = _solve_u_roof_3d(rot_walls, gable_idxs=set())
+    assert len(solved_r.facets) == 8
+    assert _roof_coverage_ratio_3d(solved_r.facets, roof_r.outline_points) == pytest.approx(1.0, abs=0.01)
+
+
+def test_build_plane_equations_concave_u_inward_normals() -> None:
+    from EstiSketch.geometry.roof_solver import build_plane_equations
+
+    walls = _u_shape_walls()
+    planes = build_plane_equations(walls, overhangs=18.0, pitches=6.0, z_plate=96.0)
+    assert len(planes) == 8
+    # Seg 3 (x=396, right courtyard inner wall): must point +X into right wing, not -X into courtyard
+    assert planes[3].inward_normal[0] == pytest.approx(1.0, abs=1e-6)
+    # Seg 4 (y=216, courtyard back wall): must point -Y into back bar, not +Y into courtyard
+    assert planes[4].inward_normal[1] == pytest.approx(-1.0, abs=1e-6)
+    # Seg 5 (x=180, left courtyard inner wall): must point -X into left wing, not +X into courtyard
+    assert planes[5].inward_normal[0] == pytest.approx(-1.0, abs=1e-6)
+
+
+def test_curved_wall_conical_roof_generation_and_3d() -> None:
+    from types import SimpleNamespace
+    from EstiSketch import config
+    from EstiSketch.Canvas.canvas_area import CanvasArea
+    from EstiSketch.components import Wall
+    from EstiSketch.scene_ir.parsed import (
+        ParsedLevel,
+        ParsedProject,
+        ParsedRoof,
+        ParsedRoofEdge,
+        ParsedWall,
+    )
+    from EstiSketch.scene_ir.solvers import solve_roof_3d
+
+    cfg = SimpleNamespace(**config.load_config())
+    canvas = CanvasArea(cfg)
+
+    w_arc = Wall(
+        start=(432.0, 60.0),
+        end=(432.0, 252.0),
+        width=6.0,
+        height=96.0,
+        is_curved=True,
+        arc_center=(432.0, 156.0),
+        arc_radius=96.0,
+        exterior_wall=True,
+    )
+    canvas.wall_sets = [[w_arc]]
+    canvas.mark_walls_as_eave([w_arc])
+
+    valid, rtype, err = canvas.validate_roof_configuration()
+    assert valid is True, err
+    assert rtype == "hip"
+
+    roof = canvas.generate_roof_from_marked_walls(pitch_rise=5, overhang=12.0)
+    assert roof is not None
+    assert len(roof.eave_lines) == 12
+    assert len(roof.hip_lines) == 11
+    assert len(roof.outline_points) == 14
+    assert len(roof.roof_planes) >= 1
+
+    # Verify 3D reconstruction yields 12 watertight triangular facets matching outline area & apex.
+    def _build_3d(target_roof):
+        pw = ParsedWall(
+            identifier=w_arc.identifier,
+            set_index=0,
+            wall_index=0,
+            start=w_arc.start,
+            end=w_arc.end,
+            width=w_arc.width,
+            height=96.0,
+            height_at_end=96.0,
+            is_curved=True,
+            arc_center=w_arc.arc_center,
+            arc_radius=w_arc.arc_radius,
+            exterior_wall=True,
+            level_id="lvl1",
+            layer_id="lyr1",
+        )
+        p_roof = ParsedRoof(
+            identifier=target_roof.identifier,
+            level_id="lvl1",
+            layer_id="lyr1",
+            roof_type=target_roof.roof_type,
+            pitch_rise=target_roof.pitch_rise,
+            pitch_run=target_roof.pitch_run,
+            overhang=target_roof.overhang,
+            material=target_roof.material,
+            outline_points=target_roof.outline_points,
+            ridge_lines=target_roof.ridge_lines,
+            hip_lines=target_roof.hip_lines,
+            valley_lines=target_roof.valley_lines,
+            eave_lines=target_roof.eave_lines,
+            edges=[ParsedRoofEdge(wall_identifier=w_arc.identifier, edge_type="eave")],
+        )
+        proj = ParsedProject(
+            levels=[ParsedLevel(id="lvl1", name="Level 1", elevation=0.0, height=96.0)],
+            walls=[pw],
+            roofs=[p_roof],
+        )
+        return solve_roof_3d(p_roof, proj)
+
+    solved = _build_3d(roof)
+    assert len(solved.facets) == 12
+    assert _roof_coverage_ratio_3d(solved.facets, roof.outline_points) == pytest.approx(1.0, abs=0.01)
+
+    expected_apex_z = 96.0 + (5.0 / 12.0) * (96.0 + 3.0 + 12.0) * math.cos(math.radians(7.5))
+    max_z = max(v[2] for f in solved.facets for v in f.vertices_3d)
+    assert max_z == pytest.approx(expected_apex_z, abs=0.25)
+
+    # Recalculate with updated pitch/overhang and confirm updated radial eave/hip geometry.
+    roof.pitch_rise = 8
+    roof.overhang = 18.0
+    canvas.recalculate_roof(roof, force_auto_geometry=True)
+    solved_updated = _build_3d(roof)
+    expected_r = 96.0 + 3.0 + 18.0
+    max_r = max(math.hypot(pt[0] - 432.0, pt[1] - 156.0) for pt in roof.outline_points)
+    assert max_r == pytest.approx(expected_r, abs=0.1)
+    expected_apex_z2 = 96.0 + (8.0 / 12.0) * expected_r * math.cos(math.radians(7.5))
+    max_z2 = max(v[2] for f in solved_updated.facets for v in f.vertices_3d)
+    assert max_z2 == pytest.approx(expected_apex_z2, abs=0.25)
+
+    # Curved eave + 1 straight tie-in wall must also validate and solve cleanly.
+    w_tie = Wall(start=(432.0, 60.0), end=(432.0, 252.0), width=6.0, height=96.0)
+    canvas.wall_sets = [[w_arc, w_tie]]
+    canvas.clear_roof_markings()
+    canvas.mark_walls_as_eave([w_arc])
+    canvas.mark_walls_as_tie_in([w_tie])
+    valid_tie, rtype_tie, err_tie = canvas.validate_roof_configuration()
+    assert valid_tie is True, err_tie
+    assert rtype_tie == "hip"
+    roof_tie = canvas.generate_roof_from_marked_walls(pitch_rise=5, overhang=12.0)
+    assert roof_tie is not None
+    assert len(roof_tie.eave_lines) == 12
+    assert len(roof_tie.hip_lines) == 11

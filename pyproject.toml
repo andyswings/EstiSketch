@@ -40,7 +40,17 @@ version = {attr = "EstiSketch.version.__version__"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-EstiSketch = ["*.json", "Resources/*.json", "Icons/*"]
+EstiSketch = [
+    "*.json",
+    "Resources/*.json",
+    "Icons/*",
+    "assets_3d/*.json",
+    "assets_3d/*.md",
+    "assets_3d/*/*.glb",
+    "_native_3d*.so",
+    "_native_3d*.pyd",
+    "_native_3d*.dylib",
+]
 
 [tool.pyright]
 extraPaths = ["src"]

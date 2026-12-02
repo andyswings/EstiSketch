@@ -5,7 +5,9 @@ This mixin provides methods for marking walls as roof edges (eave/gable)
 and generating roof geometry from marked walls.
 """
 import math
-from typing import List, Tuple, Optional
+from typing import List, Optional, Tuple
+
+from ..geometry.arc_wall import arc_wall_params
 from ..roof_components import Roof, RoofEdge, RoofLine
 
 
@@ -101,23 +103,49 @@ class CanvasRoofEventsMixin:
         # Get marked walls
         eave_ids = [wid for wid, etype in markings.items() if etype == "eave"]
         gable_ids = [wid for wid, etype in markings.items() if etype == "gable"]
-        
+
+        marked_entries = [
+            (wid, etype, self.get_wall_by_identifier(wid))
+            for wid, etype in markings.items()
+        ]
+        curved_entries = [
+            (wid, etype, w)
+            for wid, etype, w in marked_entries
+            if w and getattr(w, "is_curved", False)
+        ]
+        if curved_entries:
+            if len(curved_entries) == 1 and curved_entries[0][1] == "eave":
+                other_entries = [
+                    (wid, etype, w)
+                    for wid, etype, w in marked_entries
+                    if wid != curved_entries[0][0]
+                ]
+                one_straight_tie = (
+                    len(other_entries) == 1 and (
+                        other_entries[0][1] in ("tie_in", "gable")
+                    ) and not getattr(other_entries[0][2], "is_curved", False)
+                )
+                if (len(marked_entries) == 1 or one_straight_tie) and (
+                    arc_wall_params(curved_entries[0][2]) is not None
+                ):
+                    return True, "hip", ""
+            return (
+                False,
+                "",
+                "Curved walls are only supported as a standalone eave or with one straight tie-in wall. "
+                f"Wall: {curved_entries[0][0]}",
+            )
+
         total_marked = len(eave_ids) + len(gable_ids)
-        
+
         # Need at least 3 walls to form a roof
         if total_marked < 3:
             return False, "", f"Need at least 3 walls for a roof. Currently marked: {total_marked}"
-        
+
         # Check that walls form a closed loop
         if not self._walls_form_closed_loop(list(markings.keys())):
             return False, "", "Marked walls must form a closed loop (connected polygon)"
-        
-        # Check for curved walls
-        for wid in list(markings.keys()):
-            wall = self.get_wall_by_identifier(wid)
-            if wall and getattr(wall, 'is_curved', False):
-                return False, "", f"Curved walls not supported for roofs. Wall: {wid}"
-        
+
         # Determine roof type
         if len(gable_ids) == 0 and len(eave_ids) >= 3:
             # All eaves - hip roof (works for any polygon)
@@ -191,6 +219,72 @@ class CanvasRoofEventsMixin:
         h_start = float(getattr(wall, 'height', 96.0) or 96.0)
         h_end = float(getattr(wall, 'height_at_end', h_start) or h_start)
         return (base + h_start, base + h_end)
+
+    def _get_wall_base_elevation(self, wall) -> float:
+        """Return the base elevation (inches) of ``wall``'s level, or ``0.0``."""
+        layer_id = getattr(wall, 'layer_id', None)
+        if layer_id and hasattr(self, 'get_layer_by_id'):
+            layer = self.get_layer_by_id(layer_id)
+            if layer and hasattr(layer, 'level_id') and hasattr(self, 'levels'):
+                level = next((lv for lv in self.levels if lv.id == layer.level_id), None)
+                if level and hasattr(level, 'elevation'):
+                    return float(level.elevation or 0.0)
+        return 0.0
+
+    def _find_abutting_taller_wall_ids(self, candidate_walls: list) -> set[str]:
+        """Return identifiers of ``candidate_walls`` that abut a collinear taller wall."""
+        all_project_walls: list = []
+        seen_ids: set[int] = set()
+        for ws in getattr(self, 'wall_sets', []):
+            for w in ws:
+                if id(w) not in seen_ids:
+                    seen_ids.add(id(w))
+                    all_project_walls.append(w)
+        for w in getattr(self, 'walls', []):
+            if id(w) not in seen_ids:
+                seen_ids.add(id(w))
+                all_project_walls.append(w)
+
+        abutting: set[str] = set()
+        for pw in candidate_walls:
+            if getattr(pw, 'is_curved', False) or getattr(pw, 'symbolic', False):
+                continue
+            p_top = max(self.get_wall_top_elevations(pw))
+            ax, ay = float(pw.start[0]), float(pw.start[1])
+            wdx = float(pw.end[0]) - ax
+            wdy = float(pw.end[1]) - ay
+            wlen = math.hypot(wdx, wdy)
+            if wlen < 1.0:
+                continue
+            wux, wuy = wdx / wlen, wdy / wlen
+            pw_width = float(getattr(pw, 'width', 6.0) or 6.0)
+
+            for ow in all_project_walls:
+                if ow is pw or getattr(ow, 'is_curved', False) or getattr(ow, 'symbolic', False):
+                    continue
+                o_base = self._get_wall_base_elevation(ow)
+                o_top = max(self.get_wall_top_elevations(ow))
+                if o_top <= p_top + 12.0 or o_base > p_top + 24.0:
+                    continue
+                odx = float(ow.end[0]) - float(ow.start[0])
+                ody = float(ow.end[1]) - float(ow.start[1])
+                olen = math.hypot(odx, ody)
+                if olen < 1.0:
+                    continue
+                if abs((odx / olen) * wux + (ody / olen) * wuy) < 0.98:
+                    continue
+                ow_width = float(getattr(ow, 'width', 6.0) or 6.0)
+                perp = abs((float(ow.start[0]) - ax) * (-wuy) + (float(ow.start[1]) - ay) * wux)
+                if perp > max(pw_width, ow_width) + 2.0:
+                    continue
+                p0 = (float(ow.start[0]) - ax) * wux + (float(ow.start[1]) - ay) * wuy
+                p1 = (float(ow.end[0]) - ax) * wux + (float(ow.end[1]) - ay) * wuy
+                if min(wlen, max(p0, p1)) - max(0.0, min(p0, p1)) >= 12.0:
+                    wid = getattr(pw, 'identifier', '')
+                    if wid:
+                        abutting.add(wid)
+                    break
+        return abutting
 
     def _calculate_gable_roof_geometry(self, eave_walls, gable_walls, overhang: float, ratio: float = 0.5):
         """
@@ -795,28 +889,51 @@ class CanvasRoofEventsMixin:
                 else:
                     gable_walls.append(wall)
         
-        # Determine pitch ratio based on eave walls if per-edge pitches or wall plate heights differ
+        # Determine pitch ratio based on opposite eave walls if per-edge pitches/heights differ
+        from .complex_roof import calculate_complex_roof_geometry, group_opposite_eave_sides
+        edge_pitches = {
+            w.identifier: float(getattr(w, 'pitch_rise', None) or pitch_rise)
+            for w in all_walls
+        }
+        edge_elevations = {}
+        for w in all_walls:
+            zs, ze = self.get_wall_top_elevations(w)
+            edge_elevations[w.identifier] = (zs + ze) / 2.0
+
         ratio = 0.5
-        if len(eave_walls) >= 2:
-            p1 = getattr(eave_walls[0], 'pitch_rise', None) or pitch_rise
-            p2 = getattr(eave_walls[1], 'pitch_rise', None) or pitch_rise
-            s1 = p1 / 12.0
-            s2 = p2 / 12.0
-            z1_start, z1_end = self.get_wall_top_elevations(eave_walls[0])
-            z2_start, z2_end = self.get_wall_top_elevations(eave_walls[1])
-            z1 = (z1_start + z1_end) / 2.0
-            z2 = (z2_start + z2_end) / 2.0
+        side_a_ids, side_b_ids = group_opposite_eave_sides(all_walls, markings)
+        if side_a_ids and side_b_ids:
+            wa = next((w for w in eave_walls if w.identifier == side_a_ids[0]), eave_walls[0])
+            wb = next((w for w in eave_walls if w.identifier == side_b_ids[0]), eave_walls[-1])
+            s1 = edge_pitches.get(wa.identifier, pitch_rise) / float(pitch_run or 12.0)
+            s2 = edge_pitches.get(wb.identifier, pitch_rise) / float(pitch_run or 12.0)
+            z1 = edge_elevations.get(wa.identifier, 0.0)
+            z2 = edge_elevations.get(wb.identifier, 0.0)
             from .roof_solver import distance_point_to_segment
-            mid1 = ((eave_walls[0].start[0] + eave_walls[0].end[0]) / 2.0, (eave_walls[0].start[1] + eave_walls[0].end[1]) / 2.0)
-            span = distance_point_to_segment(mid1, eave_walls[1].start, eave_walls[1].end)[0] or 1.0
+            mid1 = ((wa.start[0] + wa.end[0]) / 2.0, (wa.start[1] + wa.end[1]) / 2.0)
+            span = distance_point_to_segment(mid1, wb.start, wb.end)[0] or 1.0
             if s1 + s2 > 0:
                 raw_ratio = (s2 + (z2 - z1) / span) / (s1 + s2)
                 ratio = max(0.05, min(0.95, raw_ratio))
 
+        abutting_ids = self._find_abutting_taller_wall_ids(all_walls)
+        edge_offsets = {
+            wid: 0.0 for wid in abutting_ids if markings.get(wid) != "eave"
+        }
+
         # Calculate geometry using complex roof solver
-        from .complex_roof import calculate_complex_roof_geometry
         ridge_lines, hip_lines, valley_lines, rake_lines, eave_lines, outline = \
-            calculate_complex_roof_geometry(all_walls, markings, overhang, pitch_rise, pitch_run, ratio=ratio)
+            calculate_complex_roof_geometry(
+                all_walls,
+                markings,
+                overhang,
+                pitch_rise,
+                pitch_run,
+                ratio=ratio,
+                edge_pitches=edge_pitches,
+                edge_elevations=edge_elevations,
+                edge_offsets=edge_offsets or None,
+            )
         
         # Fallback outline if empty
         if not outline:
@@ -830,11 +947,34 @@ class CanvasRoofEventsMixin:
         # Generate identifier
         roof_id = self.generate_identifier("roof", self.existing_ids)
         self.existing_ids.append(roof_id)
-        
+
+        # Resolve roof layer_id from bound walls (picking highest-elevation wall level).
+        roof_layer_id = self.active_layer_id
+        best_elev = -1e9
+        first_wall_layer = ""
+        levels_by_id = {
+            lvl.id: float(getattr(lvl, "elevation", 0.0) or 0.0)
+            for lvl in getattr(self, "levels", [])
+        }
+        for wall in all_walls:
+            w_lid = getattr(wall, "layer_id", "") or ""
+            if not w_lid:
+                continue
+            if not first_wall_layer:
+                first_wall_layer = w_lid
+            if hasattr(self, "get_layer_by_id"):
+                layer = self.get_layer_by_id(w_lid)
+                lvl_id = getattr(layer, "level_id", "") if layer is not None else ""
+                if lvl_id in levels_by_id and levels_by_id[lvl_id] > best_elev:
+                    best_elev = levels_by_id[lvl_id]
+                    roof_layer_id = w_lid
+        if best_elev <= -1e8 and first_wall_layer:
+            roof_layer_id = first_wall_layer
+
         # Create Roof object
         roof = Roof(
             identifier=roof_id,
-            layer_id=self.active_layer_id,
+            layer_id=roof_layer_id,
             edges=edges,
             roof_type=roof_type,
             pitch_rise=pitch_rise,
@@ -891,10 +1031,11 @@ class CanvasRoofEventsMixin:
         
         return roof
 
-    def recalculate_roof(self, roof: Roof):
+    def recalculate_roof(self, roof: Roof, force_auto_geometry: bool = False):
         """
         Recalculate roof geometry when linked walls change.
-        Called automatically when a wall bound to a roof is modified.
+        Called automatically when a wall bound to a roof is modified or when roof
+        pitch settings change.
         """
         # Get current walls from edges
         eave_walls = []
@@ -902,6 +1043,8 @@ class CanvasRoofEventsMixin:
         all_walls = []
         
         for edge in roof.edges:
+            if not edge.wall_identifier:
+                continue
             wall = self.get_wall_by_identifier(edge.wall_identifier)
             if wall:
                 all_walls.append(wall)
@@ -910,30 +1053,59 @@ class CanvasRoofEventsMixin:
                 else:
                     gable_walls.append(wall)
         
-        # Calculate pitch ratio across span if edges have pitch overrides or plate height differences
+        # Calculate pitch ratio across opposite eave sides and collect per-edge overrides
+        from .complex_roof import calculate_complex_roof_geometry, group_opposite_eave_sides
+        markings = {
+            edge.wall_identifier: edge.edge_type
+            for edge in roof.edges
+            if edge.wall_identifier
+        }
+        edge_pitches = {
+            edge.wall_identifier: float(
+                edge.pitch_rise if edge.pitch_rise is not None else roof.pitch_rise
+            )
+            for edge in roof.edges
+            if edge.wall_identifier
+        }
+        edge_elevations = {}
+        for wall in all_walls:
+            zs, ze = self.get_wall_top_elevations(wall)
+            edge_elevations[wall.identifier] = (zs + ze) / 2.0
+
         ratio = 0.5
-        if len(roof.edges) >= 2 and len(eave_walls) >= 2:
-            eave_edges = [e for e in roof.edges if e.edge_type == "eave"]
-            p1 = eave_edges[0].pitch_rise if (eave_edges and eave_edges[0].pitch_rise is not None) else roof.pitch_rise
-            p2 = eave_edges[1].pitch_rise if (len(eave_edges) > 1 and eave_edges[1].pitch_rise is not None) else roof.pitch_rise
-            s1 = p1 / 12.0
-            s2 = p2 / 12.0
-            z1_start, z1_end = self.get_wall_top_elevations(eave_walls[0])
-            z2_start, z2_end = self.get_wall_top_elevations(eave_walls[1])
-            z1 = (z1_start + z1_end) / 2.0
-            z2 = (z2_start + z2_end) / 2.0
+        side_a_ids, side_b_ids = group_opposite_eave_sides(all_walls, markings)
+        if side_a_ids and side_b_ids:
+            wa = next((w for w in eave_walls if w.identifier == side_a_ids[0]), eave_walls[0])
+            wb = next((w for w in eave_walls if w.identifier == side_b_ids[0]), eave_walls[-1])
+            s1 = edge_pitches.get(wa.identifier, roof.pitch_rise) / float(roof.pitch_run or 12.0)
+            s2 = edge_pitches.get(wb.identifier, roof.pitch_rise) / float(roof.pitch_run or 12.0)
+            z1 = edge_elevations.get(wa.identifier, 0.0)
+            z2 = edge_elevations.get(wb.identifier, 0.0)
             from .roof_solver import distance_point_to_segment
-            mid1 = ((eave_walls[0].start[0] + eave_walls[0].end[0]) / 2.0, (eave_walls[0].start[1] + eave_walls[0].end[1]) / 2.0)
-            span = distance_point_to_segment(mid1, eave_walls[1].start, eave_walls[1].end)[0] or 1.0
+            mid1 = ((wa.start[0] + wa.end[0]) / 2.0, (wa.start[1] + wa.end[1]) / 2.0)
+            span = distance_point_to_segment(mid1, wb.start, wb.end)[0] or 1.0
             if s1 + s2 > 0:
                 raw_ratio = (s2 + (z2 - z1) / span) / (s1 + s2)
                 ratio = max(0.05, min(0.95, raw_ratio))
 
+        abutting_ids = self._find_abutting_taller_wall_ids(all_walls)
+        edge_offsets = {
+            wid: 0.0 for wid in abutting_ids if markings.get(wid) != "eave"
+        }
+
         # Recalculate geometry
-        markings = {edge.wall_identifier: edge.edge_type for edge in roof.edges}
-        from .complex_roof import calculate_complex_roof_geometry
         ridge_lines, hip_lines, valley_lines, rake_lines, eave_lines, outline = \
-            calculate_complex_roof_geometry(all_walls, markings, roof.overhang, roof.pitch_rise, roof.pitch_run, ratio=ratio)
+            calculate_complex_roof_geometry(
+                all_walls,
+                markings,
+                roof.overhang,
+                roof.pitch_rise,
+                roof.pitch_run,
+                ratio=ratio,
+                edge_pitches=edge_pitches,
+                edge_elevations=edge_elevations,
+                edge_offsets=edge_offsets or None,
+            )
         roof.ridge_lines = ridge_lines
         roof.hip_lines = hip_lines
         roof.valley_lines = valley_lines
@@ -942,8 +1114,12 @@ class CanvasRoofEventsMixin:
         if outline:
             roof.outline_points = outline
 
-        # Update manual_lines if auto-generated
-        has_custom_lines = any(not getattr(l, 'is_auto_generated', False) for l in roof.manual_lines)
+        # Update manual_lines if auto-generated or if pitch recalculation forced regeneration
+        has_custom_lines = (
+            False
+            if force_auto_geometry
+            else any(not getattr(l, 'is_auto_generated', False) for l in roof.manual_lines)
+        )
         if not has_custom_lines:
             auto_lines = []
             for ltype, seg_list in (
@@ -993,7 +1169,7 @@ class CanvasRoofEventsMixin:
                     line.overhang = roof.overhang
 
         # Re-solve topology lines
-        self.solve_active_roof(roof)
+        self.solve_active_roof(roof, force_auto_geometry=force_auto_geometry)
         
         self.queue_draw()
 
@@ -1116,7 +1292,11 @@ class CanvasRoofEventsMixin:
         self.queue_draw()
         print(f"Marked {len(walls)} wall(s) as tie-in")
 
-    def solve_active_roof(self, roof: Optional[Roof] = None) -> Roof:
+    def solve_active_roof(
+        self,
+        roof: Optional[Roof] = None,
+        force_auto_geometry: bool = False,
+    ) -> Roof:
         """
         Solve geometry, snap endpoints, and clean roof topology for active roof.
         """
@@ -1139,7 +1319,12 @@ class CanvasRoofEventsMixin:
         from .roof_solver import solve_and_clean_roof
         all_walls = self.get_all_walls() if hasattr(self, 'get_all_walls') else []
         
-        solve_and_clean_roof(roof, all_walls, canvas=self)
+        solve_and_clean_roof(
+            roof,
+            all_walls,
+            canvas=self,
+            force_auto_geometry=force_auto_geometry,
+        )
         self.queue_draw()
         print(f"Solved roof topology for {roof.identifier}: {len(roof.solved_lines)} lines, {len(roof.roof_planes)} planes.")
         return roof

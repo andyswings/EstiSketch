@@ -1,6 +1,6 @@
 import math
 from dataclasses import dataclass, field
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from .Canvas.utils import generate_identifier
 
@@ -244,6 +244,8 @@ class FloorOpening:
         ceiling_only: bool = False,
         show_cross: bool = True,
         show_label: bool = True,
+        has_railing: bool = False,
+        rail_height: float = 36.0,
         identifier: str = "",
         layer_id: str = "",
         visible: bool = True,
@@ -260,9 +262,11 @@ class FloorOpening:
         self.points = [tuple(pt) for pt in points]
         self.opening_type = opening_type
         self.label = label
-        self.ceiling_only = bool(ceiling_only)
-        self.show_cross = bool(show_cross)
-        self.show_label = bool(show_label)
+        self.ceiling_only = ceiling_only
+        self.show_cross = show_cross
+        self.show_label = show_label
+        self.has_railing = bool(has_railing)
+        self.rail_height = float(rail_height)
 
     @property
     def display_label(self) -> str:
@@ -330,14 +334,14 @@ class Fixture:
         self.base_elevation = float(base_elevation)
 
         ct_default = bool(spec["has_countertop"])
-        self.has_countertop = ct_default if has_countertop is None else bool(has_countertop)
+        self.has_countertop = ct_default if has_countertop is None else has_countertop
         oh_default = float(spec["countertop_overhang"]) if self.has_countertop else 0.0
         self.countertop_overhang = float(
             countertop_overhang if countertop_overhang is not None else oh_default
         )
         self.countertop_thickness = float(countertop_thickness)
         self.countertop_material = countertop_material or "quartz"
-        self.has_backsplash = bool(has_backsplash)
+        self.has_backsplash = has_backsplash
         self.door_swing = door_swing or "left"
         self.fill_color = fill_color
         self.countertop_color = countertop_color
@@ -421,6 +425,7 @@ class Room:
         # List of (x, y) tuples defining the room vertices
         self.points = points
         self.height = height  # Room height in inches
+        self.ceiling_type: str = "flat"  # "flat" or "cathedral"
         self.floor_type = "default"
         self.floor_pattern = "none"
         self.pattern_rotation = 0.0
@@ -428,6 +433,10 @@ class Room:
         self.wall_finish = "default"
         self.room_type = "undefined"
         self.name = ""
+        self.room_number: str = ""
+        self.show_tag: bool = True
+        self.show_area: bool = True
+        self.show_perimeter: bool = False
         # Derived floor openings (see Hole); regenerated from their sources
         self.holes: List[Hole] = []
 
@@ -622,6 +631,7 @@ class Stair:
     # Railings
     has_left_rail: bool = True
     has_right_rail: bool = True
+    has_opening_railing: bool = False
     rail_height: float = 36.0  # inches
 
     # Visual
@@ -815,5 +825,56 @@ class ObjectGroup:
     def __post_init__(self) -> None:
         if not self.identifier:
             self.identifier = generate_identifier("group")
+
+
+@dataclass(eq=False)
+class CustomAsset:
+    """Custom imported or Blender-sculpted 3D asset (`.glb`) with projected 2D silhouette.
+
+    All coordinates and silhouette vertices are stored in **inches** (2D Y-down model
+    space); Z is height in **inches** above level floor elevation, and ``rotation`` is in
+    **degrees**.
+    """
+
+    name: str = "Custom 3D Asset"
+    glb_rel_path: str = ""
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    rotation: float = 0.0
+    scale: Tuple[float, float, float] = (1.0, 1.0, 1.0)
+    silhouette_2d: List[Tuple[float, float]] = field(default_factory=list)
+    glb_bytes: Optional[bytes] = None
+    level_id: str = ""
+    identifier: str = ""
+    layer_id: str = ""
+    visible: bool = True
+    locked: bool = False
+    custom_name: str = ""
+    comment: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.identifier:
+            self.identifier = generate_identifier("custom_asset")
+
+    def world_silhouette(self) -> List[Tuple[float, float]]:
+        """Return 2D footprint polygon transformed into world **inches**."""
+        import math
+
+        pts = self.silhouette_2d if len(self.silhouette_2d) >= 3 else [
+            (-18.0, -18.0),
+            (18.0, -18.0),
+            (18.0, 18.0),
+            (-18.0, 18.0),
+        ]
+        sx, sy = float(self.scale[0]), float(self.scale[1])
+        rad = math.radians(float(self.rotation))
+        ca, sa = math.cos(rad), math.sin(rad)
+        out: List[Tuple[float, float]] = []
+        for lx, ly in pts:
+            px = float(lx) * sx
+            py = float(ly) * sy
+            out.append((self.x + px * ca - py * sa, self.y + px * sa + py * ca))
+        return out
 
 

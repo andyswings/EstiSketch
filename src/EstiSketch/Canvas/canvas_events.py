@@ -1,12 +1,16 @@
 import math
-from typing import Any
-from gi.repository import Gtk
+from typing import Optional, Tuple
+from gi.repository import Gdk, Gtk
 
 
 class CanvasEventsMixin:
-    walls: Any
-    current_room_points: Any
-    circle_center: Any
+    walls: list
+    current_room_points: list
+    circle_center: Optional[Tuple[float, float]]
+    handle_radius: int
+    wall_curve_point: Optional[Tuple[float, float]]
+    dimension_offset_preview: Optional[Tuple[float, float]]
+    circle_radius_preview: Optional[float]
 
     def on_click(
             self,
@@ -61,15 +65,15 @@ class CanvasEventsMixin:
             self._handle_door_click(n_press, x, y)
         elif self.tool_mode == "add_windows":
             self._handle_window_click(n_press, x, y)
-        elif self.tool_mode == "pointer":
-            # Selection is already handled in on_click_pressed, so we don't
-            # call _handle_pointer_click here (on release) to avoid overriding
-            # shift+click toggle behavior
-            pass
-        elif self.tool_mode == "design_roof":
-            # Design roof uses pointer-like selection for marking walls
-            # Selection already handled in on_click_pressed
-            pass
+        elif self.tool_mode in ("pointer", "design_roof"):
+            # If the user clicked an already-selected item inside a multi-selection
+            # without dragging, collapse the selection down to that clicked item now.
+            pending = getattr(self, "_pending_single_select_item", None)
+            if pending is not None and not getattr(self, "_multi_drag_moved", False):
+                self._pending_single_select_item = None
+                self.selected_items = [pending]
+                self.emit("selection-changed", self.selected_items)
+                self.queue_draw()
         elif self.tool_mode == "add_roof_line":
             self._handle_roof_line_click(n_press, x, y)
         elif self.tool_mode == "add_polyline":
@@ -155,6 +159,14 @@ class CanvasEventsMixin:
         if not hasattr(self, "handle_radius"):
             self.handle_radius = 10
 
+        # Shift+click always toggles selection rather than grabbing handles or initiating drags.
+        event = gesture.get_current_event() if gesture is not None else None
+        has_get_mod = event is not None and hasattr(event, "get_modifier_state")
+        mod_state = event.get_modifier_state() if has_get_mod else getattr(event, "state", 0)
+        if bool(mod_state & Gdk.ModifierType.SHIFT_MASK):
+            self._handle_pointer_click(gesture, n_press, x, y)
+            return
+
         # Check for selected ObjectGroup rotation handle before individual handles
         if hasattr(self, "get_selected_groups"):
             sel_groups = self.get_selected_groups()
@@ -195,6 +207,7 @@ class CanvasEventsMixin:
                         # Begin editing this wall endpoint.
                         self.editing_wall = wall
                         self.editing_handle = handle_name
+                        self._wall_handle_drag_moved = False
 
                         # Original joint position in model space
                         self.joint_drag_origin = pt
@@ -390,10 +403,11 @@ class CanvasEventsMixin:
                             math.atan2(y - text_y_dev, x - text_x_dev))
                         return
 
-                    # Otherwise, start moving the text
-                    self.moving_text = text
-                    self.moving_text_start_pos = (
-                        self.moving_text.x, self.moving_text.y)
+                    # Otherwise, start moving the single text (multi-selections use multi-drag)
+                    if len(getattr(self, "selected_items", [])) <= 1:
+                        self.moving_text = text
+                        self.moving_text_start_pos = (
+                            self.moving_text.x, self.moving_text.y)
                     return
 
     def _update_opening_ghost(self, x: float, y: float) -> None:
@@ -408,15 +422,22 @@ class CanvasEventsMixin:
             active_layer = self.get_layer_by_id(self.active_layer_id)
             layer_locked = bool(active_layer and active_layer.locked)
             if not layer_locked:
+                left_ext = None
+                right_ext = None
                 if self.tool_mode == "add_doors":
                     opening = self._build_default_door(identifier="ghost")
                     width = opening.width
                     kind = "door"
+                    if getattr(opening, "door_type", "") == "pocket":
+                        from ..geometry.wall_chain import pocket_door_extents
+                        left_ext, right_ext = pocket_door_extents(width, opening.swing)
                 else:
                     opening = self._build_default_window(identifier="ghost")
                     width = opening.width
                     kind = "window"
-                hit = self._locate_on_wall(x, y, opening_width=width)
+                hit = self._locate_on_wall(
+                    x, y, opening_width=width, left_ext=left_ext, right_ext=right_ext
+                )
                 if hit is not None:
                     wall, ratio = hit
                     new_ghost = (kind, (wall, opening, ratio))

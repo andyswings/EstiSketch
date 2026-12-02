@@ -1,0 +1,290 @@
+"""Free-tier Basic Project Summary panel and standalone Summary window."""
+
+from __future__ import annotations
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+from ..geometry.room_summary import (  # noqa: E402
+    ProjectBasicSummary,
+    compute_basic_project_summary,
+)
+
+
+def _escape(text: str) -> str:
+    return GLib.markup_escape_text(text or "")
+
+
+class BasicSummaryPanel(Gtk.Box):
+    """Live summary panel displaying room sq ft, perimeters, wall LF, and counts."""
+
+    def __init__(self, canvas: object, *, compact: bool = False) -> None:
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=8 if compact else 12)
+        self.canvas = canvas
+        self.compact = compact
+        self._last_summary: ProjectBasicSummary | None = None
+        self._block_filter = False
+        self._known_level_ids: list[tuple[str, str]] = []
+
+        if not compact:
+            self.set_margin_start(14)
+            self.set_margin_end(14)
+            self.set_margin_top(12)
+            self.set_margin_bottom(12)
+        else:
+            self.set_margin_start(6)
+            self.set_margin_end(6)
+            self.set_margin_top(4)
+            self.set_margin_bottom(6)
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        title_lbl = Gtk.Label()
+        title_lbl.set_markup(
+            "<b>Project Summary</b>" if compact else "<span size='large'><b>Project Summary</b></span>"
+        )
+        title_lbl.set_xalign(0.0)
+        title_lbl.set_hexpand(True)
+        header.append(title_lbl)
+
+        self._level_combo = Gtk.ComboBoxText()
+        self._level_combo.set_tooltip_text("Filter summary by building level")
+        self._level_combo.connect("changed", lambda _c: self._on_filter_changed())
+        header.append(self._level_combo)
+
+        copy_btn = Gtk.Button(label="Copy" if compact else "Copy Summary")
+        copy_btn.set_tooltip_text("Copy basic summary report to clipboard")
+        copy_btn.connect("clicked", self._on_copy_clicked)
+        header.append(copy_btn)
+        self.append(header)
+
+        # Metric summary grid
+        metrics_frame = Gtk.Frame()
+        metrics_grid = Gtk.Grid(column_spacing=12, row_spacing=4 if compact else 6)
+        metrics_grid.set_margin_start(8)
+        metrics_grid.set_margin_end(8)
+        metrics_grid.set_margin_top(6)
+        metrics_grid.set_margin_bottom(6)
+        metrics_frame.set_child(metrics_grid)
+        self.append(metrics_frame)
+
+        self._area_val = self._add_metric_row(metrics_grid, 0, "Net Room Area:")
+        self._perim_val = self._add_metric_row(metrics_grid, 1, "Room Perimeter:")
+        self._wall_val = self._add_metric_row(metrics_grid, 2, "Total Walls:")
+        self._open_val = self._add_metric_row(metrics_grid, 3, "Rooms / Openings:")
+
+        rooms_heading = Gtk.Label()
+        rooms_heading.set_markup(
+            "<small><b>Rooms Breakdown</b></small>" if compact else "<b>Rooms Breakdown</b>"
+        )
+        rooms_heading.set_xalign(0.0)
+        self.append(rooms_heading)
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_hexpand(True)
+        scroll.set_vexpand(True)
+        if compact:
+            scroll.set_propagate_natural_height(False)
+            scroll.set_min_content_height(110)
+        else:
+            scroll.set_min_content_height(200)
+
+        self._rooms_list = Gtk.ListBox()
+        self._rooms_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self._rooms_list.add_css_class("boxed-list")
+        scroll.set_child(self._rooms_list)
+        self.append(scroll)
+
+        self.refresh()
+
+    @staticmethod
+    def _add_metric_row(grid: Gtk.Grid, row: int, label: str) -> Gtk.Label:
+        key_lbl = Gtk.Label(label=label)
+        key_lbl.set_xalign(0.0)
+        key_lbl.add_css_class("dim-label")
+        grid.attach(key_lbl, 0, row, 1, 1)
+
+        val_lbl = Gtk.Label(label="—")
+        val_lbl.set_xalign(1.0)
+        val_lbl.set_hexpand(True)
+        val_lbl.set_wrap(True)
+        grid.attach(val_lbl, 1, row, 1, 1)
+        return val_lbl
+
+    def _sync_level_combo(self) -> None:
+        levels = [
+            (str(getattr(lv, "id", "")), str(getattr(lv, "name", "Level")))
+            for lv in getattr(self.canvas, "levels", []) or []
+            if getattr(lv, "id", "")
+        ]
+        if levels == self._known_level_ids and self._level_combo.get_active_id() is not None:
+            return
+        self._block_filter = True
+        try:
+            prev_id = self._level_combo.get_active_id() or "all"
+            self._level_combo.remove_all()
+            self._level_combo.append("all", "All Levels")
+            for lid, lname in levels:
+                self._level_combo.append(lid, lname)
+            self._known_level_ids = levels
+            if not self._level_combo.set_active_id(prev_id):
+                self._level_combo.set_active_id("all")
+        finally:
+            self._block_filter = False
+
+    def _on_filter_changed(self) -> None:
+        if not self._block_filter:
+            self.refresh()
+
+    def _on_copy_clicked(self, _btn: Gtk.Button) -> None:
+        if self._last_summary is None:
+            self.refresh()
+        if self._last_summary is None:
+            return
+        display = Gdk.Display.get_default()
+        if display is None:
+            return
+        clipboard = display.get_clipboard()
+        clipboard.set(self._last_summary.format_text_report())
+
+    def refresh(self) -> None:
+        """Recompute summary metrics from ``self.canvas`` and update widgets."""
+        self._sync_level_combo()
+        active_id = self._level_combo.get_active_id()
+        filter_level = None if (not active_id or active_id == "all") else active_id
+
+        summary = compute_basic_project_summary(self.canvas, level_id=filter_level)
+        self._last_summary = summary
+
+        if abs(summary.total_room_gross_sqft - summary.total_room_net_sqft) > 0.05:
+            self._area_val.set_text(
+                f"{summary.total_room_net_sqft:,.1f} sq ft "
+                f"(gross {summary.total_room_gross_sqft:,.1f})"
+            )
+        else:
+            self._area_val.set_text(f"{summary.total_room_net_sqft:,.1f} sq ft")
+
+        self._perim_val.set_text(f"{summary.total_room_perimeter_ft:,.1f} ft")
+        self._wall_val.set_text(
+            f"{summary.total_wall_lf:,.1f} LF "
+            f"(Ext {summary.exterior_wall_lf:,.1f} | Int {summary.interior_wall_lf:,.1f})"
+        )
+        self._open_val.set_text(
+            f"{len(summary.rooms)} rooms · {summary.door_count}D / {summary.window_count}W"
+        )
+
+        while True:
+            child = self._rooms_list.get_first_child()
+            if child is None:
+                break
+            self._rooms_list.remove(child)
+
+        if not summary.rooms:
+            empty_row = Gtk.ListBoxRow()
+            empty_row.set_activatable(False)
+            lbl = Gtk.Label(label="No rooms defined yet.")
+            lbl.set_xalign(0.0)
+            lbl.set_margin_start(8)
+            lbl.set_margin_top(8)
+            lbl.set_margin_bottom(8)
+            lbl.add_css_class("dim-label")
+            empty_row.set_child(lbl)
+            self._rooms_list.append(empty_row)
+            return
+
+        for rm in summary.rooms:
+            row = Gtk.ListBoxRow()
+            row.set_activatable(False)
+            row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            row_box.set_margin_start(8)
+            row_box.set_margin_end(8)
+            row_box.set_margin_top(4)
+            row_box.set_margin_bottom(4)
+
+            title_prefix = f"{rm.room_number} · " if rm.room_number else ""
+            left_lbl = Gtk.Label()
+            left_lbl.set_markup(f"<b>{_escape(title_prefix + rm.name)}</b>")
+            left_lbl.set_xalign(0.0)
+            left_lbl.set_hexpand(True)
+            left_lbl.set_wrap(True)
+            row_box.append(left_lbl)
+
+            deduct_txt = (
+                f" (-{rm.hole_deduction_sqft:,.1f})"
+                if rm.hole_deduction_sqft > 0.05
+                else ""
+            )
+            right_lbl = Gtk.Label(
+                label=f"{rm.net_area_sqft:,.1f} sq ft{deduct_txt} · {rm.perimeter_ft:,.1f} ft"
+            )
+            right_lbl.set_xalign(1.0)
+            right_lbl.add_css_class("dim-label")
+            row_box.append(right_lbl)
+
+            row.set_child(row_box)
+            self._rooms_list.append(row)
+
+
+def show_summary_dialog(
+    parent: Gtk.Window | None,
+    canvas: object,
+) -> Gtk.Window:
+    """Open a non-modal Project Summary window synced with ``canvas`` changes."""
+    win = Gtk.Window(
+        title="Project Summary",
+        transient_for=parent,
+        modal=False,
+    )
+    win.set_default_size(560, 520)
+    win.set_resizable(True)
+
+    root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    win.set_child(root)
+
+    panel = BasicSummaryPanel(canvas, compact=False)
+    panel.set_hexpand(True)
+    panel.set_vexpand(True)
+    root.append(panel)
+
+    root.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+    footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    footer.set_margin_start(14)
+    footer.set_margin_end(14)
+    footer.set_margin_top(8)
+    footer.set_margin_bottom(8)
+
+    spacer = Gtk.Box()
+    spacer.set_hexpand(True)
+    footer.append(spacer)
+
+    close_btn = Gtk.Button(label="Close")
+    close_btn.add_css_class("suggested-action")
+    close_btn.connect("clicked", lambda _b: win.close())
+    footer.append(close_btn)
+    root.append(footer)
+
+    handler_id: int | None = None
+    if hasattr(canvas, "connect"):
+        handler_id = canvas.connect("content-changed", lambda _c: panel.refresh())
+
+    def _on_close(_w: Gtk.Window) -> bool:
+        if handler_id is not None and hasattr(canvas, "disconnect"):
+            try:
+                canvas.disconnect(handler_id)
+            except (TypeError, ValueError):
+                pass
+        return False
+
+    win.connect("close-request", _on_close)
+
+    key_ctrl = Gtk.EventControllerKey.new()
+    key_ctrl.connect(
+        "key-pressed",
+        lambda _c, kv, _kc, _st: (win.close(), True)[1] if kv == Gdk.KEY_Escape else False,
+    )
+    win.add_controller(key_ctrl)
+
+    win.present()
+    return win

@@ -13,7 +13,7 @@ def test_version_import():
     except ImportError:
         pytest.fail("version module not found")
     assert hasattr(version, "__version__"), "__version__ attribute missing"
-    assert version.__version__ == "0.4.0-beta", "Version string mismatch"
+    assert version.__version__ == "0.5.0-beta", "Version string mismatch"
 
 
 def test_main_import():
@@ -82,3 +82,46 @@ def test_app_save_settings_uses_user_config_not_package_dir(tmp_path, monkeypatc
     assert saved["SHOW_PROPERTIES_PANEL"] is False
     if pkg_before is not None:
         assert os.path.getmtime(pkg_settings) == pkg_before
+
+
+def test_main_version_flag(capsys):
+    from EstiSketch import main, version
+
+    main.main(["--version"])
+    captured = capsys.readouterr()
+    assert f"EstiSketch {version.__version__}" in captured.out
+
+
+def test_configure_windows_gtk_runtime(tmp_path, monkeypatch):
+    import sys
+    import EstiSketch
+
+    lib_bin = tmp_path / "Library" / "bin"
+    typelib_dir = tmp_path / "Library" / "lib" / "girepository-1.0"
+    share_dir = tmp_path / "Library" / "share"
+    for d in (lib_bin, typelib_dir, share_dir):
+        d.mkdir(parents=True)
+
+    added_dll_dirs = []
+
+    def fake_add_dll_directory(path):
+        added_dll_dirs.append(path)
+        return object()
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+    monkeypatch.setattr(os, "add_dll_directory", fake_add_dll_directory, raising=False)
+    monkeypatch.setenv("PATH", "/usr/bin")
+    monkeypatch.setenv("GI_TYPELIB_PATH", "")
+    monkeypatch.delenv("GI_TYPELIB_PATH")
+    monkeypatch.setenv("XDG_DATA_DIRS", "")
+    monkeypatch.delenv("XDG_DATA_DIRS")
+    monkeypatch.setattr(EstiSketch, "_WINDOWS_DLL_DIR_HANDLES", [])
+
+    EstiSketch._configure_windows_gtk_runtime()
+
+    assert added_dll_dirs == [str(lib_bin)]
+    assert len(EstiSketch._WINDOWS_DLL_DIR_HANDLES) == 1
+    assert os.environ["PATH"].split(os.pathsep)[0] == str(lib_bin)
+    assert os.environ["GI_TYPELIB_PATH"].split(os.pathsep)[0] == str(typelib_dir)
+    assert os.environ["XDG_DATA_DIRS"].split(os.pathsep)[0] == str(share_dir)

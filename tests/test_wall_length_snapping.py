@@ -213,3 +213,108 @@ def test_parallel_wall_endpoint_snapping_to_existing_wall_set(canvas):
     assert canvas.alignment_candidate == pytest.approx((195.37, 20.0))
 
 
+def test_bisecting_wall_stays_90_degrees_when_snapping_to_opposite_wall(canvas):
+    """Bisecting a closed 4-wall room preserves the 90-degree angle when hitting the opposite wall."""
+    w_top = Wall((0.0, 0.0), (200.0, 0.0), 5.5, 96.0, identifier="w-top")
+    w_right = Wall((200.0, 0.0), (200.0, 150.0), 5.5, 96.0, identifier="w-right")
+    w_bot = Wall((200.0, 150.0), (0.0, 150.0), 5.5, 96.0, identifier="w-bot")
+    w_left = Wall((0.0, 150.0), (0.0, 0.0), 5.5, 96.0, identifier="w-left")
+    canvas.wall_sets = [[w_top, w_right, w_bot, w_left]]
+
+    # Start bisecting wall from top wall at (90, 0)
+    canvas._handle_wall_click(1, *_dev(canvas, 90.0, 0.0))
+    assert canvas.current_wall.start == pytest.approx((90.0, 0.0))
+
+    # Approach bottom wall centerline with slight horizontal cursor drift (x=95 -> within align_tol)
+    canvas.on_motion(None, *_dev(canvas, 95.0, 148.0))
+    assert canvas.current_wall.end == pytest.approx((90.0, 150.0))
+    assert canvas.snap_type == "wall_centerline"
+
+    # Closer drift (x=93 -> within snap_threshold=4) must also stay at x=90.0
+    canvas.on_motion(None, *_dev(canvas, 93.0, 148.0))
+    assert canvas.current_wall.end == pytest.approx((90.0, 150.0))
+    assert canvas.snap_type == "wall_centerline"
+
+    # Approaching bottom wall's inner face edge (y = 150 - 2.75 = 147.25) keeps x=90.0
+    canvas.on_motion(None, *_dev(canvas, 95.0, 145.5))
+    assert canvas.current_wall.end == pytest.approx((90.0, 147.25))
+    assert canvas.snap_type == "wall_edge"
+
+    # Clicking commits the vertical bisecting wall
+    canvas._handle_wall_click(1, *_dev(canvas, 93.0, 148.0))
+    assert len(canvas.walls) == 1
+    assert canvas.walls[0].start == pytest.approx((90.0, 0.0))
+    assert canvas.walls[0].end == pytest.approx((90.0, 150.0))
+
+
+def test_bisecting_wall_does_not_jump_to_off_ray_midpoint_but_snaps_on_ray_midpoint(canvas):
+    """Off-ray midpoints must not pull the 90-degree wall off axis, while on-ray midpoints snap."""
+    w_top = Wall((0.0, 0.0), (200.0, 0.0), 5.5, 96.0, identifier="w-top")
+    w_bot = Wall((200.0, 150.0), (0.0, 150.0), 5.5, 96.0, identifier="w-bot")
+    canvas.wall_sets = [[w_top], [w_bot]]
+
+    # Start at x=96 (4" away from w_bot midpoint at x=100)
+    canvas._handle_wall_click(1, *_dev(canvas, 96.0, 0.0))
+    canvas.on_motion(None, *_dev(canvas, 98.0, 148.5))
+    assert canvas.current_wall.end == pytest.approx((96.0, 150.0))
+    assert canvas.snap_type == "wall_centerline"
+
+    # Reset and start directly above midpoint at (100, 0) -> snaps as midpoint
+    canvas.drawing_wall = False
+    canvas.current_wall = None
+    canvas.walls = []
+    canvas._handle_wall_click(1, *_dev(canvas, 100.0, 0.0))
+    canvas.on_motion(None, *_dev(canvas, 103.0, 148.5))
+    assert canvas.current_wall.end == pytest.approx((100.0, 150.0))
+    assert canvas.snap_type == "midpoint"
+
+
+def test_angled_45_deg_wall_intersects_target_wall_preserving_angle(canvas):
+    """A 45-degree snapped wall stays on the 45-degree ray when intersecting a target wall."""
+    w_vert = Wall((100.0, 0.0), (100.0, 240.0), 5.5, 96.0, identifier="w-vert")
+    canvas.wall_sets = [[w_vert]]
+
+    canvas._handle_wall_click(1, *_dev(canvas, 0.0, 0.0))
+    canvas.on_motion(None, *_dev(canvas, 98.0, 96.0))
+    assert canvas.current_wall.end == pytest.approx((100.0, 100.0))
+    assert canvas.snap_type == "wall_centerline"
+
+
+def test_bisecting_wall_does_not_snap_to_starting_wall_face_edge(canvas):
+    """Starting a perpendicular wall on an existing wall must not snap back to its face edge."""
+    w_top = Wall((0.0, 0.0), (200.0, 0.0), 12.0, 96.0, identifier="w-top")
+    canvas.wall_sets = [[w_top]]
+
+    canvas._handle_wall_click(1, *_dev(canvas, 90.0, 0.0))
+    canvas.on_motion(None, *_dev(canvas, 90.0, 9.0))
+    assert canvas.current_wall.end[0] == pytest.approx(90.0)
+    assert canvas.current_wall.end[1] == pytest.approx(9.0)
+
+
+def test_endpoint_snap_still_closes_wall_loop(canvas):
+    """Exact endpoint snaps continue to take highest priority to close loops cleanly."""
+    w_top = Wall((0.0, 0.0), (200.0, 0.0), 5.5, 96.0, identifier="w-top")
+    canvas.wall_sets = [[w_top]]
+
+    canvas._handle_wall_click(1, *_dev(canvas, 0.0, 100.0))
+    canvas.on_motion(None, *_dev(canvas, 1.5, 1.0))
+    assert canvas.current_wall.end == pytest.approx((0.0, 0.0))
+    assert canvas.snap_type == "endpoint"
+
+
+def test_single_wall_endpoint_drag_stays_90_degrees_to_target_wall(canvas):
+    """Dragging one endpoint of a wall onto a perpendicular target wall keeps its 90-degree axis."""
+    target = Wall((0.0, 0.0), (200.0, 0.0), 5.5, 96.0, identifier="w-target")
+    vert = Wall((80.0, 100.0), (80.0, 10.0), 5.5, 96.0, identifier="w-vert")
+    canvas.wall_sets = [[target], [vert]]
+
+    canvas.editing_wall = vert
+    canvas.editing_handle = "end"
+    canvas.connected_endpoints = [(vert, "end")]
+    canvas.joint_drag_origin = vert.end
+
+    T = canvas.zoom * getattr(canvas.config, "PIXELS_PER_INCH", 2.0)
+    # Drag end from (80, 10) to (83, 1.5) -> stays at x=80.0 and snaps to target y=0.0
+    canvas.on_drag_update(None, 3.0 * T, -8.5 * T)
+    assert vert.end == pytest.approx((80.0, 0.0))
+    assert canvas.snap_type == "wall_centerline"

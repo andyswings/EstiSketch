@@ -1,6 +1,6 @@
 import math
 from gi.repository import Gtk, GLib
-from typing import List
+from typing import List, Optional, Tuple
 from ..components import Wall
 from ..Resources.tool_hints import TOOL_HINTS
 
@@ -11,6 +11,7 @@ from ..Dialogs.length_input_dialog import (
 
 
 class CanvasWallMixin:
+    wall_curve_point: Optional[Tuple[float, float]]
     def _compute_wall_draw_snap(self, canvas_x: float, canvas_y: float, apply_near_foot_auto: bool = True):
         """Compute the snapped endpoint, snap_type, alignment_candidate, and near_foot_info for wall drawing."""
         last_wall = self.walls[-1] if self.walls else None
@@ -23,9 +24,10 @@ class CanvasWallMixin:
         polylines = [
             pl for poly_set in getattr(self, "polyline_sets", []) for pl in poly_set
         ]
+        snap_walls = self._get_snap_walls()
 
         (snapped_x, snapped_y), snap_type = self.snap_manager.snap_point(
-            canvas_x, canvas_y, base_x, base_y, self._get_snap_walls(), self.rooms,
+            canvas_x, canvas_y, base_x, base_y, snap_walls, self.rooms,
             current_wall=self.current_wall, last_wall=last_wall,
             in_progress_points=candidate_points, canvas_width=canvas_width,
             zoom=self.zoom, polylines=polylines,
@@ -48,8 +50,8 @@ class CanvasWallMixin:
             return (snapped_x, snapped_y), snap_type, candidate, None
 
         # Active wall segment from (base_x, base_y) -> (canvas_x, canvas_y):
-        # 1. Hard geometric feature snaps define the exact point.
-        if snap_type in ("endpoint", "midpoint", "wall_centerline", "wall_edge"):
+        # 1. Exact endpoint snaps always win.
+        if snap_type == "endpoint":
             return (snapped_x, snapped_y), snap_type, None, None
 
         if snap_type == "tangent":
@@ -68,7 +70,7 @@ class CanvasWallMixin:
             )
             return (qx, qy), snap_type, None, near_foot_info
 
-        # 3. Check horizontal/vertical alignment with current wall start and parallel alignment with other endpoints.
+        # 3. Check horizontal/vertical alignment with current wall start and directional ray.
         if not self.snap_manager.snap_enabled:
             return (canvas_x, canvas_y), "none", None, None
 
@@ -76,6 +78,70 @@ class CanvasWallMixin:
             10.0 / (self.zoom or 1.0),
             float(getattr(self.snap_manager, "snap_threshold", 4.0) or 4.0),
         )
+
+        dir_snap_types = ("angle", "axis", "perpendicular")
+        is_horiz = abs(canvas_y - base_y) <= align_tol or (
+            snap_type in dir_snap_types and abs(snapped_y - base_y) < 1e-5
+        )
+        is_vert = abs(canvas_x - base_x) <= align_tol or (
+            snap_type in dir_snap_types and abs(snapped_x - base_x) < 1e-5
+        )
+
+        # If both horizontal and vertical within tolerance (very close to start), pick dominant axis
+        if is_horiz and is_vert:
+            if abs(canvas_x - base_x) >= abs(canvas_y - base_y):
+                is_vert = False
+            else:
+                is_horiz = False
+
+        ray_dir: Optional[Tuple[float, float]] = None
+        if is_horiz and abs(canvas_x - base_x) > 1e-4:
+            ray_dir = (1.0 if canvas_x > base_x else -1.0, 0.0)
+        elif is_vert and abs(canvas_y - base_y) > 1e-4:
+            ray_dir = (0.0, 1.0 if canvas_y > base_y else -1.0)
+        elif math.hypot(canvas_x - base_x, canvas_y - base_y) > 1e-4:
+            thresh = float(getattr(self.snap_manager, "snap_threshold", 4.0) or 4.0)
+            for cand_pt, cand_type in (
+                self.snap_manager.snap_to_angle(canvas_x, canvas_y, base_x, base_y),
+                self.snap_manager.snap_to_perpendicular(
+                    canvas_x, canvas_y, base_x, base_y, last_wall
+                ),
+            ):
+                if cand_type != "none" and math.hypot(
+                    canvas_x - cand_pt[0], canvas_y - cand_pt[1]
+                ) <= thresh:
+                    dx_r = cand_pt[0] - base_x
+                    dy_r = cand_pt[1] - base_y
+                    rlen = math.hypot(dx_r, dy_r)
+                    if rlen > 1e-6:
+                        ray_dir = (dx_r / rlen, dy_r / rlen)
+                        break
+
+        if snap_type in ("midpoint", "wall_centerline", "wall_edge"):
+            if ray_dir is not None:
+                ux, uy = ray_dir
+                if snap_type == "midpoint":
+                    vx = snapped_x - base_x
+                    vy = snapped_y - base_y
+                    along = vx * ux + vy * uy
+                    perp_dist = abs(vx * (-uy) + vy * ux)
+                    if perp_dist <= 1e-3 and along > 1e-4:
+                        return (snapped_x, snapped_y), "midpoint", None, None
+                t_cursor = (canvas_x - base_x) * ux + (canvas_y - base_y) * uy
+                ray_hit = self.snap_manager.snap_ray_to_walls(
+                    base_x, base_y, ux, uy, t_cursor, snap_walls
+                )
+                if ray_hit is not None:
+                    return ray_hit[0], ray_hit[1], None, None
+                if not is_horiz and not is_vert:
+                    proj_x = base_x + max(0.0, t_cursor) * ux
+                    proj_y = base_y + max(0.0, t_cursor) * uy
+                    (qx, qy), _, near_foot_info = self.snap_manager.quantize_wall_length(
+                        base_x, base_y, proj_x, proj_y, apply_near_foot_auto=apply_near_foot_auto
+                    )
+                    return (qx, qy), "angle", None, near_foot_info
+            else:
+                return (snapped_x, snapped_y), snap_type, None, None
 
         other_pts = [
             pt for pt in candidate_points
@@ -110,23 +176,15 @@ class CanvasWallMixin:
                 min_dy = d
                 cand_y_pt = pt
 
-        is_horiz = (
-            abs(canvas_y - base_y) <= align_tol
-            or (snap_type in ("angle", "axis", "perpendicular") and abs(snapped_y - base_y) < 1e-5)
-        )
-        is_vert = (
-            abs(canvas_x - base_x) <= align_tol
-            or (snap_type in ("angle", "axis", "perpendicular") and abs(snapped_x - base_x) < 1e-5)
-        )
-
-        # If both horizontal and vertical within tolerance (very close to start), pick dominant axis
-        if is_horiz and is_vert:
-            if abs(canvas_x - base_x) >= abs(canvas_y - base_y):
-                is_vert = False
-            else:
-                is_horiz = False
-
         if is_horiz:
+            if ray_dir is not None:
+                ux, uy = ray_dir
+                t_cursor = (canvas_x - base_x) * ux + (canvas_y - base_y) * uy
+                ray_hit = self.snap_manager.snap_ray_to_walls(
+                    base_x, base_y, ux, uy, t_cursor, snap_walls
+                )
+                if ray_hit is not None:
+                    return ray_hit[0], ray_hit[1], None, None
             if cand_x_pt is not None:
                 return (cand_x_pt[0], base_y), "alignment", cand_x_pt, None
             (qx, qy), _, near_foot_info = self.snap_manager.quantize_wall_length(
@@ -136,6 +194,14 @@ class CanvasWallMixin:
             return (qx, qy), out_type, None, near_foot_info
 
         if is_vert:
+            if ray_dir is not None:
+                ux, uy = ray_dir
+                t_cursor = (canvas_x - base_x) * ux + (canvas_y - base_y) * uy
+                ray_hit = self.snap_manager.snap_ray_to_walls(
+                    base_x, base_y, ux, uy, t_cursor, snap_walls
+                )
+                if ray_hit is not None:
+                    return ray_hit[0], ray_hit[1], None, None
             if cand_y_pt is not None:
                 return (base_x, cand_y_pt[1]), "alignment", cand_y_pt, None
             (qx, qy), _, near_foot_info = self.snap_manager.quantize_wall_length(
@@ -211,8 +277,8 @@ class CanvasWallMixin:
             # Check if we're in curve mode (waiting for 3rd point)
             if self.wall_curve_mode:
                 # Third click: complete the curved wall
-                if self.walls and len(self.walls) > 0:
-                    last_wall = self.walls[-1]
+                last_wall = self.walls[-1] if self.walls else None
+                if last_wall is not None:
                     bulge_point = (snapped_x, snapped_y)
                     
                     # Calculate arc from 3 points: start, end, bulge
@@ -226,13 +292,13 @@ class CanvasWallMixin:
                         last_wall.is_curved = True
                         last_wall.arc_center = (arc_cx, arc_cy)
                         last_wall.arc_radius = arc_radius
-                    pass
                     
                 # Exit curve mode and continue normal wall drawing
                 self.wall_curve_mode = False
                 self.wall_curve_point = None
                 # Continue from the END of the curved wall, not the bulge point
-                self.current_wall.start = last_wall.end
+                if last_wall is not None and self.current_wall is not None:
+                    self.current_wall.start = last_wall.end
                 self.queue_draw()
                 
             elif not self.drawing_wall:
@@ -275,24 +341,25 @@ class CanvasWallMixin:
                 self.queue_draw()
 
         elif n_press == 2:
-            if self.drawing_wall and self.walls:
+            cur_wall = self.current_wall
+            if self.drawing_wall and self.walls and cur_wall is not None:
                 # Removed save_state here - only save when wall set is
                 # finalized
-                self.current_wall.end = (snapped_x, snapped_y)
-                if self.current_wall.start != self.current_wall.end:
+                cur_wall.end = (snapped_x, snapped_y)
+                if cur_wall.start != cur_wall.end:
                     duplicate = any(
-                        w.start == self.current_wall.start and w.end == self.current_wall.end
+                        w.start == cur_wall.start and w.end == cur_wall.end
                         for w in self.walls
                     )
                     if not duplicate:
-                        if self.current_wall.identifier not in self.existing_ids:
+                        if cur_wall.identifier not in self.existing_ids:
                             self.existing_ids.append(
-                                self.current_wall.identifier
+                                cur_wall.identifier
                             )
-                        self.walls.append(self.current_wall)
+                        self.walls.append(cur_wall)
                         if near_foot_info is not None and not near_foot_info.get("auto_applied"):
                             if getattr(self.config, "WALL_NEAR_FOOT_BEHAVIOR", "auto") == "prompt":
-                                self._prompt_near_foot_wall_fix(self.current_wall, near_foot_info["nearest_foot"])
+                                self._prompt_near_foot_wall_fix(cur_wall, near_foot_info["nearest_foot"])
 
                 else:
                     self.wall_sets.append(self.walls.copy())
