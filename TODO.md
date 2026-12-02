@@ -2,9 +2,12 @@
 
 > See [docs/unified_master_plan.md](docs/unified_master_plan.md) for the canonical product roadmap, Free/Pro/AI tier boundaries, codebase audit, and release stages (Stages 1–6).
 
-## 🚀 Stage 1 — v1.0 Free Public Launch (Complete)
-*All Stage 1 items are implemented and verified! Proceed to Stage 2 (`v1.0 Pro Commercial Launch`) below.*
-*Testing underway*
+## 🚀 Stage 1 — v1.0 Free Public Launch (Testing Underway)
+*Core Stage 1 features are implemented; addressing items found during pre-launch testing:*
+- [ ] Update application description across packaging and metadata (`.deb` `packaging/build_deb.py`, `pyproject.toml`, `conda-recipe/meta.yaml`, `README.md`, `estisketch.desktop`, etc.) — replace the weak "lightweight 2D floor plan sketcher" wording with a stronger description reflecting 2D/3D architectural drafting and estimation.
+- [ ] Restrict wall footers to the ground-floor level only — currently multi-story auto-generated homes (`floor_plan_generator/`) and multi-story QA models (`qa_test_plans/`) have footers on every level.
+- [ ] Display the active project name alongside the application name in the main window title bar.
+- [ ] Expose the running EstiSketch version inside the app UI (e.g., About dialog and/or Help Center).
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch
 *Goal: Separate existing Pro features into the private `estisketch-pro` plugin repository and launch the $99–$149 one-time Pro edition (waste-optimized takeoffs, bid pricing, PDF plan sets, DXF/Excel exports).*
@@ -18,6 +21,7 @@
 - [ ] (`estisketch-pro`) Native Excel (`.xlsx`) BOM & Cost export (CSV/JSON takeoff & supplier quote CSV already exist).
 - [ ] (`estisketch-pro`) Schedules & Drawing Tags (formal door/window/room/material schedule tables paired with plan tags `D1`, `W1` across 2D, PDF, DXF, and Excel; opening counts and fixture/material reports already exist).
 - [ ] (`estisketch-pro`) Custom Wall Assemblies & Reusable Project Templates UI (save/load custom wall build-ups and prebuilt design templates; `floor_plan_generator/` & `examples/` already exist).
+- [ ] (`estisketch-pro` candidate) Blender 3D auto-render setup: when opening a model in Blender, automatically configure a camera rig, lighting setup, and complete materials/textures so projects produce polished renders out of the box.
 - [ ] (`estisketch-pro`) Offline-friendly Ed25519 license key verification & activation UI, Pro CI installers (bundling pinned `EstiSketch` + `estisketch-pro` for Windows/Linux), product website + Merchant of Record checkout (Lemon Squeezy / Paddle), and trade-focused YouTube walkthroughs.
 
 ## 🏗️ Stage 3 — v1.1 Pro Builder Expansion
