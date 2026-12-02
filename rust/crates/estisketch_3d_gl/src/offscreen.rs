@@ -1,7 +1,9 @@
 //! Headless OpenGL 3.3 offscreen rendering using Linux EGL (Mesa / hardware GPU) for tests and snapshots.
 
+#[cfg(target_os = "linux")]
 use std::ffi::{c_char, c_int, c_uint, c_void, CString};
 
+#[cfg(target_os = "linux")]
 use glow::HasContext;
 
 use crate::GlRenderer;

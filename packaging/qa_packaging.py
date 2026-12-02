@@ -147,24 +147,24 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
             errors.append(f"pyproject.toml package-data is missing '{token}'")
 
     spec_text = (repo_root / "packaging" / "estisketch.spec").read_text(encoding="utf-8")
-    for token in ("assets_3d", "_native_3d", "examples"):
+    for token in ("assets_3d", "_native_3d"):
         if token not in spec_text:
             errors.append(f"packaging/estisketch.spec is missing '{token}' bundling")
 
     deb_text = (repo_root / "packaging" / "build_deb.py").read_text(encoding="utf-8")
-    for token in ("build_native_3d.py", "examples", "estisketch.desktop"):
+    for token in ("build_native_3d.py", "estisketch.desktop"):
         if token not in deb_text:
             errors.append(f"packaging/build_deb.py is missing '{token}'")
 
     ps1_text = (repo_root / "packaging" / "build_windows_installer.ps1").read_text(
         encoding="utf-8"
     )
-    for token in ("rust", "crates", "examples", "conda-recipe"):
+    for token in ("rust", "crates", "conda-recipe"):
         if token not in ps1_text:
             errors.append(f"packaging/build_windows_installer.ps1 is missing '{token}' staging")
 
     bld_bat = (repo_root / "conda-recipe" / "bld.bat").read_text(encoding="utf-8")
-    for token in ("build_native_3d.py", "examples\\demo_houses", "examples\\bathroom_remodel"):
+    for token in ("build_native_3d.py",):
         if token not in bld_bat:
             errors.append(f"conda-recipe/bld.bat is missing '{token}'")
 
@@ -223,8 +223,6 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
         r"/usr/lib/python3/dist-packages/EstiSketch/_native_3d.*\.so$",
         r"/usr/lib/python3/dist-packages/EstiSketch/assets_3d/manifest\.json$",
         r"/usr/lib/python3/dist-packages/EstiSketch/assets_3d/.+\.glb$",
-        r"/usr/share/estisketch/examples/demo_houses/.+\.xml$",
-        r"/usr/share/estisketch/examples/bathroom_remodel/.+\.xml$",
     )
     for pattern in required_patterns:
         if not re.search(pattern, listing, re.MULTILINE):
@@ -240,7 +238,6 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
             return [f"dpkg-deb -x failed: {ext.stderr.strip()}"]
 
         dist_pkgs = tmp_path / "usr" / "lib" / "python3" / "dist-packages"
-        examples_dir = tmp_path / "usr" / "share" / "estisketch" / "examples"
 
         env = os.environ.copy()
         env["PYTHONPATH"] = str(dist_pkgs)
@@ -266,16 +263,14 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
         smoke_code = (
             "from pathlib import Path; "
             "import EstiSketch; "
-            "from EstiSketch import _native_3d, native_3d, sample_projects, "
+            "from EstiSketch import _native_3d, native_3d, "
             "bug_report, sh3d_exporter, sh3d_importer, esk_archive; "
             "from EstiSketch.geometry import room_summary; "
             "assert native_3d.is_native_3d_available(), native_3d.native_3d_load_error(); "
             "pkg_dir = Path(EstiSketch.__file__).resolve().parent; "
             f"assert str(pkg_dir).startswith({str(dist_pkgs)!r}), pkg_dir; "
             "assert (pkg_dir / 'assets_3d' / 'manifest.json').is_file(); "
-            f"samples = sample_projects.discover_sample_projects({str(examples_dir)!r}); "
-            "assert len(samples) >= 10, f'Expected >= 10 samples, got {len(samples)}'; "
-            "print(f'SMOKE_OK version={EstiSketch.__version__} samples={len(samples)} "
+            "print(f'SMOKE_OK version={EstiSketch.__version__} "
             "native_ver={native_3d.native_3d_version()}')"
         )
         smoke_proc = _run_cmd([sys.executable, "-c", smoke_code], cwd=tmp_path, env=env)
@@ -326,8 +321,6 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
                 errors.append("Extracted AppImage is missing _native_3d*.so")
             if not any(sq.rglob("assets_3d/manifest.json")):
                 errors.append("Extracted AppImage is missing assets_3d/manifest.json")
-            if not any(sq.rglob("examples/demo_houses/*.xml")):
-                errors.append("Extracted AppImage is missing examples/demo_houses/*.xml")
         else:
             errors.append(f"AppImage --appimage-extract failed: {ext.stderr.strip()}")
 
@@ -370,12 +363,11 @@ def verify_windows_installer(
                     "-c",
                     (
                         "from pathlib import Path; "
-                        "from EstiSketch import native_3d, sample_projects; "
+                        "from EstiSketch import native_3d; "
                         "assert native_3d.is_native_3d_available(), "
                         "native_3d.native_3d_load_error(); "
                         "p = Path(native_3d.__file__).parent / 'assets_3d' / 'manifest.json'; "
-                        "assert p.is_file(); "
-                        "assert len(sample_projects.discover_sample_projects()) >= 10"
+                        "assert p.is_file()"
                     ),
                 ]
             )

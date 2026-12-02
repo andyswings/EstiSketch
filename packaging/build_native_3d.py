@@ -20,22 +20,32 @@ RUST_MANIFEST = REPO_ROOT / "rust" / "Cargo.toml"
 PACKAGE_DIR = REPO_ROOT / "src" / "EstiSketch"
 
 
-def _candidate_artifacts(target_dir: Path, profile: str) -> tuple[list[Path], Path]:
-    profile_dir = target_dir / profile
+def _candidate_artifacts(
+    target_dir: Path,
+    profile: str,
+    cargo_target: str | None = None,
+) -> tuple[list[Path], Path]:
     if sys.platform == "win32":
-        return (
-            [profile_dir / "_native_3d.dll", profile_dir / "lib_native_3d.dll"],
-            PACKAGE_DIR / "_native_3d.pyd",
-        )
-    if sys.platform == "darwin":
-        return (
-            [profile_dir / "lib_native_3d.dylib"],
-            PACKAGE_DIR / "_native_3d.abi3.so",
-        )
-    return (
-        [profile_dir / "lib_native_3d.so"],
-        PACKAGE_DIR / "_native_3d.abi3.so",
-    )
+        names = ["_native_3d.dll", "lib_native_3d.dll"]
+        dest_path = PACKAGE_DIR / "_native_3d.pyd"
+    elif sys.platform == "darwin":
+        names = ["lib_native_3d.dylib"]
+        dest_path = PACKAGE_DIR / "_native_3d.abi3.so"
+    else:
+        names = ["lib_native_3d.so"]
+        dest_path = PACKAGE_DIR / "_native_3d.abi3.so"
+
+    profile_dirs: list[Path] = []
+    if cargo_target:
+        profile_dirs.append(target_dir / cargo_target / profile)
+    profile_dirs.append(target_dir / profile)
+
+    candidates: list[Path] = [
+        profile_dir / name for profile_dir in profile_dirs for name in names
+    ]
+    for name in names:
+        candidates.extend(sorted(target_dir.glob(f"*/{profile}/{name}")))
+    return candidates, dest_path
 
 
 def build_native_extension(debug: bool = False) -> Path:
@@ -52,7 +62,12 @@ def build_native_extension(debug: bool = False) -> Path:
     subprocess.run(cmd, cwd=str(REPO_ROOT), env=env, check=True)
 
     target_dir = Path(env.get("CARGO_TARGET_DIR", str(REPO_ROOT / "rust" / "target")))
-    candidates, dest_path = _candidate_artifacts(target_dir, profile)
+    cargo_target = env.get("CARGO_BUILD_TARGET", "").strip() or None
+    candidates, dest_path = _candidate_artifacts(
+        target_dir,
+        profile,
+        cargo_target=cargo_target,
+    )
     src_path = next((p for p in candidates if p.is_file()), None)
     if src_path is None:
         searched = ", ".join(str(p) for p in candidates)
