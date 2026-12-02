@@ -95,6 +95,10 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Windows OpenGL 3.3 WGL Loader Fix & `0.5.0-beta` Windows Installer (2026-12-01)
+- [x] Fixed Windows `wglGetProcAddress` sentinel-pointer handling (`0..=3`, `usize::MAX`) in `rust/crates/estisketch_3d_gl/src/loader.rs` (with unit test) and gated Linux-only imports in `rust/crates/estisketch_3d_gl/src/offscreen.rs`; configured `Gtk.GLArea` desktop GL (`Gdk.GLAPI.GL`) and Windows OpenGL fallback guidance in `src/EstiSketch/View3D/viewport.py`; verified live GTK4 + `NativeSceneSession` 3D rendering on Windows 11 via OpenGL-on-D3D12 (`OpenGL 4.6 Core`).
+- [x] Removed `examples/` bundling and sample-count assertions from `conda-recipe/bld.bat`, `conda-recipe/meta.yaml`, `packaging/build_windows_installer.ps1`, `packaging/build_deb.py`, `packaging/estisketch.spec`, and `packaging/qa_packaging.py`; updated `packaging/build_native_3d.py` to support `CARGO_BUILD_TARGET` target-triple output directories for conda-build; built and silent-install verified `dist/EstiSketch-0.5.0-beta-Windows-x86_64.exe` (245.77 MB) via `pixi` + MSVC Build Tools (`packaging/qa_packaging.py --verify-windows ... --silent-install-windows`) (2026-12-01).
+
 ### Release Versioning Policy & `0.5.0-beta` Prep (2026-12-01)
 - [x] Updated `AGENTS.md` to bump versions once per release rather than per platform installer build, synchronized version metadata to `0.5.0-beta` (`0.5.0b0`) across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `README.md`, and `tests/test_basic.py`, and built/verified Linux `.deb` (`estisketch_0.5.0~beta_amd64.deb`) and AppImage (`EstiSketch-0.5.0-beta-x86_64.AppImage`) installers via `packaging/qa_packaging.py` (2026-12-01).
 

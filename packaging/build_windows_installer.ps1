@@ -43,14 +43,6 @@ try {
     if (Test-Path $RustCratesSrc) {
         Copy-Item -Recurse -Path $RustCratesSrc -Destination (Join-Path $RustStage "crates")
     }
-    foreach ($SampleSubdir in @("demo_houses", "bathroom_remodel")) {
-        $SampleSrcDir = Join-Path (Join-Path $ProjectRoot "examples") $SampleSubdir
-        if (Test-Path $SampleSrcDir) {
-            $SampleDestDir = Join-Path (Join-Path $StageSrc "examples") $SampleSubdir
-            New-Item -ItemType Directory -Force -Path $SampleDestDir | Out-Null
-            Copy-Item -Path (Join-Path $SampleSrcDir "*.xml") -Destination $SampleDestDir
-        }
-    }
     Get-ChildItem -Path $StageSrc -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
     Get-ChildItem -Path $StageSrc -Recurse -File -Filter "*.py[cod]" | Remove-Item -Force -ErrorAction SilentlyContinue
 

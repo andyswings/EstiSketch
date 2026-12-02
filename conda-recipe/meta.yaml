@@ -38,7 +38,7 @@ test:
   commands:
     - python -c "import EstiSketch; print(EstiSketch.__version__)"
     - python -m EstiSketch.main --version
-    - python -c "from pathlib import Path; from EstiSketch import native_3d, sample_projects; assert native_3d.is_native_3d_available(), native_3d.native_3d_load_error(); assert (Path(native_3d.__file__).parent / 'assets_3d' / 'manifest.json').is_file(); assert len(sample_projects.discover_sample_projects()) >= 10"
+    - python -c "from pathlib import Path; from EstiSketch import native_3d; assert native_3d.is_native_3d_available(), native_3d.native_3d_load_error(); assert (Path(native_3d.__file__).parent / 'assets_3d' / 'manifest.json').is_file()"
 
 about:
   home: https://github.com/andyswings/EstiSketch

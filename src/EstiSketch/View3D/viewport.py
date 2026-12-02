@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import math
+import sys
 
 import gi
 
@@ -89,6 +90,8 @@ class Viewport3DWidget(Gtk.Overlay):
 
         self._gl_area = Gtk.GLArea()
         self._gl_area.set_required_version(3, 3)
+        if hasattr(self._gl_area, "set_allowed_apis") and hasattr(Gdk, "GLAPI"):
+            self._gl_area.set_allowed_apis(Gdk.GLAPI.GL)
         self._gl_area.set_has_depth_buffer(True)
         self._gl_area.set_auto_render(False)
         self._gl_area.set_hexpand(True)
@@ -549,7 +552,14 @@ class Viewport3DWidget(Gtk.Overlay):
         area.make_current()
         err = area.get_error()
         if err is not None:
-            self._show_fallback(f"OpenGL 3.3 context unavailable: {err}")
+            msg = f"OpenGL 3.3 context unavailable: {err}"
+            if sys.platform == "win32":
+                msg += (
+                    "\n\nEnsure your GPU driver supports OpenGL 3.3+, or on VMs / Windows 11 "
+                    "without hardware OpenGL install Microsoft's "
+                    '"OpenCL, OpenGL, and Vulkan Compatibility Pack".'
+                )
+            self._show_fallback(msg)
             return
         session = self._ensure_session()
         if session is None:

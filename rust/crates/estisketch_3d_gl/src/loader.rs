@@ -93,6 +93,12 @@ fn load_linux_gl_context() -> Result<glow::Context, String> {
     Ok(ctx)
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn is_valid_wgl_proc_address(ptr: *const c_void) -> bool {
+    let addr = ptr as usize;
+    addr > 3 && addr != usize::MAX
+}
+
 #[cfg(target_os = "windows")]
 fn load_windows_gl_context() -> Result<glow::Context, String> {
     type WglGetProcFn = unsafe extern "system" fn(*const i8) -> *const c_void;
@@ -117,7 +123,7 @@ fn load_windows_gl_context() -> Result<glow::Context, String> {
             };
             if let Some(get_proc) = wgl_get_proc {
                 let ptr = get_proc(cname.as_ptr());
-                if !ptr.is_null() {
+                if is_valid_wgl_proc_address(ptr) {
                     return ptr;
                 }
             }
@@ -150,4 +156,21 @@ fn load_macos_gl_context() -> Result<glow::Context, String> {
     };
     std::mem::forget(gl_lib);
     Ok(ctx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_valid_wgl_proc_address;
+    use std::ffi::c_void;
+
+    #[test]
+    fn wgl_proc_address_rejects_sentinel_values() {
+        for sentinel in [0usize, 1, 2, 3, usize::MAX] {
+            assert!(!is_valid_wgl_proc_address(sentinel as *const c_void));
+        }
+        let dummy: u8 = 42;
+        assert!(is_valid_wgl_proc_address(
+            (&raw const dummy).cast::<c_void>()
+        ));
+    }
 }
