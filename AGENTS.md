@@ -94,11 +94,13 @@ Mandatory standards for all LLM-generated and edited code in the EstiSketch repo
   - Run `flake8` on all created or modified Python files.
   - Whenever any file under `rust/` is created or modified, complete the full Rust build, lint, test, and native extension staging workflow in **Section 7** so everything necessary is compiled and ready to test immediately.
 - **Release & Installer Build Versioning**:
-  - **Increment the version number every time installer/package files are built** (`.deb`, AppImage, Windows `.exe` / Conda Constructor installer, or PyInstaller bundle) before running any packaging script, so old versions are never accidentally re-released.
+  - Increment the version number **once per release**—whenever the current version in `src/EstiSketch/version.py` already corresponds to a previously tagged/shipped release and code has changed since then—before building the first platform installer for that release.
+  - **Do not** bump the version again when building installers for additional platforms (e.g., building Windows `.exe` separately after Linux `.deb`/AppImage from the same release commit) or when re-running a failed/packaging-only build for an unreleased version; all platform installers for a release must share the exact same version number and commit.
   - Keep all version declarations synchronized in lockstep:
-    - `src/EstiSketch/version.py` (`__version__`, e.g., `"0.4.1-beta"` or `"1.0.0"`)
-    - `conda-recipe/meta.yaml` (`{% set version = "..." %}` in PEP 440 format, e.g., `"0.4.1b0"`)
+    - `src/EstiSketch/version.py` (`__version__`, e.g., `"0.5.0-beta"` or `"1.0.0"`)
+    - `conda-recipe/meta.yaml` (`{% set version = "..." %}` in PEP 440 format, e.g., `"0.5.0b0"`)
     - `construct.yaml` (top-level `version:` and pinned `- estisketch <pep440>` spec)
+    - `pixi.toml` (`version = "..."`)
   - Run `python3 packaging/qa_packaging.py --preflight` before building to enforce version consistency across `version.py`, `conda-recipe/meta.yaml`, and `construct.yaml` (`pyproject.toml` and `packaging/build_deb.py` read `src/EstiSketch/version.py` automatically).
 - **TODO / Done tracking**: Every completed fix or feature must be recorded in `TODO.md` under `## Done ✅ (latest first)` (and checked off or removed from the backlog section if it was tracked there).
 - **Scoped changes**:

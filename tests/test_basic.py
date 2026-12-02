@@ -13,7 +13,7 @@ def test_version_import():
     except ImportError:
         pytest.fail("version module not found")
     assert hasattr(version, "__version__"), "__version__ attribute missing"
-    assert version.__version__ == "0.4.0-beta", "Version string mismatch"
+    assert version.__version__ == "0.5.0-beta", "Version string mismatch"
 
 
 def test_main_import():
@@ -85,11 +85,11 @@ def test_app_save_settings_uses_user_config_not_package_dir(tmp_path, monkeypatc
 
 
 def test_main_version_flag(capsys):
-    from EstiSketch import main
+    from EstiSketch import main, version
 
     main.main(["--version"])
     captured = capsys.readouterr()
-    assert "EstiSketch 0.4.0-beta" in captured.out
+    assert f"EstiSketch {version.__version__}" in captured.out
 
 
 def test_configure_windows_gtk_runtime(tmp_path, monkeypatch):

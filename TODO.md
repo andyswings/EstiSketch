@@ -95,6 +95,9 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Release Versioning Policy & `0.5.0-beta` Prep (2026-12-01)
+- [x] Updated `AGENTS.md` to bump versions once per release rather than per platform installer build, synchronized version metadata to `0.5.0-beta` (`0.5.0b0`) across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `README.md`, and `tests/test_basic.py`, and built/verified Linux `.deb` (`estisketch_0.5.0~beta_amd64.deb`) and AppImage (`EstiSketch-0.5.0-beta-x86_64.AppImage`) installers via `packaging/qa_packaging.py` (2026-12-01).
+
 ### File Chooser Double-Click, Floor Cutout Guardrails & 3D Roof Reload Fix (2026-11-30)
 - [x] Resolved three UX, safety-railing, and 3D viewport reload issues:
   - `src/EstiSketch/Dialogs/file_dialogs.py` & `src/EstiSketch/main.py`: added `open_file_dialog()` (`Gtk.FileChooserDialog` on Linux with `ResponseType.ACCEPT` default and `ColumnView`/`GridView` `activate` double-click opening for regular files while preserving directory navigation and Win32 `Gtk.FileDialog`).

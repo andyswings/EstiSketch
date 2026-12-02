@@ -1,6 +1,6 @@
 # EstiSketch ![Status](https://img.shields.io/badge/Status-Beta-blue)
 
-> **Beta Release (v0.4.0-beta)**: EstiSketch is now in beta! Core 2D drafting, roof modeling, architectural fixtures, material takeoffs, and PDF/SVG printing are functional. Please report any bugs or rough edges on our issue tracker.
+> **Beta Release (v0.5.0-beta)**: EstiSketch is now in beta! Core 2D drafting, roof modeling, architectural fixtures, material takeoffs, and PDF/SVG printing are functional. Please report any bugs or rough edges on our issue tracker.
 
 EstiSketch is a lightweight, GTK4-based 2D architectural drafting and building estimation tool designed for contractors and designers to quickly sketch floor plans, generate material takeoffs, and produce scaled construction prints.
 
@@ -44,15 +44,15 @@ EstiSketch is a lightweight, GTK4-based 2D architectural drafting and building e
 ### Prebuilt Packages (`.deb`, `AppImage`, Windows `.exe`)
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./dist/estisketch_0.4.0~beta_all.deb
+  sudo apt install ./dist/estisketch_0.5.0~beta_amd64.deb
   estisketch
   ```
 - **Linux Portable (`AppImage`):**
   ```bash
-  chmod +x dist/EstiSketch-0.4.0-beta-x86_64.AppImage
-  ./dist/EstiSketch-0.4.0-beta-x86_64.AppImage
+  chmod +x dist/EstiSketch-0.5.0-beta-x86_64.AppImage
+  ./dist/EstiSketch-0.5.0-beta-x86_64.AppImage
   ```
-- **Windows (`.exe`):** Run the Conda `constructor` installer (`EstiSketch-0.4.0-beta-Windows-x86_64.exe`).
+- **Windows (`.exe`):** Run the Conda `constructor` installer (`EstiSketch-0.5.0-beta-Windows-x86_64.exe`).
 
 ### Run or Build from Source
 
@@ -81,8 +81,8 @@ EstiSketch is a lightweight, GTK4-based 2D architectural drafting and building e
    ```
 
 ### Building Release Packages Locally
-- **Debian `.deb`:** `python3 packaging/build_deb.py` -> `dist/estisketch_0.4.0~beta_all.deb`
-- **Linux AppImage:** `bash packaging/build_pyinstaller_appimage.sh` -> `dist/EstiSketch-0.4.0-beta-x86_64.AppImage`
+- **Debian `.deb`:** `python3 packaging/build_deb.py` -> `dist/estisketch_0.5.0~beta_amd64.deb`
+- **Linux AppImage:** `bash packaging/build_pyinstaller_appimage.sh` -> `dist/EstiSketch-0.5.0-beta-x86_64.AppImage`
 - **Windows `.exe` (on Windows with Conda + `conda-build` + `constructor`):** `powershell -ExecutionPolicy Bypass -File packaging/build_windows_installer.ps1`
 
 ## Contributing
