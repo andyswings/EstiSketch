@@ -591,6 +591,32 @@ class CanvasWallMixin:
         end_x = start_x + length * math.cos(angle)
         end_y = start_y + length * math.sin(angle)
 
+        # Snap near-closed endpoints onto existing wall endpoints to prevent float drift gaps.
+        close_tol = 0.5
+        best_dist = close_tol
+        active_lvl = ""
+        if hasattr(self, "get_layer_by_id"):
+            act_layer = self.get_layer_by_id(self.active_layer_id)
+            active_lvl = getattr(act_layer, "level_id", "") if act_layer is not None else ""
+        candidate_walls = list(getattr(self, "walls", []))
+        for ws in getattr(self, "wall_sets", []):
+            for w in ws:
+                w_lid = getattr(w, "layer_id", "")
+                if w_lid == self.active_layer_id:
+                    candidate_walls.append(w)
+                elif active_lvl and hasattr(self, "get_layer_by_id"):
+                    wl = self.get_layer_by_id(w_lid)
+                    if wl is not None and getattr(wl, "level_id", "") == active_lvl:
+                        candidate_walls.append(w)
+        for cw in candidate_walls:
+            for pt in (cw.start, cw.end):
+                if math.hypot(pt[0] - start_x, pt[1] - start_y) <= 1e-4:
+                    continue
+                d = math.hypot(pt[0] - end_x, pt[1] - end_y)
+                if d <= best_dist:
+                    best_dist = d
+                    end_x, end_y = pt[0], pt[1]
+
         # Create the wall segment
         wall_instance = self.Wall(
             (start_x, start_y), (end_x, end_y),
