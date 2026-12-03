@@ -20,6 +20,7 @@ from ..components import (
     Text,
     Wall,
     Window,
+    is_layer_on_ground_floor,
 )
 from ..roof_components import Roof
 from ..config import DEFAULT_SETTINGS
@@ -143,7 +144,9 @@ def _make_wall(
         identifier=canvas.new_id("wall"),
         layer_id=layer_id,
     )
-    w.footer = footer
+    w.footer = bool(
+        footer and is_layer_on_ground_floor(layer_id, canvas.layers, canvas.levels)
+    )
     w.left_finish = "Drywall"
     w.right_finish = ext_finish if exterior else "Drywall"
     w.left_baseboard = True

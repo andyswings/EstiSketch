@@ -47,14 +47,14 @@
 | 4 | Level 1 | Exterior | (0' 0.0", 24' 0.0") | (0' 0.0", 0' 0.0") | 6.0" | 8' 0.0" | Footer, Hardie Lap Siding |
 | 5 | Level 1 | Interior | (10' 0.0", 0' 0.0") | (10' 0.0", 10' 0.0") | 4.5" | 8' 0.0" | - |
 | 6 | Level 1 | Interior | (0' 0.0", 10' 0.0") | (10' 0.0", 10' 0.0") | 4.5" | 8' 0.0" | - |
-| 7 | Level 2 | Exterior | (0' 0.0", 0' 0.0") | (24' 0.0", 0' 0.0") | 6.0" | 8' 0.0" | Footer, Hardie Lap Siding |
-| 8 | Level 2 | Exterior | (24' 0.0", 0' 0.0") | (24' 0.0", 24' 0.0") | 6.0" | 8' 0.0" | Footer, Hardie Lap Siding |
-| 9 | Level 2 | Exterior | (24' 0.0", 24' 0.0") | (0' 0.0", 24' 0.0") | 6.0" | 8' 0.0" | Footer, Hardie Lap Siding |
-| 10 | Level 2 | Exterior | (0' 0.0", 24' 0.0") | (0' 0.0", 0' 0.0") | 6.0" | 8' 0.0" | Footer, Hardie Lap Siding |
-| 11 | Level 3 | Exterior | (0' 0.0", 0' 0.0") | (24' 0.0", 0' 0.0") | 6.0" | 8' 0.0" | Footer, Hardie Lap Siding |
-| 12 | Level 3 | Exterior | (24' 0.0", 0' 0.0") | (24' 0.0", 24' 0.0") | 6.0" | 8' 0.0" | Footer, Hardie Lap Siding |
-| 13 | Level 3 | Exterior | (24' 0.0", 24' 0.0") | (0' 0.0", 24' 0.0") | 6.0" | 8' 0.0" | Footer, Hardie Lap Siding |
-| 14 | Level 3 | Exterior | (0' 0.0", 24' 0.0") | (0' 0.0", 0' 0.0") | 6.0" | 8' 0.0" | Footer, Hardie Lap Siding |
+| 7 | Level 2 | Exterior | (0' 0.0", 0' 0.0") | (24' 0.0", 0' 0.0") | 6.0" | 8' 0.0" | Hardie Lap Siding |
+| 8 | Level 2 | Exterior | (24' 0.0", 0' 0.0") | (24' 0.0", 24' 0.0") | 6.0" | 8' 0.0" | Hardie Lap Siding |
+| 9 | Level 2 | Exterior | (24' 0.0", 24' 0.0") | (0' 0.0", 24' 0.0") | 6.0" | 8' 0.0" | Hardie Lap Siding |
+| 10 | Level 2 | Exterior | (0' 0.0", 24' 0.0") | (0' 0.0", 0' 0.0") | 6.0" | 8' 0.0" | Hardie Lap Siding |
+| 11 | Level 3 | Exterior | (0' 0.0", 0' 0.0") | (24' 0.0", 0' 0.0") | 6.0" | 8' 0.0" | Hardie Lap Siding |
+| 12 | Level 3 | Exterior | (24' 0.0", 0' 0.0") | (24' 0.0", 24' 0.0") | 6.0" | 8' 0.0" | Hardie Lap Siding |
+| 13 | Level 3 | Exterior | (24' 0.0", 24' 0.0") | (0' 0.0", 24' 0.0") | 6.0" | 8' 0.0" | Hardie Lap Siding |
+| 14 | Level 3 | Exterior | (0' 0.0", 24' 0.0") | (0' 0.0", 0' 0.0") | 6.0" | 8' 0.0" | Hardie Lap Siding |
 | 15 | Level 3 | Interior | (10' 0.0", 0' 0.0") | (10' 0.0", 11' 0.0") | 4.5" | 8' 0.0" | - |
 | 16 | Level 3 | Interior | (0' 0.0", 11' 0.0") | (10' 0.0", 11' 0.0") | 4.5" | 8' 0.0" | - |
 

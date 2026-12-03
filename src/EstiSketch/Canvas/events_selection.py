@@ -1,6 +1,7 @@
 import math
 from typing import Any, List, Dict, Tuple, Optional
 from gi.repository import Gtk, Gdk
+from ..components import is_layer_on_ground_floor
 from .door_window_renderer import get_point_on_wall, get_wall_direction
 
 
@@ -3083,12 +3084,19 @@ class CanvasSelectionMixin:
 
         use_add_footer_button = False
         use_remove_footer_button = False
+        layers = getattr(self, "layers", ())
+        levels = getattr(self, "levels", ())
         for wall in selected_walls:
-            print(f"Wall {wall['object'].start} to {wall['object'].end} has footer: {wall['object'].footer} and footer depth: {wall['object'].footer_depth} and footer offsets: {wall['object'].footer_left_offset}, {wall['object'].footer_right_offset}")
-            print(f"Width: {wall['object'].width}, Height: {wall['object'].height}")
-            if wall["object"].footer == False and use_add_footer_button == False:
+            w_obj = wall["object"]
+            if (
+                not getattr(w_obj, "footer", False)
+                and not use_add_footer_button
+                and is_layer_on_ground_floor(
+                    getattr(w_obj, "layer_id", ""), layers, levels
+                )
+            ):
                 use_add_footer_button = True
-            elif wall["object"].footer and use_remove_footer_button == False:
+            elif getattr(w_obj, "footer", False) and not use_remove_footer_button:
                 use_remove_footer_button = True
 
         if use_add_footer_button:
@@ -3732,25 +3740,40 @@ class CanvasSelectionMixin:
             selected_walls: list,
             popover: Gtk.Popover,
             state: bool) -> None:
-        """
-        Add or remove a footer for selected walls.
+        """Add or remove a footer for selected unlocked ground-floor walls.
 
-        This method sets the 'footer' property of each selected wall to the given state (True to add, False to remove).
-        After updating, it redraws the canvas and closes the popover.
+        Enabling a footer is restricted to walls on the ground-floor level;
+        removing a footer is permitted on any unlocked wall. Pushes an undo
+        snapshot and emits ``content-changed`` when at least one wall changes.
 
         Args:
-            selected_walls (list): List of selected wall items to update.
-            popover (Gtk.Popover): The popover to close after the action.
-            state (bool): The footer state to set (True for add, False for remove).
-
-        Returns:
-            None
+            selected_walls: List of selected wall items to update.
+            popover: Context-menu popover to close after the action.
+            state: Desired footer state (``True`` to add, ``False`` to remove).
         """
+        layers = getattr(self, "layers", ())
+        levels = getattr(self, "levels", ())
+        is_locked = getattr(self, "is_object_on_locked_layer", None)
+        changed = False
         for wall in selected_walls:
-            wall["object"].footer = state
-        print(f"Footer state set to {state} for selected walls.")
-        # TODO : Implement footer rendering logic
-        self.queue_draw()
+            w_obj = wall["object"]
+            if callable(is_locked) and is_locked(w_obj):
+                continue
+            if getattr(w_obj, "locked", False):
+                continue
+            if state and not is_layer_on_ground_floor(
+                getattr(w_obj, "layer_id", ""), layers, levels
+            ):
+                continue
+            if bool(getattr(w_obj, "footer", False)) != bool(state):
+                w_obj.footer = bool(state)
+                changed = True
+        if changed:
+            if hasattr(self, "save_state"):
+                self.save_state()
+            if hasattr(self, "emit"):
+                self.emit("content-changed")
+            self.queue_draw()
         popover.popdown()
 
     def toggle_door_orientation(

@@ -1,6 +1,6 @@
 from typing import Optional, Tuple
 
-from ..components import Layer, Level
+from ..components import Layer, Level, is_layer_on_ground_floor
 from ..roof_components import Roof, RoofEdge
 from .events_helpers import EventsHelpersMixin
 from .utils import UtilsMixin
@@ -1284,12 +1284,17 @@ class CanvasArea(Gtk.DrawingArea,
                     identifier=wall_id,
                     layer_id=self.active_layer_id,
                     height_at_end=getattr(wall, "height_at_end", wall.height))
-                # Copy all other properties
-                new_wall.footer = wall.footer
+                # Copy all other properties (restrict footers to ground floor)
+                allow_footer = is_layer_on_ground_floor(
+                    self.active_layer_id, self.layers, self.levels
+                )
+                new_wall.footer = bool(wall.footer and allow_footer)
                 new_wall.footer_left_offset = wall.footer_left_offset
                 new_wall.footer_right_offset = wall.footer_right_offset
                 new_wall.footer_depth = wall.footer_depth
-                new_wall.symbolic = getattr(wall, "symbolic", False)
+                new_wall.symbolic = bool(
+                    getattr(wall, "symbolic", False) and allow_footer
+                )
                 new_wall.material = wall.material
                 new_wall.interior_finish = wall.interior_finish
                 new_wall.exterior_finish = wall.exterior_finish

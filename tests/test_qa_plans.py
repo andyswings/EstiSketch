@@ -14,6 +14,10 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 
 from EstiSketch.Canvas.canvas_area import CanvasArea  # noqa: E402
+from EstiSketch.components import (  # noqa: E402
+    is_ground_floor_level,
+    is_layer_on_ground_floor,
+)
 from EstiSketch.config import DEFAULT_SETTINGS  # noqa: E402
 from EstiSketch.esk_archive import is_esk_archive  # noqa: E402
 from EstiSketch.geometry.arc_wall import arc_wall_point  # noqa: E402
@@ -165,6 +169,15 @@ def test_qa_plan_loads_validates_renders_and_builds_3d(esk_path: Path) -> None:
         w.identifier: layer_to_lvl.get(getattr(w, "layer_id", ""), "")
         for w in all_canvas_walls
     }
+    for wall in all_canvas_walls:
+        if getattr(wall, "footer", False):
+            assert is_layer_on_ground_floor(
+                getattr(wall, "layer_id", ""), canvas.layers, canvas.levels
+            ), f"{esk_path.name}: upper-level wall {wall.identifier} unexpectedly has footer=True"
+    for footer_ir in scene.footers:
+        assert is_ground_floor_level(footer_ir.level_id, canvas.levels), (
+            f"{esk_path.name}: upper-level FooterIR {footer_ir.id} on level {footer_ir.level_id}"
+        )
     for c_roof, s_roof in zip(canvas.roofs, scene.roofs):
         bound_lvls = {
             wall_lvl_by_id[e.wall_identifier]

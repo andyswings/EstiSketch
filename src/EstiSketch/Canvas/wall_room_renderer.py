@@ -2,6 +2,7 @@ import math
 from types import SimpleNamespace
 
 import cairo
+from ..components import is_layer_on_ground_floor
 from ..geometry.room_holes import sync_stair_holes
 from ..geometry.room_summary import format_room_tag_lines, polygon_label_anchor
 from ..geometry.wall_joins import wall_join_polygon
@@ -1225,23 +1226,40 @@ def draw_footers(self, cr):
         # Intersection point
         return (p2[0] + u * v2[0], p2[1] + u * v2[1])
 
-    # 1. Build adjacency graph for walls with footers
-    adjacency = {} # (x, y) -> list of walls
-    
+    # 1. Build adjacency graph for visible ground-floor walls with footers
+    adjacency = {}  # (x, y) -> list of walls
+    layers = getattr(self, "layers", ())
+    levels = getattr(self, "levels", ())
+    check_visible = hasattr(self, "is_object_on_visible_layer")
+
     footer_walls = []
     for wall_set in self.wall_sets:
         for wall in wall_set:
-            if getattr(wall, 'footer', False):
-                footer_walls.append(wall)
-                # Register endpoints
-                # Rounding to handle float precision issues
-                s = (round(wall.start[0], 4), round(wall.start[1], 4))
-                e = (round(wall.end[0], 4), round(wall.end[1], 4))
-                
-                if s not in adjacency: adjacency[s] = []
-                adjacency[s].append(wall)
-                if e not in adjacency: adjacency[e] = []
-                adjacency[e].append(wall)
+            if not getattr(wall, "footer", False):
+                continue
+            if not getattr(wall, "visible", True):
+                continue
+            if check_visible and not self.is_object_on_visible_layer(wall):
+                continue
+            if not is_layer_on_ground_floor(
+                getattr(wall, "layer_id", ""), layers, levels
+            ):
+                continue
+            footer_walls.append(wall)
+            # Register endpoints
+            # Rounding to handle float precision issues
+            s = (round(wall.start[0], 4), round(wall.start[1], 4))
+            e = (round(wall.end[0], 4), round(wall.end[1], 4))
+
+            if s not in adjacency:
+                adjacency[s] = []
+            adjacency[s].append(wall)
+            if e not in adjacency:
+                adjacency[e] = []
+            adjacency[e].append(wall)
+
+    if not footer_walls:
+        return
 
     # Setup drawing style
     pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)

@@ -22,6 +22,7 @@ if __package__ in (None, ""):
     if _src_root not in sys.path:
         sys.path.insert(0, _src_root)
 
+from EstiSketch.components import is_ground_floor_level  # noqa: E402
 from EstiSketch.scene_ir import (  # noqa: E402
     INCH_TO_M,
     OpeningChainPlacement,
@@ -806,10 +807,10 @@ def _build_level_footers(
     target_col,
     surface_materials,
 ) -> int:
-    """Build mitered footers grouped by ``(level_id, footer_depth)``."""
+    """Build mitered footers grouped by ``(level_id, footer_depth)`` on ground floor only."""
     groups: Dict[Tuple[str, float], List[ParsedWall]] = {}
     for pw in project.walls:
-        if pw.footer:
+        if pw.footer and is_ground_floor_level(pw.level_id, project.levels):
             groups.setdefault((pw.level_id, round(pw.footer_depth, 3)), []).append(pw)
 
     footer_count = 0

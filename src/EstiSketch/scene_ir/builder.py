@@ -6,6 +6,7 @@ import copy
 import math
 from typing import Protocol, TypeVar
 
+from ..components import is_ground_floor_level
 from .parsed import (
     INCH_TO_M,
     ParsedLevel,
@@ -476,10 +477,10 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             )
         )
 
-    # Footers
+    # Footers (ground-floor level only)
     footer_groups: dict[tuple[str, float], list[ParsedWall]] = {}
     for pw in work.walls:
-        if pw.footer:
+        if pw.footer and is_ground_floor_level(pw.level_id, work.levels):
             footer_groups.setdefault((pw.level_id, round(pw.footer_depth, 3)), []).append(pw)
 
     footers_ir: list[FooterIR] = []

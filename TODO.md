@@ -3,11 +3,7 @@
 > See [docs/unified_master_plan.md](docs/unified_master_plan.md) for the canonical product roadmap, Free/Pro/AI tier boundaries, codebase audit, and release stages (Stages 1–6).
 
 ## 🚀 Stage 1 — v1.0 Free Public Launch (Testing Underway)
-*Core Stage 1 features are implemented; addressing items found during pre-launch testing:*
-- [ ] Update application description across packaging and metadata (`.deb` `packaging/build_deb.py`, `pyproject.toml`, `conda-recipe/meta.yaml`, `README.md`, `estisketch.desktop`, etc.) — replace the weak "lightweight 2D floor plan sketcher" wording with a stronger description reflecting 2D/3D architectural drafting and estimation.
-- [ ] Restrict wall footers to the ground-floor level only — currently multi-story auto-generated homes (`floor_plan_generator/`) and multi-story QA models (`qa_test_plans/`) have footers on every level.
-- [ ] Display the active project name alongside the application name in the main window title bar.
-- [ ] Expose the running EstiSketch version inside the app UI (e.g., About dialog and/or Help Center).
+*Core Stage 1 features are implemented and reported pre-launch testing items are resolved; testing continues.*
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch
 *Goal: Separate existing Pro features into the private `estisketch-pro` plugin repository and launch the $99–$149 one-time Pro edition (waste-optimized takeoffs, bid pricing, PDF plan sets, DXF/Excel exports).*
@@ -99,6 +95,12 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Stage 1 Pre-Launch Polish: Descriptions, Ground-Floor Footers, Window Title & Version UI (2026-12-02)
+- [x] Updated application descriptions across `src/EstiSketch/version.py` (`APP_DESCRIPTION`), `pyproject.toml`, `packaging/build_deb.py`, `packaging/estisketch.desktop`, `conda-recipe/meta.yaml`, `menu/estisketch-menu.json`, and `README.md` to highlight 2D/3D architectural drafting, real-time 3D visualization, material takeoffs, and scaled construction prints (2026-12-02).
+- [x] Restricted wall footers to the ground-floor level only: added `is_ground_floor_level()` and `is_layer_on_ground_floor()` in `src/EstiSketch/components.py`, filtered 2D footer rendering (`Canvas/wall_room_renderer.py`), 3D SceneIR (`scene_ir/builder.py`), and Blender export (`blender_bridge/estisketch_to_hb5.py`), gated interactive editing/paste (`Canvas/events_selection.py`, `Dialogs/properties_dock.py`, `Canvas/canvas_area.py`) and `floor_plan_generator/builder.py`, and regenerated the multi-story QA plans (`qa_test_plans/builder_helpers.py`, `qa_test_plans/plans_complex.py`) (2026-12-02).
+- [x] Displayed the active project name alongside the application name (with `*` dirty indicator) in the main window title bar via `format_window_title()` and `_update_window_title()` across open/save/new/sample/generator/SH3D/recovery flows (`src/EstiSketch/main.py`) (2026-12-02).
+- [x] Exposed the running EstiSketch version in the UI via a new GTK4 About dialog (`src/EstiSketch/Dialogs/about_dialog.py`, `About EstiSketch` in `src/EstiSketch/file_menu.py`), a status-bar `v{__version__}` label (`src/EstiSketch/main.py`), and the Help Center title bar and `About...` footer button (`src/EstiSketch/Dialogs/help_dialog.py`), with regression coverage in `tests/test_stage1_polish.py` and `tests/test_qa_plans.py` (2026-12-02).
+
 ### Windows OpenGL 3.3 WGL Loader Fix & `0.5.0-beta` Windows Installer (2026-12-01)
 - [x] Fixed Windows `wglGetProcAddress` sentinel-pointer handling (`0..=3`, `usize::MAX`) in `rust/crates/estisketch_3d_gl/src/loader.rs` (with unit test) and gated Linux-only imports in `rust/crates/estisketch_3d_gl/src/offscreen.rs`; configured `Gtk.GLArea` desktop GL (`Gdk.GLAPI.GL`) and Windows OpenGL fallback guidance in `src/EstiSketch/View3D/viewport.py`; verified live GTK4 + `NativeSceneSession` 3D rendering on Windows 11 via OpenGL-on-D3D12 (`OpenGL 4.6 Core`).
 - [x] Removed `examples/` bundling and sample-count assertions from `conda-recipe/bld.bat`, `conda-recipe/meta.yaml`, `packaging/build_windows_installer.ps1`, `packaging/build_deb.py`, `packaging/estisketch.spec`, and `packaging/qa_packaging.py`; updated `packaging/build_native_3d.py` to support `CARGO_BUILD_TARGET` target-triple output directories for conda-build; built and silent-install verified `dist/EstiSketch-0.5.0-beta-Windows-x86_64.exe` (245.77 MB) via `pixi` + MSVC Build Tools (`packaging/qa_packaging.py --verify-windows ... --silent-install-windows`) (2026-12-01).

@@ -1,8 +1,8 @@
 # EstiSketch ![Status](https://img.shields.io/badge/Status-Beta-blue)
 
-> **Beta Release (v0.5.0-beta)**: EstiSketch is now in beta! Core 2D drafting, roof modeling, architectural fixtures, material takeoffs, and PDF/SVG printing are functional. Please report any bugs or rough edges on our issue tracker.
+> **Beta Release (v0.5.0-beta)**: EstiSketch is now in beta! Core 2D/3D architectural drafting, real-time native 3D viewport and Blender sync, roof and stair modeling, architectural fixtures, material takeoffs, and PDF/SVG printing are functional. Please report any bugs or rough edges on our issue tracker.
 
-EstiSketch is a lightweight, GTK4-based 2D architectural drafting and building estimation tool designed for contractors and designers to quickly sketch floor plans, generate material takeoffs, and produce scaled construction prints.
+EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation tool designed for contractors, builders, and designers to draft multi-story floor plans, inspect real-time 3D models, generate material takeoffs, and produce scaled PDF/SVG construction prints.
 
 ## Current Features
 

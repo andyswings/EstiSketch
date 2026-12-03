@@ -9,7 +9,12 @@ from .properties_stair import StairPropertiesWidget
 from .summary_panel import BasicSummaryPanel
 from ..ui.properties_panel import bind_roof_overhang, bind_plane_pitch
 from ..Canvas.floor_patterns import FLOOR_PATTERNS
-from ..components import WALL_FINISH_OPTIONS, FLOOR_OPENING_TYPES, FLOOR_OPENING_DEFAULT_LABELS
+from ..components import (
+    WALL_FINISH_OPTIONS,
+    FLOOR_OPENING_TYPES,
+    FLOOR_OPENING_DEFAULT_LABELS,
+    is_layer_on_ground_floor,
+)
 from ..fixtures_catalog import (
     COUNTERTOP_MATERIALS,
     FIXTURE_CATALOG,
@@ -1101,26 +1106,54 @@ class WallPropertiesWidget(Gtk.Box):
             wall.exterior_wall = is_exterior
         self.emit_property_changed()
 
+    def _wall_allows_footer(self, wall: object) -> bool:
+        """Return True if ``wall`` resides on the ground-floor level."""
+        if self.canvas is None:
+            return True
+        return is_layer_on_ground_floor(
+            getattr(wall, "layer_id", ""),
+            getattr(self.canvas, "layers", ()),
+            getattr(self.canvas, "levels", ()),
+        )
+
     def on_footer_toggled(self, button):
         if self._block_updates or not self.current_walls:
             return
         has_footer = button.get_active()
+        changed = False
         for wall in self.current_walls:
+            if has_footer and not self._wall_allows_footer(wall):
+                continue
             wall.footer = has_footer
+            changed = True
+        if has_footer and not changed:
+            self._block_updates = True
+            button.set_active(False)
+            self._block_updates = False
+            return
         self.emit_property_changed()
 
     def on_symbolic_toggled(self, button):
         if self._block_updates or not self.current_walls:
             return
         is_symbolic = button.get_active()
+        changed = False
         for wall in self.current_walls:
+            if is_symbolic and not self._wall_allows_footer(wall):
+                continue
             wall.symbolic = is_symbolic
+            changed = True
             # If making symbolic, also enable footer automatically
             if is_symbolic and not wall.footer:
                 wall.footer = True
                 self._block_updates = True
                 self.footer_check.set_active(True)
                 self._block_updates = False
+        if is_symbolic and not changed:
+            self._block_updates = True
+            button.set_active(False)
+            self._block_updates = False
+            return
         self.emit_property_changed()
 
     def on_footer_left_changed(self, combo):
@@ -1661,9 +1694,25 @@ class WallPropertiesWidget(Gtk.Box):
         self.exterior_switch.set_active(first_wall.exterior_wall)
 
         #
-        # Footer fields
+        # Footer fields (restricted to ground-floor level)
         #
+        allow_footer = any(self._wall_allows_footer(w) for w in wall_objs)
         self.footer_check.set_active(first_wall.footer)
+        self.footer_check.set_sensitive(allow_footer or bool(first_wall.footer))
+        self.symbolic_check.set_sensitive(allow_footer)
+        self.footer_left_combo.set_sensitive(allow_footer)
+        self.footer_right_combo.set_sensitive(allow_footer)
+        self.footer_depth_combo.set_sensitive(allow_footer)
+        footer_tip = (
+            None
+            if allow_footer
+            else "Wall footers are only available on the ground-floor level."
+        )
+        self.footer_check.set_tooltip_text(footer_tip)
+        self.symbolic_check.set_tooltip_text(footer_tip)
+        self.footer_left_combo.set_tooltip_text(footer_tip)
+        self.footer_right_combo.set_tooltip_text(footer_tip)
+        self.footer_depth_combo.set_tooltip_text(footer_tip)
         self.footer_left_combo.set_active(self._find_combo_index(self.footer_left_combo, f'{first_wall.footer_left_offset:.0f}"'))
         self.footer_right_combo.set_active(self._find_combo_index(self.footer_right_combo, f'{first_wall.footer_right_offset:.0f}"'))
         self.footer_depth_combo.set_active(self._find_combo_index(self.footer_depth_combo, f'{first_wall.footer_depth:.0f}"'))

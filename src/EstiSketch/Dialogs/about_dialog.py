@@ -1,0 +1,82 @@
+"""GTK4 About dialog and runtime version information for EstiSketch."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import platform
+import sys
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+
+from .. import native_3d  # noqa: E402
+from ..version import APP_DESCRIPTION, __version__  # noqa: E402
+
+_REPO_URL = "https://github.com/andyswings/EstiSketch"
+
+
+def build_system_information() -> str:
+    """Build a multi-line runtime and environment summary for the About dialog.
+
+    Returns:
+        Human-readable summary containing the EstiSketch version, Python
+        version, host OS/architecture, GTK4 version, and native 3D status.
+    """
+    gtk_ver = (
+        f"{Gtk.get_major_version()}."
+        f"{Gtk.get_minor_version()}."
+        f"{Gtk.get_micro_version()}"
+    )
+    native_status = (
+        "Available"
+        if native_3d.is_native_3d_available()
+        else f"Unavailable ({native_3d.native_3d_load_error() or 'not loaded'})"
+    )
+    lines = [
+        f"EstiSketch Version: {__version__}",
+        f"Python: {sys.version.split()[0]} ({platform.machine()})",
+        f"Platform: {platform.system()} {platform.release()}",
+        f"GTK: {gtk_ver}",
+        f"Native 3D Engine: {native_status}",
+    ]
+    return "\n".join(lines)
+
+
+def create_about_dialog(parent: Gtk.Window | None) -> Gtk.AboutDialog:
+    """Create and configure the modal GTK4 About EstiSketch dialog.
+
+    Args:
+        parent: Optional parent window to attach as transient parent.
+
+    Returns:
+        Configured ``Gtk.AboutDialog`` displaying version, description,
+        license, website, and runtime system information.
+    """
+    dialog = Gtk.AboutDialog(
+        transient_for=parent,
+        modal=True,
+        program_name="EstiSketch",
+        version=__version__,
+        comments=APP_DESCRIPTION,
+        website=_REPO_URL,
+        website_label="GitHub Repository",
+        authors=["Andrew Sharon"],
+        license_type=Gtk.License.MIT_X11,
+        system_information=build_system_information(),
+    )
+
+    icon_path = Path(__file__).resolve().parent.parent / "Icons" / "estisketch.png"
+    if icon_path.is_file():
+        try:
+            texture = Gdk.Texture.new_from_file(
+                Gio.File.new_for_path(str(icon_path))
+            )
+            dialog.set_logo(texture)
+        except (GLib.Error, OSError):
+            dialog.set_logo_icon_name("estisketch")
+    else:
+        dialog.set_logo_icon_name("estisketch")
+
+    return dialog
