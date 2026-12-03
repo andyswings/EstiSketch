@@ -987,15 +987,17 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
     ]
     eave_edges = [e for e in roof.edges if e.edge_type == "eave"]
 
-    if bound_walls:
+    roof_lvl = level_by_id.get(roof.level_id, project.levels[0])
+    if roof.eave_height is not None:
+        default_z_plate = roof_lvl.elevation + roof.eave_height
+    elif bound_walls:
         default_z_plate = _wall_plate_z(bound_walls[0])
         for edge in eave_edges:
             if edge.wall_identifier in wall_by_id:
                 default_z_plate = _wall_plate_z(wall_by_id[edge.wall_identifier])
                 break
     else:
-        lvl = level_by_id.get(roof.level_id, project.levels[0])
-        default_z_plate = lvl.elevation + lvl.height
+        default_z_plate = roof_lvl.elevation + roof_lvl.height
 
     outline = _clean_polygon_pts(roof.outline_points, tol=0.25)
     if len(outline) < 3 and bound_walls:
@@ -1058,7 +1060,11 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
             else roof.pitch_rise
         )
         slope = p_rise / pitch_run
-        z_plate = _wall_plate_z(matched_wall) if matched_wall is not None else default_z_plate
+        z_plate = (
+            default_z_plate
+            if roof.eave_height is not None
+            else (_wall_plate_z(matched_wall) if matched_wall is not None else default_z_plate)
+        )
 
         ux, uy = dx / seg_len, dy / seg_len
         n1 = (-uy, ux)
@@ -1228,30 +1234,36 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
             continue
 
         p_peak: Point2D | None = None
-        for r_s, r_e in ridge_candidates:
-            res = _line_intersect_2d(a, b, r_s, r_e)
-            if res is None:
-                continue
-            ix, iy, t_wall, u_ridge = res
-            if 0.05 < t_wall < 0.95 and -0.05 <= u_ridge <= 1.05:
-                p_peak = (ix, iy)
-                break
-        if p_peak is None:
-            p_peak = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
+        if roof.roof_type == "shed" and eave_defs:
+            za = max(ep.elevation_at(a[0], a[1]) for ep in eave_defs)
+            zb = max(ep.elevation_at(b[0], b[1]) for ep in eave_defs)
+            p_peak = a if za >= zb else b
+            z_peak = max(za, zb)
+        else:
+            for r_s, r_e in ridge_candidates:
+                res = _line_intersect_2d(a, b, r_s, r_e)
+                if res is None:
+                    continue
+                ix, iy, t_wall, u_ridge = res
+                if 0.05 < t_wall < 0.95 and -0.05 <= u_ridge <= 1.05:
+                    p_peak = (ix, iy)
+                    break
+            if p_peak is None:
+                p_peak = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
 
-        z_peak = z_base
-        for facet in facets:
-            fverts = facet.vertices_3d
-            for k in range(len(fverts)):
-                v0 = fverts[k]
-                v1 = fverts[(k + 1) % len(fverts)]
-                dist, t_seg = _dist_pt_to_seg_2d(p_peak, (v0[0], v0[1]), (v1[0], v1[1]))
-                if dist <= 1.5:
-                    z_eval = v0[2] + t_seg * (v1[2] - v0[2])
-                    if z_eval > z_peak:
-                        z_peak = z_eval
-        if z_peak <= z_base + 0.5 and eave_defs:
-            z_peak = max(ep.elevation_at(p_peak[0], p_peak[1]) for ep in eave_defs)
+            z_peak = z_base
+            for facet in facets:
+                fverts = facet.vertices_3d
+                for k in range(len(fverts)):
+                    v0 = fverts[k]
+                    v1 = fverts[(k + 1) % len(fverts)]
+                    dist, t_seg = _dist_pt_to_seg_2d(p_peak, (v0[0], v0[1]), (v1[0], v1[1]))
+                    if dist <= 1.5:
+                        z_eval = v0[2] + t_seg * (v1[2] - v0[2])
+                        if z_eval > z_peak:
+                            z_peak = z_eval
+            if z_peak <= z_base + 0.5 and eave_defs:
+                z_peak = max(ep.elevation_at(p_peak[0], p_peak[1]) for ep in eave_defs)
 
         if z_peak > z_base + 2.0:
             gable_infills.append(
@@ -1488,6 +1500,8 @@ def solve_room_ceiling_facets_3d(
     ceiling (no cathedral flag and ``level_elevation + room.height`` stays clear below
     all overlying roof facets on the same level).
     """
+    if room.ceiling_type == "none":
+        return []
     level_roofs = [sr for sr in solved_roofs if sr.level_id == room.level_id and sr.facets]
     if not level_roofs:
         return []

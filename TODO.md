@@ -4,6 +4,7 @@
 
 ## 🚀 Stage 1 — v1.0 Free Public Launch (Testing Underway)
 *Core Stage 1 features are implemented and reported pre-launch testing items are resolved; testing continues.*
+- [ ] Dormer drawing capability (popup/shed dormers and standard gable/hip dormers) *(Free)*.
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch
 *Goal: Separate existing Pro features into the private `estisketch-pro` plugin repository and launch the $99–$149 one-time Pro edition (waste-optimized takeoffs, bid pricing, PDF plan sets, DXF/Excel exports).*
@@ -73,7 +74,10 @@
 - [ ] Polar object snap tracking.
 - [ ] Clean up and split oversized codebase modules (`Dialogs/properties_dock.py`, `Canvas/events_selection.py`, `Canvas/canvas_draw.py`, and legacy roof solver wrappers).
 
-## ⚡ Stage 6 — v2.0 Paid Major Upgrade
+## ⚡ Stage 6 — v2.0 Free Version Upgrade
+- [ ] Dormer drawing capability (popup/shed dormers and standard gable/hip dormers) *(Free)*.
+
+## ⚡ Stage 7 — v2.0 Paid Major Upgrade
 *Goal: Foundational performance & structural upgrades (30–40% loyalty discount for v1.x owners).*
 - [ ] Benchmark critical paths and selectively migrate hot 2D geometry, snapping, and file I/O paths to Rust.
 - [ ] Multi-layer structural framing assemblies.
@@ -96,6 +100,7 @@
 
 ## Done ✅ (latest first)
 ### 2D/3D Usability, Floor Patterns, Double Bi-Fold Doors & Stacked Selection (2026-12-02)
+- [x] Added single-pitch shed roof drawing capability for porch floors and wall loops: added `src/EstiSketch/geometry/shed_roof.py` (abutment detection with 0-inch tie-in overhang, default slope orientation away from house walls, per-edge overhang offsetting, and 2D slope arrows), `CanvasRoofEventsMixin.generate_shed_roof_from_room()` / `rotate_shed_roof_direction()` / `flip_shed_roof_direction()` / `validate_roof_configuration()` `"shed"` mode (`src/EstiSketch/Canvas/events_roof.py`), shed branch in `solve_and_clean_roof()` (`src/EstiSketch/Canvas/roof_solver.py`), 2D slope arrow rendering (`src/EstiSketch/Canvas/canvas_draw.py`), right-click menu & Properties Dock shed controls (`src/EstiSketch/Canvas/events_selection.py`, `src/EstiSketch/Dialogs/properties_dock.py`), open `"none"` porch ceiling support (`src/EstiSketch/scene_ir/{parsed,solvers,builder}.py`, `src/EstiSketch/blender_bridge/estisketch_to_hb5.py`), and XML persistence (`src/EstiSketch/roof_components.py`, `src/EstiSketch/project_io.py`) with regression coverage in `tests/test_shed_roof.py` (2026-12-02).
 - [x] Fixed double bi-fold door 2D rendering: replaced `"double_bi-fold"` / `"door_frame"` with `"double bi-fold"` / `"frame"` in `src/EstiSketch/Resources/window_door_sizes.json`, normalized `door_type` variants in `src/EstiSketch/Canvas/door_window_renderer.py`, and normalized legacy underscore names in `src/EstiSketch/Dialogs/properties_dock.py` (2026-12-02).
 - [x] Improved stairwell cutout guardrail usability and reliability: defaulted newly drawn stairs to `has_opening_railing=True` (`src/EstiSketch/Canvas/events_stair.py`), auto-linked unlinked lower-level stairs when a new upper level is added (`CanvasArea.add_level` in `src/EstiSketch/Canvas/canvas_area.py`), added a railing height spinbutton and hole sync to `StairPropertiesWidget` (`src/EstiSketch/Dialogs/properties_stair.py`), and added right-click guardrail toggles for stairs and floor openings (`src/EstiSketch/Canvas/events_selection.py`) (2026-12-02).
 - [x] Fixed 2D and 3D floor pattern rendering across all 15 `FLOOR_PATTERNS`: extended `MaterialStyle` (`rust/crates/estisketch_3d_core/src/mesh.rs`), mapped every pattern cleanly including `"none"` -> `Solid` and distinct `tile_12`/`tile_18`/`tile_24` scales (`rust/crates/estisketch_3d_core/src/materials.rs`), implemented GLSL procedural patterns for herringbone, chevron, 1/2 & 1/3 offset tile, hexagon, basketweave, plush/Berber carpet, and wide LVP plank (`rust/crates/estisketch_3d_gl/src/shaders.rs`), and improved 2D low-zoom stipple legibility and edge joint strokes (`src/EstiSketch/Canvas/floor_patterns.py`) (2026-12-02).
@@ -104,6 +109,7 @@
 - [x] Smoothed click-then-drag object movement: registered `drag_gesture` before `click_gesture` (`src/EstiSketch/Canvas/canvas_area.py`), added event-token press deduplication + `on_click_pressed` fallback in `on_drag_begin`, removed premature gesture claiming before crossing `DRAG_THRESHOLD_PX` (`Canvas/canvas_events.py`, `Canvas/events_selection.py`, `Canvas/events_edit.py`), and skipped spurious undo snapshots on sub-threshold clicks (2026-12-02).
 - [x] Added an SH3D-style right-click `Select Object ▸` submenu for stacked/overlapping items (`get_selectable_items_at_point()`, `_format_selectable_item_label()`, `show_select_object_submenu()`, and shared `_hit_test_stair_at_point()` unified with Tab-cycling in `src/EstiSketch/Canvas/events_selection.py`) (2026-12-02).
 - [x] Fixed `Ctrl+S` (and other `Ctrl`/`Meta`/`Super` shortcuts) in the 3D viewport by propagating modifier shortcuts out of `Viewport3DWidget._on_key_pressed()` (`src/EstiSketch/View3D/viewport.py`) with regression coverage in `tests/test_ui_usability_fixes.py` (2026-12-02).
+- [x] Fixed two-finger zoom in/out across 2D and 3D views: enabled `Gtk.EventControllerScrollFlags.VERTICAL` on `CanvasArea` and clamped zoom in `adjust_zoom` (`src/EstiSketch/Canvas/canvas_area.py`), replaced removed GTK3 `get_pointer()` with pointer/pinch-center tracking, tracked cumulative `Gtk.GestureZoom` scales cleanly via `begin`/`scale-changed`/`end`, and normalized `Gdk.ScrollUnit.SURFACE` touchpad scroll deltas (`src/EstiSketch/Canvas/utils.py`, `src/EstiSketch/Canvas/canvas_events.py`), plus added `Gtk.GestureZoom` pinch-to-zoom and surface scroll normalization to `Viewport3DWidget` (`src/EstiSketch/View3D/viewport.py`) with regression coverage in `tests/test_zoom_gestures.py` (2026-12-02).
 
 ### Stage 1 Pre-Launch Polish: Descriptions, Ground-Floor Footers, Window Title & Version UI (2026-12-02)
 - [x] Updated application descriptions across `src/EstiSketch/version.py` (`APP_DESCRIPTION`), `pyproject.toml`, `packaging/build_deb.py`, `packaging/estisketch.desktop`, `conda-recipe/meta.yaml`, `menu/estisketch-menu.json`, and `README.md` to highlight 2D/3D architectural drafting, real-time 3D visualization, material takeoffs, and scaled construction prints (2026-12-02).

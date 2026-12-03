@@ -410,6 +410,18 @@ def finalize_multi_drag(canvas: Any, snapshot: MultiDragSnapshot) -> None:
             if edge_wids & moved_wall_str_ids:
                 canvas.recalculate_roof(roof)
 
+    moved_room_ids = {
+        getattr(room, "identifier", "")
+        for room, _ in snapshot.rooms
+        if getattr(room, "identifier", "")
+    }
+    if moved_room_ids and hasattr(canvas, "recalculate_roof"):
+        for roof in getattr(canvas, "roofs", []):
+            if id(roof) in moved_roof_ids:
+                continue
+            if getattr(roof, "source_room_id", "") in moved_room_ids:
+                canvas.recalculate_roof(roof, force_auto_geometry=True)
+
     if _needs_hole_sync(snapshot) and hasattr(canvas, "rooms") and hasattr(canvas, "stairs"):
         from ..geometry.room_holes import sync_stair_holes
         sync_stair_holes(canvas)

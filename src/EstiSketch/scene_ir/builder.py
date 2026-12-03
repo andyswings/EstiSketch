@@ -373,7 +373,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             if cut.cuts_ceiling
         ]
         ceiling_facets_m: list[list[Point3D]] = []
-        if room.ceiling_type == "cathedral" or not ceiling_holes_m:
+        if room.ceiling_type != "none" and (room.ceiling_type == "cathedral" or not ceiling_holes_m):
             ceil_polys_in = solve_room_ceiling_facets_3d(room, lvl.elevation, solved_roofs)
             for poly_in in ceil_polys_in:
                 poly_m: list[Point3D] = []
@@ -413,6 +413,11 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 bx_m, by_m = inches_to_blender_xy(b_in[0], b_in[1], cx, cy)
                 guardrail_paths_m.append([(ax_m, ay_m, z_floor_m), (bx_m, by_m, z_floor_m)])
 
+        ceiling_z_m = (
+            lvl.elevation * INCH_TO_M
+            if room.ceiling_type == "none"
+            else (lvl.elevation + room.height) * INCH_TO_M
+        )
         thick_in = room.slab_thickness if room.is_slab else lvl.floor_thickness
         rooms_ir.append(
             RoomIR(
@@ -425,7 +430,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 ceiling_facets_m=ceiling_facets_m,
                 z_top_m=lvl.elevation * INCH_TO_M,
                 thickness_m=max(0.02, thick_in * INCH_TO_M),
-                ceiling_z_m=(lvl.elevation + room.height) * INCH_TO_M,
+                ceiling_z_m=ceiling_z_m,
                 floor_pattern=room.floor_pattern,
                 pattern_rotation_deg=room.pattern_rotation,
                 pattern_scale=room.pattern_scale,

@@ -2268,10 +2268,19 @@ class CanvasSelectionMixin:
 
         if getattr(self, "dragging_vertices", None):
             # Finalize vertex drag and clear dragging state
+            modified_room_ids = {
+                getattr(entry.get("room"), "identifier", "")
+                for entry in self.dragging_vertices
+                if getattr(entry.get("room"), "identifier", "")
+            }
             self.dragging_vertices = None
             self.vertex_drag_start_model = None
             if moved_drag:
+                if hasattr(self, "recalculate_roofs_for_room"):
+                    for rid in modified_room_ids:
+                        self.recalculate_roofs_for_room(rid)
                 self.save_state()
+                self.emit('content-changed')
             self.queue_draw()
             return
 
@@ -2838,6 +2847,8 @@ class CanvasSelectionMixin:
             item for item in self.selected_items if item.get("type") == "roof_line"]
         selected_roofs = [
             item for item in self.selected_items if item.get("type") == "roof"]
+        selected_rooms = [
+            item for item in self.selected_items if item.get("type") == "room"]
         selected_fixtures = [
             item for item in self.selected_items if item.get("type") == "fixture"]
         selected_stairs = [
@@ -2887,6 +2898,46 @@ class CanvasSelectionMixin:
                         parent_popover.popdown()))
                 box.append(mark_tie_in_btn)
 
+            if selected_rooms:
+                shed_room_btn = Gtk.Button(label="Generate Shed Roof from Floor")
+                shed_room_btn.connect(
+                    "clicked",
+                    lambda btn: (
+                        self.generate_shed_roof_from_room(selected_rooms[0]["object"]),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(shed_room_btn)
+
+            active_shed_roof = None
+            if selected_roofs and getattr(selected_roofs[0]["object"], "roof_type", "") == "shed":
+                active_shed_roof = selected_roofs[0]["object"]
+            elif selected_roof_lines:
+                cand_roof = selected_roof_lines[0].get("roof")
+                if cand_roof is not None and getattr(cand_roof, "roof_type", "") == "shed":
+                    active_shed_roof = cand_roof
+
+            if active_shed_roof is not None:
+                rot_shed_btn = Gtk.Button(label="Rotate Shed Slope Direction")
+                rot_shed_btn.connect(
+                    "clicked",
+                    lambda btn, r=active_shed_roof: (
+                        self.rotate_shed_roof_direction(r),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(rot_shed_btn)
+
+                flip_shed_btn = Gtk.Button(label="Flip Shed Slope Direction")
+                flip_shed_btn.connect(
+                    "clicked",
+                    lambda btn, r=active_shed_roof: (
+                        self.flip_shed_roof_direction(r),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(flip_shed_btn)
+
             # Generate Roof button (if we have markings)
             if markings:
                 separator = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
@@ -2906,8 +2957,14 @@ class CanvasSelectionMixin:
                         parent_popover.popdown()))
                 box.append(clear_markings_btn)
             
-            # Show menu if we have walls selected, markings exist, or stacked objects
-            has_content = len(selected_walls) > 0 or markings or show_select_menu
+            # Show menu if we have walls/rooms/shed roof selected, markings exist, or stacked objects
+            has_content = any((
+                len(selected_walls) > 0,
+                len(selected_rooms) > 0,
+                active_shed_roof is not None,
+                bool(markings),
+                show_select_menu,
+            ))
             if has_content:
                 rect = Gdk.Rectangle()
                 rect.x = int(x)
@@ -3317,10 +3374,47 @@ class CanvasSelectionMixin:
                     selected_dimensions, parent_popover))
             box.append(mirror_offset_btn)
 
+        # Room / Floor options
+        if selected_rooms and hasattr(self, "generate_shed_roof_from_room"):
+            room_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            box.append(room_sep)
+
+            gen_shed_btn = Gtk.Button(label="Generate Shed Roof from Floor")
+            gen_shed_btn.connect(
+                "clicked",
+                lambda btn: (
+                    self.generate_shed_roof_from_room(selected_rooms[0]["object"]),
+                    parent_popover.popdown(),
+                ),
+            )
+            box.append(gen_shed_btn)
+
         # Roof line specific options
         if selected_roof_lines:
             rline_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
             box.append(rline_sep)
+
+            cand_roof = selected_roof_lines[0].get("roof")
+            if cand_roof is not None and getattr(cand_roof, "roof_type", "") == "shed":
+                rot_shed_btn = Gtk.Button(label="Rotate Shed Slope Direction")
+                rot_shed_btn.connect(
+                    "clicked",
+                    lambda btn, r=cand_roof: (
+                        self.rotate_shed_roof_direction(r),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(rot_shed_btn)
+
+                flip_shed_btn = Gtk.Button(label="Flip Shed Slope Direction")
+                flip_shed_btn.connect(
+                    "clicked",
+                    lambda btn, r=cand_roof: (
+                        self.flip_shed_roof_direction(r),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(flip_shed_btn)
 
             del_rline_btn = Gtk.Button(label="Delete Roof Line")
             del_rline_btn.connect(
@@ -3339,6 +3433,28 @@ class CanvasSelectionMixin:
         elif selected_roofs:
             roof_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
             box.append(roof_sep)
+
+            sel_roof = selected_roofs[0]["object"]
+            if getattr(sel_roof, "roof_type", "") == "shed":
+                rot_shed_btn = Gtk.Button(label="Rotate Shed Slope Direction")
+                rot_shed_btn.connect(
+                    "clicked",
+                    lambda btn, r=sel_roof: (
+                        self.rotate_shed_roof_direction(r),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(rot_shed_btn)
+
+                flip_shed_btn = Gtk.Button(label="Flip Shed Slope Direction")
+                flip_shed_btn.connect(
+                    "clicked",
+                    lambda btn, r=sel_roof: (
+                        self.flip_shed_roof_direction(r),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(flip_shed_btn)
 
             del_roof_btn = Gtk.Button(label="Delete Roof")
             del_roof_btn.connect(

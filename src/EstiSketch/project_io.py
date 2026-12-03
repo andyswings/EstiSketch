@@ -567,6 +567,15 @@ def build_project_xml_tree(
         r_elem.set("pitch_run", str(roof.pitch_run))
         r_elem.set("overhang", str(roof.overhang))
         r_elem.set("material", roof.material)
+        if getattr(roof, "eave_height", None) is not None:
+            r_elem.set("eave_height", str(roof.eave_height))
+        if getattr(roof, "source_room_id", ""):
+            r_elem.set("source_room_id", str(roof.source_room_id))
+        if roof.roof_type == "shed" or int(getattr(roof, "shed_eave_edge_index", 0) or 0) != 0:
+            r_elem.set(
+                "shed_eave_edge_index",
+                str(int(getattr(roof, "shed_eave_edge_index", 0) or 0)),
+            )
         _save_obj_meta(r_elem, roof)
         
         # Save edges with overrides
@@ -1357,6 +1366,13 @@ def load_project_xml_root(
             pitch_run = _get_attr_float(r_elem, "pitch_run", 12.0)
             overhang = _get_attr_float(r_elem, "overhang", 12.0)
             material = _get_attr_text(r_elem, "material", "asphalt_shingle")
+            eave_height = (
+                _get_attr_float(r_elem, "eave_height", None)
+                if "eave_height" in r_elem.attrib
+                else None
+            )
+            source_room_id = _get_attr_text(r_elem, "source_room_id", "")
+            shed_eave_edge_index = int(_get_attr_float(r_elem, "shed_eave_edge_index", 0.0))
 
             # Load edges with overrides
             edges = []
@@ -1473,6 +1489,9 @@ def load_project_xml_root(
                 pitch_rise=pitch_rise,
                 pitch_run=pitch_run,
                 overhang=overhang,
+                eave_height=eave_height,
+                source_room_id=source_room_id,
+                shed_eave_edge_index=shed_eave_edge_index,
                 ridge_lines=ridge_lines,
                 hip_lines=hip_lines,
                 valley_lines=valley_lines,
@@ -1484,10 +1503,22 @@ def load_project_xml_root(
             )
 
             # Re-extract roof planes for takeoff if lines exist
-            from .Canvas.roof_solver import extract_3d_roof_planes
-            lines_for_planes = solved_lines or manual_lines
-            if lines_for_planes:
-                roof.roof_planes = extract_3d_roof_planes(lines_for_planes, pitch_rise)
+            from .Canvas.roof_solver import extract_3d_roof_planes, slope_multiplier
+            from .geometry.shed_roof import polygon_signed_area
+            if roof.roof_type == "shed" and len(outline_points) >= 3:
+                area_2d_sqft = abs(polygon_signed_area(outline_points)) / 144.0
+                run_val = pitch_run or 12.0
+                roof.roof_planes = [{
+                    "name": f"Shed Roof Slope (Pitch {pitch_rise:g}/{run_val:g})",
+                    "pitch": pitch_rise,
+                    "polygon_2d": list(outline_points),
+                    "area_2d_sqft": area_2d_sqft,
+                    "area_3d_sqft": area_2d_sqft * slope_multiplier(pitch_rise, run_val),
+                }]
+            else:
+                lines_for_planes = solved_lines or manual_lines
+                if lines_for_planes:
+                    roof.roof_planes = extract_3d_roof_planes(lines_for_planes, pitch_rise)
 
             _load_obj_meta(r_elem, roof)
             canvas.roofs.append(roof)

@@ -236,15 +236,36 @@ class RoofPropertiesWidget(Gtk.Box):
         box.append(row)
 
         # Pitch Distribution Mode (Uniform vs Asymmetric)
-        row_mode = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        row_mode.append(Gtk.Label(label="Pitch Mode:"))
+        self.pitch_mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.pitch_mode_row.append(Gtk.Label(label="Pitch Mode:"))
         self.pitch_mode_combo = Gtk.ComboBoxText()
         self.pitch_mode_combo.append_text("Uniform Pitch")
         self.pitch_mode_combo.append_text("Asymmetric (Dual Pitch)")
         self.pitch_mode_combo.set_active(0)
         self.pitch_mode_combo.connect("changed", self.on_pitch_mode_changed)
-        row_mode.append(self.pitch_mode_combo)
-        box.append(row_mode)
+        self.pitch_mode_row.append(self.pitch_mode_combo)
+        box.append(self.pitch_mode_row)
+
+        # Shed / Porch Roof Controls (visible when roof_type == "shed")
+        self.shed_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        eave_h_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        eave_h_row.append(Gtk.Label(label="Eave Height:"))
+        self.eave_height_spin = Gtk.SpinButton.new_with_range(24.0, 360.0, 1.0)
+        self.eave_height_spin.connect("value-changed", self.on_eave_height_changed)
+        eave_h_row.append(self.eave_height_spin)
+        eave_h_row.append(Gtk.Label(label="in"))
+        self.shed_box.append(eave_h_row)
+
+        shed_dir_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.rotate_shed_btn = Gtk.Button(label="Rotate Slope")
+        self.rotate_shed_btn.connect("clicked", self.on_rotate_shed_clicked)
+        shed_dir_row.append(self.rotate_shed_btn)
+        self.flip_shed_btn = Gtk.Button(label="Flip Slope")
+        self.flip_shed_btn.connect("clicked", self.on_flip_shed_clicked)
+        shed_dir_row.append(self.flip_shed_btn)
+        self.shed_box.append(shed_dir_row)
+        self.shed_box.set_visible(False)
+        box.append(self.shed_box)
 
         # Dual / Asymmetric Pitch Controls
         self.asym_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
@@ -521,6 +542,38 @@ class RoofPropertiesWidget(Gtk.Box):
             self.canvas.save_state()
             self.emit_property_changed()
 
+    def on_eave_height_changed(self, spin: Gtk.SpinButton) -> None:
+        if self._block_updates or not self.current_roofs:
+            return
+        eave_h = float(spin.get_value())
+        for roof in self.current_roofs:
+            roof.eave_height = eave_h
+        if hasattr(self, "canvas") and self.canvas:
+            self.canvas.save_state()
+            if hasattr(self.canvas, "emit"):
+                self.canvas.emit("content-changed")
+            self.emit_property_changed()
+
+    def on_rotate_shed_clicked(self, _btn: Gtk.Button) -> None:
+        if not self.current_roofs or not hasattr(self, "canvas") or not self.canvas:
+            return
+        changed = False
+        for roof in self.current_roofs:
+            if getattr(roof, "roof_type", "") == "shed":
+                changed = self.canvas.rotate_shed_roof_direction(roof, step=1) or changed
+        if changed:
+            self.refresh_slopes_list(self.current_roofs[0])
+
+    def on_flip_shed_clicked(self, _btn: Gtk.Button) -> None:
+        if not self.current_roofs or not hasattr(self, "canvas") or not self.canvas:
+            return
+        changed = False
+        for roof in self.current_roofs:
+            if getattr(roof, "roof_type", "") == "shed":
+                changed = self.canvas.flip_shed_roof_direction(roof) or changed
+        if changed:
+            self.refresh_slopes_list(self.current_roofs[0])
+
     def emit_property_changed(self):
         if hasattr(self, "canvas") and self.canvas:
             self.canvas.queue_draw()
@@ -557,19 +610,27 @@ class RoofPropertiesWidget(Gtk.Box):
         if not found:
              self.pitch_run_combo.set_active(0) # Default 12
 
-        # Check for asymmetric pitch on opposite eave sides
-        side_a, side_b = self._get_asymmetric_eave_groups(first)
-        p_a = side_a[0].pitch_rise if (side_a and side_a[0].pitch_rise is not None) else first.pitch_rise
-        p_b = side_b[0].pitch_rise if (side_b and side_b[0].pitch_rise is not None) else first.pitch_rise
-        self.pitch_a_spin.set_value(p_a)
-        self.pitch_b_spin.set_value(p_b)
-
-        if abs(p_a - p_b) > 0.01:
-            self.pitch_mode_combo.set_active(1) # Asymmetric
-            self.asym_box.set_visible(True)
-        else:
-            self.pitch_mode_combo.set_active(0) # Uniform
+        is_shed = (getattr(first, "roof_type", "") == "shed")
+        self.pitch_mode_row.set_visible(not is_shed)
+        self.shed_box.set_visible(is_shed)
+        if is_shed:
             self.asym_box.set_visible(False)
+            eave_h = getattr(first, "eave_height", None)
+            self.eave_height_spin.set_value(float(eave_h if eave_h is not None else 96.0))
+        else:
+            # Check for asymmetric pitch on opposite eave sides
+            side_a, side_b = self._get_asymmetric_eave_groups(first)
+            p_a = side_a[0].pitch_rise if (side_a and side_a[0].pitch_rise is not None) else first.pitch_rise
+            p_b = side_b[0].pitch_rise if (side_b and side_b[0].pitch_rise is not None) else first.pitch_rise
+            self.pitch_a_spin.set_value(p_a)
+            self.pitch_b_spin.set_value(p_b)
+
+            if abs(p_a - p_b) > 0.01:
+                self.pitch_mode_combo.set_active(1)  # Asymmetric
+                self.asym_box.set_visible(True)
+            else:
+                self.pitch_mode_combo.set_active(0)  # Uniform
+                self.asym_box.set_visible(False)
 
         # Overhang
         self.overhang_spin.set_value(first.overhang)
@@ -3297,9 +3358,14 @@ class RoomPropertiesWidget(Gtk.Box):
         self.ceiling_type_combo = Gtk.ComboBoxText()
         self.ceiling_type_combo.append("flat", "Flat")
         self.ceiling_type_combo.append("cathedral", "Cathedral (Follow Roof)")
+        self.ceiling_type_combo.append("none", "None (Open / Porch)")
         self.ceiling_type_combo.set_active_id("flat")
         ceiling_row.append(self.ceiling_type_combo)
         basic_box.append(ceiling_row)
+
+        self.gen_shed_roof_btn = Gtk.Button(label="Generate Shed Roof")
+        self.gen_shed_roof_btn.connect("clicked", self.on_generate_shed_roof_clicked)
+        basic_box.append(self.gen_shed_roof_btn)
 
         # Floor Pattern
         pattern_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -3464,6 +3530,12 @@ class RoomPropertiesWidget(Gtk.Box):
         for room in self.current_rooms:
             room.ceiling_type = ceiling_type
         self.emit_property_changed()
+
+    def on_generate_shed_roof_clicked(self, _btn: Gtk.Button) -> None:
+        if not self.current_rooms or not hasattr(self, "canvas") or not self.canvas:
+            return
+        if hasattr(self.canvas, "generate_shed_roof_from_room"):
+            self.canvas.generate_shed_roof_from_room(self.current_rooms[0])
 
     def on_pattern_changed(self, combo):
         pattern = combo.get_active_id() or "none"

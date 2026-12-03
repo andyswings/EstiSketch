@@ -437,6 +437,68 @@ def solve_and_clean_roof(
     """
     Main entry point for the Roof Topology & Clean-Up Engine.
     """
+    if getattr(roof, "roof_type", "") == "shed":
+        from ..geometry.shed_roof import polygon_signed_area
+
+        shed_lines = [
+            RoofLine(
+                identifier=line.identifier,
+                start=line.start,
+                end=line.end,
+                line_type=line.line_type,
+                pitch_rise=line.pitch_rise if line.pitch_rise is not None else roof.pitch_rise,
+                overhang=line.overhang if line.overhang is not None else roof.overhang,
+                is_auto_generated=line.is_auto_generated,
+                wall_identifier=getattr(line, "wall_identifier", ""),
+            )
+            for line in (roof.manual_lines or [])
+        ]
+        if not shed_lines:
+            for seg_list, ltype in (
+                (roof.eave_lines, "eave"),
+                (roof.rake_lines, "rake"),
+                (getattr(roof, "tie_in_lines", []), "tie_in"),
+            ):
+                for p1, p2 in seg_list or []:
+                    shed_lines.append(
+                        RoofLine(
+                            start=p1,
+                            end=p2,
+                            line_type=ltype,
+                            pitch_rise=roof.pitch_rise,
+                            overhang=roof.overhang,
+                            is_auto_generated=True,
+                        )
+                    )
+            if not getattr(roof, "manual_lines", None) and shed_lines:
+                roof.manual_lines = list(shed_lines)
+
+        roof.solved_lines = list(shed_lines)
+        roof.ridge_lines = []
+        roof.hip_lines = []
+        roof.valley_lines = []
+        roof.eave_lines = [(l.start, l.end) for l in shed_lines if l.line_type == "eave"]
+        roof.rake_lines = [(l.start, l.end) for l in shed_lines if l.line_type == "rake"]
+        roof.tie_in_lines = [(l.start, l.end) for l in shed_lines if l.line_type == "tie_in"]
+
+        outline = getattr(roof, "outline_points", None) or []
+        if len(outline) >= 3:
+            area_2d_sqft = abs(polygon_signed_area(outline)) / 144.0
+            run_val = float(roof.pitch_run or 12.0)
+            rise_val = float(roof.pitch_rise)
+            roof.roof_planes = [
+                {
+                    "name": f"Shed Roof Slope (Pitch {rise_val:g}/{run_val:g})",
+                    "pitch": rise_val,
+                    "polygon_2d": list(outline),
+                    "area_2d_sqft": area_2d_sqft,
+                    "area_3d_sqft": area_2d_sqft * slope_multiplier(rise_val, run_val),
+                }
+            ]
+        else:
+            roof.roof_planes = extract_3d_roof_planes(shed_lines, roof.pitch_rise)
+        return roof
+
     snap_targets: List[Tuple[float, float]] = []
     wall_segments: List[Tuple[Tuple[float, float], Tuple[float, float]]] = []
 

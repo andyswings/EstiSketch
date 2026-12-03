@@ -8,6 +8,13 @@ import math
 from typing import List, Optional, Tuple
 
 from ..geometry.arc_wall import arc_wall_params
+from ..geometry.shed_roof import (
+    ShedRoofGeometry,
+    choose_default_shed_eave_edge,
+    clean_footprint_polygon,
+    compute_shed_roof_geometry,
+    detect_abutting_footprint_edges,
+)
 from ..roof_components import Roof, RoofEdge, RoofLine
 
 
@@ -103,6 +110,7 @@ class CanvasRoofEventsMixin:
         # Get marked walls
         eave_ids = [wid for wid, etype in markings.items() if etype == "eave"]
         gable_ids = [wid for wid, etype in markings.items() if etype == "gable"]
+        tie_in_ids = [wid for wid, etype in markings.items() if etype == "tie_in"]
 
         marked_entries = [
             (wid, etype, self.get_wall_by_identifier(wid))
@@ -136,7 +144,7 @@ class CanvasRoofEventsMixin:
                 f"Wall: {curved_entries[0][0]}",
             )
 
-        total_marked = len(eave_ids) + len(gable_ids)
+        total_marked = len(eave_ids) + len(gable_ids) + len(tie_in_ids)
 
         # Need at least 3 walls to form a roof
         if total_marked < 3:
@@ -147,10 +155,13 @@ class CanvasRoofEventsMixin:
             return False, "", "Marked walls must form a closed loop (connected polygon)"
 
         # Determine roof type
-        if len(gable_ids) == 0 and len(eave_ids) >= 3:
+        if len(gable_ids) == 0 and len(eave_ids) >= 3 and len(tie_in_ids) == 0:
             # All eaves - hip roof (works for any polygon)
             return True, "hip", ""
-        elif len(gable_ids) >= 1 and len(eave_ids) >= 2:
+        elif len(eave_ids) == 1 and total_marked >= 3:
+            # Single low eave + tie-in / gable edges - single-pitch shed roof
+            return True, "shed", ""
+        elif (len(gable_ids) + len(tie_in_ids)) >= 1 and len(eave_ids) >= 2:
             # Mixed gable/eave - hybrid roof
             return True, "gable", ""
         elif len(gable_ids) >= 3 and len(eave_ids) == 0:
@@ -917,6 +928,66 @@ class CanvasRoofEventsMixin:
                 ratio = max(0.05, min(0.95, raw_ratio))
 
         abutting_ids = self._find_abutting_taller_wall_ids(all_walls)
+        if roof_type == "shed":
+            from .complex_roof import order_walls_into_loop
+
+            ordered = order_walls_into_loop(all_walls, markings)
+            footprint_pts = [item["start"] for item in ordered] if ordered else []
+            eave_idx = next(
+                (i for i, item in enumerate(ordered) if item.get("edge_type") == "eave"),
+                0,
+            )
+            zero_edges: set[int] = set()
+            for i, item in enumerate(ordered):
+                wid = getattr(item.get("wall"), "identifier", "")
+                if item.get("edge_type") == "tie_in":
+                    zero_edges.add(i)
+                elif item.get("edge_type") != "eave" and wid in abutting_ids:
+                    zero_edges.add(i)
+            geom = compute_shed_roof_geometry(
+                footprint_pts,
+                eave_edge_index=eave_idx,
+                pitch_rise=float(pitch_rise),
+                pitch_run=float(pitch_run or 12.0),
+                overhang=float(overhang),
+                zero_overhang_edges=zero_edges,
+            )
+            edges = [
+                RoofEdge(wall_identifier=wall_id, edge_type=edge_type)
+                for wall_id, edge_type in markings.items()
+            ]
+            roof_id = self.generate_identifier("roof", self.existing_ids)
+            self.existing_ids.append(roof_id)
+            roof_layer_id = self._resolve_roof_layer_id(all_walls)
+            roof = Roof(
+                identifier=roof_id,
+                layer_id=roof_layer_id,
+                edges=edges,
+                roof_type="shed",
+                pitch_rise=pitch_rise,
+                pitch_run=pitch_run,
+                overhang=overhang,
+                shed_eave_edge_index=geom.eave_edge_index,
+                eave_lines=list(geom.eave_lines),
+                rake_lines=list(geom.rake_lines),
+                tie_in_lines=list(geom.tie_in_lines),
+                outline_points=list(geom.outline_points),
+                roof_planes=[geom.roof_plane],
+                material=material,
+            )
+            roof.manual_lines = self._build_shed_manual_lines(
+                geom, float(pitch_rise), float(overhang)
+            )
+            self.roofs.append(roof)
+            self.solve_active_roof(roof, force_auto_geometry=True)
+            self.clear_roof_markings()
+            self.save_state()
+            if hasattr(self, "emit"):
+                self.emit("content-changed")
+            self.queue_draw()
+            print(f"Generated shed roof: {roof_id}")
+            return roof
+
         edge_offsets = {
             wid: 0.0 for wid in abutting_ids if markings.get(wid) != "eave"
         }
@@ -949,27 +1020,7 @@ class CanvasRoofEventsMixin:
         self.existing_ids.append(roof_id)
 
         # Resolve roof layer_id from bound walls (picking highest-elevation wall level).
-        roof_layer_id = self.active_layer_id
-        best_elev = -1e9
-        first_wall_layer = ""
-        levels_by_id = {
-            lvl.id: float(getattr(lvl, "elevation", 0.0) or 0.0)
-            for lvl in getattr(self, "levels", [])
-        }
-        for wall in all_walls:
-            w_lid = getattr(wall, "layer_id", "") or ""
-            if not w_lid:
-                continue
-            if not first_wall_layer:
-                first_wall_layer = w_lid
-            if hasattr(self, "get_layer_by_id"):
-                layer = self.get_layer_by_id(w_lid)
-                lvl_id = getattr(layer, "level_id", "") if layer is not None else ""
-                if lvl_id in levels_by_id and levels_by_id[lvl_id] > best_elev:
-                    best_elev = levels_by_id[lvl_id]
-                    roof_layer_id = w_lid
-        if best_elev <= -1e8 and first_wall_layer:
-            roof_layer_id = first_wall_layer
+        roof_layer_id = self._resolve_roof_layer_id(all_walls)
 
         # Create Roof object
         roof = Roof(
@@ -1031,12 +1082,341 @@ class CanvasRoofEventsMixin:
         
         return roof
 
+    def _resolve_level_id_for_obj(self, obj: object) -> str:
+        """Return ``level_id`` for ``obj`` by resolving its ``layer_id``."""
+        layer_id = getattr(obj, "layer_id", "") or ""
+        if layer_id and hasattr(self, "get_layer_by_id"):
+            layer = self.get_layer_by_id(layer_id)
+            if layer is not None:
+                return getattr(layer, "level_id", "") or ""
+        return ""
+
+    def _resolve_roof_layer_id(self, walls: list) -> str:
+        """Pick the highest-elevation wall layer_id for a newly generated roof."""
+        roof_layer_id = self.active_layer_id
+        best_elev = -1e9
+        first_wall_layer = ""
+        levels_by_id = {
+            lvl.id: float(getattr(lvl, "elevation", 0.0) or 0.0)
+            for lvl in getattr(self, "levels", [])
+        }
+        for wall in walls:
+            w_lid = getattr(wall, "layer_id", "") or ""
+            if not w_lid:
+                continue
+            if not first_wall_layer:
+                first_wall_layer = w_lid
+            lvl_id = self._resolve_level_id_for_obj(wall)
+            if lvl_id in levels_by_id and levels_by_id[lvl_id] > best_elev:
+                best_elev = levels_by_id[lvl_id]
+                roof_layer_id = w_lid
+        if best_elev <= -1e8 and first_wall_layer:
+            roof_layer_id = first_wall_layer
+        return roof_layer_id
+
+    def _build_shed_manual_lines(
+        self,
+        geom: ShedRoofGeometry,
+        pitch_rise: float,
+        overhang: float,
+    ) -> list[RoofLine]:
+        """Create auto-generated perimeter RoofLine segments for a shed roof."""
+        lines: list[RoofLine] = []
+        existing = getattr(self, "existing_ids", [])
+        for ltype, seg_list in (
+            ("eave", geom.eave_lines),
+            ("rake", geom.rake_lines),
+            ("tie_in", geom.tie_in_lines),
+        ):
+            for s, e in seg_list:
+                line_id = self.generate_identifier("roof_line", existing)
+                if isinstance(existing, list):
+                    existing.append(line_id)
+                elif isinstance(existing, set):
+                    existing.add(line_id)
+                lines.append(
+                    RoofLine(
+                        identifier=line_id,
+                        start=s,
+                        end=e,
+                        line_type=ltype,
+                        pitch_rise=pitch_rise,
+                        overhang=overhang,
+                        is_auto_generated=True,
+                    )
+                )
+        return lines
+
+    def _shed_footprint_for_roof(
+        self,
+        roof: Roof,
+    ) -> tuple[list[tuple[float, float]], int, set[int], float]:
+        """Resolve source polygon, eave index, zero-overhang edges, and effective overhang."""
+        src_room_id = getattr(roof, "source_room_id", "") or ""
+        if src_room_id:
+            room = next(
+                (r for r in getattr(self, "rooms", []) if getattr(r, "identifier", "") == src_room_id),
+                None,
+            )
+            if room is not None:
+                pts = clean_footprint_polygon(getattr(room, "points", []) or [])
+                if len(pts) >= 3:
+                    room_lvl = self._resolve_level_id_for_obj(room)
+                    abutting = detect_abutting_footprint_edges(
+                        pts,
+                        self.get_all_walls(),
+                        level_id=room_lvl,
+                        wall_level_lookup=self._resolve_level_id_for_obj,
+                    )
+                    eave_idx = int(getattr(roof, "shed_eave_edge_index", 0) or 0) % len(pts)
+                    return pts, eave_idx, (abutting - {eave_idx}), float(roof.overhang)
+
+        if getattr(roof, "edges", None):
+            from .complex_roof import order_walls_into_loop
+
+            all_walls = []
+            markings: dict[str, str] = {}
+            for edge in roof.edges:
+                if not edge.wall_identifier:
+                    continue
+                wall = self.get_wall_by_identifier(edge.wall_identifier)
+                if wall is not None:
+                    all_walls.append(wall)
+                    markings[edge.wall_identifier] = edge.edge_type
+            ordered = order_walls_into_loop(all_walls, markings)
+            if len(ordered) >= 3:
+                pts = [item["start"] for item in ordered]
+                abutting_ids = self._find_abutting_taller_wall_ids(all_walls)
+                raw_eave = next(
+                    (i for i, item in enumerate(ordered) if item.get("edge_type") == "eave"),
+                    int(getattr(roof, "shed_eave_edge_index", 0) or 0),
+                )
+                eave_idx = raw_eave % len(pts)
+                zero_edges: set[int] = set()
+                for i, item in enumerate(ordered):
+                    wid = getattr(item.get("wall"), "identifier", "")
+                    if item.get("edge_type") == "tie_in":
+                        zero_edges.add(i)
+                    elif i != eave_idx and wid in abutting_ids:
+                        zero_edges.add(i)
+                return pts, eave_idx, zero_edges, float(roof.overhang)
+
+        outline = clean_footprint_polygon(getattr(roof, "outline_points", []) or [])
+        if len(outline) >= 3:
+            eave_idx = int(getattr(roof, "shed_eave_edge_index", 0) or 0) % len(outline)
+            # Without a bound room/wall footprint, rotating or changing pitch keeps outline size.
+            return outline, eave_idx, set(), 0.0
+        return [], 0, set(), 0.0
+
+    def generate_shed_roof_from_room(
+        self,
+        room: object,
+        pitch_rise: float = 3.0,
+        pitch_run: float = 12.0,
+        overhang: float = 12.0,
+        material: str = "asphalt_shingle",
+        eave_height: Optional[float] = None,
+        eave_edge_index: Optional[int] = None,
+    ) -> Optional[Roof]:
+        """Generate a single-pitch shed roof directly from a drawn floor/porch ``room``.
+
+        Works with or without exterior walls around the porch. Edges abutting existing
+        walls receive 0-inch overhang and act as tie-ins; freestanding edges receive the
+        configured overhang. For open porches (0-2 abutting walls), sets the room's
+        ``ceiling_type`` to ``"none"`` so no flat ceiling hovers above the porch slab.
+        """
+        if room is None:
+            return None
+        if hasattr(self, "is_object_on_locked_layer") and self.is_object_on_locked_layer(room):
+            if hasattr(self, "update_hint"):
+                self.update_hint("Cannot generate roof: floor layer is locked.")
+            return None
+
+        clean_pts = clean_footprint_polygon(getattr(room, "points", []) or [])
+        if len(clean_pts) < 3:
+            if hasattr(self, "update_hint"):
+                self.update_hint("Floor polygon must have at least 3 valid corners.")
+            return None
+
+        room_lvl = self._resolve_level_id_for_obj(room)
+        abutting = detect_abutting_footprint_edges(
+            clean_pts,
+            self.get_all_walls(),
+            level_id=room_lvl,
+            wall_level_lookup=self._resolve_level_id_for_obj,
+        )
+        if eave_edge_index is None:
+            eave_idx = choose_default_shed_eave_edge(clean_pts, abutting)
+        else:
+            eave_idx = int(eave_edge_index) % len(clean_pts)
+
+        zero_edges = abutting - {eave_idx}
+        geom = compute_shed_roof_geometry(
+            clean_pts,
+            eave_edge_index=eave_idx,
+            pitch_rise=float(pitch_rise),
+            pitch_run=float(pitch_run or 12.0),
+            overhang=float(overhang),
+            zero_overhang_edges=zero_edges,
+        )
+
+        if eave_height is not None:
+            resolved_eave_h = float(eave_height)
+        else:
+            resolved_eave_h = float(getattr(room, "height", 96.0) or 96.0)
+
+        # Open porches should not emit a flat drywall ceiling slab underneath the shed roof.
+        cur_ceil = (getattr(room, "ceiling_type", "flat") or "flat").strip().lower()
+        if len(abutting) <= 2 and len(abutting) < len(clean_pts) - 1 and cur_ceil == "flat":
+            room.ceiling_type = "none"
+
+        roof_id = self.generate_identifier("roof", self.existing_ids)
+        if isinstance(self.existing_ids, list):
+            self.existing_ids.append(roof_id)
+        elif isinstance(self.existing_ids, set):
+            self.existing_ids.add(roof_id)
+        roof_layer_id = getattr(room, "layer_id", "") or self.active_layer_id
+
+        roof = Roof(
+            identifier=roof_id,
+            layer_id=roof_layer_id,
+            edges=[],
+            roof_type="shed",
+            pitch_rise=float(pitch_rise),
+            pitch_run=float(pitch_run or 12.0),
+            overhang=float(overhang),
+            eave_height=resolved_eave_h,
+            source_room_id=getattr(room, "identifier", "") or "",
+            shed_eave_edge_index=geom.eave_edge_index,
+            eave_lines=list(geom.eave_lines),
+            rake_lines=list(geom.rake_lines),
+            tie_in_lines=list(geom.tie_in_lines),
+            outline_points=list(geom.outline_points),
+            roof_planes=[geom.roof_plane],
+            material=material,
+        )
+        roof.manual_lines = self._build_shed_manual_lines(
+            geom, float(pitch_rise), float(overhang)
+        )
+        if not hasattr(self, "roofs"):
+            self.roofs = []
+        self.roofs.append(roof)
+        self.solve_active_roof(roof, force_auto_geometry=True)
+        self.selected_items = [{"type": "roof", "object": roof}]
+        self.save_state()
+        if hasattr(self, "emit"):
+            self.emit("selection-changed", self.selected_items)
+            self.emit("content-changed")
+        if hasattr(self, "update_hint"):
+            self.update_hint(
+                "Generated shed roof from floor — adjust Pitch, Eave Height, or Slope Direction in Properties"
+            )
+        self.queue_draw()
+        return roof
+
+    def rotate_shed_roof_direction(self, roof: Roof, step: int = 1) -> bool:
+        """Rotate the low-eave slope direction of a shed roof around its perimeter edges."""
+        if roof is None or getattr(roof, "roof_type", "") != "shed":
+            return False
+        if hasattr(self, "is_object_on_locked_layer") and self.is_object_on_locked_layer(roof):
+            if hasattr(self, "update_hint"):
+                self.update_hint("Cannot modify roof on a locked layer.")
+            return False
+
+        pts, cur_eave_idx, _zero_edges, _eff_oh = self._shed_footprint_for_roof(roof)
+        n = len(pts)
+        if n < 3:
+            return False
+        new_eave_idx = (cur_eave_idx + int(step)) % n
+        roof.shed_eave_edge_index = new_eave_idx
+
+        if getattr(roof, "edges", None):
+            from .complex_roof import order_walls_into_loop
+            from ..geometry.shed_roof import polygon_edge_outward_normals
+
+            all_walls = []
+            markings: dict[str, str] = {}
+            for edge in roof.edges:
+                wall = self.get_wall_by_identifier(edge.wall_identifier)
+                if wall is not None:
+                    all_walls.append(wall)
+                    markings[edge.wall_identifier] = edge.edge_type
+            ordered = order_walls_into_loop(all_walls, markings)
+            if len(ordered) == n:
+                out_normals = polygon_edge_outward_normals([item["start"] for item in ordered])
+                eave_in = (-out_normals[new_eave_idx][0], -out_normals[new_eave_idx][1])
+                wid_to_edge = {e.wall_identifier: e for e in roof.edges}
+                for i, item in enumerate(ordered):
+                    wall = item.get("wall")
+                    edge = wid_to_edge.get(getattr(wall, "identifier", ""))
+                    if edge is None:
+                        continue
+                    if i == new_eave_idx:
+                        edge.edge_type = "eave"
+                    elif out_normals[i][0] * eave_in[0] + out_normals[i][1] * eave_in[1] > 0.5:
+                        edge.edge_type = "tie_in"
+                    else:
+                        edge.edge_type = "gable"
+
+        self.recalculate_roof(roof, force_auto_geometry=True)
+        self.save_state()
+        if hasattr(self, "emit"):
+            self.emit("content-changed")
+            self.emit("selection-changed", self.selected_items)
+        self.queue_draw()
+        return True
+
+    def flip_shed_roof_direction(self, roof: Roof) -> bool:
+        """Flip a shed roof's low-eave slope direction to the opposite edge."""
+        if roof is None or getattr(roof, "roof_type", "") != "shed":
+            return False
+        pts, _cur_idx, _zero_edges, _eff_oh = self._shed_footprint_for_roof(roof)
+        n = len(pts)
+        if n < 3:
+            return False
+        return self.rotate_shed_roof_direction(roof, step=max(1, n // 2))
+
+    def recalculate_roofs_for_room(self, room_identifier: str) -> None:
+        """Recalculate all shed roofs linked to ``room_identifier``."""
+        if not room_identifier:
+            return
+        for roof in getattr(self, "roofs", []):
+            if getattr(roof, "source_room_id", "") == room_identifier:
+                self.recalculate_roof(roof, force_auto_geometry=True)
+
     def recalculate_roof(self, roof: Roof, force_auto_geometry: bool = False):
         """
-        Recalculate roof geometry when linked walls change.
-        Called automatically when a wall bound to a roof is modified or when roof
+        Recalculate roof geometry when linked walls or source floors change.
+        Called automatically when a linked wall/room is modified or when roof
         pitch settings change.
         """
+        if getattr(roof, "roof_type", "") == "shed":
+            pts, eave_idx, zero_edges, eff_overhang = self._shed_footprint_for_roof(roof)
+            if len(pts) >= 3:
+                geom = compute_shed_roof_geometry(
+                    pts,
+                    eave_edge_index=eave_idx,
+                    pitch_rise=float(roof.pitch_rise),
+                    pitch_run=float(roof.pitch_run or 12.0),
+                    overhang=eff_overhang,
+                    zero_overhang_edges=zero_edges,
+                )
+                roof.shed_eave_edge_index = geom.eave_edge_index
+                roof.outline_points = list(geom.outline_points)
+                roof.eave_lines = list(geom.eave_lines)
+                roof.rake_lines = list(geom.rake_lines)
+                roof.tie_in_lines = list(geom.tie_in_lines)
+                roof.ridge_lines = []
+                roof.hip_lines = []
+                roof.valley_lines = []
+                roof.roof_planes = [geom.roof_plane]
+                roof.manual_lines = self._build_shed_manual_lines(
+                    geom, float(roof.pitch_rise), float(roof.overhang)
+                )
+                self.solve_active_roof(roof, force_auto_geometry=True)
+            self.queue_draw()
+            return
+
         # Get current walls from edges
         eave_walls = []
         gable_walls = []

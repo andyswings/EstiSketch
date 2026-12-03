@@ -2873,13 +2873,44 @@ class CanvasDrawMixin:
                 mid_y = (first.start[1] + first.end[1]) / 2
             
             if mid_x is not None and mid_y is not None:
+                arrow_offset_x, arrow_offset_y = 0.0, -10.0 / zoom_transform
+                if getattr(roof, "roof_type", "") == "shed":
+                    from ..geometry.shed_roof import compute_shed_slope_arrow
+
+                    arrow = compute_shed_slope_arrow(
+                        roof.outline_points, getattr(roof, "eave_lines", [])
+                    )
+                    if arrow is not None:
+                        (tx, ty), (hx, hy) = arrow
+                        adx = hx - tx
+                        ady = hy - ty
+                        alen = math.hypot(adx, ady)
+                        if alen > 1e-4:
+                            ux, uy = adx / alen, ady / alen
+                            head_len = min(14.0 / zoom_transform, alen * 0.32)
+                            wing = head_len * 0.55
+                            px, py = -uy, ux
+                            cr.set_dash([])
+                            cr.set_source_rgba(0.22, 0.28, 0.31, opacity)
+                            cr.set_line_width(max(line_width * 0.75, 1.5 / zoom_transform))
+                            cr.move_to(tx, ty)
+                            cr.line_to(hx, hy)
+                            cr.move_to(hx, hy)
+                            cr.line_to(hx - ux * head_len + px * wing, hy - uy * head_len + py * wing)
+                            cr.move_to(hx, hy)
+                            cr.line_to(hx - ux * head_len - px * wing, hy - uy * head_len - py * wing)
+                            cr.stroke()
+                            mid_x = 0.5 * (tx + hx)
+                            mid_y = 0.5 * (ty + hy)
+                            arrow_offset_x = px * (14.0 / zoom_transform)
+                            arrow_offset_y = py * (14.0 / zoom_transform)
                 cr.set_dash([])
                 cr.set_source_rgba(0, 0, 0, opacity)
                 cr.select_font_face("Sans", 0, 0)
                 cr.set_font_size(12 / zoom_transform)
                 
                 extents = cr.text_extents(pitch_text)
-                cr.move_to(mid_x - extents.width / 2, mid_y - 10 / zoom_transform)
+                cr.move_to(mid_x + arrow_offset_x - extents.width / 2, mid_y + arrow_offset_y)
                 cr.show_text(pitch_text)
             
             cr.restore()

@@ -1,6 +1,21 @@
 import math
 from typing import Optional, Tuple
+
 from gi.repository import Gdk, Gtk
+
+from .utils import scroll_delta_to_zoom_factor
+
+
+def is_surface_scroll_unit(controller: object | None) -> bool:
+    """Return True when a GTK scroll controller reports surface pixel deltas."""
+    if controller is None or not hasattr(controller, "get_unit"):
+        return False
+    if not hasattr(Gdk, "ScrollUnit"):
+        return False
+    # Calling get_unit() on a real EventControllerScroll without a live event logs Gdk-CRITICAL.
+    if hasattr(controller, "get_current_event") and controller.get_current_event() is None:
+        return False
+    return controller.get_unit() == Gdk.ScrollUnit.SURFACE
 
 
 class CanvasEventsMixin:
@@ -672,55 +687,83 @@ class CanvasEventsMixin:
         elif self.tool_mode == "calibrate_blueprint":
             self._handle_calibration_motion(x, y)
 
+    def _get_zoom_center(self, controller: object | None = None) -> tuple[float, float]:
+        """Return widget-space zoom anchor (pixels), preferring pinch center then pointer."""
+        if controller is not None and hasattr(controller, "get_bounding_box_center"):
+            ok, cx, cy = controller.get_bounding_box_center()
+            if ok and math.isfinite(cx) and math.isfinite(cy):
+                return (float(cx), float(cy))
+        mouse_x = getattr(self, "mouse_x", None)
+        mouse_y = getattr(self, "mouse_y", None)
+        if mouse_x is not None and mouse_y is not None:
+            if math.isfinite(mouse_x) and math.isfinite(mouse_y):
+                return (float(mouse_x), float(mouse_y))
+        allocation = self.get_allocation()
+        return (allocation.width / 2.0, allocation.height / 2.0)
+
+    def on_zoom_begin(
+        self,
+        _controller: Gtk.GestureZoom,
+        _sequence: object = None,
+    ) -> None:
+        """Reset cumulative pinch baseline when a two-finger zoom gesture begins."""
+        self._pinch_last_scale = 1.0
+
+    def on_zoom_end(
+        self,
+        _controller: Gtk.GestureZoom,
+        _sequence: object = None,
+    ) -> None:
+        """Clear cumulative pinch baseline when a two-finger zoom gesture ends."""
+        self._pinch_last_scale = None
 
     def on_zoom_changed(
-            self,
-            controller: Gtk.GestureZoom,
-            scale: float) -> None:
-        """
-        Handle zoom level changes on the canvas.
+        self,
+        controller: Gtk.GestureZoom,
+        scale: float,
+    ) -> None:
+        """Handle two-finger pinch zoom updates on the 2D canvas.
 
-        This method is called when the user adjusts the zoom (e.g., via pinch gesture or zoom control).
-        It calculates a new zoom factor based on the input scale and a sensitivity setting, then
-        updates the canvas zoom centered on the current view.
+        GTK4 reports ``scale`` cumulatively relative to gesture start, so each update
+        applies the incremental ratio ``scale / prev_scale`` anchored at the pinch
+        center (falling back to pointer or widget center).
 
         Args:
-            controller: The event controller for the zoom gesture.
-            scale (float): The zoom scale factor from the gesture.
-
-        Returns:
-            None
+            controller: The ``Gtk.GestureZoom`` controller emitting ``scale-changed``.
+            scale: Cumulative dimensionless gesture scale factor (> 0.0).
         """
-        sensitivity = 0.2
-        factor = 1 + (scale - 1) * sensitivity
-        allocation = self.get_allocation()
-        center_x = allocation.width / 2
-        center_y = allocation.height / 2
+        if not math.isfinite(scale) or scale <= 0.0:
+            return
+        prev_scale = getattr(self, "_pinch_last_scale", None)
+        if prev_scale is None or not math.isfinite(prev_scale) or prev_scale <= 0.0:
+            prev_scale = 1.0
+        factor = scale / prev_scale
+        self._pinch_last_scale = scale
+        center_x, center_y = self._get_zoom_center(controller)
         self.adjust_zoom(factor, center_x, center_y)
 
     def on_scroll(
-            self,
-            controller: Gtk.EventControllerScroll,
-            dx: float,
-            dy: float) -> bool:
-        """
-        Handle scroll events to zoom the canvas view.
-
-        This method is called when the user scrolls with the mouse wheel or touchpad.
-        It calculates a zoom factor based on the scroll delta and adjusts the canvas zoom,
-        centering the zoom on the current pointer position.
+        self,
+        controller: Gtk.EventControllerScroll,
+        dx: float,
+        dy: float,
+    ) -> bool:
+        """Handle wheel and touchpad two-finger scroll events to zoom the 2D canvas.
 
         Args:
-            controller (Gtk.EventControllerScroll): The scroll event controller.
-            dx (float): The horizontal scroll delta.
-            dy (float): The vertical scroll delta.
+            controller: The ``Gtk.EventControllerScroll`` reporting scroll deltas.
+            dx: Horizontal scroll delta (unused).
+            dy: Vertical scroll delta (wheel notches or surface pixels; positive zooms out).
 
         Returns:
-            bool: True if the event was handled.
+            True if a non-zero scroll delta zoomed the canvas, False otherwise.
         """
-        pointer_x, pointer_y = self.get_pointer()
-        center_x = pointer_x
-        center_y = pointer_y
-        zoom_factor = 1.0 + (-dy * 0.1)
+        if not math.isfinite(dy) or dy == 0.0:
+            return False
+        zoom_factor = scroll_delta_to_zoom_factor(
+            dy,
+            is_surface_unit=is_surface_scroll_unit(controller),
+        )
+        center_x, center_y = self._get_zoom_center()
         self.adjust_zoom(zoom_factor, center_x, center_y)
         return True
