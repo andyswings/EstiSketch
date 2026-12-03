@@ -16,10 +16,6 @@ from EstiSketch.Dialogs.layers_panel import LayersPanel  # noqa: E402
 from EstiSketch.Dialogs.properties_dock import PropertiesDock  # noqa: E402
 from EstiSketch.Printing.print_renderer import export_svg  # noqa: E402
 from EstiSketch.Printing.print_settings import PrintSettings  # noqa: E402
-from EstiSketch.Takeoff.building_takeoff import (  # noqa: E402
-    extract_room_areas,
-    generate_room_area_report,
-)
 from EstiSketch.components import FloorOpening, Room, Stair  # noqa: E402
 from EstiSketch.geometry.room_holes import (  # noqa: E402
     OPENING_SOURCE_PREFIX,
@@ -168,15 +164,6 @@ def test_concave_opening_and_ceiling_only_and_level_isolation():
 
     # Level 2 room cut by Level 2 concave L-shaped atrium only (not affected by Level 1 op)
     assert math.isclose(room_floor_area_sqft(r2), 100.0 - 27.0, abs_tol=1e-4)
-
-    # Takeoff integration check
-    areas = extract_room_areas(canvas)
-    by_id = {a["id"]: a for a in areas}
-    assert math.isclose(by_id[r1.identifier]["floor_area_sqft"], 400.0, abs_tol=1e-4)
-    assert math.isclose(by_id[r1.identifier]["ceiling_area_sqft"], 376.0, abs_tol=1e-4)
-    assert math.isclose(by_id[r2.identifier]["floor_area_sqft"], 73.0, abs_tol=1e-4)
-    report = generate_room_area_report(canvas)
-    assert "400.0" in report
 
 
 def test_interactive_draw_translate_delete_undo_redo():

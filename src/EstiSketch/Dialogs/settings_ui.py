@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from typing import Callable
+from typing import Callable, Sequence
 
 import gi
 
@@ -155,6 +155,7 @@ def _create_group_widget(
     setters: dict[str, _SettingSetter],
     widgets_by_key: dict[str, Gtk.Widget],
     labels_by_key: dict[str, Gtk.Label],
+    defaults: dict[str, object] | None = None,
 ) -> Gtk.Box:
     """Build a titled settings section card/grid for one ``SettingGroup``."""
     section_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -176,7 +177,7 @@ def _create_group_widget(
     grid.set_margin_bottom(4)
     section_box.append(grid)
 
-    defaults = app_config.DEFAULT_SETTINGS
+    resolved_defaults = defaults if defaults is not None else app_config.DEFAULT_SETTINGS
     for row_idx, field in enumerate(group.fields):
         lbl = Gtk.Label(label=field.label)
         lbl.set_xalign(0.0)
@@ -186,7 +187,7 @@ def _create_group_widget(
             lbl.set_tooltip_text(field.tooltip)
         grid.attach(lbl, 0, row_idx, 1, 1)
 
-        current = getattr(config_constants, field.key, defaults.get(field.key))
+        current = getattr(config_constants, field.key, resolved_defaults.get(field.key))
         widget, getter, setter, sensitive_target = _build_field_control(
             dialog, field, current
         )
@@ -206,6 +207,8 @@ def create_settings_dialog(
     parent: Gtk.Window | None,
     config_constants: SimpleNamespace,
     canvas: object,
+    extra_groups: Sequence[tuple[str, SettingGroup]] = (),
+    extra_defaults: dict[str, object] | None = None,
 ) -> Gtk.Dialog:
     """Create the categorized GTK4 Settings dialog with ``Gtk.StackSidebar``."""
     title = getattr(config_constants, "SETTINGS_TITLE", "Settings")
@@ -269,7 +272,13 @@ def create_settings_dialog(
     labels_by_key: dict[str, Gtk.Label] = {}
     page_containers: dict[str, Gtk.Box] = {}
 
-    for page in SETTINGS_PAGES:
+    defaults = dict(app_config.DEFAULT_SETTINGS)
+    if extra_defaults:
+        defaults.update(extra_defaults)
+
+    all_fields: list[SettingField] = list(iter_setting_fields())
+
+    def _add_page(page_id: str, title: str) -> Gtk.Box:
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         scrolled.set_hexpand(True)
@@ -282,6 +291,12 @@ def create_settings_dialog(
         page_box.set_margin_bottom(16)
         scrolled.set_child(page_box)
 
+        page_containers[page_id] = page_box
+        stack.add_titled(scrolled, page_id, title)
+        return page_box
+
+    for page in SETTINGS_PAGES:
+        page_box = _add_page(page.page_id, page.title)
         for idx, group in enumerate(page.groups):
             if idx > 0:
                 page_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
@@ -294,11 +309,34 @@ def create_settings_dialog(
                     setters,
                     widgets_by_key,
                     labels_by_key,
+                    defaults=defaults,
                 )
             )
 
-        page_containers[page.page_id] = page_box
-        stack.add_titled(scrolled, page.page_id, page.title)
+    for target_page_id, group in extra_groups:
+        target_box = page_containers.get(target_page_id)
+        if target_box is None:
+            page_title = (
+                "Plugins"
+                if target_page_id == "plugins"
+                else target_page_id.replace("_", " ").title()
+            )
+            target_box = _add_page(target_page_id, page_title)
+        else:
+            target_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        target_box.append(
+            _create_group_widget(
+                dialog,
+                group,
+                config_constants,
+                getters,
+                setters,
+                widgets_by_key,
+                labels_by_key,
+                defaults=defaults,
+            )
+        )
+        all_fields.extend(group.fields)
 
     # Display active autosave & rolling backup folder paths on the Files & Recovery page.
     files_box = page_containers.get("files")
@@ -351,7 +389,7 @@ def create_settings_dialog(
         proj_lbl.set_xalign(0.0)
         proj_lbl.set_hexpand(True)
         proj_lbl.set_tooltip_text(
-            "Also deduct the stair opening from the ceiling takeoff of rooms on "
+            "Also deduct the stair opening from the ceiling area of rooms on "
             "the level below. Saved with the project."
         )
         proj_grid.attach(proj_lbl, 0, 0, 1, 1)
@@ -361,7 +399,7 @@ def create_settings_dialog(
 
     # Wire dependent controls (e.g., AUTO_SAVE_INTERVAL depends on ENABLE_AUTO_SAVE).
     dependent_fields = [
-        field for field in iter_setting_fields() if field.depends_on is not None
+        field for field in all_fields if field.depends_on is not None
     ]
 
     def _sync_dependencies() -> None:
@@ -383,17 +421,16 @@ def create_settings_dialog(
     _sync_dependencies()
 
     def _on_restore_defaults(_btn: Gtk.Button) -> None:
-        for field in iter_setting_fields():
+        for field in all_fields:
             setter = setters.get(field.key)
             if setter is not None:
-                setter(app_config.DEFAULT_SETTINGS.get(field.key))
+                setter(defaults.get(field.key))
         _sync_dependencies()
 
     restore_btn.connect("clicked", _on_restore_defaults)
 
     def _apply_changes() -> None:
-        defaults = app_config.DEFAULT_SETTINGS
-        for field in iter_setting_fields():
+        for field in all_fields:
             getter = getters.get(field.key)
             if getter is None:
                 continue

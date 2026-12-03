@@ -31,6 +31,12 @@ def get_backups_dir(config_dir: str | Path | None = None) -> Path:
     return base / "backups"
 
 
+def get_plugins_dir(config_dir: str | Path | None = None) -> Path:
+    """Return the user plugin directory path."""
+    base = Path(config_dir) if config_dir is not None else Path(get_config_dir())
+    return base / "plugins"
+
+
 # Use platform-appropriate writable config directory for user settings
 CONFIG_DIR = get_config_dir()
 CONFIG_FILE = os.path.join(CONFIG_DIR, "settings.json")
@@ -51,9 +57,6 @@ DEFAULT_SETTINGS = {
     "ADD_TEXT_LABEL": "Add Text",
     "ADD_CIRCLE_LABEL": "Add Circle",
     "ADD_ARC_LABEL": "Add Arc",
-    "MANAGE_MATERIALS_LABEL": "Manage Materials",
-    "ESTIMATE_MATERIALS_LABEL": "Estimate Materials",
-    "ESTIMATE_COST_LABEL": "Estimate Cost",
     "SETTINGS_LABEL": "Settings",
     "HELP_LABEL": "Help",
     "SETTINGS_TITLE": "Settings",
@@ -96,10 +99,6 @@ DEFAULT_SETTINGS = {
     "FONT_SIZE_DIMENSIONS": 12,
     "DEFAULT_FILE_FORMAT": "esk",
     "ENABLE_PDF_EXPORT_OPTIONS": True,
-    "INCLUDE_COST_ESTIMATE_IN_EXPORT": True,
-    "DEFAULT_MATERIAL_COST_UNIT": "per sq ft",
-    "LABOR_COST_PER_HOUR": 50.0,
-    "TAX_RATE_PERCENTAGE": 8.0,
     "ALLOW_CURVED_WALLS": False,
     "DEFAULT_INTERIOR_WALL_MATERIAL": "Drywall",
     "DEFAULT_EXTERIOR_WALL_MATERIAL": "Brick",
@@ -116,25 +115,6 @@ DEFAULT_SETTINGS = {
     "SHOW_PROPERTIES_PANEL": True,
     "LAYERS_PROPERTIES_SPLIT": 200,
     "JOINT_SNAP_TOLERANCE": 1,
-    "MAX_WALL_PLATE_INCHES": 192,
-    "DEFAULT_STUD_SPACING": 16.0,
-    "SHEATHING_WIDTH_FT": 4.0,
-    "SHEATHING_HEIGHT_FT": 8.0,
-    "SHEATHING_THICKNESS": '7/16"',
-    "SHEATHING_MATERIAL_TYPE": "OSB",
-    "HOUSEWRAP_ROLL_WIDTH_FT": 9.0,
-    "HOUSEWRAP_ROLL_LENGTH_FT": 150.0,
-    "HOUSEWRAP_OVERLAP_PCT": 10.0,
-    "ROOF_FRAMING_TYPE": "truss",
-    "ROOF_RAFTER_SPACING_IN": 16.0,
-    "ROOF_USE_LVL_RIDGE": False,
-    "ROOF_WASTE_PCT": 10.0,
-    "FLOORING_WASTE_PCT": 10.0,
-    "CEILING_WASTE_PCT": 10.0,
-    "CONCRETE_WASTE_PCT": 5.0,
-    "ROOF_SHEATHING_THICKNESS": '5/8"',
-    "ROOF_SHEATHING_TYPE": "OSB",
-    "TAKEOFF_CEILING_TYPE": "vaulted",
     "LAYER_FOCUS_MODE": False,
     "BLENDER_EXECUTABLE": "",
     "BLENDER_ASSET_SOURCE": "estisketch",

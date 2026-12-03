@@ -7,10 +7,10 @@
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch
 *Goal: Separate existing Pro features into the private `estisketch-pro` plugin repository and launch the $99–$149 one-time Pro edition (waste-optimized takeoffs, bid pricing, PDF plan sets, DXF/Excel exports).*
-- [ ] **Open-Core Plugin Host API & `.esk` Extension Passthrough (`EstiSketch` public MIT repo):** Build `src/EstiSketch/plugins/` (`PluginContext`, `estisketch.plugins` entry-point & user plugin folder discovery, menu/action/toolbar/dock/exporter registration hooks) and non-destructive `extensions/<plugin_id>/` passthrough in `esk_archive.py` / `project_io.py`.
-- [ ] **Decouple & Separate Existing Pro Modules into Private `estisketch-pro` Repo:**
-  - Extract shared Free helpers out of Pro packages: `resolve_stroke_width` (`Printing/print_settings.py` → `Canvas/stroke_utils.py`), `_print_state` & `content_bounds` (`Printing/print_renderer.py` → `Canvas/export_bounds.py`), and replace `format_ft_in` in `Dialogs/properties_dock.py` with `measurement_utils.py`.
-  - Migrate `Takeoff/`, `TakeoffEngine/`, `Printing/`, `floor_plan_generator/`, and `Dialogs/{takeoff_dialog,estimate_materials,manage_materials,estimate_cost,floor_plan_generator_dialog}.py` (plus their unit tests & `reportlab` dependency) into the private `estisketch-pro` repository, wiring them back via `estisketch.plugins` hooks so public `EstiSketch` stays 100% clean MIT Free.
+- [x] **Open-Core Plugin Host API & `.esk` Extension Passthrough (`EstiSketch` public MIT repo):** Build `src/EstiSketch/plugins/` (`PluginContext`, `estisketch.plugins` entry-point & user plugin folder discovery, menu/action/toolbar/settings/shortcut registration hooks) and non-destructive `<PluginExtensions>` / `extensions/<plugin_id>/` passthrough in `esk_archive.py` / `project_io.py`.
+- [ ] **Decouple & Separate Existing Pro Modules into `estisketch-pro` Repo:**
+  - [x] Migrate Material Estimator (`Takeoff/`, `TakeoffEngine/`, `Dialogs/{takeoff_dialog,estimate_materials,manage_materials,estimate_cost}.py`, `Resources/framing.py`, icons, and takeoff unit tests) into sibling `estisketch-pro` wired via `estisketch.plugins`, and extract `format_ft_in` into `measurement_utils.py`.
+  - [ ] When ready for full Stage 2 Pro separation, extract `resolve_stroke_width` (`Printing/print_settings.py` → `Canvas/stroke_utils.py`), `_print_state` & `content_bounds` (`Printing/print_renderer.py` → `Canvas/export_bounds.py`), and migrate `Printing/` (with `reportlab`) and `floor_plan_generator/` into `estisketch-pro`.
 - [ ] (`estisketch-pro`) Consolidate `Takeoff/` (`building_takeoff.py`) and `TakeoffEngine/` into one canonical takeoff pipeline with lumber-waste cut-list minimization (`lumber.py`).
 - [ ] (`estisketch-pro`) Cost, Labor & Markup Pricing Engine (replace `"Coming Soon"` stub in `estimate_cost.py` with editable unit costs, labor rates, waste/tax/overhead/markup rules, and contractor vs. client bid views).
 - [ ] (`estisketch-pro`) DXF import and export (2D floor plan CAD interoperability).
@@ -98,6 +98,10 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Open-Core Plugin Host API & Material Estimator Split (`estisketch-pro`) (2026-12-02)
+- [x] Split the Material Estimator (`Takeoff/`, `TakeoffEngine/`, `Resources/framing.py`, `Dialogs/{takeoff_dialog,estimate_materials,manage_materials,estimate_cost}.py`, estimator toolbar icons, and takeoff unit tests) out of `EstiSketch` into sibling repository `/home/andrew/Documents/Python_Projects/estisketch-pro` (`estisketch_pro`), while keeping `Printing/` and `floor_plan_generator/` in Free for now (2026-12-02).
+- [x] Built the headless Open-Core Plugin Host API (`src/EstiSketch/plugins/api.py`, `manager.py`, `__init__.py`) with `estisketch.plugins` entry-point and user plugin folder discovery, plugin registration hooks in `toolbar.py`, `file_menu.py`, `Dialogs/settings_ui.py`, and `main.py`, and non-destructive `<TakeoffState>`, `<PluginExtensions>`, and `.esk` `extensions/<plugin_id>/` round-trip passthrough (`Canvas/canvas_area.py`, `Canvas/project_reset.py`, `project_io.py`, `esk_archive.py`), plus extracted `format_ft_in` into `src/EstiSketch/measurement_utils.py` (`Dialogs/properties_dock.py`) and added regression suites in `tests/test_plugin_host.py` and `estisketch-pro/tests/test_plugin_integration.py` (2026-12-02).
+
 ### Release `0.6.0-beta` Version Bump & Linux Installers (2026-12-02)
 - [x] Bumped release version to `0.6.0-beta` (`0.6.0b0` / `0.6.0~beta`) across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `README.md`, and `tests/test_basic.py`, verified packaging preflight checks (`version_consistency`, `packaging_manifests`, `rust_fmt`, `rust_clippy`, `rust_test`, `build_native_3d`, `flake8`), updated `RELEASE_NOTES.md` for `0.5.0-beta` and `0.6.0-beta`, and built and smoke-verified `dist/estisketch_0.6.0~beta_amd64.deb` and `dist/EstiSketch-0.6.0-beta-x86_64.AppImage` via `packaging/qa_packaging.py` (2026-12-02).
 

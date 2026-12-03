@@ -80,3 +80,19 @@ def parse_distance(text: str) -> float:
     if value <= 0:
         raise ValueError("Distance must be greater than zero.")
     return value
+
+
+def format_ft_in(inches: float) -> str:
+    """Format a length in inches as a feet-and-inches string (e.g. ``6' 2"``)."""
+    total_inches = round(float(inches), 2)
+    sign = "-" if total_inches < 0 else ""
+    abs_inches = abs(total_inches)
+    feet = int(abs_inches // 12.0)
+    rem_inches = abs_inches % 12.0
+    if abs(rem_inches - round(rem_inches)) < 0.05:
+        rounded_rem = int(round(rem_inches))
+        if rounded_rem >= 12:
+            feet += 1
+            rounded_rem = 0
+        return f"{sign}{feet}' {rounded_rem}\""
+    return f"{sign}{feet}' {rem_inches:.1f}\""

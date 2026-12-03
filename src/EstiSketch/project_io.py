@@ -807,6 +807,16 @@ def build_project_xml_tree(
         ps_elem = ET.SubElement(root, "PrintSettings")
         ps_elem.text = json.dumps(print_settings, sort_keys=True)
 
+    # Save opaque plugin XML/string extensions non-destructively
+    plugin_xml_ext = getattr(canvas, "plugin_xml_extensions", None)
+    if isinstance(plugin_xml_ext, dict) and plugin_xml_ext:
+        pe_elem = ET.SubElement(root, "PluginExtensions")
+        for plugin_id in sorted(plugin_xml_ext.keys()):
+            payload = plugin_xml_ext[plugin_id]
+            if plugin_id and payload is not None:
+                ext_child = ET.SubElement(pe_elem, "Extension", {"id": str(plugin_id)})
+                ext_child.text = str(payload)
+
     return (root, blueprint_files, asset_files)
 
 
@@ -1824,6 +1834,16 @@ def load_project_xml_root(
                 canvas.print_settings = loaded_ps
         except (ValueError, TypeError):
             pass
+
+    # Restore opaque plugin XML/string extensions non-destructively
+    restored_xml_ext: dict[str, str] = {}
+    pe_elem = root.find("PluginExtensions")
+    if pe_elem is not None:
+        for ext_child in pe_elem.findall("Extension"):
+            ext_id = ext_child.get("id", "").strip()
+            if ext_id and ext_child.text is not None:
+                restored_xml_ext[ext_id] = ext_child.text
+    canvas.plugin_xml_extensions = restored_xml_ext
 
     # Return the saved window size.
     return window_width, window_height

@@ -1,10 +1,22 @@
+from __future__ import annotations
+
 import os
-from gi.repository import Gtk
+from typing import Sequence
+
 import gi
-gi.require_version('Gtk', '4.0')
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk  # noqa: E402
+
+from .plugins.api import ToolbarButtonSpec  # noqa: E402
 
 
-def create_toolbar(config_constants, callbacks=None, canvas=None):
+def create_toolbar(
+    config_constants,
+    callbacks=None,
+    canvas=None,
+    plugin_buttons: Sequence[ToolbarButtonSpec] = (),
+):
     if callbacks is None:
         callbacks = {}
     tb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -172,21 +184,33 @@ def create_toolbar(config_constants, callbacks=None, canvas=None):
 
     tb.append(Gtk.Separator.new(Gtk.Orientation.VERTICAL))
 
-    # Group 3: Right-side buttons
-    tool_buttons["manage_materials"] = create_icon_button(
-        "manage_materials", f"{config_constants.MANAGE_MATERIALS_LABEL} (Ctrl+M)")
-    tool_buttons["estimate_materials"] = create_icon_button(
-        "estimate_materials", f"{config_constants.ESTIMATE_MATERIALS_LABEL} (Ctrl+Shift+M)")
-    tool_buttons["estimate_cost"] = create_icon_button(
-        "estimate_cost", f"{config_constants.ESTIMATE_COST_LABEL} (Ctrl+Shift+C)")
+    # Group 3: Right-side plugin buttons (if any) + Settings & Help
+    ordered_plugins = sorted(plugin_buttons, key=lambda b: (b.order, b.button_id))
+    for spec in ordered_plugins:
+        button = Gtk.Button()
+        if spec.icon_path and os.path.isfile(spec.icon_path):
+            image = Gtk.Image.new_from_file(spec.icon_path)
+            image.set_pixel_size(24)
+            button.set_child(image)
+        elif spec.icon_name:
+            image = Gtk.Image.new_from_icon_name(spec.icon_name)
+            image.set_pixel_size(24)
+            button.set_child(image)
+        else:
+            button.set_label(spec.label)
+        button.set_tooltip_text(spec.tooltip or spec.label)
+        button.connect("clicked", spec.callback)
+        tool_buttons[spec.button_id] = button
+        tb.append(button)
+
+    if ordered_plugins:
+        tb.append(Gtk.Separator.new(Gtk.Orientation.VERTICAL))
+
     settings_button = create_icon_button(
         "settings", f"{config_constants.SETTINGS_LABEL} (Ctrl+,)")
     help_button = create_icon_button(
         "help", f"{config_constants.HELP_LABEL} (F1)")
 
-    tb.append(tool_buttons["manage_materials"])
-    tb.append(tool_buttons["estimate_materials"])
-    tb.append(tool_buttons["estimate_cost"])
     tb.append(settings_button)
     tb.append(help_button)
 

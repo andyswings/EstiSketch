@@ -36,7 +36,7 @@ def test_config_load_merges_defaults(tmp_path, monkeypatch):
 
     assert loaded["UNITS"] == "metric"
     assert loaded["WINDOW_WIDTH"] == 1280
-    assert loaded["FLOORING_WASTE_PCT"] == config.DEFAULT_SETTINGS["FLOORING_WASTE_PCT"]
+    assert loaded["AUTO_SAVE_INTERVAL"] == config.DEFAULT_SETTINGS["AUTO_SAVE_INTERVAL"]
 
 
 def test_config_save_creates_parent_dirs(tmp_path, monkeypatch):

@@ -37,11 +37,6 @@ from EstiSketch.Dialogs.fixture_browser import FixtureBrowserDialog, KitchenLayo
 from EstiSketch.Dialogs.layers_panel import LayersPanel
 from EstiSketch.Dialogs.properties_dock import PropertiesDock
 from EstiSketch.Printing.print_renderer import PrintSettings, export_svg
-from EstiSketch.Takeoff.building_takeoff import (
-    extract_fixtures_takeoff,
-    generate_fixtures_report,
-    get_supplier_quote_items,
-)
 from EstiSketch.project_io import open_project, save_project
 
 
@@ -369,45 +364,20 @@ def test_dialogs_properties_dock_layers_and_xml_roundtrip(tmp_path):
     assert r1.custom_name == "Island Base"
 
 
-def test_fixtures_takeoff_and_supplier_quotes():
-    canvas = _make_canvas()
-    # Two 36" base cabinets with 24" depth + 1" overhang -> 36*(24+1)/144 = 6.25 sq ft each = 12.5 sq ft
-    b1 = Fixture(symbol_type="base_cabinet", x=18.0, y=12.0, width=36.0, depth=24.0, countertop_material="quartz", countertop_overhang=1.0)
-    b2 = Fixture(symbol_type="base_cabinet", x=54.0, y=12.0, width=36.0, depth=24.0, countertop_material="quartz", countertop_overhang=1.0)
-    u1 = Fixture(symbol_type="upper_cabinet", x=18.0, y=6.0, width=36.0, depth=12.0)
-    t1 = Fixture(symbol_type="tall_pantry", x=90.0, y=12.0, width=24.0, depth=24.0)
-    # L-corner cabinet (36x36 minus 12x12 inner notch = 8.0 sq ft, 4.0 LF)
-    c1 = Fixture(symbol_type="corner_base_cabinet", x=150.0, y=18.0, width=36.0, depth=36.0, countertop_material="quartz", countertop_overhang=0.0)
-    wc = Fixture(symbol_type="toilet", x=200.0, y=50.0)
-    # Furniture items should be excluded from construction takeoff/quotes
-    sofa = Fixture(symbol_type="sofa", x=300.0, y=50.0)
-    bed = Fixture(symbol_type="bed_queen", x=300.0, y=150.0)
-    canvas.fixtures.extend([b1, b2, u1, t1, c1, wc, sofa, bed])
-
-    summary = extract_fixtures_takeoff(canvas)
-    assert summary["total_fixtures"] == 6
-
-    # Verify preview icon rendering succeeds for all catalog symbols including furniture
+def test_furniture_preview_icons_render() -> None:
+    """Verify preview icon rendering succeeds for furniture catalog symbols."""
     surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 64, 64)
     cr = cairo.Context(surf)
-    for sym in ("sofa", "bed_king", "dining_table", "desk", "office_chair", "tv_console", "bookshelf"):
+    for sym in (
+        "sofa",
+        "bed_king",
+        "dining_table",
+        "desk",
+        "office_chair",
+        "tv_console",
+        "bookshelf",
+    ):
         draw_fixture_preview_icon(cr, sym, 64, 64)
-    assert pytest.approx(summary["base_cabinet_lf"], rel=1e-3) == 10.0
-    assert pytest.approx(summary["upper_cabinet_lf"], rel=1e-3) == 3.0
-    assert summary["tall_cabinet_count"] == 1
-    assert pytest.approx(summary["countertop_sqft_by_material"]["quartz"], rel=1e-3) == 20.5
-
-    report = generate_fixtures_report(canvas)
-    assert "ARCHITECTURAL FIXTURES, CABINETRY & APPLIANCE SCHEDULE" in report
-    assert "Quartz" in report
-
-    quotes = get_supplier_quote_items(canvas, {})
-    by_desc = {q["description"]: q for q in quotes}
-    assert pytest.approx(by_desc["Base Cabinets / Vanities"]["qty"], rel=1e-3) == 10.0
-    assert pytest.approx(by_desc["Upper Wall Cabinets"]["qty"], rel=1e-3) == 3.0
-    assert by_desc["Tall Pantry Cabinets"]["qty"] == 1
-    assert by_desc["Countertop (Quartz)"]["qty"] == 23  # ceil(20.5 * 1.10)
-    assert by_desc["Toilet (Water Closet)"]["qty"] == 1
 
 
 def test_corner_snapping_room_edge_snapping_and_run_face_alignment():

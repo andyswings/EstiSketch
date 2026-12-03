@@ -479,21 +479,6 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                     ),
                 ),
             ),
-            SettingGroup(
-                title="Takeoff Defaults",
-                fields=(
-                    SettingField(
-                        key="TAKEOFF_CEILING_TYPE",
-                        label="Default ceiling type",
-                        kind="choice",
-                        tooltip="Default ceiling assumption used in material takeoffs.",
-                        choices=(
-                            ("vaulted", "Vaulted"),
-                            ("flat", "Flat"),
-                        ),
-                    ),
-                ),
-            ),
         ),
     ),
     SettingsPage(

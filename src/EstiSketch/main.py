@@ -19,10 +19,6 @@ from .file_menu import create_file_menu
 from .Dialogs.properties_dock import PropertiesDock
 from .Dialogs import about_dialog
 from .Dialogs import help_dialog
-from .Dialogs import estimate_cost
-from .Dialogs import estimate_materials
-from .Dialogs import takeoff_dialog
-from .Dialogs import manage_materials
 from .Dialogs import settings_ui
 from .Dialogs import recovery_dialog  # noqa: E402
 from .Dialogs import bug_report_dialog  # noqa: E402
@@ -42,6 +38,7 @@ from . import blender_bridge
 from .blender_bridge.live_delta import DeltaWatcher, apply_live_delta
 from . import esk_archive
 from . import native_3d
+from .plugins import PluginContext, PluginManager, set_active_plugin_manager
 from .View3D import Viewport3DWidget
 from types import SimpleNamespace
 
@@ -108,6 +105,8 @@ class EstimatorApp(Gtk.Application):
         self._last_autosaved_revision: int = 0
         self._help_window: Optional[Gtk.Window] = None
         self._summary_window: Optional[Gtk.Window] = None
+        self.plugin_manager: Optional[PluginManager] = None
+        self.plugin_context: Optional[PluginContext] = None
 
     def do_startup(self) -> None:
         """
@@ -311,8 +310,26 @@ class EstimatorApp(Gtk.Application):
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.window.set_child(vbox)
 
+        self.canvas = canvas_area.create_canvas_area(self.config)
+        self.plugin_context = PluginContext(
+            app=self,
+            window=self.window,
+            canvas=self.canvas,
+            config=self.config,
+        )
+        self.plugin_manager = PluginManager()
+        self.plugin_manager.load_all(self.plugin_context)
+        set_active_plugin_manager(self.plugin_manager)
+        for menu_spec in self.plugin_context.menu_items:
+            plugin_action = Gio.SimpleAction.new(menu_spec.action_name, None)
+            plugin_action.connect("activate", menu_spec.callback)
+            self.add_action(plugin_action)
+
         # Create the file menu button and add it at the top
-        file_menu_button = create_file_menu(self)
+        file_menu_button = create_file_menu(
+            self,
+            plugin_items=self.plugin_context.menu_items,
+        )
         # save a reference so we can anchor the recent‑files popover
         self.file_menu_button = file_menu_button
         # Top header bar with file menu on the left and 2D | Split | 3D switcher centered.
@@ -339,7 +356,6 @@ class EstimatorApp(Gtk.Application):
         header_box.set_center_widget(view_switcher)
         vbox.append(header_box)
 
-        self.canvas = canvas_area.create_canvas_area(self.config)
         self.viewport_3d = Viewport3DWidget(
             self.canvas,
             on_export_glb=self.show_export_glb_dialog,
@@ -498,7 +514,15 @@ class EstimatorApp(Gtk.Application):
         }
 
         toolbar_box, self.tool_buttons, extra_buttons, self.toolset_info = toolbar.create_toolbar(
-            self.config, callbacks, self.canvas)
+            self.config,
+            callbacks,
+            self.canvas,
+            plugin_buttons=(
+                self.plugin_context.toolbar_buttons
+                if self.plugin_context is not None
+                else ()
+            ),
+        )
         vbox.append(toolbar_box)
 
         # Clicking an already-active fixture or layout button re-presents its palette/dialog
@@ -579,12 +603,6 @@ class EstimatorApp(Gtk.Application):
             "clicked", lambda btn: self.canvas.undo())
         self.tool_buttons["redo"].connect(
             "clicked", lambda btn: self.canvas.redo())
-        self.tool_buttons["manage_materials"].connect(
-            "clicked", self.on_manage_materials_clicked)
-        self.tool_buttons["estimate_materials"].connect(
-            "clicked", self.on_estimate_materials_clicked)
-        self.tool_buttons["estimate_cost"].connect(
-            "clicked", self.on_estimate_cost_clicked)
         self.tool_buttons["zoom_in"].connect(
             "clicked", self.on_zoom_in_clicked)
         self.tool_buttons["zoom_out"].connect(
@@ -859,9 +877,10 @@ class EstimatorApp(Gtk.Application):
         Returns True if the key event was handled and should not propagate further,
         otherwise returns False.
         """
-        keyname = Gdk.keyval_name(keyval).lower()
-        ctrl_pressed = state & Gdk.ModifierType.CONTROL_MASK
-        shift_pressed = state & Gdk.ModifierType.SHIFT_MASK
+        keyname = (Gdk.keyval_name(keyval) or "").lower()
+        ctrl_pressed = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        shift_pressed = bool(state & Gdk.ModifierType.SHIFT_MASK)
+        alt_pressed = bool(state & Gdk.ModifierType.ALT_MASK)
 
         if not ctrl_pressed and not shift_pressed:
             if keyname == "v":
@@ -1109,9 +1128,6 @@ class EstimatorApp(Gtk.Application):
             elif keyname == "o":
                 self.show_open_dialog()
                 return True
-            elif keyname == "m":
-                self.on_manage_materials_clicked(None)
-                return True
             elif keyname == "comma":
                 self.on_settings_clicked(None)
                 return True
@@ -1133,15 +1149,9 @@ class EstimatorApp(Gtk.Application):
                 return True
 
         if ctrl_pressed and shift_pressed:
-            if keyname == "m":
-                self.on_estimate_materials_clicked(None)
-                return True
-            elif keyname == "g":
+            if keyname == "g":
                 if hasattr(self.canvas, "ungroup_selected"):
                     self.canvas.ungroup_selected()
-                return True
-            elif keyname == "c":
-                self.on_estimate_cost_clicked(None)
                 return True
             elif keyname == "s":
                 self.show_save_as_dialog()
@@ -1152,6 +1162,17 @@ class EstimatorApp(Gtk.Application):
             elif keyname == "n":
                 self.on_generate_floor_plan(None, None)
                 return True
+
+        if self.plugin_context is not None:
+            for shortcut in self.plugin_context.shortcuts:
+                if (
+                    shortcut.key.lower() == keyname
+                    and bool(shortcut.ctrl) == ctrl_pressed
+                    and bool(shortcut.shift) == shift_pressed
+                    and bool(shortcut.alt) == alt_pressed
+                ):
+                    shortcut.callback()
+                    return True
 
         return False
 
@@ -1534,8 +1555,23 @@ class EstimatorApp(Gtk.Application):
         application and canvas preferences. Changes are applied when the dialog
         is accepted.
         """
+        extra_groups = (
+            self.plugin_context.settings_groups
+            if self.plugin_context is not None
+            else ()
+        )
+        extra_defaults = (
+            self.plugin_context.settings_defaults
+            if self.plugin_context is not None
+            else None
+        )
         dialog = settings_ui.create_settings_dialog(
-            self.window, self.config, self.canvas)
+            self.window,
+            self.config,
+            self.canvas,
+            extra_groups=extra_groups,
+            extra_defaults=extra_defaults,
+        )
         dialog.connect("response", self.on_settings_response)
         dialog.present()
 
@@ -1554,50 +1590,6 @@ class EstimatorApp(Gtk.Application):
             config.save_config(self.config.__dict__)
             self._configure_autosave_timer()
         dialog.destroy()
-
-    def on_manage_materials_clicked(self, button: Gtk.Button, *args) -> None:
-        """
-        Open the material management dialog.
-
-        Presents a dialog for creating, editing, or removing material definitions
-        used by the application.
-        """
-        dialog = manage_materials.create_manage_materials_dialog(
-            self.window, self.config, self.canvas)
-        dialog.connect("response", self.on_manage_materials_response)
-        dialog.present()
-
-    def on_manage_materials_response(self, dialog: Gtk.Dialog, response: Gtk.ResponseType) -> None:
-        """
-        Handle the response from the material management dialog.
-
-        Saves updated configuration values when the dialog is accepted and
-        closes the dialog in all cases.
-        """
-        if response == Gtk.ResponseType.OK:
-            config.save_config(self.config.__dict__)
-        dialog.destroy()
-
-    def on_estimate_materials_clicked(self, button: Gtk.Button, *args) -> None:
-        """
-        Open the material estimation dialog backed by TakeoffEngine.
-
-        Presents an interactive window displaying computed quantities,
-        editable overrides, project assumptions, sanity checks, and exports.
-        """
-        dialog = takeoff_dialog.create_takeoff_dialog(
-            self.window, self.canvas)
-        dialog.present()
-
-    def on_estimate_cost_clicked(self, button: Gtk.Button) -> None:
-        """
-        Open the cost estimation dialog.
-
-        Presents a dialog that calculates and displays estimated costs based
-        on the current canvas contents.
-        """
-        dialog = estimate_cost.create_estimate_cost_dialog(self.window)
-        dialog.present()
 
     def on_about_clicked(self, *_args: object) -> None:
         """Open the modal About EstiSketch dialog displaying version info."""
@@ -2370,6 +2362,9 @@ class EstimatorApp(Gtk.Application):
         This method overrides Gtk.Application.do_shutdown() to save recent
         files to the configuration before shutting down the application.
         """
+        if self.plugin_manager is not None:
+            self.plugin_manager.unload_all()
+            set_active_plugin_manager(None)
         self._stop_autosave_timer()
         self._stop_blender_watcher()
         self.autosave_manager.clear_session_autosave()
