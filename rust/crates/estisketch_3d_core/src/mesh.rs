@@ -31,6 +31,15 @@ pub enum MaterialStyle {
     Shingle = 6,
     Glass = 7,
     Concrete = 8,
+    Herringbone = 9,
+    Chevron = 10,
+    TileOffsetHalf = 11,
+    TileOffsetThird = 12,
+    TileHex = 13,
+    TileBasketweave = 14,
+    CarpetPlush = 15,
+    CarpetWeave = 16,
+    VinylPlank = 17,
 }
 
 /// Architectural PBR surface definition.

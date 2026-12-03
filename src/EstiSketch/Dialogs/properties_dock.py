@@ -2843,8 +2843,11 @@ class DoorPropertiesWidget(Gtk.Box):
         # Use first door as reference for displaying values
         wall, first_door, ratio = door_items[0]
 
-        # Door Type
-        idx = self._find_combo_index(self.type_combo, first_door.door_type)
+        # Door Type (normalize legacy underscore variants such as double_bi-fold)
+        door_type = (getattr(first_door, "door_type", "single") or "single").strip().replace("_", " ")
+        if door_type.lower() == "door frame":
+            door_type = "frame"
+        idx = self._find_combo_index(self.type_combo, door_type)
         self.type_combo.set_active(idx)
 
         # Width

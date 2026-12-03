@@ -807,6 +807,11 @@ class Viewport3DWidget(Gtk.Overlay):
         session = self._session
         if session is None:
             return False
+        ctrl_mask = (
+            Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK | Gdk.ModifierType.SUPER_MASK
+        )
+        if state & ctrl_mask:
+            return False
         is_shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
         is_alt = bool(state & Gdk.ModifierType.ALT_MASK)
 

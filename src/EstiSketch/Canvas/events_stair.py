@@ -53,7 +53,8 @@ class CanvasStairEventsMixin:
             riser_height=riser_height,
             num_steps=num_steps,
             tread_depth=tread_depth,
-            total_run=total_run
+            total_run=total_run,
+            has_opening_railing=True,
         )
         
         self.action_state = "adding_stair_direction"

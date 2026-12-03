@@ -67,6 +67,111 @@ class CanvasSelectionMixin:
     drag_start_x: float
     drag_start_y: float
 
+    @staticmethod
+    def _hit_test_stair_at_point(stair: Any, mx: float, my: float) -> bool:
+        """Return True if model-space point ``(mx, my)`` hits ``stair``."""
+        start_x, start_y = stair.start_point
+        angle = stair.direction_angle
+        width = stair.width
+        stair_type = getattr(stair, 'stair_type', 'straight')
+
+        cos_a = math.cos(-angle)
+        sin_a = math.sin(-angle)
+        dx = mx - start_x
+        dy = my - start_y
+        local_x = dx * cos_a - dy * sin_a
+        local_y = dx * sin_a + dy * cos_a
+        half_width = width / 2.0
+
+        if stair_type == 'straight':
+            run = stair.total_run
+            return 0 <= local_x <= run and -half_width <= local_y <= half_width
+
+        if stair_type == 'L-shaped':
+            from .winder_geometry import l_stair_layout
+            lay = l_stair_layout(
+                stair.num_steps,
+                getattr(stair, 'steps_before_landing', 0),
+                stair.tread_depth,
+                getattr(stair, 'landing_depth', 36.0),
+                width,
+                getattr(stair, 'winder_count', 0),
+            )
+            run_before = lay["run_before"]
+            run_after = lay["run_after"]
+            landing_depth = lay["landing_depth"]
+            turn_dir = getattr(stair, 'turn_direction', 'left')
+
+            if 0 <= local_x <= run_before and -half_width <= local_y <= half_width:
+                return True
+            landing_x = run_before
+            if landing_x <= local_x <= landing_x + landing_depth and -half_width <= local_y <= half_width:
+                return True
+            if turn_dir == 'left':
+                ox = landing_x + landing_depth - half_width
+                oy = -half_width
+                dx2 = local_x - ox
+                dy2 = local_y - oy
+                f2_x = -dy2
+                f2_y = dx2
+            else:
+                ox = landing_x + landing_depth - half_width
+                oy = half_width
+                dx2 = local_x - ox
+                dy2 = local_y - oy
+                f2_x = dy2
+                f2_y = -dx2
+            return 0 <= f2_x <= run_after and -half_width <= f2_y <= half_width
+
+        if stair_type == 'U-shaped':
+            total_steps = stair.num_steps
+            steps_before_landing = getattr(stair, 'steps_before_landing', 0)
+            if steps_before_landing <= 0 or steps_before_landing >= total_steps:
+                steps_before = total_steps // 2
+            else:
+                steps_before = steps_before_landing
+            tread_depth = stair.tread_depth
+            run_before = (steps_before - 1) * tread_depth
+            run_after = (total_steps - steps_before - 1) * tread_depth
+            landing_depth = getattr(stair, 'landing_depth', 36.0)
+            turn_dir = getattr(stair, 'turn_direction', 'left')
+            well = getattr(stair, 'inner_radius', 0.0)
+
+            if 0 <= local_x <= run_before and -half_width <= local_y <= half_width:
+                return True
+            lx_min = run_before
+            lx_max = run_before + landing_depth
+            if turn_dir == 'left':
+                ly_min = -half_width - well - width
+                ly_max = half_width
+            else:
+                ly_min = -half_width
+                ly_max = half_width + well + width
+            if lx_min <= local_x <= lx_max and ly_min <= local_y <= ly_max:
+                return True
+            fx_max = run_before
+            fx_min = run_before - run_after
+            fy_c = -(width + well) if turn_dir == 'left' else (width + well)
+            return fx_min <= local_x <= fx_max and (fy_c - half_width) <= local_y <= (fy_c + half_width)
+
+        if stair_type == 'spiral':
+            inner = getattr(stair, 'inner_radius', 6.0)
+            outer = inner + width
+            dist_sq = local_x * local_x + local_y * local_y
+            if inner * inner <= dist_sq <= outer * outer:
+                pt_angle = math.atan2(local_y, local_x)
+                rot_rad = math.radians(getattr(stair, 'rotation_degrees', 270.0))
+                turn_dir = getattr(stair, 'turn_direction', 'left')
+                if turn_dir == 'left':
+                    if pt_angle > 0:
+                        pt_angle -= 2 * math.pi
+                    return -rot_rad <= pt_angle <= 0.1
+                if pt_angle < 0:
+                    pt_angle += 2 * math.pi
+                return -0.1 <= pt_angle <= rot_rad
+
+        return False
+
     def _selection_contains_item(self, candidate: dict) -> bool:
         """Return True if ``candidate`` (or its enclosing room/opening vertices) is selected."""
         ctype = candidate.get("type")
@@ -511,6 +616,50 @@ class CanvasSelectionMixin:
                             break
                     if selected_item:
                         break
+
+        # Prioritize vertex handles of already-selected floor openings and rooms over surrounding walls.
+        if selected_item is None:
+            handle_hit_r = max(getattr(self, "handle_radius", 10), 12)
+            selected_openings = []
+            selected_rooms = []
+            for item in self.selected_items:
+                itype = item.get("type")
+                obj = item.get("object")
+                if itype == "floor_opening" and obj is not None:
+                    if obj not in selected_openings:
+                        selected_openings.append(obj)
+                elif itype == "opening_vertex" and isinstance(obj, tuple) and len(obj) == 2:
+                    if obj[0] not in selected_openings:
+                        selected_openings.append(obj[0])
+                elif itype == "room" and obj is not None:
+                    if obj not in selected_rooms:
+                        selected_rooms.append(obj)
+                elif itype == "vertex" and isinstance(obj, tuple) and len(obj) == 2:
+                    if obj[0] not in selected_rooms:
+                        selected_rooms.append(obj[0])
+
+            best_handle_dist = float("inf")
+            for opening in selected_openings:
+                if self.is_object_on_locked_layer(opening) or not self.is_object_on_visible_layer(opening):
+                    continue
+                for idx, pt in enumerate(getattr(opening, "points", [])):
+                    pt_widget = ((pt[0] * T) + self.offset_x, (pt[1] * T) + self.offset_y)
+                    dist_pt = math.hypot(click_pt[0] - pt_widget[0], click_pt[1] - pt_widget[1])
+                    if dist_pt < handle_hit_r and dist_pt < best_handle_dist:
+                        best_handle_dist = dist_pt
+                        selected_item = {"type": "opening_vertex", "object": (opening, idx)}
+
+            if selected_item is None:
+                best_handle_dist = float("inf")
+                for room in selected_rooms:
+                    if self.is_object_on_locked_layer(room) or not self.is_object_on_visible_layer(room):
+                        continue
+                    for idx, pt in enumerate(getattr(room, "points", [])):
+                        pt_widget = ((pt[0] * T) + self.offset_x, (pt[1] * T) + self.offset_y)
+                        dist_pt = math.hypot(click_pt[0] - pt_widget[0], click_pt[1] - pt_widget[1])
+                        if dist_pt < handle_hit_r and dist_pt < best_handle_dist:
+                            best_handle_dist = dist_pt
+                            selected_item = {"type": "vertex", "object": (room, idx)}
 
         # T = self.zoom * pixels_per_inch
         if selected_item is None:
@@ -1016,215 +1165,18 @@ class CanvasSelectionMixin:
                      break
 
 
-        # Check Stairs  
+        # Check Stairs
         if selected_item is None:
+            T = self.zoom * pixels_per_inch
+            mx = (click_pt[0] - self.offset_x) / T
+            my = (click_pt[1] - self.offset_y) / T
             for stair in getattr(self, 'stairs', []):
-                 if self.is_object_on_locked_layer(stair) or not self.is_object_on_visible_layer(stair):
-                     continue
-                 
-                 # Calculate stair bounding box/polygons based on type
-                 start_x, start_y = stair.start_point
-                 angle = stair.direction_angle
-                 width = stair.width
-                 
-                 stair_type = getattr(stair, 'stair_type', 'straight')
-                 
-                 # Transform click point to local stair coordinates
-                 # First convert device click to model coordinates
-                 T = self.zoom * pixels_per_inch
-                 mx = (click_pt[0] - self.offset_x) / T
-                 my = (click_pt[1] - self.offset_y) / T
-                 
-                 # Local: (0,0) is start_point, X is direction of ascent
-                 cos_a = math.cos(-angle)
-                 sin_a = math.sin(-angle)
-                 dx = mx - start_x
-                 dy = my - start_y
-                 local_x = dx * cos_a - dy * sin_a
-                 local_y = dx * sin_a + dy * cos_a
-                 
-                 hit = False
-                 half_width = width / 2.0
-                 
-                 if stair_type == 'straight':
-                     run = stair.total_run
-                     # Simple Hit test: 0 <= x <= run, -half <= y <= half
-                     if 0 <= local_x <= run and -half_width <= local_y <= half_width:
-                         hit = True
-                         
-                 elif stair_type == 'L-shaped':
-                     # Shared layout with the renderer (handles winders vs landing)
-                     from .winder_geometry import l_stair_layout
-                     _lay = l_stair_layout(
-                         stair.num_steps,
-                         getattr(stair, 'steps_before_landing', 0),
-                         stair.tread_depth,
-                         getattr(stair, 'landing_depth', 36.0),
-                         width,
-                         getattr(stair, 'winder_count', 0))
-                     run_before = _lay["run_before"]
-                     run_after = _lay["run_after"]
-                     landing_depth = _lay["landing_depth"]
-                     turn_dir = getattr(stair, 'turn_direction', 'left')
-                     
-                     # 1. Flight 1: Rect(0, -half, run_before, width)
-                     if 0 <= local_x <= run_before and -half_width <= local_y <= half_width:
-                         hit = True
-                     
-                     # 2. Landing
-                     # Render logic: cr.rectangle(landing_x, -half_width, landing_depth, width)
-                     # So rect is: x=[landing_x, landing_x+depth], y=[-half, +half]
-                     landing_x = run_before
-                     if not hit:
-                         if landing_x <= local_x <= landing_x + landing_depth and -half_width <= local_y <= half_width:
-                             hit = True
-                             
-                     # 3. Flight 2
-                     if not hit:
-                         # Render logic:
-                         # if left: translate(landing_x + depth - half, -half). rotate(-90)
-                         # if right: translate(landing_x + depth - half, half). rotate(90)
-                         # Draw rect(0, -half, run_after, width)
-                         
-                         if turn_dir == 'left':
-                             # Transform local_pt to F2 coords
-                             # F2 Origin in local coords:
-                             ox = landing_x + landing_depth - half_width
-                             oy = -half_width
-                             
-                             # Point relative to F2 Origin
-                             dx2 = local_x - ox
-                             dy2 = local_y - oy
-                             
-                             # Rotate -90 degrees (CW relative to standard?)
-                             # -90 rad: cos=0, sin=-1
-                             # x' = dx*0 - dy*-1 = dy
-                             # y' = dx*-1 + dy*0 = -dx
-                             f2_x = -dy2
-                             f2_y = dx2
-                             
-                             # Check if point is in draw rect: 0..run, -half..half
-                             if 0 <= f2_x <= run_after and -half_width <= f2_y <= half_width:
-                                 hit = True
-                                 
-                         else: # Right
-                             # F2 Origin:
-                             ox = landing_x + landing_depth - half_width
-                             oy = half_width
-                             
-                             dx2 = local_x - ox
-                             dy2 = local_y - oy
-                             
-                             # Rotate 90 degrees
-                             # 90 rad: cos=0, sin=1
-                             # x' = dx*0 - dy*1 = -dy
-                             # y' = dx*1 + dy*0 = dx
-                             f2_x = dy2
-                             f2_y = -dx2
-                             
-                             if 0 <= f2_x <= run_after and -half_width <= f2_y <= half_width:
-                                 hit = True
-
-                 elif stair_type == 'U-shaped':
-                     # Need params
-                     total_steps = stair.num_steps
-                     steps_before_landing = getattr(stair, 'steps_before_landing', 0)
-                     if steps_before_landing <= 0 or steps_before_landing >= total_steps:
-                         steps_before = total_steps // 2
-                     else:
-                         steps_before = steps_before_landing
-                     
-                     tread_depth = stair.tread_depth
-                     run_before = (steps_before - 1) * tread_depth
-                     run_after = (total_steps - steps_before - 1) * tread_depth
-                     
-                     landing_depth = getattr(stair, 'landing_depth', 36.0)
-                     turn_dir = getattr(stair, 'turn_direction', 'left')
-                     well = getattr(stair, 'inner_radius', 0.0)
-                     
-                     # 1. Flight 1
-                     if 0 <= local_x <= run_before and -half_width <= local_y <= half_width:
-                         hit = True
-                         
-                     # 2. Landing
-                     if not hit:
-                         lx_min = run_before
-                         lx_max = run_before + landing_depth
-                         
-                         if turn_dir == 'left':
-                             ly_min = -half_width - well - width
-                             ly_max = half_width
-                         else:
-                             ly_min = -half_width
-                             ly_max = half_width + well + width
-                             
-                         if lx_min <= local_x <= lx_max and ly_min <= local_y <= ly_max:
-                             hit = True
-                             
-                     # 3. Flight 2
-                     if not hit:
-                         # Parallel to Flight 1 (X direction) but backwards?
-                         # Render: rotate(180). Draw(0..run_after).
-                         # So it goes negative X.
-                         # Y Offset: width + well
-                         
-                         f2_len = run_after
-                         # X range: [landing_x - f2_len, landing_x] ?
-                         # Render translate(landing_x, offset_y). rotate(180).
-                         # So starts at landing_x, goes towards -X.
-                         fx_max = run_before
-                         fx_min = run_before - f2_len
-                         
-                         if turn_dir == 'left':
-                             fy_c = -(width + well)
-                             fy_min = fy_c - half_width
-                             fy_max = fy_c + half_width
-                         else:
-                             fy_c = (width + well)
-                             fy_min = fy_c - half_width
-                             fy_max = fy_c + half_width
-                             
-                         if fx_min <= local_x <= fx_max and fy_min <= local_y <= fy_max:
-                             hit = True
-
-                 elif stair_type == 'spiral':
-                     inner = getattr(stair, 'inner_radius', 6.0)
-                     outer = inner + width
-                     
-                     dist_sq = local_x*local_x + local_y*local_y
-                     if inner*inner <= dist_sq <= outer*outer:
-                         # Check angle?
-                         # For now, full circle check is probably fine or check partial
-                         # Compute angle of point
-                         # local angle
-                         pt_angle = math.atan2(local_y, local_x)
-                         # Normalize to [0, 2pi] relative to start?
-                         # Spiral starts at angle 0 in LOCAL coords (since we rotated by -angle)
-                         # Draws to rotation_radians.
-                         
-                         rot_deg = getattr(stair, 'rotation_degrees', 270.0)
-                         rot_rad = math.radians(rot_deg)
-                         turn_dir = getattr(stair, 'turn_direction', 'left')
-                         
-                         # Check if angle is within range [0, rot_rad] (if right/CW) or [0, -rot_rad] (if left/CCW)
-                         # Normalize pt_angle to match
-                         
-                         if turn_dir == 'left': # Angles are negative (0 to -rot)
-                             # Normalize pt_angle to [-2pi, 2pi]
-                             # If pt_angle is positive, minus 2pi?
-                             if pt_angle > 0: pt_angle -= 2*math.pi
-                             if -rot_rad <= pt_angle <= 0.1: # slight tolerance
-                                 hit = True
-                         else: # Right (0 to rot)
-                             if pt_angle < 0: pt_angle += 2*math.pi
-                             if -0.1 <= pt_angle <= rot_rad:
-                                 hit = True
-                 
-                 if hit:
-                     selected_item = {"type": "stair", "object": stair}
-                     from ..Resources.tool_hints import TOOL_HINTS
-                     self.update_hint("Click to select stair")
-                     break
+                if self.is_object_on_locked_layer(stair) or not self.is_object_on_visible_layer(stair):
+                    continue
+                if self._hit_test_stair_at_point(stair, mx, my):
+                    selected_item = {"type": "stair", "object": stair}
+                    self.update_hint("Click to select stair")
+                    break
 
         # Check for click inside fixture / cabinet / appliance (upper/countertop first) before floor openings and rooms
         if selected_item is None:
@@ -1392,8 +1344,23 @@ class CanvasSelectionMixin:
             None
         """
         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
-        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-        
+
+        # Ensure press selection & handle detection run even if drag-begin fires
+        # before GestureClick.pressed, without prematurely claiming the event.
+        self._drag_threshold_reached = False
+        event = (
+            gesture.get_current_event()
+            if gesture is not None and hasattr(gesture, "get_current_event")
+            else None
+        )
+        if hasattr(self, "_press_event_token"):
+            press_token = self._press_event_token(event, start_x, start_y)
+        else:
+            press_token = ("obj", id(event)) if event is not None else None
+        if self.tool_mode in ("pointer", "design_roof"):
+            if press_token is None or getattr(self, "_last_handled_press_token", None) != press_token:
+                self.on_click_pressed(gesture, 1, start_x, start_y)
+
         # Always initialize drag start coordinates
         self.drag_start_x = start_x
         self.drag_start_y = start_y
@@ -1413,6 +1380,8 @@ class CanvasSelectionMixin:
         if getattr(self, "rotating_group", None) or \
            getattr(self, "rotating_fixture", None) or \
            (getattr(self, "editing_wall", None) and getattr(self, "editing_handle", None)) or \
+           (getattr(self, "editing_curved_wall", None) and getattr(self, "editing_curved_wall_handle", None)) or \
+           (getattr(self, "editing_dimension", None) and getattr(self, "editing_dimension_handle", None)) or \
            (getattr(self, "editing_circle", None) and getattr(self, "editing_circle_handle", None)) or \
            (getattr(self, "editing_arc", None) and getattr(self, "editing_arc_handle", None)) or \
            (getattr(self, "editing_roof_line", None) and getattr(self, "editing_roof_line_handle", None)) or \
@@ -1924,6 +1893,12 @@ class CanvasSelectionMixin:
             None
         """
 
+        moved_drag = getattr(self, "_drag_threshold_reached", False) or (
+            hasattr(self, "_passed_drag_threshold") and self._passed_drag_threshold(offset_x, offset_y)
+        )
+        self._drag_threshold_reached = False
+        self._last_handled_press_token = None
+
         if getattr(self, "dragging_compass", False):
             self.dragging_compass = False
             self._compass_click_consumed = True
@@ -2035,7 +2010,8 @@ class CanvasSelectionMixin:
             self.dragging_circle = None
             self.circle_drag_original_center = None
             self.circle_drag_start_model = None
-            self.save_state()
+            if moved_drag:
+                self.save_state()
             self.queue_draw()
             return
 
@@ -2044,7 +2020,8 @@ class CanvasSelectionMixin:
             self.dragging_arc = None
             self.arc_drag_original_center = None
             self.arc_drag_start_model = None
-            self.save_state()
+            if moved_drag:
+                self.save_state()
             self.queue_draw()
             return
 
@@ -2060,14 +2037,16 @@ class CanvasSelectionMixin:
             self.editing_dimension_handle = None
             self.editing_dimension_original_start = None
             self.editing_dimension_original_end = None
-            self.save_state()
+            if moved_drag:
+                self.save_state()
             return
 
         if getattr(self, "dragging_polylines", None):
             # Finalize polyline drag and clear dragging state
             self.dragging_polylines = None
             self.polyline_drag_start_model = None
-            self.save_state()
+            if moved_drag:
+                self.save_state()
             self.queue_draw()
             return
 
@@ -2183,13 +2162,15 @@ class CanvasSelectionMixin:
             self.rotation_start_angle = None
             self.rotation_center = None
             self.rotation_start_mouse_angle = None
-            self.save_state()
+            if moved_drag:
+                self.save_state()
             return
 
         if getattr(self, "moving_text", None):
             self.moving_text = None
             self.moving_text_start_pos = None
-            self.save_state()
+            if moved_drag:
+                self.save_state()
             return
         if getattr(self, "dragging_door_window", None):
             # Finalize door/window drag while keeping selection intact
@@ -2255,9 +2236,10 @@ class CanvasSelectionMixin:
             self.dragging_fixture_start_pos = None
             self.fixture_drag_start_model = None
             self.fixture_snap_guide = None
-            self.save_state()
-            self.emit("selection-changed", self.selected_items)
-            self.emit("content-changed")
+            if moved_drag:
+                self.save_state()
+                self.emit("selection-changed", self.selected_items)
+                self.emit("content-changed")
             self.queue_draw()
             return
 
@@ -2265,20 +2247,22 @@ class CanvasSelectionMixin:
             self.dragging_floor_opening = None
             self.dragging_floor_opening_original_points = None
             self.opening_drag_start_model = None
-            from ..geometry.room_holes import sync_stair_holes
-            sync_stair_holes(self)
-            self.save_state()
-            self.emit('content-changed')
+            if moved_drag:
+                from ..geometry.room_holes import sync_stair_holes
+                sync_stair_holes(self)
+                self.save_state()
+                self.emit('content-changed')
             self.queue_draw()
             return
 
         if getattr(self, "dragging_opening_vertices", None):
             self.dragging_opening_vertices = None
             self.opening_vertex_drag_start_model = None
-            from ..geometry.room_holes import sync_stair_holes
-            sync_stair_holes(self)
-            self.save_state()
-            self.emit('content-changed')
+            if moved_drag:
+                from ..geometry.room_holes import sync_stair_holes
+                sync_stair_holes(self)
+                self.save_state()
+                self.emit('content-changed')
             self.queue_draw()
             return
 
@@ -2286,7 +2270,8 @@ class CanvasSelectionMixin:
             # Finalize vertex drag and clear dragging state
             self.dragging_vertices = None
             self.vertex_drag_start_model = None
-            self.save_state()
+            if moved_drag:
+                self.save_state()
             self.queue_draw()
             return
 
@@ -2294,14 +2279,16 @@ class CanvasSelectionMixin:
             # Finalize stair drag
             self.dragging_stair = None
             self.stair_drag_start_pos = None
-            self.save_state()
+            if moved_drag:
+                self.save_state()
             self.queue_draw()
             return
 
         if getattr(self, "editing_stair", None) and getattr(self, "editing_stair_handle", None):
             self.editing_stair = None
             self.editing_stair_handle = None
-            self.save_state()
+            if moved_drag:
+                self.save_state()
             self.queue_draw()
             return
             
@@ -2310,21 +2297,24 @@ class CanvasSelectionMixin:
         if getattr(self, "dragging_dimensions", None):
             self.dragging_dimensions = None
             self.dimension_drag_start_model = None
-            self.save_state()
+            if moved_drag:
+                self.save_state()
             self.queue_draw()
             return
 
         if getattr(self, "dragging_dimension_chains", None):
             self.dragging_dimension_chains = None
             self.dimension_chain_drag_start_model = None
-            self.save_state()
+            if moved_drag:
+                self.save_state()
             self.queue_draw()
             return
 
         if getattr(self, "dragging_leaders", None):
             self.dragging_leaders = None
             self.leader_drag_start_model = None
-            self.save_state()
+            if moved_drag:
+                self.save_state()
             self.queue_draw()
             return
 
@@ -2819,10 +2809,15 @@ class CanvasSelectionMixin:
         Returns:
             None
         """
-        # If nothing is selected and clipboard is empty, don't show any menu
-        # Exception: design_roof mode can show menu when markings exist
+        # If nothing is selected, clipboard is empty, and nothing selectable sits under pointer,
+        # don't show any menu. Exception: design_roof mode can show menu when markings exist.
+        stacked_items = self.get_selectable_items_at_point(x, y, include_vertices=True)
+        show_select_menu = (
+            len(stacked_items) >= 2
+            or (len(stacked_items) == 1 and not self._selection_contains_item(stacked_items[0]))
+        )
         has_roof_markings = hasattr(self, 'get_walls_marked_for_roof') and self.get_walls_marked_for_roof()
-        if len(self.selected_items) == 0 and not self.clipboard:
+        if len(self.selected_items) == 0 and not self.clipboard and not show_select_menu:
             if not (self.tool_mode == "design_roof" and has_roof_markings):
                 return
 
@@ -2845,6 +2840,10 @@ class CanvasSelectionMixin:
             item for item in self.selected_items if item.get("type") == "roof"]
         selected_fixtures = [
             item for item in self.selected_items if item.get("type") == "fixture"]
+        selected_stairs = [
+            item for item in self.selected_items if item.get("type") == "stair"]
+        selected_floor_openings = [
+            item for item in self.selected_items if item.get("type") == "floor_opening"]
 
         # Create a popover to serve as the context menu
         parent_popover = Gtk.Popover()
@@ -2852,6 +2851,14 @@ class CanvasSelectionMixin:
         # Create a vertical box to hold the menu item(s)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         parent_popover.set_child(box)
+
+        if show_select_menu:
+            select_btn = Gtk.Button(label="Select Object \u25b8")
+            select_btn.connect(
+                "clicked",
+                lambda btn: self.show_select_object_submenu(btn, stacked_items, parent_popover),
+            )
+            box.append(select_btn)
 
         # ─── Design Roof Tool: Show ONLY roof-related options ───
         if self.tool_mode == "design_roof":
@@ -2899,8 +2906,8 @@ class CanvasSelectionMixin:
                         parent_popover.popdown()))
                 box.append(clear_markings_btn)
             
-            # Show menu if we have walls selected or markings exist
-            has_content = len(selected_walls) > 0 or markings
+            # Show menu if we have walls selected, markings exist, or stacked objects
+            has_content = len(selected_walls) > 0 or markings or show_select_menu
             if has_content:
                 rect = Gdk.Rectangle()
                 rect.x = int(x)
@@ -2911,6 +2918,9 @@ class CanvasSelectionMixin:
                 parent_popover.set_parent(self)
                 parent_popover.popup()
             return  # Early return - don't show normal menu for design_roof
+
+        if show_select_menu and (self.clipboard or len(self.selected_items) > 0):
+            box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
         # Standard Edit Operations (Copy/Cut/Paste)
         # Paste - Available if clipboard has content
@@ -3397,6 +3407,66 @@ class CanvasSelectionMixin:
                     self.save_state(),
                     parent_popover.popdown()))
             box.append(del_fix_btn)
+
+        if selected_stairs:
+            stair_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            box.append(stair_sep)
+            any_disabled = any(
+                not getattr(it["object"], "has_opening_railing", False)
+                for it in selected_stairs
+            )
+            lbl = (
+                "Enable Floor Cutout Guardrail"
+                if any_disabled
+                else "Disable Floor Cutout Guardrail"
+            )
+
+            def _toggle_stair_opening_rail(_btn, enable=any_disabled):
+                from ..geometry.room_holes import sync_stair_holes
+                for it in selected_stairs:
+                    st = it["object"]
+                    if not self.is_object_on_locked_layer(st):
+                        st.has_opening_railing = enable
+                sync_stair_holes(self)
+                self.save_state()
+                self.emit("selection-changed", self.selected_items)
+                self.emit("content-changed")
+                self.queue_draw()
+                parent_popover.popdown()
+
+            stair_rail_btn = Gtk.Button(label=lbl)
+            stair_rail_btn.connect("clicked", _toggle_stair_opening_rail)
+            box.append(stair_rail_btn)
+
+        non_ceiling_openings = [
+            it for it in selected_floor_openings
+            if not getattr(it["object"], "ceiling_only", False)
+        ]
+        if non_ceiling_openings:
+            fo_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            box.append(fo_sep)
+            any_fo_disabled = any(
+                not getattr(it["object"], "has_railing", False)
+                for it in non_ceiling_openings
+            )
+            fo_lbl = "Enable Guardrail" if any_fo_disabled else "Disable Guardrail"
+
+            def _toggle_fo_rail(_btn, enable=any_fo_disabled):
+                from ..geometry.room_holes import sync_stair_holes
+                for it in non_ceiling_openings:
+                    op = it["object"]
+                    if not self.is_object_on_locked_layer(op):
+                        op.has_railing = enable
+                sync_stair_holes(self)
+                self.save_state()
+                self.emit("selection-changed", self.selected_items)
+                self.emit("content-changed")
+                self.queue_draw()
+                parent_popover.popdown()
+
+            fo_rail_btn = Gtk.Button(label=fo_lbl)
+            fo_rail_btn.connect("clicked", _toggle_fo_rail)
+            box.append(fo_rail_btn)
 
         # Position the popover at the click location
         rect = Gdk.Rectangle()
@@ -3942,170 +4012,152 @@ class CanvasSelectionMixin:
         except BaseException:
             pass
 
-    def cycle_selection_at_mouse(self):
+    def get_selectable_items_at_point(
+        self,
+        x: float,
+        y: float,
+        *,
+        include_vertices: bool = True,
+    ) -> List[Dict[str, Any]]:
+        """Collect all visible, unlocked selectable objects under device point ``(x, y)``.
+
+        Candidates are ordered front-to-back and deduplicated cleanly so both Tab-cycling
+        and the SH3D-style right-click ``Select Object`` submenu share identical hit-testing.
         """
-        Cycle through overlapping objects at the current mouse position.
-        
-        When multiple objects overlap at the mouse position, pressing Tab
-        will cycle through them, selecting the next one in the list.
-        """
-        # Get current mouse position
-        if not hasattr(self, '_last_mouse_pos') or self._last_mouse_pos is None:
-            return
-        
-        # _last_mouse_pos is stored in Model Coordinates (inches) by canvas_events.py
-        # We need Device Coordinates (pixels) for the distance checks below
-        mx, my = self._last_mouse_pos
         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
-        click_pt = self.model_to_device(mx, my, pixels_per_inch)
-        
         T = self.zoom * pixels_per_inch
-        fixed_threshold = 10
-        vertex_threshold = 15
-        
-        # Collect all selectable objects at this position
-        candidates = []
-        
-        # Check Walls
-        for wall_set in self.wall_sets:
-            for wall in wall_set:
-                if self.is_object_on_locked_layer(wall) or not self.is_object_on_visible_layer(wall):
-                    continue
-                start_widget = ((wall.start[0] * T) + self.offset_x, (wall.start[1] * T) + self.offset_y)
-                end_widget = ((wall.end[0] * T) + self.offset_x, (wall.end[1] * T) + self.offset_y)
-                
-                # Check if near wall line
-                dist = self.distance_point_to_segment(click_pt, start_widget, end_widget)
-                if dist < fixed_threshold:
-                    candidates.append({"type": "wall", "object": wall})
-        
-        # Check Fixtures
-        model_pt = self.device_to_model(click_pt[0], click_pt[1], pixels_per_inch)
-        for fix in getattr(self, "fixtures", []):
+        click_pt = (x, y)
+        if hasattr(self, "device_to_model"):
+            model_pt = self.device_to_model(x, y, pixels_per_inch)
+        else:
+            model_pt = ((x - self.offset_x) / T, (y - self.offset_y) / T)
+        mx, my = model_pt
+        fixed_threshold = 10.0
+        handle_hit_r = max(getattr(self, "handle_radius", 10), 12)
+
+        candidates: List[Dict[str, Any]] = []
+        seen_keys: set[tuple[Any, ...]] = set()
+
+        def _add_candidate(item: Dict[str, Any]) -> None:
+            itype = item.get("type")
+            obj = item.get("object")
+            if itype in ("vertex", "opening_vertex") and isinstance(obj, tuple) and len(obj) == 2:
+                key: tuple[Any, ...] = (itype, id(obj[0]), int(obj[1]))
+            elif itype in ("door", "window") and isinstance(obj, tuple) and len(obj) == 3:
+                key = (itype, id(obj[1]))
+            else:
+                key = (itype, id(obj))
+            if key not in seen_keys:
+                seen_keys.add(key)
+                candidates.append(item)
+
+        # 1. Doors & Windows
+        for door_item in getattr(self, "doors", []):
+            wall, door, ratio = door_item
+            if wall is None or self.is_object_on_locked_layer(door) or not self.is_object_on_visible_layer(door) or not self.is_object_on_visible_layer(wall):
+                continue
+            H = get_point_on_wall(wall, ratio)
+            d = get_wall_direction(wall, ratio)
+            length = math.hypot(d[0], d[1])
+            if length > 1e-6:
+                du = (d[0] / length, d[1] / length)
+                pu = (-du[1], du[0])
+                w = float(getattr(door, "width", 36.0) or 36.0)
+                t = float(getattr(wall, "width", None) or getattr(self.config, "DEFAULT_WALL_WIDTH", 6.0))
+                hs = (H[0] - (w / 2.0) * du[0], H[1] - (w / 2.0) * du[1])
+                he = (H[0] + (w / 2.0) * du[0], H[1] + (w / 2.0) * du[1])
+                poly_dev = [
+                    self.model_to_device(pt[0], pt[1], pixels_per_inch)
+                    for pt in (
+                        (hs[0] - (t / 2.0) * pu[0], hs[1] - (t / 2.0) * pu[1]),
+                        (hs[0] + (t / 2.0) * pu[0], hs[1] + (t / 2.0) * pu[1]),
+                        (he[0] + (t / 2.0) * pu[0], he[1] + (t / 2.0) * pu[1]),
+                        (he[0] - (t / 2.0) * pu[0], he[1] - (t / 2.0) * pu[1]),
+                    )
+                ]
+                if self._point_in_polygon(click_pt, poly_dev):
+                    _add_candidate({"type": "door", "object": door_item})
+            else:
+                dc = self.model_to_device(H[0], H[1], pixels_per_inch)
+                if math.hypot(click_pt[0] - dc[0], click_pt[1] - dc[1]) < fixed_threshold * 2:
+                    _add_candidate({"type": "door", "object": door_item})
+
+        for window_item in getattr(self, "windows", []):
+            wall, window, ratio = window_item
+            if wall is None or self.is_object_on_locked_layer(window) or not self.is_object_on_visible_layer(window) or not self.is_object_on_visible_layer(wall):
+                continue
+            H = get_point_on_wall(wall, ratio)
+            d = get_wall_direction(wall, ratio)
+            length = math.hypot(d[0], d[1])
+            if length > 1e-6:
+                du = (d[0] / length, d[1] / length)
+                pu = (-du[1], du[0])
+                w = float(getattr(window, "width", 36.0) or 36.0)
+                t = float(getattr(wall, "width", None) or getattr(self.config, "DEFAULT_WALL_WIDTH", 6.0))
+                hs = (H[0] - (w / 2.0) * du[0], H[1] - (w / 2.0) * du[1])
+                he = (H[0] + (w / 2.0) * du[0], H[1] + (w / 2.0) * du[1])
+                poly_dev = [
+                    self.model_to_device(pt[0], pt[1], pixels_per_inch)
+                    for pt in (
+                        (hs[0] - (t / 2.0) * pu[0], hs[1] - (t / 2.0) * pu[1]),
+                        (hs[0] + (t / 2.0) * pu[0], hs[1] + (t / 2.0) * pu[1]),
+                        (he[0] + (t / 2.0) * pu[0], he[1] + (t / 2.0) * pu[1]),
+                        (he[0] - (t / 2.0) * pu[0], he[1] - (t / 2.0) * pu[1]),
+                    )
+                ]
+                if self._point_in_polygon(click_pt, poly_dev):
+                    _add_candidate({"type": "window", "object": window_item})
+            else:
+                wc = self.model_to_device(H[0], H[1], pixels_per_inch)
+                if math.hypot(click_pt[0] - wc[0], click_pt[1] - wc[1]) < fixed_threshold * 2:
+                    _add_candidate({"type": "window", "object": window_item})
+
+        # 2. Fixtures (upper/countertop first)
+        ordered_fixtures = sorted(
+            getattr(self, "fixtures", []),
+            key=lambda f: (2 if getattr(f, "is_upper", False) else (1 if getattr(f, "mount_surface", "") == "countertop" else 0)),
+            reverse=True,
+        )
+        for fix in ordered_fixtures:
             if self.is_object_on_locked_layer(fix) or not self.is_object_on_visible_layer(fix):
                 continue
-            if hasattr(fix, "point_inside") and fix.point_inside(model_pt[0], model_pt[1]):
-                candidates.append({"type": "fixture", "object": fix})
+            if hasattr(fix, "point_inside") and fix.point_inside(mx, my):
+                _add_candidate({"type": "fixture", "object": fix})
 
-        # Check Floor Openings
-        for opening in getattr(self, "floor_openings", []):
-            if self.is_object_on_locked_layer(opening) or not self.is_object_on_visible_layer(opening):
+        # 3. Stairs
+        for stair in getattr(self, "stairs", []):
+            if self.is_object_on_locked_layer(stair) or not self.is_object_on_visible_layer(stair):
                 continue
-            poly_widget = [((p[0] * T) + self.offset_x, (p[1] * T) + self.offset_y) for p in opening.points]
-            if self._point_in_polygon(click_pt, poly_widget):
-                candidates.append({"type": "floor_opening", "object": opening})
+            if self._hit_test_stair_at_point(stair, mx, my):
+                _add_candidate({"type": "stair", "object": stair})
 
-        # Check Rooms
-        for room in self.rooms:
-            if self.is_object_on_locked_layer(room) or not self.is_object_on_visible_layer(room):
-                continue
-            poly_widget = [((p[0] * T) + self.offset_x, (p[1] * T) + self.offset_y) for p in room.points]
-            if self._point_in_polygon(click_pt, poly_widget):
-                candidates.append({"type": "room", "object": room})
-        
-        # Check Doors
-        for door_item in self.doors:
-            # door_item is (wall, door, ratio)
-            wall, door, ratio = door_item
-            if self.is_object_on_locked_layer(door) or not self.is_object_on_visible_layer(door):
-                continue
-            
-            # Calculate door position from wall start/end + ratio
-            A = wall.start
-            B = wall.end
-            # door center in model space
-            dx = B[0] - A[0]
-            dy = B[1] - A[1]
-            door_mx = A[0] + ratio * dx
-            door_my = A[1] + ratio * dy
-            
-            door_center = self.model_to_device(door_mx, door_my, pixels_per_inch)
-            dist = math.hypot(click_pt[0] - door_center[0], click_pt[1] - door_center[1])
-            if dist < fixed_threshold * 2:
-                candidates.append({"type": "door", "object": door_item})
-        
-        # Check Windows
-        for window_item in self.windows:
-            # window_item is (wall, window, ratio)
-            wall, window, ratio = window_item
-            if self.is_object_on_locked_layer(window) or not self.is_object_on_visible_layer(window):
-                continue
-                
-            # Calculate window position from wall start/end + ratio
-            A = wall.start
-            B = wall.end
-            dx = B[0] - A[0]
-            dy = B[1] - A[1]
-            win_mx = A[0] + ratio * dx
-            win_my = A[1] + ratio * dy
-            
-            window_center = self.model_to_device(win_mx, win_my, pixels_per_inch)
-            dist = math.hypot(click_pt[0] - window_center[0], click_pt[1] - window_center[1])
-            if dist < fixed_threshold * 2:
-                candidates.append({"type": "window", "object": window_item})
-        
-        # Check Texts
-        for text in self.texts:
+        # 4. Texts, Dimensions, Dimension Chains, Callouts, Polylines, Circles, Arcs
+        for text in getattr(self, "texts", []):
             if self.is_object_on_locked_layer(text) or not self.is_object_on_visible_layer(text):
                 continue
             text_widget = self.model_to_device(text.x, text.y, pixels_per_inch)
             text_width = getattr(text, 'width', 100) * T
             text_height = getattr(text, 'height', 30) * T
             if (text_widget[0] <= click_pt[0] <= text_widget[0] + text_width and
-                text_widget[1] <= click_pt[1] <= text_widget[1] + text_height):
-                candidates.append({"type": "text", "object": text})
+                    text_widget[1] <= click_pt[1] <= text_widget[1] + text_height):
+                _add_candidate({"type": "text", "object": text})
 
-        # Check Polylines
-        for poly_list in self.polyline_sets:
-            for pl in poly_list:
-                if self.is_object_on_locked_layer(pl) or not self.is_object_on_visible_layer(pl):
-                    continue
-                # transform endpoints from model to widget coords
-                p1 = self.model_to_device(pl.start[0], pl.start[1], pixels_per_inch)
-                p2 = self.model_to_device(pl.end[0], pl.end[1], pixels_per_inch)
-                # distance from click to segment
-                if self.distance_point_to_segment(click_pt, p1, p2) < fixed_threshold:
-                    candidates.append({
-                        "type": "polyline",
-                        "object": pl,
-                        "identifier": getattr(pl, "identifier", None),
-                        "_obj_id": id(pl)
-                    })
-
-        # Check Dimensions
-        for dimension in self.dimensions:
+        for dimension in getattr(self, "dimensions", []):
             if self.is_object_on_locked_layer(dimension) or not self.is_object_on_visible_layer(dimension):
                 continue
-            
-            start = dimension.start
-            end = dimension.end
-            offset = dimension.offset
-
-            dx = end[0] - start[0]
-            dy = end[1] - start[1]
+            start, end, offset = dimension.start, dimension.end, dimension.offset
+            dx, dy = end[0] - start[0], end[1] - start[1]
             length = math.hypot(dx, dy)
-
             if length == 0:
                 continue
-
-            # Perpendicular unit vector
-            ux = dx / length
-            uy = dy / length
-            px = -uy
-            py = ux
-
-            # Dimension line endpoints
+            ux, uy = dx / length, dy / length
+            px, py = -uy, ux
             dim_start = (start[0] + offset * px, start[1] + offset * py)
             dim_end = (end[0] + offset * px, end[1] + offset * py)
-
-            # Convert to device coordinates
             dim_start_dev = self.model_to_device(dim_start[0], dim_start[1], pixels_per_inch)
             dim_end_dev = self.model_to_device(dim_end[0], dim_end[1], pixels_per_inch)
-
-            # Check distance to dimension line
-            dist = self.distance_point_to_segment(click_pt, dim_start_dev, dim_end_dev)
-            if dist < fixed_threshold:
-                candidates.append({"type": "dimension", "object": dimension})
+            if self.distance_point_to_segment(click_pt, dim_start_dev, dim_end_dev) < fixed_threshold:
+                _add_candidate({"type": "dimension", "object": dimension})
 
         for chain in getattr(self, "dimension_chains", []):
             if self.is_object_on_locked_layer(chain) or not self.is_object_on_visible_layer(chain):
@@ -4124,7 +4176,7 @@ class CanvasSelectionMixin:
                     c_start_dev = self.model_to_device(c_start[0], c_start[1], pixels_per_inch)
                     c_end_dev = self.model_to_device(c_end[0], c_end[1], pixels_per_inch)
                     if self.distance_point_to_segment(click_pt, c_start_dev, c_end_dev) < fixed_threshold:
-                        candidates.append({"type": "dimension_chain", "object": chain})
+                        _add_candidate({"type": "dimension_chain", "object": chain})
 
         for callout in getattr(self, "leader_callouts", []):
             if self.is_object_on_locked_layer(callout) or not self.is_object_on_visible_layer(callout):
@@ -4132,50 +4184,259 @@ class CanvasSelectionMixin:
             tip_dev = self.model_to_device(callout.tip[0], callout.tip[1], pixels_per_inch)
             elbow_dev = self.model_to_device(callout.elbow[0], callout.elbow[1], pixels_per_inch)
             shoulder_dev = self.model_to_device(callout.shoulder[0], callout.shoulder[1], pixels_per_inch)
-            if self.distance_point_to_segment(click_pt, tip_dev, elbow_dev) < fixed_threshold or self.distance_point_to_segment(click_pt, elbow_dev, shoulder_dev) < fixed_threshold:
-                candidates.append({"type": "leader_callout", "object": callout})
+            if (self.distance_point_to_segment(click_pt, tip_dev, elbow_dev) < fixed_threshold or
+                    self.distance_point_to_segment(click_pt, elbow_dev, shoulder_dev) < fixed_threshold):
+                _add_candidate({"type": "leader_callout", "object": callout})
 
-        
-        # Check Circles
-        for circle in self.circles:
+        for poly_list in getattr(self, "polyline_sets", []):
+            for pl in poly_list:
+                if self.is_object_on_locked_layer(pl) or not self.is_object_on_visible_layer(pl):
+                    continue
+                p1 = self.model_to_device(pl.start[0], pl.start[1], pixels_per_inch)
+                p2 = self.model_to_device(pl.end[0], pl.end[1], pixels_per_inch)
+                if self.distance_point_to_segment(click_pt, p1, p2) < fixed_threshold:
+                    _add_candidate({
+                        "type": "polyline",
+                        "object": pl,
+                        "identifier": getattr(pl, "identifier", None),
+                        "_obj_id": id(pl),
+                    })
+
+        for circle in getattr(self, "circles", []):
             if self.is_object_on_locked_layer(circle) or not self.is_object_on_visible_layer(circle):
                 continue
             center_widget = self.model_to_device(circle.center[0], circle.center[1], pixels_per_inch)
             radius_widget = circle.radius * T
             dist = math.hypot(click_pt[0] - center_widget[0], click_pt[1] - center_widget[1])
-            dist_to_edge = abs(dist - radius_widget)
-            if dist_to_edge < fixed_threshold:
-                candidates.append({"type": "circle", "object": circle})
-        
-        # Check Arcs
-        for arc in self.arcs:
+            if abs(dist - radius_widget) < fixed_threshold:
+                _add_candidate({"type": "circle", "object": circle})
+
+        for arc in getattr(self, "arcs", []):
             if self.is_object_on_locked_layer(arc) or not self.is_object_on_visible_layer(arc):
                 continue
             center_widget = self.model_to_device(arc.center[0], arc.center[1], pixels_per_inch)
             radius_widget = arc.radius * T
             dist = math.hypot(click_pt[0] - center_widget[0], click_pt[1] - center_widget[1])
-            dist_to_edge = abs(dist - radius_widget)
-            if dist_to_edge < fixed_threshold:
-                # Check angle range
+            if abs(dist - radius_widget) < fixed_threshold:
                 angle = math.atan2(click_pt[1] - center_widget[1], click_pt[0] - center_widget[0])
                 angle_norm = self.normalize_angle(angle)
                 start_norm = self.normalize_angle(arc.start_angle)
                 end_norm = self.normalize_angle(arc.end_angle)
-                in_angle = False
                 if start_norm < end_norm:
-                    if start_norm <= angle_norm <= end_norm:
-                        in_angle = True
+                    in_angle = start_norm <= angle_norm <= end_norm
                 else:
-                    if angle_norm >= start_norm or angle_norm <= end_norm:
-                        in_angle = True
+                    in_angle = angle_norm >= start_norm or angle_norm <= end_norm
                 if in_angle:
-                    candidates.append({"type": "arc", "object": arc})
-        
-        # If no candidates, do nothing
+                    _add_candidate({"type": "arc", "object": arc})
+
+        # 5. Walls (straight and curved)
+        for wall_set in getattr(self, "wall_sets", []):
+            for wall in wall_set:
+                if self.is_object_on_locked_layer(wall) or not self.is_object_on_visible_layer(wall):
+                    continue
+                start_widget = ((wall.start[0] * T) + self.offset_x, (wall.start[1] * T) + self.offset_y)
+                end_widget = ((wall.end[0] * T) + self.offset_x, (wall.end[1] * T) + self.offset_y)
+                hit_wall = False
+                if getattr(wall, "is_curved", False) and getattr(wall, "arc_center", None) and getattr(wall, "arc_radius", None):
+                    center_widget = ((wall.arc_center[0] * T) + self.offset_x, (wall.arc_center[1] * T) + self.offset_y)
+                    radius_widget = wall.arc_radius * T
+                    start_ang = math.atan2(start_widget[1] - center_widget[1], start_widget[0] - center_widget[0])
+                    end_ang = math.atan2(end_widget[1] - center_widget[1], end_widget[0] - center_widget[0])
+                    if self.distance_point_to_arc(click_pt, center_widget, radius_widget, start_ang, end_ang) < fixed_threshold:
+                        hit_wall = True
+                elif self.distance_point_to_segment(click_pt, start_widget, end_widget) < fixed_threshold:
+                    hit_wall = True
+                if hit_wall:
+                    _add_candidate({"type": "wall", "object": wall})
+
+        # 6. Floor Opening corners & Floor Openings
+        if include_vertices:
+            for opening in getattr(self, "floor_openings", []):
+                if self.is_object_on_locked_layer(opening) or not self.is_object_on_visible_layer(opening):
+                    continue
+                for idx, pt in enumerate(getattr(opening, "points", [])):
+                    pt_w = ((pt[0] * T) + self.offset_x, (pt[1] * T) + self.offset_y)
+                    if math.hypot(click_pt[0] - pt_w[0], click_pt[1] - pt_w[1]) < handle_hit_r:
+                        _add_candidate({"type": "opening_vertex", "object": (opening, idx)})
+
+        for opening in getattr(self, "floor_openings", []):
+            if self.is_object_on_locked_layer(opening) or not self.is_object_on_visible_layer(opening):
+                continue
+            poly_widget = [((p[0] * T) + self.offset_x, (p[1] * T) + self.offset_y) for p in opening.points]
+            if len(poly_widget) >= 3 and self._point_in_polygon(click_pt, poly_widget):
+                _add_candidate({"type": "floor_opening", "object": opening})
+
+        # 7. Room corners & Rooms
+        if include_vertices:
+            for room in getattr(self, "rooms", []):
+                if self.is_object_on_locked_layer(room) or not self.is_object_on_visible_layer(room):
+                    continue
+                for idx, pt in enumerate(getattr(room, "points", [])):
+                    pt_w = ((pt[0] * T) + self.offset_x, (pt[1] * T) + self.offset_y)
+                    if math.hypot(click_pt[0] - pt_w[0], click_pt[1] - pt_w[1]) < handle_hit_r:
+                        _add_candidate({"type": "vertex", "object": (room, idx)})
+
+        for room in getattr(self, "rooms", []):
+            if self.is_object_on_locked_layer(room) or not self.is_object_on_visible_layer(room):
+                continue
+            poly_widget = [((p[0] * T) + self.offset_x, (p[1] * T) + self.offset_y) for p in room.points]
+            if len(poly_widget) >= 3 and self._point_in_polygon(click_pt, poly_widget):
+                _add_candidate({"type": "room", "object": room})
+
+        # 8. Roof lines & Roofs
+        for roof in getattr(self, "roofs", []):
+            if self.is_object_on_locked_layer(roof) or not self.is_object_on_visible_layer(roof):
+                continue
+            for rline in (getattr(roof, "solved_lines", None) or []) + (getattr(roof, "manual_lines", None) or []):
+                p1_dev = self.model_to_device(rline.start[0], rline.start[1], pixels_per_inch)
+                p2_dev = self.model_to_device(rline.end[0], rline.end[1], pixels_per_inch)
+                if self.distance_point_to_segment(click_pt, p1_dev, p2_dev) < fixed_threshold:
+                    _add_candidate({"type": "roof_line", "object": rline, "roof": roof})
+            outline = getattr(roof, "outline_points", None)
+            if outline and len(outline) >= 3:
+                poly_dev = [self.model_to_device(pt[0], pt[1], pixels_per_inch) for pt in outline]
+                if self._point_in_polygon(click_pt, poly_dev):
+                    _add_candidate({"type": "roof", "object": roof})
+
+        return candidates
+
+    def _format_selectable_item_label(self, item: Dict[str, Any]) -> str:
+        """Return a concise human-readable label for a candidate in the Select Object menu."""
+        from ..measurement_utils import MeasurementConverter
+        itype = item.get("type", "")
+        obj = item.get("object")
+        prefix = "\u2713 " if self._selection_contains_item(item) else ""
+
+        if itype == "door" and isinstance(obj, tuple) and len(obj) == 3:
+            door = obj[1]
+            cname = getattr(door, "custom_name", "") or ""
+            dtype = getattr(door, "door_type", "door") or "door"
+            w = float(getattr(door, "width", 36.0) or 36.0)
+            label = f"Door: {cname}" if cname else f'Door ({dtype}, {w:.0f}")'
+        elif itype == "window" and isinstance(obj, tuple) and len(obj) == 3:
+            win = obj[1]
+            cname = getattr(win, "custom_name", "") or ""
+            wtype = getattr(win, "window_type", "window") or "window"
+            w = float(getattr(win, "width", 36.0) or 36.0)
+            h = float(getattr(win, "height", 48.0) or 48.0)
+            label = f"Window: {cname}" if cname else f'Window ({wtype}, {w:.0f}"\u00d7{h:.0f}")'
+        elif itype == "fixture":
+            name = getattr(obj, "custom_name", "") or getattr(obj, "name", "") or getattr(obj, "symbol_type", "Fixture")
+            label = f"Fixture: {name}"
+        elif itype == "stair":
+            cname = getattr(obj, "custom_name", "") or ""
+            stype = getattr(obj, "stair_type", "straight") or "straight"
+            label = f"Stair: {cname} ({stype})" if cname else f"Stair ({stype})"
+        elif itype == "text":
+            content = (getattr(obj, "content", "") or "").replace("\n", " ").strip()
+            snippet = (content[:22] + "\u2026") if len(content) > 22 else content
+            label = f'Text: "{snippet}"' if snippet else "Text"
+        elif itype == "dimension":
+            length = math.hypot(obj.end[0] - obj.start[0], obj.end[1] - obj.start[1])
+            label = f"Dimension ({MeasurementConverter.format_measurement(length)})"
+        elif itype == "dimension_chain":
+            segs = max(1, len(getattr(obj, "points", [])) - 1)
+            label = f"Dimension Chain ({segs} segs)"
+        elif itype == "leader_callout":
+            txt = (getattr(obj, "text", "") or "").replace("\n", " ").strip()
+            snippet = (txt[:22] + "\u2026") if len(txt) > 22 else txt
+            label = f'Callout: "{snippet}"' if snippet else "Callout"
+        elif itype == "polyline":
+            length = math.hypot(obj.end[0] - obj.start[0], obj.end[1] - obj.start[1])
+            style = getattr(obj, "style", "solid") or "solid"
+            label = f"Polyline ({style}, {MeasurementConverter.format_measurement(length)})"
+        elif itype == "circle":
+            label = f'Circle (r={float(getattr(obj, "radius", 0.0)):.1f}")'
+        elif itype == "arc":
+            label = f'Arc (r={float(getattr(obj, "radius", 0.0)):.1f}")'
+        elif itype == "wall":
+            cname = getattr(obj, "custom_name", "") or ""
+            length = math.hypot(obj.end[0] - obj.start[0], obj.end[1] - obj.start[1])
+            kind = "Curved" if getattr(obj, "is_curved", False) else ("Exterior" if getattr(obj, "exterior_wall", False) else "Interior")
+            tag = cname or kind
+            label = f"Wall ({tag}, {MeasurementConverter.format_measurement(length)})"
+        elif itype == "opening_vertex" and isinstance(obj, tuple) and len(obj) == 2:
+            op, idx = obj
+            oname = getattr(op, "custom_name", "") or getattr(op, "display_label", "") or "Opening"
+            label = f"Opening Corner #{idx + 1} ({oname})"
+        elif itype == "floor_opening":
+            oname = getattr(obj, "custom_name", "") or getattr(obj, "display_label", "") or getattr(obj, "opening_type", "Opening")
+            label = f"Floor Opening: {oname}"
+        elif itype == "vertex" and isinstance(obj, tuple) and len(obj) == 2:
+            room, idx = obj
+            rname = getattr(room, "custom_name", "") or getattr(room, "name", "") or ""
+            label = f"Room Corner #{idx + 1} ({rname})" if rname else f"Room Corner #{idx + 1}"
+        elif itype == "room":
+            rname = getattr(obj, "custom_name", "") or getattr(obj, "name", "") or "Room"
+            kind = "Slab" if getattr(obj, "is_slab", False) else "Room"
+            label = f"{kind}: {rname}"
+        elif itype == "roof_line":
+            ltype = getattr(obj, "line_type", "line") or "line"
+            label = f"Roof Line ({ltype})"
+        elif itype == "roof":
+            rtype = getattr(obj, "roof_type", "roof") or "roof"
+            pitch = float(getattr(obj, "pitch_rise", 6.0) or 6.0)
+            label = f"Roof ({rtype}, {pitch:.0f}/12)"
+        else:
+            label = str(itype).replace("_", " ").title()
+        return f"{prefix}{label}"
+
+    def show_select_object_submenu(
+        self,
+        widget: Gtk.Widget,
+        candidates: List[Dict[str, Any]],
+        parent_popover: Gtk.Popover,
+    ) -> None:
+        """Display a submenu popover listing stacked objects at the right-click point."""
+        popover = Gtk.Popover()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        for setter in (box.set_margin_top, box.set_margin_bottom, box.set_margin_start, box.set_margin_end):
+            setter(6)
+        popover.set_child(box)
+
+        def _pick(cand: Dict[str, Any]) -> None:
+            self.selected_items = [cand]
+            self.emit("selection-changed", self.selected_items)
+            self.queue_draw()
+            popover.popdown()
+            parent_popover.popdown()
+
+        for cand in candidates:
+            btn = Gtk.Button(label=self._format_selectable_item_label(cand))
+            btn.connect("clicked", lambda _b, c=cand: _pick(c))
+            box.append(btn)
+
+        popover.set_parent(widget)
+        popover.set_position(Gtk.PositionType.RIGHT)
+        allocation = widget.get_allocation()
+        rect = Gdk.Rectangle()
+        rect.x = allocation.width
+        rect.y = 0
+        rect.width = 1
+        rect.height = max(1, allocation.height)
+        popover.set_pointing_to(rect)
+        popover.popup()
+
+    def cycle_selection_at_mouse(self):
+        """
+        Cycle through overlapping objects at the current mouse position.
+
+        When multiple objects overlap at the mouse position, pressing Tab
+        will cycle through them, selecting the next one in the list.
+        """
+        if not hasattr(self, '_last_mouse_pos') or self._last_mouse_pos is None:
+            return
+
+        # _last_mouse_pos is stored in Model Coordinates (inches) by canvas_events.py
+        mx, my = self._last_mouse_pos
+        pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+        click_pt = self.model_to_device(mx, my, pixels_per_inch)
+        candidates = self.get_selectable_items_at_point(
+            click_pt[0], click_pt[1], include_vertices=False
+        )
         if not candidates:
             return
-        
-        # Find current selection in candidates
+
         current_idx = -1
         if self.selected_items:
             current_obj = self.selected_items[0].get("object")
@@ -4183,8 +4444,7 @@ class CanvasSelectionMixin:
                 if self.same_selection(cand["object"], current_obj):
                     current_idx = i
                     break
-        
-        # Select the next candidate (cycle)
+
         next_idx = (current_idx + 1) % len(candidates)
         self.selected_items = [candidates[next_idx]]
         self.emit('selection-changed', self.selected_items)

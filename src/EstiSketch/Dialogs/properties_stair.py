@@ -195,6 +195,17 @@ class StairPropertiesWidget(Gtk.Box):
         )
         self.check_opening_rail.connect("toggled", self.on_rail_toggled)
         rail_box.append(self.check_opening_rail)
+
+        rail_h_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        lbl_rail_h = Gtk.Label(label="Railing height (in):")
+        lbl_rail_h.set_xalign(0)
+        self.spin_rail_height = Gtk.SpinButton.new_with_range(24.0, 60.0, 1.0)
+        self.spin_rail_height.set_value(36.0)
+        self.spin_rail_height.set_hexpand(True)
+        self.spin_rail_height.connect("value-changed", self.on_rail_height_changed)
+        rail_h_row.append(lbl_rail_h)
+        rail_h_row.append(self.spin_rail_height)
+        rail_box.append(rail_h_row)
         
         # --- Code Compliance Frame ---
         code_frame = Gtk.Frame(label="Code Compliance")
@@ -231,6 +242,7 @@ class StairPropertiesWidget(Gtk.Box):
         self.check_left_rail.set_active(stair.has_left_rail)
         self.check_right_rail.set_active(stair.has_right_rail)
         self.check_opening_rail.set_active(bool(getattr(stair, 'has_opening_railing', False)))
+        self.spin_rail_height.set_value(float(getattr(stair, 'rail_height', 36.0) or 36.0))
         self.spin_clearance.set_value(getattr(stair, 'opening_clearance', 0.0) or 0.0)
         
         # Set stair type
@@ -348,10 +360,21 @@ class StairPropertiesWidget(Gtk.Box):
             
         self.emit_property_changed()
         
+    def on_rail_height_changed(self, spin):
+        if self._block_updates or not self.current_stairs:
+            return
+        val = float(spin.get_value())
+        for stair in self.current_stairs:
+            stair.rail_height = val
+        self.emit_property_changed()
+
     def emit_property_changed(self):
         self.emit("property-changed")
         canvas = getattr(self, 'canvas', None)
         if canvas is not None:
+            if hasattr(canvas, "rooms"):
+                from ..geometry.room_holes import sync_stair_holes
+                sync_stair_holes(canvas)
             if hasattr(canvas, "save_state"):
                 canvas.save_state()
             if hasattr(canvas, "emit"):

@@ -74,6 +74,7 @@ class CanvasEventsMixin:
                 self.selected_items = [pending]
                 self.emit("selection-changed", self.selected_items)
                 self.queue_draw()
+            self._last_handled_press_token = None
         elif self.tool_mode == "add_roof_line":
             self._handle_roof_line_click(n_press, x, y)
         elif self.tool_mode == "add_polyline":
@@ -102,6 +103,14 @@ class CanvasEventsMixin:
             self._handle_calibration_click(n_press, x, y)
 
 
+    @staticmethod
+    def _press_event_token(event, x: float, y: float):
+        if event is None:
+            return None
+        if hasattr(event, "get_time"):
+            return ("gdk", int(event.get_time()), round(float(x), 1), round(float(y), 1))
+        return ("obj", id(event))
+
     def on_click_pressed(
             self,
             gesture: Gtk.GestureClick,
@@ -129,6 +138,30 @@ class CanvasEventsMixin:
 
         # Reset drag active state on new press
         self.drag_active = False
+        self._drag_threshold_reached = False
+
+        event = (
+            gesture.get_current_event()
+            if gesture is not None and hasattr(gesture, "get_current_event")
+            else None
+        )
+        press_token = self._press_event_token(event, x, y)
+        if press_token is not None and getattr(self, "_last_handled_press_token", None) == press_token:
+            # Press already processed for this GdkEvent (e.g. drag-begin ran first);
+            # only allow double-click-specific actions.
+            if n_press == 2 and self._hit_test_compass(x, y):
+                self.north_angle = 0.0
+                self.dragging_compass = False
+                self._compass_drag_moved = False
+                self.save_state()
+                self.emit('content-changed')
+                self.update_hint("North azimuth reset to 0°")
+                self.queue_draw()
+            elif n_press == 2 and self.tool_mode in ("pointer", "design_roof"):
+                if not self._try_edit_chain_segment(x, y) and not self.selected_items:
+                    self._handle_pointer_click(gesture, n_press, x, y)
+            return
+        self._last_handled_press_token = press_token
 
         if self._hit_test_compass(x, y):
             self._compass_click_consumed = True
@@ -160,7 +193,11 @@ class CanvasEventsMixin:
             self.handle_radius = 10
 
         # Shift+click always toggles selection rather than grabbing handles or initiating drags.
-        event = gesture.get_current_event() if gesture is not None else None
+        event = (
+            gesture.get_current_event()
+            if gesture is not None and hasattr(gesture, "get_current_event")
+            else None
+        )
         has_get_mod = event is not None and hasattr(event, "get_modifier_state")
         mod_state = event.get_modifier_state() if has_get_mod else getattr(event, "state", 0)
         if bool(mod_state & Gdk.ModifierType.SHIFT_MASK):

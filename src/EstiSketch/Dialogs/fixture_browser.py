@@ -4,12 +4,13 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk
 
-from ..Canvas.render_fixtures import draw_fixture_preview_icon
+from ..Canvas.render_fixtures import draw_fixture_list, draw_fixture_preview_icon
 from ..fixtures_catalog import (
     COUNTERTOP_MATERIALS,
     FIXTURE_CATALOG,
     FIXTURE_CATEGORIES,
     LAYOUT_PRESETS,
+    generate_kitchen_or_vanity_layout,
 )
 
 
@@ -180,9 +181,12 @@ class KitchenLayoutDialog(Gtk.Window):
 
     def __init__(self, parent, canvas, on_configured=None):
         super().__init__(title="Kitchen & Vanity Layout Generator", transient_for=parent)
-        self.set_default_size(400, 360)
+        self.set_default_size(430, 560)
         self.canvas = canvas
         self.on_configured = on_configured
+        self._block_live_sync = True
+
+        existing_cfg = getattr(canvas, "pending_layout_config", None) or {}
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         root.set_margin_top(12)
@@ -202,36 +206,56 @@ class KitchenLayoutDialog(Gtk.Window):
         self.preset_combo = Gtk.ComboBoxText()
         for key, label in LAYOUT_PRESETS:
             self.preset_combo.append(key, label)
-        self.preset_combo.set_active_id("l_shaped")
+        self.preset_combo.set_active_id(existing_cfg.get("layout_type", "l_shaped"))
         add_row("Layout Preset:", self.preset_combo)
 
         self.run_a_spin = Gtk.SpinButton.new_with_range(36, 360, 6)
-        self.run_a_spin.set_value(120)
+        self.run_a_spin.set_value(float(existing_cfg.get("run_a", 120)))
         add_row("Primary Run Width (in):", self.run_a_spin)
 
         self.run_b_spin = Gtk.SpinButton.new_with_range(36, 360, 6)
-        self.run_b_spin.set_value(108)
+        self.run_b_spin.set_value(float(existing_cfg.get("run_b", 108)))
         add_row("Secondary Wing / Depth (in):", self.run_b_spin)
 
         self.material_combo = Gtk.ComboBoxText()
         for mat in COUNTERTOP_MATERIALS:
             self.material_combo.append(mat, mat.replace("_", " ").title())
-        self.material_combo.set_active_id("quartz")
+        self.material_combo.set_active_id(existing_cfg.get("countertop_material", "quartz"))
         add_row("Countertop Material:", self.material_combo)
 
         self.rot_combo = Gtk.ComboBoxText()
         for deg in ("0", "90", "180", "270"):
             self.rot_combo.append(deg, f"{deg}°")
-        self.rot_combo.set_active_id("0")
+        rot_init = str(int(round(float(existing_cfg.get("rotation_deg", 0)))) % 360)
+        if rot_init not in ("0", "90", "180", "270"):
+            rot_init = "0"
+        self.rot_combo.set_active_id(rot_init)
         add_row("Orientation:", self.rot_combo)
 
         self.uppers_switch = Gtk.Switch()
-        self.uppers_switch.set_active(True)
+        self.uppers_switch.set_active(bool(existing_cfg.get("include_uppers", True)))
         add_row("Include Upper Wall Cabinets:", self.uppers_switch)
 
         self.appliances_switch = Gtk.Switch()
-        self.appliances_switch.set_active(True)
+        self.appliances_switch.set_active(bool(existing_cfg.get("include_appliances", True)))
         add_row("Include Appliances (Sink/Range/Ref):", self.appliances_switch)
+
+        preview_frame = Gtk.Frame(label="Layout Preview")
+        preview_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        preview_box.set_margin_top(6)
+        preview_box.set_margin_bottom(6)
+        preview_box.set_margin_start(6)
+        preview_box.set_margin_end(6)
+        self.preview_area = Gtk.DrawingArea()
+        self.preview_area.set_content_height(170)
+        self.preview_area.set_hexpand(True)
+        self.preview_area.set_draw_func(self._draw_preview)
+        preview_box.append(self.preview_area)
+        self.preview_dims_label = Gtk.Label(label="", xalign=0.5)
+        self.preview_dims_label.add_css_class("dim-label")
+        preview_box.append(self.preview_dims_label)
+        preview_frame.set_child(preview_box)
+        root.append(preview_frame)
 
         note = Gtk.Label(
             label="Each placed cabinet & appliance can be selected and edited individually afterward.",
@@ -260,6 +284,83 @@ class KitchenLayoutDialog(Gtk.Window):
         apply_btn.connect("clicked", lambda _b: self.apply_config())
         btns.append(apply_btn)
         root.append(btns)
+
+        self.preset_combo.connect("changed", lambda _w: self._sync_live_preview())
+        self.run_a_spin.connect("value-changed", lambda _w: self._sync_live_preview())
+        self.run_b_spin.connect("value-changed", lambda _w: self._sync_live_preview())
+        self.material_combo.connect("changed", lambda _w: self._sync_live_preview())
+        self.rot_combo.connect("changed", lambda _w: self._sync_live_preview())
+        self.uppers_switch.connect("notify::active", lambda _w, _p: self._sync_live_preview())
+        self.appliances_switch.connect("notify::active", lambda _w, _p: self._sync_live_preview())
+
+        self._block_live_sync = False
+        self._sync_live_preview()
+
+    def _draw_preview(self, _area, cr, width: int, height: int) -> None:
+        """Render a scaled top-down preview of the active kitchen/vanity layout."""
+        cr.save()
+        try:
+            cr.set_source_rgb(0.98, 0.98, 0.97)
+            cr.paint()
+            cfg = self.get_config()
+            items = generate_kitchen_or_vanity_layout(
+                layout_type=cfg["layout_type"],
+                origin=(0.0, 0.0),
+                rotation_deg=cfg["rotation_deg"],
+                run_a=cfg["run_a"],
+                run_b=cfg["run_b"],
+                include_uppers=cfg["include_uppers"],
+                include_appliances=cfg["include_appliances"],
+                countertop_material=cfg["countertop_material"],
+            )
+            if not items:
+                self.preview_dims_label.set_text("")
+                return
+            xs: list[float] = []
+            ys: list[float] = []
+            for it in items:
+                for px, py in it.world_corners(include_overhang=True):
+                    xs.append(px)
+                    ys.append(py)
+            min_x, max_x = min(xs), max(xs)
+            min_y, max_y = min(ys), max(ys)
+            span_x = max(12.0, max_x - min_x)
+            span_y = max(12.0, max_y - min_y)
+            self.preview_dims_label.set_text(
+                f'{span_x:.0f}" × {span_y:.0f}" ({len(items)} items)'
+            )
+
+            pad = 14.0
+            avail_w = max(20.0, float(width) - 2.0 * pad)
+            avail_h = max(20.0, float(height) - 2.0 * pad)
+            scale = min(avail_w / span_x, avail_h / span_y)
+            cx_m = 0.5 * (min_x + max_x)
+            cy_m = 0.5 * (min_y + max_y)
+            cr.translate(0.5 * float(width), 0.5 * float(height))
+            cr.scale(scale, scale)
+            cr.translate(-cx_m, -cy_m)
+            draw_fixture_list(cr, items, max(scale, 0.2))
+        finally:
+            cr.restore()
+
+    def _sync_live_preview(self) -> None:
+        """Immediately refresh both the dialog preview and the live canvas layout ghost."""
+        if getattr(self, "_block_live_sync", False):
+            return
+        if hasattr(self, "preview_area"):
+            self.preview_area.queue_draw()
+        cfg = self.get_config()
+        if self.canvas is not None:
+            self.canvas.pending_layout_config = cfg
+            self.canvas.active_fixture_rotation = cfg["rotation_deg"]
+            if getattr(self.canvas, "tool_mode", None) != "add_kitchen_layout" and hasattr(
+                self.canvas, "set_tool_mode"
+            ):
+                self.canvas.set_tool_mode("add_kitchen_layout")
+            if hasattr(self.canvas, "refresh_kitchen_layout_preview"):
+                self.canvas.refresh_kitchen_layout_preview()
+            else:
+                self.canvas.queue_draw()
 
     def _switch_to_single_browser(self) -> None:
         parent = self.get_transient_for()
@@ -293,6 +394,8 @@ class KitchenLayoutDialog(Gtk.Window):
             self.canvas.active_fixture_rotation = cfg["rotation_deg"]
             if hasattr(self.canvas, "set_tool_mode"):
                 self.canvas.set_tool_mode("add_kitchen_layout")
+            if hasattr(self.canvas, "refresh_kitchen_layout_preview"):
+                self.canvas.refresh_kitchen_layout_preview()
         if callable(self.on_configured):
             self.on_configured(cfg)
         self.close()

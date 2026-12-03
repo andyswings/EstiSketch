@@ -703,15 +703,36 @@ class CanvasDrawMixin:
                         cr.line_to(wall.end[0], wall.end[1])
                     cr.stroke()
                 elif item["type"] == "vertex":
-                    # print("Vertex selected")
                     room, idx = item["object"]
-                    pt = room.points[idx]
-                    # Use a slightly less transparent red for vertices.
-                    cr.set_source_rgba(1, 0, 0, 0.8)
-                    radius = 5 / \
-                        (self.zoom * getattr(self.config, "PIXELS_PER_INCH", 2.0))
-                    cr.arc(pt[0], pt[1], radius, 0, 2 * 3.1416)
-                    cr.fill()
+                    pts = getattr(room, "points", []) if room else []
+                    if pts and 0 <= idx < len(pts):
+                        cr.set_source_rgba(1, 0, 0, 0.7)
+                        cr.set_line_width(1.5 / self.zoom)
+                        cr.move_to(pts[0][0], pts[0][1])
+                        for p in pts[1:]:
+                            cr.line_to(p[0], p[1])
+                        cr.close_path()
+                        cr.stroke()
+
+                        for v_idx, v_pt in enumerate(pts):
+                            if v_idx == idx:
+                                continue
+                            cr.set_source_rgba(1, 1, 0, 1.0)
+                            cr.arc(v_pt[0], v_pt[1], handle_radius, 0, 2 * 3.14159)
+                            cr.fill()
+                            cr.set_source_rgba(0, 0, 0, 1.0)
+                            cr.arc(v_pt[0], v_pt[1], handle_radius, 0, 2 * 3.14159)
+                            cr.set_line_width(1.0 / self.zoom)
+                            cr.stroke()
+
+                        pt = pts[idx]
+                        cr.set_source_rgba(1.0, 0.2, 0.1, 1.0)
+                        cr.arc(pt[0], pt[1], handle_radius * 1.2, 0, 2 * 3.14159)
+                        cr.fill()
+                        cr.set_source_rgba(0, 0, 0, 1.0)
+                        cr.arc(pt[0], pt[1], handle_radius * 1.2, 0, 2 * 3.14159)
+                        cr.set_line_width(1.0 / self.zoom)
+                        cr.stroke()
                 elif item["type"] == "door":
                     # print("Door selected")
                     wall, door, ratio = item["object"]

@@ -148,7 +148,16 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr, wall, ratio, w, t, H_start, H_end, p, opacity, zoom_transform, jamb_lw=opening_lw
         )
 
-        if door.door_type == "single":
+        raw_door_type = getattr(door, "door_type", "single") or "single"
+        door_type = raw_door_type.strip().lower().replace("_", " ")
+        if door_type == "bifold":
+            door_type = "bi-fold"
+        elif door_type == "double bifold":
+            door_type = "double bi-fold"
+        elif door_type == "door frame":
+            door_type = "frame"
+
+        if door_type == "single":
 
             if door.orientation == "inswing":
                 current_normal = p
@@ -238,7 +247,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.stroke()  # Render the dashed arc
             cr.set_dash([])  # Reset dash pattern
 
-        if door.door_type == "double":
+        if door_type == "double":
             # Double doors always treated as "left" swing since they open both ways
             # Override n to always use left swing direction
             n_override = (-p[0], -p[1])  # Same as left swing
@@ -341,11 +350,11 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
 
             cr.set_dash([])  # Reset dash pattern
 
-        if door.door_type == "frame":
+        if door_type == "frame":
             # Door frame symbol needs nothing special, just draw the opening
             pass
 
-        if door.door_type == "sliding":
+        if door_type == "sliding":
             T = self.zoom * pixels_per_inch
 
             # Wall endpoints with thickness offset
@@ -478,7 +487,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.close_path()
             cr.stroke()
 
-        if door.door_type == "pocket":
+        if door_type == "pocket":
             # Draw pocket door symbol
             T = self.zoom * pixels_per_inch
 
@@ -632,7 +641,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.close_path()
             cr.stroke()
 
-        if door.door_type == "bi-fold":
+        if door_type == "bi-fold":
             if door.orientation == "outswing":
                 current_normal = p
                 offset_vector = (p[0], p[1])
@@ -703,7 +712,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.line_to(*end2)
             cr.stroke()
 
-        if door.door_type == "double bi-fold":
+        if door_type == "double bi-fold":
 
             if door.orientation == "outswing":
                 n = (-p[0], -p[1])
@@ -778,7 +787,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.line_to(*right2_end)
             cr.stroke()
 
-        if door.door_type == "garage":
+        if door_type == "garage":
             # Draw garage door symbol
             T = self.zoom * pixels_per_inch
 

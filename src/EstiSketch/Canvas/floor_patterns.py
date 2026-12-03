@@ -89,9 +89,8 @@ def _draw_offset_tile(
         x = math.floor((-r - offset) / course_l) * course_l + offset
         y_next = y + course_h
         while x <= r + 1e-6:
-            if -r <= x <= r:
-                cr.move_to(x, y)
-                cr.line_to(x, y_next)
+            cr.move_to(x, y)
+            cr.line_to(x, y_next)
             x += course_l
         y += course_h
         row_idx += 1
@@ -279,8 +278,10 @@ def _draw_stipple_cells(
     dot_radius: float,
     dots_per_cell: int,
     rgba: Tuple[float, float, float, float],
+    zoom_transform: float = 1.0,
 ) -> None:
     cell = _safe_step(2.0 * r, cell_base, max_steps=140)
+    eff_r = max(dot_radius, 0.7 / max(zoom_transform, 1e-3))
     cr.set_source_rgba(*rgba)
     ix_min = math.floor(-r / cell)
     ix_max = math.ceil(r / cell)
@@ -297,7 +298,7 @@ def _draw_stipple_cells(
                 fx = ((h & 0xFF) / 255.0) * 0.8 + 0.1
                 fy = (((h >> 8) & 0xFF) / 255.0) * 0.8 + 0.1
                 cr.new_sub_path()
-                cr.arc((ix + fx) * cell, (iy + fy) * cell, dot_radius, 0, 2 * math.pi)
+                cr.arc((ix + fx) * cell, (iy + fy) * cell, eff_r, 0, 2 * math.pi)
     cr.fill()
 
 
@@ -386,11 +387,11 @@ def draw_floor_pattern(
         _draw_basketweave(cr, r, s, zoom_transform, opacity, line_width_override)
     elif pattern == "carpet_stipple":
         _draw_stipple_cells(cr, r, 5.0 * s, max(0.2, 0.30 * s), 3,
-                            (0.62, 0.56, 0.48, opacity * 0.45))
+                            (0.62, 0.56, 0.48, opacity * 0.45), zoom_transform)
     elif pattern == "carpet_weave":
         _draw_carpet_weave(cr, r, s, zoom_transform, opacity, line_width_override)
     elif pattern == "concrete_stipple":
         _draw_stipple_cells(cr, r, 6.0 * s, max(0.2, 0.35 * s), 2,
-                            (0.38, 0.38, 0.40, opacity * 0.55))
+                            (0.38, 0.38, 0.40, opacity * 0.55), zoom_transform)
 
     cr.restore()

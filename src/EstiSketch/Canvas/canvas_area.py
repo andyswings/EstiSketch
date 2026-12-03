@@ -282,16 +282,18 @@ class CanvasArea(Gtk.DrawingArea,
         scroll_controller.connect("scroll", self.on_scroll)
         self.add_controller(scroll_controller)
 
-        click_gesture = Gtk.GestureClick.new()
-        click_gesture.connect("pressed", self.on_click_pressed)
-        click_gesture.connect("released", self.on_click)
-        self.add_controller(click_gesture)
-
         drag_gesture = Gtk.GestureDrag.new()
         drag_gesture.connect("drag-begin", self.on_drag_begin)
         drag_gesture.connect("drag-update", self.on_drag_update)
         drag_gesture.connect("drag-end", self.on_drag_end)
         self.add_controller(drag_gesture)
+
+        # Register click_gesture after drag_gesture (GTK4 prepends controllers,
+        # so click_gesture runs before drag_gesture on press).
+        click_gesture = Gtk.GestureClick.new()
+        click_gesture.connect("pressed", self.on_click_pressed)
+        click_gesture.connect("released", self.on_click)
+        self.add_controller(click_gesture)
 
         motion_controller = Gtk.EventControllerMotion.new()
         motion_controller.connect("motion", self.on_motion)
@@ -686,6 +688,19 @@ class CanvasArea(Gtk.DrawingArea,
         from ..components import Level
         new_level = Level(id=new_id, name=name, elevation=elevation, height=default_height)
         self.levels.append(new_level)
+
+        # Auto-link existing stairs that previously had no upper destination level.
+        linked_any = False
+        for stair in getattr(self, "stairs", []):
+            if not getattr(stair, "end_level_id", "") and getattr(stair, "start_level_id", ""):
+                if hasattr(self, "_get_next_level_up") and self._get_next_level_up(stair.start_level_id) == new_id:
+                    stair.end_level_id = new_id
+                    linked_any = True
+        if linked_any:
+            if hasattr(self, "update_stairs_for_level_change"):
+                self.update_stairs_for_level_change(new_id)
+            from ..geometry.room_holes import sync_stair_holes
+            sync_stair_holes(self)
         return new_id
 
     def remove_level(self, level_id: str) -> bool:
