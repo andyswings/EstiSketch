@@ -1,5 +1,68 @@
 # EstiSketch Release Notes
 
+## Version 0.6.0-beta
+**Date:** 2026-12-02
+
+### Highlights
+- **Single-Pitch Shed & Porch Roofs:** Generate single-pitch shed roofs directly off a drawn porch floor (with zero gable walls required) or from marked walls, complete with automatic house-wall tie-in detection, editable eave height, slope rotation/flip controls, 2D slope arrows, open porch ceilings (`None`), and live 3D rendering.
+- **2D/3D Drafting, Zoom & Rendering Polish:** Fixed two-finger touchpad zoom and pinch-to-zoom across both 2D and 3D views, fixed unmitered 2D wall corners across all loop/set/thickness cases, rendered all 15 2D & 3D floor texture patterns accurately, and fixed double bi-fold doors, room handle picking, `KitchenLayoutDialog` live preview, click-then-drag smoothing, `Ctrl+S` in 3D view, and an SH3D-style right-click `Select Object ▸` menu.
+- **Stage 1 Pre-Launch Polish:** Added dynamic window titles showing active project & dirty state (`*`), a new **About EstiSketch** dialog (`File > Help` / Help Center), status-bar version readout, updated application descriptions, and ground-floor-only footer restrictions.
+
+### New Features
+- **Shed Roof Drawing & Open Porch Floors:**
+  - Right-click any floor/room (or click **Generate Shed Roof** in Floor Properties) to generate a single-pitch roof anchored to the porch perimeter—no gable walls needed.
+  - Automatically detects abutting building walls for 0" tie-in overhangs, points the initial slope away from the house wall, sets open porches to **`None (Open / Porch)`** ceiling mode (avoiding flat ceilings hovering under porch roofs), and keeps the roof synced when porch corners or floors move.
+  - Added `Eave Height`, `Rotate Slope`, and `Flip Slope` controls in Roof Properties and right-click menus, plus downslope directional arrows in 2D and support for wall-bound `shed` loops (`1 eave + 2+ tie-in/gable`).
+- **Right-Click `Select Object ▸` Submenu:** Stacked/overlapping objects at the cursor can now be chosen directly from the right-click context menu (unified with Tab-to-cycle hit testing).
+- **Immediate `KitchenLayoutDialog` Live Preview:** Switching presets, sizes, or options now updates an in-dialog scaled top-down `Layout Preview` and synchronizes the live canvas ghost immediately without clicking "Place Layout" first.
+- **Project Title & Version UI:** Main window title shows `{Project Name} — EstiSketch v{version}` with dirty indicator (`*`), paired with a new GTK4 **About EstiSketch** dialog, status-bar version badge, and Help Center `About...` link.
+- **Stairwell Guardrail Enhancements:** Newly drawn stairs default `has_opening_railing=True`, adding an upper level auto-links unlinked lower-level stairs, `StairPropertiesWidget` exposes a railing height spinbutton with live cutout sync, and stairs/floor openings offer right-click guardrail toggles.
+
+### Bug Fixes
+- **Two-Finger Zoom & Pinch-to-Zoom (2D & 3D):** Enabled `Gtk.EventControllerScrollFlags.VERTICAL` on `CanvasArea` (replacing disabled `NONE`), removed legacy GTK3 `get_pointer()`, fixed cumulative `Gtk.GestureZoom` scaling via `begin`/`scale-changed`/`end`, clamped 2D zoom bounds cleanly without offset drift, normalized `Gdk.ScrollUnit.SURFACE` pixel deltas, and added `Gtk.GestureZoom` + surface scroll normalization to `Viewport3DWidget`.
+- **2D Wall Corner Mitering:** Fixed unmitered corners caused by separate `wall_sets`, reversed wall directions, mid-loop width/opacity breaks before the closing corner, and sub-threshold endpoint drift (`collect_wall_corner_joins()` in `geometry/wall_joins.py`), and snapped near-closing typed lengths cleanly in `apply_wall_length()`.
+- **All 15 Floor Patterns (2D & 3D):** Implemented GLSL shaders for herringbone, chevron, 1/2 & 1/3 offset tile, hexagon, basketweave, plush/Berber carpet, and wide LVP plank with distinct tile scales (`tile_12`/`tile_18`/`tile_24`), and improved 2D low-zoom stipple/joint clarity.
+- **Double Bi-Fold Doors in 2D:** Normalized `"double_bi-fold"`/`"door_frame"` preset keys across `window_door_sizes.json`, `door_window_renderer.py`, and `properties_dock.py` so double bi-fold door leaves render accurately in 2D.
+- **Room / Opening Handle Priority & Smooth Dragging:** Prioritized selected room and floor-opening vertex handles over surrounding walls, kept sibling handles visible while dragging a corner, eliminated accidental press-vs-drag misfires (`DRAG_THRESHOLD_PX` + press token deduplication), and skipped spurious undo snapshots on clicks without movement.
+- **3D Keyboard Shortcuts & Ground-Floor Footers:** Propagated `Ctrl`/`Meta`/`Super` shortcuts (including `Ctrl+S` Save) out of `Viewport3DWidget._on_key_pressed()`, and restricted wall footers strictly to ground-floor levels across 2D, 3D `SceneIR`, Blender export, editing/paste, and auto-generated floor plans.
+
+### Packaging & Infrastructure
+- Bumped release version to `0.6.0-beta` (`0.6.0b0` / `0.6.0~beta`) across `version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `README.md`, and `tests/test_basic.py`.
+- Rebuilt native Rust 3D extension and built/smoke-verified Linux installers: `dist/estisketch_0.6.0~beta_amd64.deb` and `dist/EstiSketch-0.6.0-beta-x86_64.AppImage`.
+
+---
+
+## Version 0.5.0-beta
+**Date:** 2026-12-01
+
+### Highlights
+- **Native Rust + OpenGL 3.3 Real-Time 3D Engine:** Replaced placeholder 3D views with an embedded GPU-accelerated Rust/OpenGL 3.3 viewport (`estisketch_3d_core`, `estisketch_3d_gl`, `estisketch_3d_py`) featuring interactive 3D picking/editing, MRT Screen-Space Ambient Occlusion (SSAO), directional shadows, `.glb` export, and verified Windows 11 OpenGL-on-D3D12 compatibility.
+- **Portable `.esk` Archives, Blender Live Sync & Sweet Home 3D Interop:** Introduced the self-contained `.esk` ZIP project format, standalone `"Open 3D in Blender..."` with automatic `Ctrl+S` live delta sync back into EstiSketch, 3D model import (`.glb`/`.gltf`/`.obj`), and `.sh3d` export + upgraded importer.
+- **Stage 1 Feature Completeness:** Added Searchable Help Center, Built-in Sample Projects, 5-Category Preferences & Auto-Save/Crash Recovery, Room Tags & Project Summary Panel, 2D/3D PNG/JPG Image Export, Architectural Layout Checks (`Ctrl+Shift+L`), Multi-Option Floor Plan Generator, and the In-App Bug Reporter.
+
+### New Features
+- **Embedded 3D Viewport & Interactive 3D Editing:**
+  - Orbit and Walkthrough camera navigation, 6 standard camera presets, Dollhouse level slicing, Auto-Hide Roofs, and `Textured`, `Clay`, `Sketch`, and `X-Ray` visual modes.
+  - Pure-Rust triangle BVH raycast picking (`ScenePicker`), bidirectional 2D↔3D selection sync, 3D Paint / Material Brush (plus `Shift+Click` room fill & `Alt+Click` eyedropper), constrained opening sliding along walls, floor-constrained/wall-clamped fixture moving & rotation, direct wall-height & roof-pitch dragging, parametric sink bowls with countertop cutouts, procedural doors/windows/cabinets, and headless EGL snapshot/`.glb` export.
+- **One-Click Blender Live Sync:** Launch `"Open 3D in Blender..."` using EstiSketch's own 3D assets (no Home Builder 5 add-on required; optional HB5 mode still supported) with automatic `Ctrl+S` delta sync back into EstiSketch as a single undoable step.
+- **Portable `.esk` Format & Custom 3D Assets:** Single-file `.esk` ZIP bundles (`project.xml`, `manifest.json`, `views.json`, 3D overrides, blueprints, and embedded `.glb` assets) alongside backwards-compatible `.xml` support, plus `File > Import 3D Asset` (`.glb`, `.gltf`, `.obj`) with automatic 2D convex-hull plan projections.
+- **Sweet Home 3D (`.sh3d`) Export & Upgraded Importer:** Headless export (`File > Export Sweet Home 3D (.sh3d)...`) and expanded multi-level `.sh3d` import restoring walls, rooms, openings, keyword-matched fixtures, stairs with auto-holes, dimensions, texts, and blueprint underlays.
+- **Complex Roofs, Conical Curved Roofs & Cathedral Ceilings:** Added U-shaped multi-wing roof solver, conical/radial roofs over curved walls (with tie-in extension to adjacent roofs), 3-eave + 1-gable half-hip roofs, cathedral pitched ceilings following overlying roof facets, and automatic stairwell/floor-opening guardrails.
+- **Architectural Layout Checks & Multi-Style Floor Plan Generator:** Non-modal layout checker (`Ctrl+Shift+L`) auditing door ingress/egress, bathroom enclosure, stair clearances across levels, window obstructions, en-suite bath access, furniture-on-cutout collisions, and roof drainage; plus parametric 1–5 bedroom, 1–2 story, 6-style Floor Plan Generator with live 2D previews.
+- **Documentation, Summary, Exports, Auto-Save & Printing:** Added searchable Help Center & Sample Projects menu, on-canvas/print Room Tags & Basic Summary Panel, 2D/3D PNG/JPG Image Export, 5-category Settings UI, periodic auto-save with rolling backups & startup crash recovery, In-App Bug Reporter (with viewport capture & zip bundle export), native `Gtk.PrintOperation` scaled/tiled PDF printing, pocket door cavity/framing calculation, wall ray-target snapping, and object-to-object fixture snapping.
+
+### Bug Fixes
+- Fixed Windows OpenGL 3.3 `wglGetProcAddress` sentinel-pointer checks (`0..=3`, `usize::MAX`) and `Gtk.GLArea` desktop GL setup for live 3D rendering on Windows 11.
+- Fixed doors and windows losing wall references across Undo/Redo (`copy.deepcopy` memo + `wall_id` fallback).
+- Fixed accidental wall/object jumping on single clicks and Shift-clicks via a 4 px drag threshold.
+- Fixed 3D outer wall miter signs, upward roof-deck extrusion, 180° curved wall inversion, U-shaped concave roof normals, roof/gable level isolation, 3D roof reload visibility, winder stair wedge prisms, spiral stair sweep direction & center pole, U/L-stair upper flight alignment, corner base cabinet countertops, concrete floor shaders, 3D stair floor cutouts, and Linux file chooser double-click opening.
+
+### Packaging & Infrastructure
+- Added end-to-end packaging QA automation (`packaging/qa_packaging.py`) and built/silent-install verified Windows Conda `constructor` (`EstiSketch-0.5.0-beta-Windows-x86_64.exe`), Debian `.deb`, and portable Linux `AppImage` installers with bundled native `_native_3d` and `assets_3d`.
+- Removed `examples/` installer bundling, added 20 progressive QA house plans (`qa_test_plans/`), and formalized once-per-release cross-platform version locking.
+
+---
+
 ## Version 0.4.0-beta
 **Date:** 2026-11-23
 
@@ -105,14 +168,14 @@
 ## Installation
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./dist/estisketch_0.4.0~beta_all.deb
+  sudo apt install ./dist/estisketch_0.6.0~beta_amd64.deb
   ```
 - **Linux Portable (`AppImage`):**
   ```bash
-  chmod +x EstiSketch-0.4.0-beta-x86_64.AppImage
-  ./EstiSketch-0.4.0-beta-x86_64.AppImage
+  chmod +x dist/EstiSketch-0.6.0-beta-x86_64.AppImage
+  ./dist/EstiSketch-0.6.0-beta-x86_64.AppImage
   ```
-- **Windows (`.exe` Installer):** Download and run `EstiSketch-0.4.0-beta-Windows-x86_64.exe` from the Releases page.
+- **Windows (`.exe` Installer):** Download and run `EstiSketch-0.6.0-beta-Windows-x86_64.exe` from the Releases page.
 - **From Source (pip):**
   ```bash
   pip install .

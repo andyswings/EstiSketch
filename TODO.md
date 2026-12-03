@@ -4,7 +4,6 @@
 
 ## 🚀 Stage 1 — v1.0 Free Public Launch (Testing Underway)
 *Core Stage 1 features are implemented and reported pre-launch testing items are resolved; testing continues.*
-- [ ] Let's split out the material estimator from the free version now. I want to get ready to release version 1.0 and start advertising.
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch
 *Goal: Separate existing Pro features into the private `estisketch-pro` plugin repository and launch the $99–$149 one-time Pro edition (waste-optimized takeoffs, bid pricing, PDF plan sets, DXF/Excel exports).*
@@ -99,6 +98,9 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Release `0.6.0-beta` Version Bump & Linux Installers (2026-12-02)
+- [x] Bumped release version to `0.6.0-beta` (`0.6.0b0` / `0.6.0~beta`) across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `README.md`, and `tests/test_basic.py`, verified packaging preflight checks (`version_consistency`, `packaging_manifests`, `rust_fmt`, `rust_clippy`, `rust_test`, `build_native_3d`, `flake8`), updated `RELEASE_NOTES.md` for `0.5.0-beta` and `0.6.0-beta`, and built and smoke-verified `dist/estisketch_0.6.0~beta_amd64.deb` and `dist/EstiSketch-0.6.0-beta-x86_64.AppImage` via `packaging/qa_packaging.py` (2026-12-02).
+
 ### 2D/3D Usability, Floor Patterns, Double Bi-Fold Doors & Stacked Selection (2026-12-02)
 - [x] Fixed unmitered 2D wall corners across disconnected `wall_sets`, reversed wall orientations, closing corners interrupted by mid-loop wall thickness/opacity changes, and small endpoint drift (`collect_wall_corner_joins()` and generalized `wall_join_polygon()` in `src/EstiSketch/geometry/wall_joins.py`, unified `_stroke_wall_chain()` + corner join fills in `src/EstiSketch/Canvas/wall_room_renderer.py`, and closing-endpoint snap in `CanvasWallMixin.apply_wall_length()` in `src/EstiSketch/Canvas/events_wall.py`), with headless Cairo pixel regression tests in `tests/test_wall_mitering_2d.py` (2026-12-02).
 - [x] Added single-pitch shed roof drawing capability for porch floors and wall loops: added `src/EstiSketch/geometry/shed_roof.py` (abutment detection with 0-inch tie-in overhang, default slope orientation away from house walls, per-edge overhang offsetting, and 2D slope arrows), `CanvasRoofEventsMixin.generate_shed_roof_from_room()` / `rotate_shed_roof_direction()` / `flip_shed_roof_direction()` / `validate_roof_configuration()` `"shed"` mode (`src/EstiSketch/Canvas/events_roof.py`), shed branch in `solve_and_clean_roof()` (`src/EstiSketch/Canvas/roof_solver.py`), 2D slope arrow rendering (`src/EstiSketch/Canvas/canvas_draw.py`), right-click menu & Properties Dock shed controls (`src/EstiSketch/Canvas/events_selection.py`, `src/EstiSketch/Dialogs/properties_dock.py`), open `"none"` porch ceiling support (`src/EstiSketch/scene_ir/{parsed,solvers,builder}.py`, `src/EstiSketch/blender_bridge/estisketch_to_hb5.py`), and XML persistence (`src/EstiSketch/roof_components.py`, `src/EstiSketch/project_io.py`) with regression coverage in `tests/test_shed_roof.py` (2026-12-02).
