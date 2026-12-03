@@ -195,6 +195,117 @@ vec3 procedural_albedo(vec3 base, vec2 uv, vec3 n) {
             joint = mix(0.76, 1.0, jx * jy);
         }
         return base * stipple * mottle * joint;
+    } else if (u_mat_style == 9) {
+        // Interlocking 4:1 herringbone wood planks (4" x 16")
+        float w = 0.1016;
+        vec2 hp = rotate2d(p, -45.0) / w;
+        vec2 ci = floor(hp);
+        vec2 cf = fract(hp);
+        float phase = mod(ci.x - ci.y, 8.0);
+        vec2 pid;
+        float u_loc;
+        float v_loc;
+        float grain_coord;
+        if (phase < 4.0) {
+            pid = vec2(ci.x - phase, ci.y);
+            u_loc = (phase + cf.x) * 0.25;
+            v_loc = cf.y;
+            grain_coord = hp.y;
+        } else {
+            pid = vec2(ci.x, ci.y - (7.0 - phase));
+            u_loc = ((7.0 - phase) + cf.y) * 0.25;
+            v_loc = cf.x;
+            grain_coord = hp.x;
+        }
+        float seam = smoothstep(0.0, 0.015, u_loc) * smoothstep(1.0, 0.985, u_loc)
+                   * smoothstep(0.0, 0.055, v_loc) * smoothstep(1.0, 0.945, v_loc);
+        float tint = 0.90 + 0.18 * hash21(pid + vec2(phase < 4.0 ? 0.0 : 17.0, 3.0));
+        float grain = 0.95 + 0.05 * sin((u_loc * 16.0) + sin(grain_coord * 14.0) * 1.4);
+        return base * tint * grain * mix(0.66, 1.0, seam);
+    } else if (u_mat_style == 10) {
+        // Chevron wood columns (12" columns, 4" courses at +/-45 deg)
+        float col_w = 0.3048;
+        float dy = 0.1016;
+        float col = floor(p.x / col_w);
+        float lx = fract(p.x / col_w) * col_w;
+        float even = mod(col, 2.0);
+        float y_shear = (even < 0.5) ? (p.y - lx) : (p.y - (col_w - lx));
+        float row = floor(y_shear / dy);
+        float ly = fract(y_shear / dy);
+        float col_seam = smoothstep(0.0, 0.018, lx / col_w) * smoothstep(1.0, 0.982, lx / col_w);
+        float row_seam = smoothstep(0.0, 0.05, ly) * smoothstep(1.0, 0.95, ly);
+        float tint = 0.90 + 0.16 * hash21(vec2(col, row));
+        float grain = 0.96 + 0.04 * sin((p.x + y_shear) * 18.0 + sin(y_shear * 42.0));
+        return base * tint * grain * mix(0.68, 1.0, col_seam * row_seam);
+    } else if (u_mat_style == 11 || u_mat_style == 12) {
+        // Offset 12"x24" rectangular tiles (1/2 or 1/3 running bond)
+        float th = 0.3048;
+        float tw = 0.6096;
+        float row = floor(p.y / th);
+        float denom = (u_mat_style == 11) ? 2.0 : 3.0;
+        float xoff = mod(row, denom) * (tw / denom);
+        vec2 g = vec2(fract((p.x + xoff) / tw), fract(p.y / th));
+        float gx = smoothstep(0.0, 0.018, g.x) * smoothstep(1.0, 0.982, g.x);
+        float gy = smoothstep(0.0, 0.036, g.y) * smoothstep(1.0, 0.964, g.y);
+        float tile_var = 0.94 + 0.10 * hash21(vec2(floor((p.x + xoff) / tw), row));
+        return mix(vec3(0.75, 0.74, 0.71), base * tile_var, gx * gy);
+    } else if (u_mat_style == 13) {
+        // Flat-top hexagon tile lattice
+        float a = 0.09;
+        vec2 r = vec2(3.0 * a, 1.7320508 * a);
+        vec2 h = r * 0.5;
+        vec2 a_uv = mod(p, r) - h;
+        vec2 b_uv = mod(p - h, r) - h;
+        vec2 gv = (dot(a_uv, a_uv) < dot(b_uv, b_uv)) ? a_uv : b_uv;
+        vec2 id = floor((p - gv) / h + 0.5);
+        float d_edge = max(abs(gv.y), abs(gv.x) * 0.8660254 + abs(gv.y) * 0.5);
+        float hex_norm = d_edge / (0.8660254 * a);
+        float tile_mask = 1.0 - smoothstep(0.91, 0.98, hex_norm);
+        float tile_var = 0.94 + 0.10 * hash21(id);
+        return mix(vec3(0.74, 0.73, 0.70), base * tile_var, tile_mask);
+    } else if (u_mat_style == 14) {
+        // Basketweave tile (12" alternating paired 6"x12" blocks)
+        float block = 0.3048;
+        vec2 bi = floor(p / block);
+        vec2 bf = fract(p / block);
+        float orient = mod(bi.x + bi.y, 2.0);
+        float outer_g = smoothstep(0.0, 0.035, bf.x) * smoothstep(1.0, 0.965, bf.x)
+                      * smoothstep(0.0, 0.035, bf.y) * smoothstep(1.0, 0.965, bf.y);
+        float split_c = (orient < 0.5) ? bf.y : bf.x;
+        float inner_g = smoothstep(0.0, 0.035, abs(split_c - 0.5));
+        float sub_idx = step(0.5, split_c);
+        float tile_var = 0.94 + 0.10 * hash21(bi * 2.0 + vec2(sub_idx, orient));
+        return mix(vec3(0.75, 0.74, 0.71), base * tile_var, outer_g * inner_g);
+    } else if (u_mat_style == 15) {
+        // Plush carpet with fine tuft stipple & subtle directional nap
+        float tuft_a = hash21(floor(p * 42.0));
+        float tuft_b = hash21(floor(p * 95.0));
+        float nap = 0.97 + 0.04 * sin(p.x * 2.4 + p.y * 1.7);
+        return base * nap * (0.93 + 0.09 * tuft_a + 0.05 * tuft_b);
+    } else if (u_mat_style == 16) {
+        // Berber weave carpet with staggered loop rows
+        float row_h = 0.075;
+        float dash_w = 0.11;
+        float row = floor(p.y / row_h);
+        float xoff = mod(row, 2.0) * (dash_w * 0.5);
+        vec2 c = vec2(fract((p.x + xoff) / dash_w), fract(p.y / row_h));
+        float loop_shade = smoothstep(0.0, 0.16, c.x) * smoothstep(1.0, 0.84, c.x)
+                         * smoothstep(0.0, 0.22, c.y) * smoothstep(1.0, 0.78, c.y);
+        float fiber = 0.94 + 0.10 * hash21(floor(p * 55.0));
+        return base * fiber * mix(0.84, 1.04, loop_shade);
+    } else if (u_mat_style == 17) {
+        // Wide LVP / laminate vinyl planks (7" x 48")
+        float plank_w = 0.1778;
+        float plank_l = 1.2192;
+        float row = floor(p.y / plank_w);
+        float xoff = mod(row, 4.0) * (plank_l * 0.25);
+        float px = fract((p.x + xoff) / plank_l);
+        float py = fract(p.y / plank_w);
+        float seam = smoothstep(0.0, 0.025, py) * smoothstep(1.0, 0.975, py)
+                   * smoothstep(0.0, 0.010, px) * smoothstep(1.0, 0.990, px);
+        float tint = 0.94 + 0.10 * hash21(vec2(floor((p.x + xoff) / plank_l), row));
+        float grain = 0.98 + 0.02 * sin(p.x * 22.0 + sin(p.y * 34.0) * 0.8);
+        return base * tint * grain * mix(0.76, 1.0, seam);
     }
     return base * (0.985 + 0.025 * hash21(floor(p * 12.0)));
 }

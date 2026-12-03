@@ -42,7 +42,7 @@ TOOL_HINTS = {
     "select_floor_opening": "Drag to move opening | Drag corner handles to reshape | Delete to remove",
     "select_fixture": "Drag to move (snaps to walls) | Drag rotation handle to rotate | Delete to remove",
     "select_object": "Drag object to move | Delete to remove",
-    "design_roof": "Select walls and right-click to mark as Eave/Gable | Click Generate to create roof",
+    "design_roof": "Select walls and right-click to mark Eave/Gable/Tie-In, or right-click a porch floor to generate a Shed Roof",
     "add_roof_line": "Click to start drawing roof line (ridge/hip/valley/eave)",
     "add_roof_line_active": "Click end point to finalize line | Edit type & pitch in Properties Dock | Esc to cancel",
     "calibrate_blueprint": "Calibrate: click the first reference point on the blueprint | Esc to cancel",

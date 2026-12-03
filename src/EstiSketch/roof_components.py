@@ -88,6 +88,10 @@ class Roof:
     pitch_rise: float = 6.0    # Default rise (e.g. 6 in 6/12)
     pitch_run: float = 12.0    # Default run (12)
     overhang: float = 12.0     # Default eave overhang in inches
+    # Optional low-eave height above level elevation in inches (used by shed/porch roofs)
+    eave_height: Optional[float] = None
+    source_room_id: str = ""
+    shed_eave_edge_index: int = 0
     
     # Legacy / Rendered geometry lines (stored as ((x1, y1), (x2, y2)))
     ridge_lines: List[Tuple[Tuple[float, float], Tuple[float, float]]] = field(default_factory=list)

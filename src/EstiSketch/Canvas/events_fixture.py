@@ -213,6 +213,19 @@ class CanvasFixtureMixin:
             resolve_fixture_surface(it, rooms)
         return items
 
+    def refresh_kitchen_layout_preview(self) -> None:
+        """Rebuild the canvas kitchen layout ghost immediately from ``pending_layout_config``."""
+        pos = getattr(self, "_last_mouse_pos", None)
+        if pos is not None:
+            mx, my = pos
+        else:
+            pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+            w = float(self.get_width() if hasattr(self, "get_width") else 800) or 800.0
+            h = float(self.get_height() if hasattr(self, "get_height") else 600) or 600.0
+            mx, my = self.device_to_model(w * 0.5, h * 0.5, pixels_per_inch)
+        self.layout_ghost_fixtures = self._build_layout_preview(mx, my)
+        self.queue_draw()
+
     def rotate_active_fixture_preview(self, step_deg: float = 90.0) -> None:
         self.active_fixture_rotation = (float(getattr(self, "active_fixture_rotation", 0.0)) + step_deg) % 360.0
         cfg = getattr(self, "pending_layout_config", None)

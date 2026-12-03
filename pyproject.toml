@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "EstiSketch"
 dynamic = ["version"]
-description = "A lightweight 2-D floor-plan sketcher and building estimation tool"
+description = "2D/3D architectural drafting, floor-plan design, and building estimation tool"
 readme = "README.md"
 license = {text = "MIT"}
 authors = [

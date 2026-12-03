@@ -1,5 +1,5 @@
 {% set name = "EstiSketch" %}
-{% set version = "0.5.0b0" %}
+{% set version = "0.6.0b0" %}
 
 package:
   name: {{ name|lower }}
@@ -44,10 +44,12 @@ about:
   home: https://github.com/andyswings/EstiSketch
   license: MIT
   license_file: LICENSE.txt
-  summary: A lightweight 2-D floor-plan sketcher and building estimator
+  summary: 2D/3D architectural drafting, floor-plan design, and building estimation tool
   description: |
-    EstiSketch is an evolving, lightweight tool designed for contractors and
-    designers to quickly sketch building plans and perform preliminary cost estimates.
+    EstiSketch is a GTK4 2D/3D architectural drafting and building estimation
+    tool for contractors, builders, and designers to draft multi-story floor
+    plans, inspect real-time 3D models with Blender sync, generate material
+    takeoffs, and produce scaled PDF/SVG construction prints.
   dev_url: https://github.com/andyswings/EstiSketch
 
 extra:

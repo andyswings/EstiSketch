@@ -364,7 +364,9 @@ def build_plan_13_simple_two_story_colonial() -> Tuple[PlanMetadata, QAPlanCanva
     )
 
     # Level 2
-    w2_top, w2_right, w2_bot, w2_left = add_closed_wall_loop(c, box, ext_w, h, lyr2.id)
+    w2_top, w2_right, w2_bot, w2_left = add_closed_wall_loop(
+        c, box, ext_w, h, lyr2.id, footer=False
+    )
     w2_h_hall = add_interior_wall(c, (0.0, 120.0), (384.0, 120.0), int_w, h, lyr2.id)
     w2_v_n = add_interior_wall(c, (132.0, 0.0), (132.0, 120.0), int_w, h, lyr2.id)
     w2_v_s = add_interior_wall(c, (180.0, 120.0), (180.0, 288.0), int_w, h, lyr2.id)
@@ -523,7 +525,8 @@ def build_plan_14_two_story_attached_garage_hip() -> Tuple[PlanMetadata, QAPlanC
 
     # Level 2 over 36'x26' main box
     w2_top, w2_right, w2_bot, w2_left = add_closed_wall_loop(
-        c, [(0.0, 0.0), (432.0, 0.0), (432.0, 312.0), (0.0, 312.0)], ext_w, h, lyr2.id
+        c, [(0.0, 0.0), (432.0, 0.0), (432.0, 312.0), (0.0, 312.0)],
+        ext_w, h, lyr2.id, footer=False,
     )
     w2_v1 = add_interior_wall(c, (216.0, 0.0), (216.0, 312.0), int_w, h, lyr2.id)
     w2_h1 = add_interior_wall(c, (216.0, 156.0), (432.0, 156.0), int_w, h, lyr2.id)
@@ -758,7 +761,9 @@ def build_plan_16_two_story_open_to_below_foyer() -> Tuple[PlanMetadata, QAPlanC
     )
 
     # Level 2 with double-height foyer FloorOpening
-    w2_top, w2_right, w2_bot, w2_left = add_closed_wall_loop(c, box, ext_w, h, lyr2.id)
+    w2_top, w2_right, w2_bot, w2_left = add_closed_wall_loop(
+        c, box, ext_w, h, lyr2.id, footer=False
+    )
     w2_v = add_interior_wall(c, (312.0, 0.0), (312.0, 336.0), int_w, h, lyr2.id)
     w2_h = add_interior_wall(c, (312.0, 168.0), (480.0, 168.0), int_w, h, lyr2.id)
     w2_b = add_interior_wall(c, (0.0, 144.0), (168.0, 144.0), int_w, h, lyr2.id)
@@ -877,7 +882,7 @@ def build_plan_17_two_story_winder_stair_townhouse() -> Tuple[PlanMetadata, QAPl
 
     # Level 2
     w2_top, w2_right, w2_bot, w2_left = add_closed_wall_loop(
-        c, box, party_w, h, lyr2.id, exterior_finish="Brick", right_finish="Brick"
+        c, box, party_w, h, lyr2.id, footer=False, exterior_finish="Brick", right_finish="Brick"
     )
     w2_h1 = add_interior_wall(c, (0.0, 144.0), (240.0, 144.0), int_w, h, lyr2.id)
     w2_h2 = add_interior_wall(c, (0.0, 312.0), (240.0, 312.0), int_w, h, lyr2.id)
@@ -1094,7 +1099,9 @@ def build_plan_19_three_story_narrow_spiral_tower_home() -> Tuple[PlanMetadata, 
     )
 
     # Level 2: Kitchen & Living + Spiral Stair 2->3
-    w2_top, w2_right, w2_bot, w2_left = add_closed_wall_loop(c, box, ext_w, h, lyr2.id)
+    w2_top, w2_right, w2_bot, w2_left = add_closed_wall_loop(
+        c, box, ext_w, h, lyr2.id, footer=False
+    )
     add_room(
         c, "L2 Kitchen & Living", box, h, lyr2.id,
         room_type="living", floor_pattern="wood_plank", room_number="201",
@@ -1114,7 +1121,9 @@ def build_plan_19_three_story_narrow_spiral_tower_home() -> Tuple[PlanMetadata, 
     )
 
     # Level 3: Primary Bedroom & Bath + Hip Roof
-    w3_top, w3_right, w3_bot, w3_left = add_closed_wall_loop(c, box, ext_w, h, lyr3.id)
+    w3_top, w3_right, w3_bot, w3_left = add_closed_wall_loop(
+        c, box, ext_w, h, lyr3.id, footer=False
+    )
     w3_v = add_interior_wall(c, (120.0, 0.0), (120.0, 132.0), int_w, h, lyr3.id)
     w3_h = add_interior_wall(c, (0.0, 132.0), (120.0, 132.0), int_w, h, lyr3.id)
     add_room(
@@ -1270,7 +1279,8 @@ def build_plan_20_executive_two_story_custom_estate() -> Tuple[PlanMetadata, QAP
 
     # Level 2 over 48'x30' main house
     w2_top, w2_right, w2_bot, w2_left = add_closed_wall_loop(
-        c, [(0.0, 0.0), (576.0, 0.0), (576.0, 360.0), (0.0, 360.0)], ext_w, h, lyr2.id
+        c, [(0.0, 0.0), (576.0, 0.0), (576.0, 360.0), (0.0, 360.0)],
+        ext_w, h, lyr2.id, footer=False,
     )
     w2_v1 = add_interior_wall(c, (192.0, 0.0), (192.0, 360.0), int_w, h, lyr2.id)
     w2_pb = add_interior_wall(c, (0.0, 216.0), (192.0, 216.0), int_w, h, lyr2.id)

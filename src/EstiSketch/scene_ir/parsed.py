@@ -137,12 +137,14 @@ class ParsedRoof:
     pitch_run: float
     overhang: float  # inches
     material: str
+    eave_height: float | None = None  # inches above level elevation
     edges: list[ParsedRoofEdge] = field(default_factory=list)
     ridge_lines: list[Line2D] = field(default_factory=list)
     hip_lines: list[Line2D] = field(default_factory=list)
     valley_lines: list[Line2D] = field(default_factory=list)
     rake_lines: list[Line2D] = field(default_factory=list)
     eave_lines: list[Line2D] = field(default_factory=list)
+    tie_in_lines: list[Line2D] = field(default_factory=list)
     outline_points: list[Point2D] = field(default_factory=list)
 
 
@@ -744,6 +746,8 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                     )
 
             roof_mat = (r_el.get("material", "asphalt_shingle") or "asphalt_shingle").lower()
+            raw_eave_h = r_el.get("eave_height")
+            eave_h = _attr_float(r_el, "eave_height", 0.0) if raw_eave_h is not None else None
             roofs.append(
                 ParsedRoof(
                     identifier=r_el.get("identifier", "") or f"roof_{roof_idx}",
@@ -754,12 +758,14 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                     pitch_run=_attr_float(r_el, "pitch_run", 12.0) or 12.0,
                     overhang=_attr_float(r_el, "overhang", 12.0),
                     material=roof_mat,
+                    eave_height=eave_h,
                     edges=edges,
                     ridge_lines=_parse_lines(r_el, "RidgeLines"),
                     hip_lines=_parse_lines(r_el, "HipLines"),
                     valley_lines=_parse_lines(r_el, "ValleyLines"),
                     rake_lines=_parse_lines(r_el, "RakeLines"),
                     eave_lines=_parse_lines(r_el, "EaveLines"),
+                    tie_in_lines=_parse_lines(r_el, "TieInLines"),
                     outline_points=outline_pts,
                 )
             )
@@ -1192,6 +1198,8 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
         roof_mat = (
             _coerce_str(getattr(roof, "material", "asphalt_shingle")) or "asphalt_shingle"
         ).lower()
+        raw_eh = getattr(roof, "eave_height", None)
+        eave_h = _coerce_float(raw_eh, 0.0) if raw_eh is not None else None
         roofs.append(
             ParsedRoof(
                 identifier=_coerce_str(getattr(roof, "identifier", "")) or f"roof_{roof_idx}",
@@ -1202,12 +1210,14 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 pitch_run=_coerce_float(getattr(roof, "pitch_run", 12.0), 12.0) or 12.0,
                 overhang=_coerce_float(getattr(roof, "overhang", 12.0), 12.0),
                 material=roof_mat,
+                eave_height=eave_h,
                 edges=edges,
                 ridge_lines=_coerce_lines(getattr(roof, "ridge_lines", [])),
                 hip_lines=_coerce_lines(getattr(roof, "hip_lines", [])),
                 valley_lines=_coerce_lines(getattr(roof, "valley_lines", [])),
                 rake_lines=_coerce_lines(getattr(roof, "rake_lines", [])),
                 eave_lines=_coerce_lines(getattr(roof, "eave_lines", [])),
+                tie_in_lines=_coerce_lines(getattr(roof, "tie_in_lines", [])),
                 outline_points=outline_pts,
             )
         )

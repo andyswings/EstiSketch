@@ -12,7 +12,12 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from .. import native_3d  # noqa: E402
+from ..Canvas.canvas_events import is_surface_scroll_unit  # noqa: E402
 from ..Canvas.floor_patterns import FLOOR_PATTERNS  # noqa: E402
+from ..Canvas.utils import (  # noqa: E402
+    normalize_scroll_delta,
+    pinch_scale_to_3d_delta,
+)
 from ..components import WALL_FINISH_OPTIONS  # noqa: E402
 from ..scene_ir import (  # noqa: E402
     SceneIR,
@@ -78,6 +83,7 @@ class Viewport3DWidget(Gtk.Overlay):
         self._drag_button: int = 0
         self._drag_editing: bool = False
         self._last_hover_key: tuple[str, str, bool] | None = None
+        self._pinch_last_scale: float | None = None
 
         self._updating_dropdowns: bool = False
         self._level_ids: list[str] = []
@@ -131,6 +137,15 @@ class Viewport3DWidget(Gtk.Overlay):
         scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
         scroll.connect("scroll", self._on_scroll)
         self._gl_area.add_controller(scroll)
+        self._scroll_controller = scroll
+
+        pinch = Gtk.GestureZoom.new()
+        pinch.connect("begin", self._on_pinch_begin)
+        pinch.connect("scale-changed", self._on_pinch_scale_changed)
+        pinch.connect("end", self._on_pinch_end)
+        pinch.connect("cancel", self._on_pinch_end)
+        self._gl_area.add_controller(pinch)
+        self._pinch_gesture = pinch
 
         key_ctrl = Gtk.EventControllerKey.new()
         key_ctrl.connect("key-pressed", self._on_key_pressed)
@@ -788,14 +803,45 @@ class Viewport3DWidget(Gtk.Overlay):
             self._apply_action_result(res)
 
     def _on_scroll(
-        self, _ctrl: Gtk.EventControllerScroll, _dx: float, dy: float
+        self, ctrl: Gtk.EventControllerScroll, _dx: float, dy: float
     ) -> bool:
         session = self._session
-        if session is None:
+        if session is None or not math.isfinite(dy) or dy == 0.0:
             return False
-        session.zoom_scroll(-dy)
+        steps = normalize_scroll_delta(
+            dy, is_surface_unit=is_surface_scroll_unit(ctrl)
+        )
+        if steps == 0.0:
+            return False
+        session.zoom_scroll(-steps)
         self._gl_area.queue_render()
         return True
+
+    def _on_pinch_begin(
+        self, _ctrl: Gtk.GestureZoom, _sequence: object = None
+    ) -> None:
+        self._pinch_last_scale = 1.0
+
+    def _on_pinch_scale_changed(
+        self, _ctrl: Gtk.GestureZoom, scale: float
+    ) -> None:
+        if not math.isfinite(scale) or scale <= 0.0:
+            return
+        prev_scale = self._pinch_last_scale
+        if prev_scale is None or not math.isfinite(prev_scale) or prev_scale <= 0.0:
+            prev_scale = 1.0
+        factor = scale / prev_scale
+        self._pinch_last_scale = scale
+        delta = pinch_scale_to_3d_delta(factor)
+        session = self._session
+        if session is not None and delta != 0.0:
+            session.zoom_scroll(delta)
+            self._gl_area.queue_render()
+
+    def _on_pinch_end(
+        self, _ctrl: Gtk.GestureZoom, _sequence: object = None
+    ) -> None:
+        self._pinch_last_scale = None
 
     def _on_key_pressed(
         self,
@@ -806,6 +852,11 @@ class Viewport3DWidget(Gtk.Overlay):
     ) -> bool:
         session = self._session
         if session is None:
+            return False
+        ctrl_mask = (
+            Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.META_MASK | Gdk.ModifierType.SUPER_MASK
+        )
+        if state & ctrl_mask:
             return False
         is_shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
         is_alt = bool(state & Gdk.ModifierType.ALT_MASK)

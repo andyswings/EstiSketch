@@ -1,6 +1,21 @@
 import math
 from typing import Optional, Tuple
+
 from gi.repository import Gdk, Gtk
+
+from .utils import scroll_delta_to_zoom_factor
+
+
+def is_surface_scroll_unit(controller: object | None) -> bool:
+    """Return True when a GTK scroll controller reports surface pixel deltas."""
+    if controller is None or not hasattr(controller, "get_unit"):
+        return False
+    if not hasattr(Gdk, "ScrollUnit"):
+        return False
+    # Calling get_unit() on a real EventControllerScroll without a live event logs Gdk-CRITICAL.
+    if hasattr(controller, "get_current_event") and controller.get_current_event() is None:
+        return False
+    return controller.get_unit() == Gdk.ScrollUnit.SURFACE
 
 
 class CanvasEventsMixin:
@@ -74,6 +89,7 @@ class CanvasEventsMixin:
                 self.selected_items = [pending]
                 self.emit("selection-changed", self.selected_items)
                 self.queue_draw()
+            self._last_handled_press_token = None
         elif self.tool_mode == "add_roof_line":
             self._handle_roof_line_click(n_press, x, y)
         elif self.tool_mode == "add_polyline":
@@ -102,6 +118,14 @@ class CanvasEventsMixin:
             self._handle_calibration_click(n_press, x, y)
 
 
+    @staticmethod
+    def _press_event_token(event, x: float, y: float):
+        if event is None:
+            return None
+        if hasattr(event, "get_time"):
+            return ("gdk", int(event.get_time()), round(float(x), 1), round(float(y), 1))
+        return ("obj", id(event))
+
     def on_click_pressed(
             self,
             gesture: Gtk.GestureClick,
@@ -129,6 +153,30 @@ class CanvasEventsMixin:
 
         # Reset drag active state on new press
         self.drag_active = False
+        self._drag_threshold_reached = False
+
+        event = (
+            gesture.get_current_event()
+            if gesture is not None and hasattr(gesture, "get_current_event")
+            else None
+        )
+        press_token = self._press_event_token(event, x, y)
+        if press_token is not None and getattr(self, "_last_handled_press_token", None) == press_token:
+            # Press already processed for this GdkEvent (e.g. drag-begin ran first);
+            # only allow double-click-specific actions.
+            if n_press == 2 and self._hit_test_compass(x, y):
+                self.north_angle = 0.0
+                self.dragging_compass = False
+                self._compass_drag_moved = False
+                self.save_state()
+                self.emit('content-changed')
+                self.update_hint("North azimuth reset to 0°")
+                self.queue_draw()
+            elif n_press == 2 and self.tool_mode in ("pointer", "design_roof"):
+                if not self._try_edit_chain_segment(x, y) and not self.selected_items:
+                    self._handle_pointer_click(gesture, n_press, x, y)
+            return
+        self._last_handled_press_token = press_token
 
         if self._hit_test_compass(x, y):
             self._compass_click_consumed = True
@@ -160,7 +208,11 @@ class CanvasEventsMixin:
             self.handle_radius = 10
 
         # Shift+click always toggles selection rather than grabbing handles or initiating drags.
-        event = gesture.get_current_event() if gesture is not None else None
+        event = (
+            gesture.get_current_event()
+            if gesture is not None and hasattr(gesture, "get_current_event")
+            else None
+        )
         has_get_mod = event is not None and hasattr(event, "get_modifier_state")
         mod_state = event.get_modifier_state() if has_get_mod else getattr(event, "state", 0)
         if bool(mod_state & Gdk.ModifierType.SHIFT_MASK):
@@ -635,55 +687,83 @@ class CanvasEventsMixin:
         elif self.tool_mode == "calibrate_blueprint":
             self._handle_calibration_motion(x, y)
 
+    def _get_zoom_center(self, controller: object | None = None) -> tuple[float, float]:
+        """Return widget-space zoom anchor (pixels), preferring pinch center then pointer."""
+        if controller is not None and hasattr(controller, "get_bounding_box_center"):
+            ok, cx, cy = controller.get_bounding_box_center()
+            if ok and math.isfinite(cx) and math.isfinite(cy):
+                return (float(cx), float(cy))
+        mouse_x = getattr(self, "mouse_x", None)
+        mouse_y = getattr(self, "mouse_y", None)
+        if mouse_x is not None and mouse_y is not None:
+            if math.isfinite(mouse_x) and math.isfinite(mouse_y):
+                return (float(mouse_x), float(mouse_y))
+        allocation = self.get_allocation()
+        return (allocation.width / 2.0, allocation.height / 2.0)
+
+    def on_zoom_begin(
+        self,
+        _controller: Gtk.GestureZoom,
+        _sequence: object = None,
+    ) -> None:
+        """Reset cumulative pinch baseline when a two-finger zoom gesture begins."""
+        self._pinch_last_scale = 1.0
+
+    def on_zoom_end(
+        self,
+        _controller: Gtk.GestureZoom,
+        _sequence: object = None,
+    ) -> None:
+        """Clear cumulative pinch baseline when a two-finger zoom gesture ends."""
+        self._pinch_last_scale = None
 
     def on_zoom_changed(
-            self,
-            controller: Gtk.GestureZoom,
-            scale: float) -> None:
-        """
-        Handle zoom level changes on the canvas.
+        self,
+        controller: Gtk.GestureZoom,
+        scale: float,
+    ) -> None:
+        """Handle two-finger pinch zoom updates on the 2D canvas.
 
-        This method is called when the user adjusts the zoom (e.g., via pinch gesture or zoom control).
-        It calculates a new zoom factor based on the input scale and a sensitivity setting, then
-        updates the canvas zoom centered on the current view.
+        GTK4 reports ``scale`` cumulatively relative to gesture start, so each update
+        applies the incremental ratio ``scale / prev_scale`` anchored at the pinch
+        center (falling back to pointer or widget center).
 
         Args:
-            controller: The event controller for the zoom gesture.
-            scale (float): The zoom scale factor from the gesture.
-
-        Returns:
-            None
+            controller: The ``Gtk.GestureZoom`` controller emitting ``scale-changed``.
+            scale: Cumulative dimensionless gesture scale factor (> 0.0).
         """
-        sensitivity = 0.2
-        factor = 1 + (scale - 1) * sensitivity
-        allocation = self.get_allocation()
-        center_x = allocation.width / 2
-        center_y = allocation.height / 2
+        if not math.isfinite(scale) or scale <= 0.0:
+            return
+        prev_scale = getattr(self, "_pinch_last_scale", None)
+        if prev_scale is None or not math.isfinite(prev_scale) or prev_scale <= 0.0:
+            prev_scale = 1.0
+        factor = scale / prev_scale
+        self._pinch_last_scale = scale
+        center_x, center_y = self._get_zoom_center(controller)
         self.adjust_zoom(factor, center_x, center_y)
 
     def on_scroll(
-            self,
-            controller: Gtk.EventControllerScroll,
-            dx: float,
-            dy: float) -> bool:
-        """
-        Handle scroll events to zoom the canvas view.
-
-        This method is called when the user scrolls with the mouse wheel or touchpad.
-        It calculates a zoom factor based on the scroll delta and adjusts the canvas zoom,
-        centering the zoom on the current pointer position.
+        self,
+        controller: Gtk.EventControllerScroll,
+        dx: float,
+        dy: float,
+    ) -> bool:
+        """Handle wheel and touchpad two-finger scroll events to zoom the 2D canvas.
 
         Args:
-            controller (Gtk.EventControllerScroll): The scroll event controller.
-            dx (float): The horizontal scroll delta.
-            dy (float): The vertical scroll delta.
+            controller: The ``Gtk.EventControllerScroll`` reporting scroll deltas.
+            dx: Horizontal scroll delta (unused).
+            dy: Vertical scroll delta (wheel notches or surface pixels; positive zooms out).
 
         Returns:
-            bool: True if the event was handled.
+            True if a non-zero scroll delta zoomed the canvas, False otherwise.
         """
-        pointer_x, pointer_y = self.get_pointer()
-        center_x = pointer_x
-        center_y = pointer_y
-        zoom_factor = 1.0 + (-dy * 0.1)
+        if not math.isfinite(dy) or dy == 0.0:
+            return False
+        zoom_factor = scroll_delta_to_zoom_factor(
+            dy,
+            is_surface_unit=is_surface_scroll_unit(controller),
+        )
+        center_x, center_y = self._get_zoom_center()
         self.adjust_zoom(zoom_factor, center_x, center_y)
         return True

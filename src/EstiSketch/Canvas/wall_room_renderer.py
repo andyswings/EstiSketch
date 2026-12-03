@@ -2,9 +2,13 @@ import math
 from types import SimpleNamespace
 
 import cairo
+from ..components import is_layer_on_ground_floor
 from ..geometry.room_holes import sync_stair_holes
 from ..geometry.room_summary import format_room_tag_lines, polygon_label_anchor
-from ..geometry.wall_joins import wall_join_polygon
+from ..geometry.wall_joins import (
+    WallJoinSegment,
+    collect_wall_corner_joins,
+)
 from ..Printing.print_settings import resolve_stroke_width
 from ..scene_ir import (
     compute_cutout_railing_segments,
@@ -14,43 +18,150 @@ from ..scene_ir import (
 from .floor_patterns import draw_floor_pattern, pattern_base_color
 
 
-def _fill_mismatched_wall_joins(cr, wall_set, is_visible, get_opacity):
-    """Fill the outer corner where consecutive walls of different thickness meet.
+def _resolve_wall_level_id(canvas: object, wall: object) -> str:
+    """Resolve the floor ``level_id`` for ``wall`` via its ``layer_id``."""
+    layer_id = getattr(wall, "layer_id", "") or ""
+    if layer_id and hasattr(canvas, "get_layer_by_id"):
+        layer = canvas.get_layer_by_id(layer_id)
+        if layer is not None:
+            return getattr(layer, "level_id", "") or ""
+    return ""
 
-    Walls are stroked with butt caps, so a joint between walls of different
-    widths (e.g. 8" exterior to 4.5" partition) would otherwise leave a notch
-    at the outer corner. Equal-width joints are already mitered by the stroke.
-    """
-    n = len(wall_set)
-    if n < 2:
-        return
-    pairs = [(wall_set[i], wall_set[i + 1]) for i in range(n - 1)]
-    first, last = wall_set[0], wall_set[-1]
-    if (n > 2 and abs(last.end[0] - first.start[0]) < 1e-6 and
-            abs(last.end[1] - first.start[1]) < 1e-6):
-        pairs.append((last, first))  # closed loop
 
-    for a, b in pairs:
-        if (getattr(a, 'is_curved', False) or getattr(b, 'is_curved', False) or
-                getattr(a, 'symbolic', False) or getattr(b, 'symbolic', False)):
-            continue
-        if not (is_visible(a) and is_visible(b)):
-            continue
-        if abs(a.width - b.width) < 1e-6:
-            continue
-        if abs(a.end[0] - b.start[0]) > 1e-6 or abs(a.end[1] - b.start[1]) > 1e-6:
-            continue
-        poly = wall_join_polygon(a.start, a.end, a.width, b.start, b.end, b.width)
-        if not poly:
-            continue
-        cr.save()
-        cr.set_source_rgba(0, 0, 0, min(get_opacity(a), get_opacity(b)))
-        cr.move_to(*poly[0])
-        for pt in poly[1:]:
-            cr.line_to(*pt)
+def _trace_wall_segment(cr: cairo.Context, wall: object, *, move_to_start: bool) -> None:
+    """Append a straight or curved wall path segment onto ``cr``."""
+    if move_to_start:
+        cr.move_to(wall.start[0], wall.start[1])
+    if getattr(wall, "is_curved", False) and wall.arc_center and wall.arc_radius:
+        cx, cy = wall.arc_center
+        radius = wall.arc_radius
+        start_angle = math.atan2(wall.start[1] - cy, wall.start[0] - cx)
+        end_angle = math.atan2(wall.end[1] - cy, wall.end[0] - cx)
+        angle_diff = end_angle - start_angle
+        while angle_diff > math.pi:
+            angle_diff -= 2 * math.pi
+        while angle_diff < -math.pi:
+            angle_diff += 2 * math.pi
+        if angle_diff < 0:
+            cr.arc_negative(cx, cy, radius, start_angle, end_angle)
+        else:
+            cr.arc(cx, cy, radius, start_angle, end_angle)
+    else:
+        cr.line_to(wall.end[0], wall.end[1])
+
+
+def _finish_wall_path(
+    cr: cairo.Context,
+    path_start_point: tuple[float, float] | None,
+    path_start_wall: object | None,
+    path_last_wall: object | None,
+    already_mitered_pairs: set[tuple[int, int]],
+) -> None:
+    """Close and stroke the current Cairo wall subpath, recording mitered closing joins."""
+    cur_pt = cr.get_current_point()
+    if path_start_point is not None and all((
+        abs(cur_pt[0] - path_start_point[0]) < 1e-4,
+        abs(cur_pt[1] - path_start_point[1]) < 1e-4,
+    )):
         cr.close_path()
-        cr.fill()
-        cr.restore()
+        if all((
+            path_start_wall is not None,
+            path_last_wall is not None,
+            path_start_wall is not path_last_wall,
+            not getattr(path_start_wall, "is_curved", False),
+            not getattr(path_last_wall, "is_curved", False),
+        )):
+            a_id, b_id = id(path_start_wall), id(path_last_wall)
+            already_mitered_pairs.add((a_id, b_id) if a_id < b_id else (b_id, a_id))
+    cr.stroke()
+
+
+def _stroke_wall_chain(
+    canvas: object,
+    cr: cairo.Context,
+    chain: list,
+    is_visible,
+    get_opacity,
+    join_segments: list[WallJoinSegment],
+    already_mitered_pairs: set[tuple[int, int]],
+) -> None:
+    """Stroke connected segments in ``chain`` and collect straight walls for corner mitering."""
+    path_active = False
+    path_start_point: tuple[float, float] | None = None
+    path_start_wall: object | None = None
+    path_last_wall: object | None = None
+    current_width_user = -1.0
+    current_opacity = -1.0
+    ppi = getattr(getattr(canvas, "config", None), "PIXELS_PER_INCH", 2.0)
+
+    for wall in chain:
+        if getattr(wall, "symbolic", False) or not is_visible(wall):
+            if path_active:
+                _finish_wall_path(
+                    cr, path_start_point, path_start_wall, path_last_wall, already_mitered_pairs
+                )
+                path_active = False
+            continue
+
+        width_user = wall.width
+        if width_user <= 0 and getattr(canvas, "_print_line_weights", None) is not None:
+            width_user = resolve_stroke_width(canvas, "walls_outline", 1.0, canvas.zoom * ppi)
+        opacity = get_opacity(wall)
+
+        if not getattr(wall, "is_curved", False):
+            join_segments.append(
+                WallJoinSegment(
+                    wall_id=id(wall),
+                    start=(float(wall.start[0]), float(wall.start[1])),
+                    end=(float(wall.end[0]), float(wall.end[1])),
+                    width=float(width_user),
+                    opacity=float(opacity),
+                    level_id=_resolve_wall_level_id(canvas, wall),
+                )
+            )
+
+        should_start_new = True
+        if path_active and path_last_wall is not None:
+            connected = all((
+                abs(path_last_wall.end[0] - wall.start[0]) < 1e-4,
+                abs(path_last_wall.end[1] - wall.start[1]) < 1e-4,
+            ))
+            if all((
+                connected,
+                abs(width_user - current_width_user) < 1e-6,
+                abs(opacity - current_opacity) < 1e-6,
+            )):
+                should_start_new = False
+
+        if should_start_new:
+            if path_active:
+                _finish_wall_path(
+                    cr, path_start_point, path_start_wall, path_last_wall, already_mitered_pairs
+                )
+            current_width_user = width_user
+            current_opacity = opacity
+            cr.set_line_width(current_width_user)
+            cr.set_source_rgba(0, 0, 0, current_opacity)
+            _trace_wall_segment(cr, wall, move_to_start=True)
+            path_start_point = wall.start
+            path_start_wall = wall
+            path_last_wall = wall
+            path_active = True
+        else:
+            if all((
+                path_last_wall is not None,
+                not getattr(path_last_wall, "is_curved", False),
+                not getattr(wall, "is_curved", False),
+            )):
+                a_id, b_id = id(path_last_wall), id(wall)
+                already_mitered_pairs.add((a_id, b_id) if a_id < b_id else (b_id, a_id))
+            _trace_wall_segment(cr, wall, move_to_start=False)
+            path_last_wall = wall
+
+    if path_active:
+        _finish_wall_path(
+            cr, path_start_point, path_start_wall, path_last_wall, already_mitered_pairs
+        )
 
 
 def _draw_wall_side_accents(
@@ -170,146 +281,21 @@ def draw_walls(self, cr):
             return self.get_object_opacity(obj)
         return 1.0
 
+    join_segments: list[WallJoinSegment] = []
+    already_mitered_pairs: set[tuple[int, int]] = set()
+
     # Draw wall sets (connected components)
     for wall_set in self.wall_sets:
-        if not wall_set:
-            continue
-
-        # Process the wall set
-        path_active = False
-        path_start_point = None
-        current_width_user = -1.0
-        current_opacity = -1.0
-
-        for i, wall in enumerate(wall_set):
-            # Skip symbolic walls - they only render footers, not the wall itself
-            if getattr(wall, 'symbolic', False):
-                if path_active:
-                    cur_pt = cr.get_current_point()
-                    if path_start_point and \
-                       abs(cur_pt[0] - path_start_point[0]) < 1e-4 and \
-                       abs(cur_pt[1] - path_start_point[1]) < 1e-4:
-                        cr.close_path()
-                    cr.stroke()
-                    path_active = False
-                continue
-
-            if not is_visible(wall):
-                if path_active:
-                    cur_pt = cr.get_current_point()
-                    if path_start_point and \
-                       abs(cur_pt[0] - path_start_point[0]) < 1e-4 and \
-                       abs(cur_pt[1] - path_start_point[1]) < 1e-4:
-                        cr.close_path()
-                    cr.stroke()
-                    path_active = False
-                continue
-
-            width_user = wall.width
-            if width_user <= 0 and getattr(self, "_print_line_weights", None) is not None:
-                ppi = getattr(self.config, "PIXELS_PER_INCH", 2.0)
-                width_user = resolve_stroke_width(self, "walls_outline", 1.0, self.zoom * ppi)
-            opacity = get_opacity(wall)
-
-            should_start_new = True
-            if path_active:
-                # Check connectivity and property matching
-                prev_wall = wall_set[i - 1]
-                connected = (abs(prev_wall.end[0] - wall.start[0]) < 1e-6 and
-                             abs(prev_wall.end[1] - wall.start[1]) < 1e-6)
-                if (connected and
-                    abs(width_user - current_width_user) < 1e-6 and
-                        abs(opacity - current_opacity) < 1e-6):
-                    should_start_new = False
-
-            if should_start_new:
-                if path_active:
-                    cur_pt = cr.get_current_point()
-                    if path_start_point and \
-                       abs(cur_pt[0] - path_start_point[0]) < 1e-4 and \
-                       abs(cur_pt[1] - path_start_point[1]) < 1e-4:
-                        cr.close_path()
-                    cr.stroke()
-
-                current_width_user = width_user
-                current_opacity = opacity
-                cr.set_line_width(current_width_user)
-                cr.set_source_rgba(0, 0, 0, current_opacity)
-                cr.move_to(wall.start[0], wall.start[1])
-                path_start_point = wall.start
-                
-                # Draw first wall segment (could be straight or curved)
-                if wall.is_curved and wall.arc_center and wall.arc_radius:
-                    # Draw curved wall as an arc
-                    import math
-                    cx, cy = wall.arc_center
-                    radius = wall.arc_radius
-                    
-                    # Calculate angles for start and end points
-                    start_angle = math.atan2(wall.start[1] - cy, wall.start[0] - cx)
-                    end_angle = math.atan2(wall.end[1] - cy, wall.end[0] - cx)
-                    
-                    # Determine arc direction
-                    angle_diff = end_angle - start_angle
-                    # Normalize to -2π to 2π range
-                    while angle_diff > math.pi:
-                        angle_diff -= 2 * math.pi
-                    while angle_diff < -math.pi:
-                        angle_diff += 2 * math.pi
-                    
-                    # Draw the arc
-                    if angle_diff < 0:
-                        cr.arc_negative(cx, cy, radius, start_angle, end_angle)
-                    else:
-                        cr.arc(cx, cy, radius, start_angle, end_angle)
-                else:
-                    # Draw straight wall
-                    cr.line_to(wall.end[0], wall.end[1])
-                    
-                path_active = True
-            else:
-                # Draw wall segment (straight or curved)
-                if wall.is_curved and wall.arc_center and wall.arc_radius:
-                    # Draw curved wall as an arc
-                    import math
-                    cx, cy = wall.arc_center
-                    radius = wall.arc_radius
-                    
-                    # Calculate angles for start and end points
-                    start_angle = math.atan2(wall.start[1] - cy, wall.start[0] - cx)
-                    end_angle = math.atan2(wall.end[1] - cy, wall.end[0] - cx)
-                    
-                    # Determine arc direction
-                    angle_diff = end_angle - start_angle
-                    # Normalize to -2π to 2π range
-                    while angle_diff > math.pi:
-                        angle_diff -= 2 * math.pi
-                    while angle_diff < -math.pi:
-                        angle_diff += 2 * math.pi
-                    
-                    # Draw the arc with proper width
-                    if angle_diff < 0:
-                        cr.arc_negative(cx, cy, radius, start_angle, end_angle)
-                    else:
-                        cr.arc(cx, cy, radius, start_angle, end_angle)
-                else:
-                    # Draw straight wall  
-                    cr.line_to(wall.end[0], wall.end[1])
-
-        if path_active:
-            cur_pt = cr.get_current_point()
-            if path_start_point and \
-               abs(cur_pt[0] - path_start_point[0]) < 1e-4 and \
-               abs(cur_pt[1] - path_start_point[1]) < 1e-4:
-                cr.close_path()
-            cr.stroke()
-
-        _fill_mismatched_wall_joins(cr, wall_set, is_visible, get_opacity)
-        bb_lw = 0.7
-        if getattr(self, "_print_line_weights", None) is not None:
-            ppi = getattr(self.config, "PIXELS_PER_INCH", 2.0)
-            bb_lw = resolve_stroke_width(self, "walls_outline", 0.7, self.zoom * ppi, factor=0.7)
-        _draw_wall_side_accents(cr, wall_set, is_visible, get_opacity, bb_line_width=bb_lw)
+        if wall_set:
+            _stroke_wall_chain(
+                self,
+                cr,
+                wall_set,
+                is_visible,
+                get_opacity,
+                join_segments,
+                already_mitered_pairs,
+            )
 
     # Draw active drawing chain
     active_chain = []
@@ -317,114 +303,45 @@ def draw_walls(self, cr):
         active_chain.extend(self.walls)
     if self.current_wall:
         active_chain.append(self.current_wall)
-
     if active_chain:
-        path_active = False
-        path_start_point = None
-        current_width_user = -1.0
-        current_opacity = -1.0
+        _stroke_wall_chain(
+            self,
+            cr,
+            active_chain,
+            is_visible,
+            get_opacity,
+            join_segments,
+            already_mitered_pairs,
+        )
 
-        for i, wall in enumerate(active_chain):
-            if not is_visible(wall):
-                if path_active:
-                    cur_pt = cr.get_current_point()
-                    if path_start_point and \
-                       abs(cur_pt[0] - path_start_point[0]) < 1e-4 and \
-                       abs(cur_pt[1] - path_start_point[1]) < 1e-4:
-                        cr.close_path()
-                    cr.stroke()
-                    path_active = False
-                continue
-
-            width_user = wall.width
-            if width_user <= 0 and getattr(self, "_print_line_weights", None) is not None:
-                ppi = getattr(self.config, "PIXELS_PER_INCH", 2.0)
-                width_user = resolve_stroke_width(self, "walls_outline", 1.0, self.zoom * ppi)
-            opacity = get_opacity(wall)
-
-            should_start_new = True
-            if path_active:
-                prev_wall = active_chain[i - 1]
-                connected = (abs(prev_wall.end[0] - wall.start[0]) < 1e-6 and
-                             abs(prev_wall.end[1] - wall.start[1]) < 1e-6)
-                if (connected and
-                    abs(width_user - current_width_user) < 1e-6 and
-                        abs(opacity - current_opacity) < 1e-6):
-                    should_start_new = False
-
-            if should_start_new:
-                if path_active:
-                    cur_pt = cr.get_current_point()
-                    if path_start_point and \
-                       abs(cur_pt[0] - path_start_point[0]) < 1e-4 and \
-                       abs(cur_pt[1] - path_start_point[1]) < 1e-4:
-                        cr.close_path()
-                    cr.stroke()
-                current_width_user = width_user
-                current_opacity = opacity
-                cr.set_line_width(current_width_user)
-                cr.set_source_rgba(0, 0, 0, current_opacity)
-                cr.move_to(wall.start[0], wall.start[1])
-                path_start_point = wall.start
-                
-                # Draw first wall segment (could be straight or curved)
-                if wall.is_curved and wall.arc_center and wall.arc_radius:
-                    import math
-                    cx, cy = wall.arc_center
-                    radius = wall.arc_radius
-                    start_angle = math.atan2(wall.start[1] - cy, wall.start[0] - cx)
-                    end_angle = math.atan2(wall.end[1] - cy, wall.end[0] - cx)
-                    
-                    angle_diff = end_angle - start_angle
-                    while angle_diff > math.pi:
-                        angle_diff -= 2 * math.pi
-                    while angle_diff < -math.pi:
-                        angle_diff += 2 * math.pi
-                    
-                    if angle_diff < 0:
-                        cr.arc_negative(cx, cy, radius, start_angle, end_angle)
-                    else:
-                        cr.arc(cx, cy, radius, start_angle, end_angle)
-                else:
-                    cr.line_to(wall.end[0], wall.end[1])
-                    
-                path_active = True
-            else:
-                # Draw wall segment (straight or curved)
-                if wall.is_curved and wall.arc_center and wall.arc_radius:
-                    # Draw curved wall as an arc
-                    import math
-                    cx, cy = wall.arc_center
-                    radius = wall.arc_radius
-                    
-                    # Calculate angles for start and end points
-                    start_angle = math.atan2(wall.start[1] - cy, wall.start[0] - cx)
-                    end_angle = math.atan2(wall.end[1] - cy, wall.end[0] - cx)
-                    
-                    # Determine arc direction
-                    angle_diff = end_angle - start_angle
-                    # Normalize to -2π to 2π range
-                    while angle_diff > math.pi:
-                        angle_diff -= 2 * math.pi
-                    while angle_diff < -math.pi:
-                        angle_diff += 2 * math.pi
-                    
-                    # Draw the arc with proper width
-                    if angle_diff < 0:
-                        cr.arc_negative(cx, cy, radius, start_angle, end_angle)
-                    else:
-                        cr.arc(cx, cy, radius, start_angle, end_angle)
-                else:
-                    # Draw straight wall
-                    cr.line_to(wall.end[0], wall.end[1])
-
-        if path_active:
-            cur_pt = cr.get_current_point()
-            if path_start_point and \
-               abs(cur_pt[0] - path_start_point[0]) < 1e-4 and \
-               abs(cur_pt[1] - path_start_point[1]) < 1e-4:
+    # Fill outer miter wedges for corners across separate wall_sets, reversed walls,
+    # mixed thicknesses, broken stroke paths, and small endpoint gaps.
+    corner_joins = collect_wall_corner_joins(
+        join_segments,
+        already_mitered_pairs=already_mitered_pairs,
+        join_tol=0.5,
+        miter_limit=10.0,
+    )
+    if corner_joins:
+        cr.save()
+        try:
+            for poly, join_opacity in corner_joins:
+                cr.set_source_rgba(0, 0, 0, join_opacity)
+                cr.move_to(*poly[0])
+                for pt in poly[1:]:
+                    cr.line_to(*pt)
                 cr.close_path()
-            cr.stroke()
+                cr.fill()
+        finally:
+            cr.restore()
+
+    bb_lw = 0.7
+    if getattr(self, "_print_line_weights", None) is not None:
+        ppi = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+        bb_lw = resolve_stroke_width(self, "walls_outline", 0.7, self.zoom * ppi, factor=0.7)
+    for wall_set in self.wall_sets:
+        if wall_set:
+            _draw_wall_side_accents(cr, wall_set, is_visible, get_opacity, bb_line_width=bb_lw)
 
     # Draw curved wall preview if in curve mode
     if (hasattr(self, 'wall_curve_mode') and self.wall_curve_mode and 
@@ -1225,23 +1142,40 @@ def draw_footers(self, cr):
         # Intersection point
         return (p2[0] + u * v2[0], p2[1] + u * v2[1])
 
-    # 1. Build adjacency graph for walls with footers
-    adjacency = {} # (x, y) -> list of walls
-    
+    # 1. Build adjacency graph for visible ground-floor walls with footers
+    adjacency = {}  # (x, y) -> list of walls
+    layers = getattr(self, "layers", ())
+    levels = getattr(self, "levels", ())
+    check_visible = hasattr(self, "is_object_on_visible_layer")
+
     footer_walls = []
     for wall_set in self.wall_sets:
         for wall in wall_set:
-            if getattr(wall, 'footer', False):
-                footer_walls.append(wall)
-                # Register endpoints
-                # Rounding to handle float precision issues
-                s = (round(wall.start[0], 4), round(wall.start[1], 4))
-                e = (round(wall.end[0], 4), round(wall.end[1], 4))
-                
-                if s not in adjacency: adjacency[s] = []
-                adjacency[s].append(wall)
-                if e not in adjacency: adjacency[e] = []
-                adjacency[e].append(wall)
+            if not getattr(wall, "footer", False):
+                continue
+            if not getattr(wall, "visible", True):
+                continue
+            if check_visible and not self.is_object_on_visible_layer(wall):
+                continue
+            if not is_layer_on_ground_floor(
+                getattr(wall, "layer_id", ""), layers, levels
+            ):
+                continue
+            footer_walls.append(wall)
+            # Register endpoints
+            # Rounding to handle float precision issues
+            s = (round(wall.start[0], 4), round(wall.start[1], 4))
+            e = (round(wall.end[0], 4), round(wall.end[1], 4))
+
+            if s not in adjacency:
+                adjacency[s] = []
+            adjacency[s].append(wall)
+            if e not in adjacency:
+                adjacency[e] = []
+            adjacency[e].append(wall)
+
+    if not footer_walls:
+        return
 
     # Setup drawing style
     pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)

@@ -51,7 +51,7 @@ VERSION = to_debian_version(RAW_VERSION)
 ARCH = _detect_debian_arch()
 AUTHOR = "Andrew Sharon"
 EMAIL = "andrewsharon@gmx.com"
-DESCRIPTION = "A lightweight 2-D floor-plan sketcher and building estimator"
+DESCRIPTION = "2D/3D architectural drafting, floor-plan design, and building estimation tool"
 DEPENDENCIES = [
     "python3",
     "python3-gi",
@@ -140,7 +140,10 @@ Depends: {", ".join(DEPENDENCIES)}
 Recommends: {", ".join(RECOMMENDS)}
 Maintainer: {AUTHOR} <{EMAIL}>
 Description: {DESCRIPTION}
- EstiSketch is a tool for creating 2D floor plans and material takeoffs.
+ EstiSketch is a GTK4 architectural drafting and estimation suite for
+ designing multi-story 2D floor plans, inspecting real-time 3D models with
+ Blender sync, modeling roofs, stairs, and fixtures, generating material
+ takeoffs, and exporting scaled PDF/SVG construction prints.
 """
     control_path = BUILD_DIR / "DEBIAN/control"
     with open(control_path, "w", encoding="utf-8") as f:

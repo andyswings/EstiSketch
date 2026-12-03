@@ -33,6 +33,7 @@ from EstiSketch.components import (
     Text,
     Wall,
     Window,
+    is_layer_on_ground_floor,
 )
 from EstiSketch.config import DEFAULT_SETTINGS
 from EstiSketch.fixtures_catalog import pack_cabinet_run, resolve_fixture_surface
@@ -217,7 +218,9 @@ def add_wall(
         arc_center=arc_center,
         arc_radius=arc_radius,
     )
-    w.footer = footer
+    w.footer = bool(
+        footer and is_layer_on_ground_floor(layer_id, canvas.layers, canvas.levels)
+    )
     w.symbolic = symbolic
     w.left_finish = left_finish
     w.right_finish = right_finish

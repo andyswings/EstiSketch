@@ -17,6 +17,7 @@ from .sh3d_exporter import export_sh3d  # noqa: E402
 from .sh3d_importer import apply_sh3d_import_to_canvas, import_sh3d  # noqa: E402
 from .file_menu import create_file_menu
 from .Dialogs.properties_dock import PropertiesDock
+from .Dialogs import about_dialog
 from .Dialogs import help_dialog
 from .Dialogs import estimate_cost
 from .Dialogs import estimate_materials
@@ -44,6 +45,37 @@ from . import native_3d
 from .View3D import Viewport3DWidget
 from types import SimpleNamespace
 
+def format_window_title(
+    app_name: str,
+    filepath: str | None = None,
+    display_name: str | None = None,
+    is_dirty: bool = False,
+) -> str:
+    """Build the main window title combining active project name and app name.
+
+    Args:
+        app_name: Base application name (typically ``"EstiSketch"``).
+        filepath: Active saved project file path, if any.
+        display_name: Fallback project display name for unsaved/imported or
+            sample projects when ``filepath`` is unset.
+        is_dirty: Whether the project currently has unsaved modifications.
+
+    Returns:
+        Formatted window title string such as ``"plan — EstiSketch"`` or
+        ``"*Untitled — EstiSketch"``.
+    """
+    base_app = (app_name or "EstiSketch").strip() or "EstiSketch"
+    if filepath:
+        p = Path(filepath)
+        project_name = p.stem or p.name or "Untitled"
+    elif display_name and display_name.strip():
+        project_name = display_name.strip()
+    else:
+        project_name = "Untitled"
+    prefix = "*" if is_dirty else ""
+    return f"{prefix}{project_name} — {base_app}"
+
+
 class EstimatorApp(Gtk.Application):
     """
     Main application class.
@@ -63,6 +95,7 @@ class EstimatorApp(Gtk.Application):
         self.config = config_constants
         # Remember where the current project is saved
         self.current_filepath = None
+        self._project_display_name: Optional[str] = None
         # Track if the canvas is dirty (modified)
         self.is_dirty = False
         # This is a list of recently opened files.
@@ -138,6 +171,11 @@ class EstimatorApp(Gtk.Application):
         report_bug_action = Gio.SimpleAction.new("report_bug", None)
         report_bug_action.connect("activate", self.on_report_bug)
         self.add_action(report_bug_action)
+
+        # About EstiSketch dialog
+        about_action = Gio.SimpleAction.new("about", None)
+        about_action.connect("activate", self.on_about_clicked)
+        self.add_action(about_action)
 
         # Architectural layout checks
         layout_checks_action = Gio.SimpleAction.new("layout_checks", None)
@@ -250,6 +288,7 @@ class EstimatorApp(Gtk.Application):
             application=self,
             title=self.config.WINDOW_TITLE
         )
+        self._update_window_title()
         self.window.set_default_size(
             self.config.WINDOW_WIDTH,
             self.config.WINDOW_HEIGHT)
@@ -575,6 +614,12 @@ class EstimatorApp(Gtk.Application):
         # Ensure label doesn't expand to push others if text is long, use ellipsization if needed?
         # Actually Gtk.CenterBox handles it well.
         status_box.set_center_widget(self.status_label)
+
+        # Version Label - Right widget
+        self.version_label = Gtk.Label(label=f"v{__version__}")
+        self.version_label.add_css_class("dim-label")
+        self.version_label.set_tooltip_text(f"EstiSketch {__version__}")
+        status_box.set_end_widget(self.version_label)
         
         # Connect to canvas status updates
         self.canvas.connect('status-update', self.on_status_update)
@@ -673,6 +718,23 @@ class EstimatorApp(Gtk.Application):
             context.add_class("success")
             self.dirty_indicator.set_tooltip_text("All changes saved")
 
+        self._update_window_title()
+
+    def _update_window_title(self) -> None:
+        """Update the main window title with the active project and app name."""
+        win = getattr(self, "window", None)
+        if win is None:
+            return
+        app_name = str(getattr(self.config, "WINDOW_TITLE", "EstiSketch") or "EstiSketch")
+        win.set_title(
+            format_window_title(
+                app_name,
+                filepath=self.current_filepath,
+                display_name=self._project_display_name,
+                is_dirty=bool(self.is_dirty),
+            )
+        )
+
     def _stop_autosave_timer(self) -> None:
         """Cancel any active periodic auto-save GLib timer."""
         if self._autosave_timer_id is not None:
@@ -738,8 +800,14 @@ class EstimatorApp(Gtk.Application):
             open_project(self.canvas, str(entry.snapshot_path))
             if entry.source_filepath and os.path.exists(entry.source_filepath):
                 self.current_filepath = entry.source_filepath
+                self._project_display_name = None
             else:
                 self.current_filepath = None
+                self._project_display_name = (
+                    entry.project_name
+                    if entry.project_name and entry.project_name != "Untitled"
+                    else None
+                )
             if hasattr(self.canvas, "undo_stack"):
                 self.canvas.undo_stack.clear()
             if hasattr(self.canvas, "redo_stack"):
@@ -1413,6 +1481,7 @@ class EstimatorApp(Gtk.Application):
             populate_canvas_from_plan(plan, self.canvas)
             self.canvas.save_state()
             self.current_filepath = None
+            self._project_display_name = f"{plan.style_name} ({plan.variant_name})"
             self.update_dirty_state(True)
             self._refresh_sidebar_layers()
             self.viewport_3d.reset_for_new_project(None)
@@ -1530,6 +1599,11 @@ class EstimatorApp(Gtk.Application):
         dialog = estimate_cost.create_estimate_cost_dialog(self.window)
         dialog.present()
 
+    def on_about_clicked(self, *_args: object) -> None:
+        """Open the modal About EstiSketch dialog displaying version info."""
+        dlg = about_dialog.create_about_dialog(self.window)
+        dlg.present()
+
     def on_help_clicked(self, button: Gtk.Button | None, *args) -> None:
         """Open the searchable, contextual EstiSketch Help Center window."""
         if self._help_window is not None:
@@ -1541,6 +1615,7 @@ class EstimatorApp(Gtk.Application):
             active_tool=active_tool,
             on_open_sample=self.open_sample_project,
             on_report_bug=self.on_report_bug,
+            on_about=self.on_about_clicked,
         )
         win.connect(
             "close-request",
@@ -1619,6 +1694,7 @@ class EstimatorApp(Gtk.Application):
             self.autosave_manager.clear_session_autosave()
             open_project(self.canvas, str(sample.path))
             self.current_filepath = None
+            self._project_display_name = sample.title
             if hasattr(self.canvas, "undo_stack"):
                 self.canvas.undo_stack.clear()
             if hasattr(self.canvas, "redo_stack"):
@@ -1664,6 +1740,7 @@ class EstimatorApp(Gtk.Application):
             self.autosave_manager.clear_session_autosave()
             apply_sh3d_import_to_canvas(imported, self.canvas)
             self.current_filepath = None
+            self._project_display_name = Path(sh3d_file).stem or None
             if hasattr(self.canvas, "undo_stack"):
                 self.canvas.undo_stack.clear()
             if hasattr(self.canvas, "redo_stack"):
@@ -1825,6 +1902,7 @@ class EstimatorApp(Gtk.Application):
         self.canvas.save_state()
         # Reset the current file path
         self.current_filepath = None
+        self._project_display_name = None
         # Reset the dirty state
         self.update_dirty_state(False)
         self._refresh_sidebar_layers()
@@ -1909,6 +1987,7 @@ class EstimatorApp(Gtk.Application):
         self._stop_blender_watcher()
         self.autosave_manager.clear_session_autosave()
         self.current_filepath = path
+        self._project_display_name = None
         open_project(self.canvas, path)
         self._refresh_sidebar_layers()
         self.viewport_3d.reset_for_new_project(
@@ -1965,6 +2044,7 @@ class EstimatorApp(Gtk.Application):
         if not path.lower().endswith((".esk", ".xml")):
             path += self._default_project_extension()
         self.current_filepath = path
+        self._project_display_name = None
         self._save_project_to_path(path)
         self.add_to_recent(path)
         self.update_dirty_state(False)
@@ -2004,6 +2084,7 @@ class EstimatorApp(Gtk.Application):
         if not path.lower().endswith((".esk", ".xml")):
             path += self._default_project_extension()
         self.current_filepath = path
+        self._project_display_name = None
         self._save_project_to_path(path)
         self.update_dirty_state(False)
         self.add_to_recent(path)

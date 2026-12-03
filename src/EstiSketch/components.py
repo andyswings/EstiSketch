@@ -1,6 +1,6 @@
 import math
 from dataclasses import dataclass, field
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from .Canvas.utils import generate_identifier
 
@@ -51,6 +51,58 @@ class Layer:
     @identifier.setter
     def identifier(self, value: str) -> None:
         self.id = value
+
+
+def is_ground_floor_level(level_id: str, levels: Sequence[object]) -> bool:
+    """Return True if ``level_id`` corresponds to the ground-floor level.
+
+    Wall footers only belong on the ground/foundation story. For multi-story
+    buildings the ground floor is the lowest-elevation level (clamped to
+    ``>= 0.0`` inches so basement/sub-grade levels below elevation ``0.0`` do
+    not prevent footers at ``0.0`` or lowest positive ground elevation). Global
+    or unassigned levels (empty ``level_id`` or empty ``levels``) return
+    ``True`` for single-level backwards compatibility.
+
+    Args:
+        level_id: Identifier of the target ``Level`` (or ``ParsedLevel``).
+        levels: Sequence of project level objects exposing ``.id`` and
+            ``.elevation`` (in inches).
+
+    Returns:
+        ``True`` if footers are permitted on this level, otherwise ``False``.
+    """
+    if not level_id or not levels:
+        return True
+    target = next((lv for lv in levels if getattr(lv, "id", "") == level_id), None)
+    if target is None:
+        return True
+    min_elev = min(float(getattr(lv, "elevation", 0.0) or 0.0) for lv in levels)
+    max_footer_elev = max(0.0, min_elev)
+    target_elev = float(getattr(target, "elevation", 0.0) or 0.0)
+    return target_elev <= max_footer_elev + 0.01
+
+
+def is_layer_on_ground_floor(
+    layer_id: str,
+    layers: Sequence[object],
+    levels: Sequence[object],
+) -> bool:
+    """Return True if ``layer_id`` is on the ground-floor level or global.
+
+    Args:
+        layer_id: Identifier of the layer owning an object.
+        layers: Sequence of ``Layer`` objects exposing ``.id`` and ``.level_id``.
+        levels: Sequence of ``Level`` objects exposing ``.id`` and ``.elevation``.
+
+    Returns:
+        ``True`` if the layer is global, missing, or bound to the ground floor.
+    """
+    if not layer_id or not layers or not levels:
+        return True
+    layer = next((ly for ly in layers if getattr(ly, "id", "") == layer_id), None)
+    if layer is None:
+        return True
+    return is_ground_floor_level(str(getattr(layer, "level_id", "") or ""), levels)
 
 
 WALL_FINISH_OPTIONS = [

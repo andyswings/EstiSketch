@@ -116,21 +116,164 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
 /// Resolve a room floor material from `floor_pattern`, `rotation_deg`, and `scale`.
 pub fn floor_material(pattern: &str, rotation_deg: f64, scale: f64) -> MaterialDef {
     let lower = pattern.trim().to_lowercase();
-    let (base, style, rough) = if lower.contains("wood")
-        || lower.contains("plank")
-        || lower.contains("lvp")
-        || lower.contains("herringbone")
-        || lower.contains("chevron")
-    {
-        ([0.63, 0.46, 0.30, 1.0], MaterialStyle::Wood, 0.56)
-    } else if lower.contains("tile") || lower.contains("hex") || lower.contains("basket") {
-        ([0.82, 0.80, 0.76, 1.0], MaterialStyle::Tile, 0.42)
-    } else if lower.contains("carpet") {
-        ([0.74, 0.72, 0.68, 1.0], MaterialStyle::Solid, 0.94)
-    } else if lower.contains("concrete") {
-        ([0.66, 0.66, 0.64, 1.0], MaterialStyle::Concrete, 0.88)
-    } else {
-        ([0.76, 0.69, 0.58, 1.0], MaterialStyle::Wood, 0.65)
+    let base_scale = (scale as f32).clamp(0.25, 4.0);
+    let (base, style, rough, pat_scale) = match lower.as_str() {
+        "" | "none" => (
+            [0.82, 0.80, 0.76, 1.0],
+            MaterialStyle::Solid,
+            0.78,
+            base_scale,
+        ),
+        "wood_plank" => (
+            [0.63, 0.46, 0.30, 1.0],
+            MaterialStyle::Wood,
+            0.56,
+            base_scale,
+        ),
+        "vinyl_plank" => (
+            [0.67, 0.62, 0.56, 1.0],
+            MaterialStyle::VinylPlank,
+            0.48,
+            base_scale,
+        ),
+        "herringbone" => (
+            [0.64, 0.47, 0.30, 1.0],
+            MaterialStyle::Herringbone,
+            0.54,
+            base_scale,
+        ),
+        "chevron" => (
+            [0.62, 0.45, 0.29, 1.0],
+            MaterialStyle::Chevron,
+            0.54,
+            base_scale,
+        ),
+        "tile_12" => (
+            [0.84, 0.82, 0.78, 1.0],
+            MaterialStyle::Tile,
+            0.42,
+            base_scale * (0.3048 / 0.35),
+        ),
+        "tile_18" => (
+            [0.83, 0.81, 0.77, 1.0],
+            MaterialStyle::Tile,
+            0.42,
+            base_scale * (0.4572 / 0.35),
+        ),
+        "tile_24" => (
+            [0.82, 0.80, 0.76, 1.0],
+            MaterialStyle::Tile,
+            0.42,
+            base_scale * (0.6096 / 0.35),
+        ),
+        "tile_offset_half" => (
+            [0.83, 0.81, 0.78, 1.0],
+            MaterialStyle::TileOffsetHalf,
+            0.42,
+            base_scale,
+        ),
+        "tile_offset_third" => (
+            [0.83, 0.81, 0.78, 1.0],
+            MaterialStyle::TileOffsetThird,
+            0.42,
+            base_scale,
+        ),
+        "tile_hex" => (
+            [0.85, 0.84, 0.81, 1.0],
+            MaterialStyle::TileHex,
+            0.40,
+            base_scale,
+        ),
+        "tile_basketweave" => (
+            [0.84, 0.83, 0.79, 1.0],
+            MaterialStyle::TileBasketweave,
+            0.42,
+            base_scale,
+        ),
+        "carpet_stipple" => (
+            [0.76, 0.73, 0.68, 1.0],
+            MaterialStyle::CarpetPlush,
+            0.95,
+            base_scale,
+        ),
+        "carpet_weave" => (
+            [0.73, 0.70, 0.64, 1.0],
+            MaterialStyle::CarpetWeave,
+            0.92,
+            base_scale,
+        ),
+        "concrete_stipple" => (
+            [0.66, 0.66, 0.64, 1.0],
+            MaterialStyle::Concrete,
+            0.88,
+            base_scale,
+        ),
+        _ if lower.contains("herringbone") => (
+            [0.64, 0.47, 0.30, 1.0],
+            MaterialStyle::Herringbone,
+            0.54,
+            base_scale,
+        ),
+        _ if lower.contains("chevron") => (
+            [0.62, 0.45, 0.29, 1.0],
+            MaterialStyle::Chevron,
+            0.54,
+            base_scale,
+        ),
+        _ if lower.contains("vinyl") || lower.contains("lvp") => (
+            [0.67, 0.62, 0.56, 1.0],
+            MaterialStyle::VinylPlank,
+            0.48,
+            base_scale,
+        ),
+        _ if lower.contains("wood") || lower.contains("plank") => (
+            [0.63, 0.46, 0.30, 1.0],
+            MaterialStyle::Wood,
+            0.56,
+            base_scale,
+        ),
+        _ if lower.contains("hex") => (
+            [0.85, 0.84, 0.81, 1.0],
+            MaterialStyle::TileHex,
+            0.40,
+            base_scale,
+        ),
+        _ if lower.contains("basket") => (
+            [0.84, 0.83, 0.79, 1.0],
+            MaterialStyle::TileBasketweave,
+            0.42,
+            base_scale,
+        ),
+        _ if lower.contains("tile") => (
+            [0.82, 0.80, 0.76, 1.0],
+            MaterialStyle::Tile,
+            0.42,
+            base_scale,
+        ),
+        _ if lower.contains("weave") => (
+            [0.73, 0.70, 0.64, 1.0],
+            MaterialStyle::CarpetWeave,
+            0.92,
+            base_scale,
+        ),
+        _ if lower.contains("carpet") => (
+            [0.76, 0.73, 0.68, 1.0],
+            MaterialStyle::CarpetPlush,
+            0.95,
+            base_scale,
+        ),
+        _ if lower.contains("concrete") => (
+            [0.66, 0.66, 0.64, 1.0],
+            MaterialStyle::Concrete,
+            0.88,
+            base_scale,
+        ),
+        _ => (
+            [0.82, 0.80, 0.76, 1.0],
+            MaterialStyle::Solid,
+            0.78,
+            base_scale,
+        ),
     };
     MaterialDef {
         name: format!("Floor:{pattern}"),
@@ -138,7 +281,7 @@ pub fn floor_material(pattern: &str, rotation_deg: f64, scale: f64) -> MaterialD
         roughness: rough,
         metallic: 0.0,
         style,
-        pattern_scale: (scale as f32).clamp(0.25, 4.0),
+        pattern_scale: pat_scale,
         pattern_rotation_deg: rotation_deg as f32,
         transparent: false,
     }
@@ -462,5 +605,69 @@ pub fn wood_furniture_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_floor_patterns_resolve_to_expected_styles_and_scales() {
+        assert_eq!(floor_material("none", 0.0, 1.0).style, MaterialStyle::Solid);
+        assert_eq!(floor_material("", 0.0, 1.0).style, MaterialStyle::Solid);
+        assert_eq!(
+            floor_material("wood_plank", 0.0, 1.0).style,
+            MaterialStyle::Wood
+        );
+        assert_eq!(
+            floor_material("vinyl_plank", 0.0, 1.0).style,
+            MaterialStyle::VinylPlank
+        );
+        assert_eq!(
+            floor_material("herringbone", 0.0, 1.0).style,
+            MaterialStyle::Herringbone
+        );
+        assert_eq!(
+            floor_material("chevron", 0.0, 1.0).style,
+            MaterialStyle::Chevron
+        );
+
+        let t12 = floor_material("tile_12", 0.0, 1.0);
+        let t18 = floor_material("tile_18", 0.0, 1.0);
+        let t24 = floor_material("tile_24", 0.0, 1.0);
+        assert_eq!(t12.style, MaterialStyle::Tile);
+        assert_eq!(t18.style, MaterialStyle::Tile);
+        assert_eq!(t24.style, MaterialStyle::Tile);
+        assert!(t12.pattern_scale < t18.pattern_scale && t18.pattern_scale < t24.pattern_scale);
+
+        assert_eq!(
+            floor_material("tile_offset_half", 0.0, 1.0).style,
+            MaterialStyle::TileOffsetHalf
+        );
+        assert_eq!(
+            floor_material("tile_offset_third", 0.0, 1.0).style,
+            MaterialStyle::TileOffsetThird
+        );
+        assert_eq!(
+            floor_material("tile_hex", 0.0, 1.0).style,
+            MaterialStyle::TileHex
+        );
+        assert_eq!(
+            floor_material("tile_basketweave", 0.0, 1.0).style,
+            MaterialStyle::TileBasketweave
+        );
+        assert_eq!(
+            floor_material("carpet_stipple", 0.0, 1.0).style,
+            MaterialStyle::CarpetPlush
+        );
+        assert_eq!(
+            floor_material("carpet_weave", 0.0, 1.0).style,
+            MaterialStyle::CarpetWeave
+        );
+        assert_eq!(
+            floor_material("concrete_stipple", 0.0, 1.0).style,
+            MaterialStyle::Concrete
+        );
     }
 }

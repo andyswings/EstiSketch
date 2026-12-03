@@ -22,6 +22,7 @@ if __package__ in (None, ""):
     if _src_root not in sys.path:
         sys.path.insert(0, _src_root)
 
+from EstiSketch.components import is_ground_floor_level  # noqa: E402
 from EstiSketch.scene_ir import (  # noqa: E402
     INCH_TO_M,
     OpeningChainPlacement,
@@ -806,10 +807,10 @@ def _build_level_footers(
     target_col,
     surface_materials,
 ) -> int:
-    """Build mitered footers grouped by ``(level_id, footer_depth)``."""
+    """Build mitered footers grouped by ``(level_id, footer_depth)`` on ground floor only."""
     groups: Dict[Tuple[str, float], List[ParsedWall]] = {}
     for pw in project.walls:
-        if pw.footer:
+        if pw.footer and is_ground_floor_level(pw.level_id, project.levels):
             groups.setdefault((pw.level_id, round(pw.footer_depth, 3)), []).append(pw)
 
     footer_count = 0
@@ -2978,51 +2979,52 @@ def build_in_blender(
                     rail_obj.color = rail_mat.diffuse_color
                     rooms_col.objects.link(rail_obj)
 
-        ceil_holes = [h.points for h in holes_for_room if h.cuts_ceiling]
-        pitched_facets_in = (
-            solve_room_ceiling_facets_3d(pr, lvl.elevation, solved_roofs)
-            if (pr.ceiling_type == "cathedral" or not ceil_holes)
-            else []
-        )
-        if pitched_facets_in:
-            ceil_facets_m = [
-                [
-                    (
-                        inches_to_blender_xy(x_in, y_in, cx, cy)[0],
-                        inches_to_blender_xy(x_in, y_in, cx, cy)[1],
-                        z_in * INCH_TO_M,
-                    )
-                    for x_in, y_in, z_in in f_pts
+        if pr.ceiling_type != "none":
+            ceil_holes = [h.points for h in holes_for_room if h.cuts_ceiling]
+            pitched_facets_in = (
+                solve_room_ceiling_facets_3d(pr, lvl.elevation, solved_roofs)
+                if (pr.ceiling_type == "cathedral" or not ceil_holes)
+                else []
+            )
+            if pitched_facets_in:
+                ceil_facets_m = [
+                    [
+                        (
+                            inches_to_blender_xy(x_in, y_in, cx, cy)[0],
+                            inches_to_blender_xy(x_in, y_in, cx, cy)[1],
+                            z_in * INCH_TO_M,
+                        )
+                        for x_in, y_in, z_in in f_pts
+                    ]
+                    for f_pts in pitched_facets_in
                 ]
-                for f_pts in pitched_facets_in
-            ]
-            ceil_obj = _build_pitched_ceiling_mesh(
-                f"Ceiling_{pr.name}_{idx}",
-                ceil_facets_m,
-                0.5 * INCH_TO_M,
-                ceilings_col,
-                scene,
-            )
-            if ceil_obj is not None:
-                ceil_obj["ESTISKETCH_ID"] = pr.identifier
-                ceiling_count += 1
-        elif pr.height > 0.0:
-            z_ceil_m = (lvl.elevation + pr.height) * INCH_TO_M
-            ceil_thick_m = 0.5 * INCH_TO_M
-            ceil_obj = _build_ceiling_mesh(
-                f"Ceiling_{pr.name}_{idx}",
-                pts_m,
-                z_ceil_m,
-                ceil_thick_m,
-                ceilings_col,
-                scene,
-            )
-            if ceil_obj is not None:
-                ceil_obj["ESTISKETCH_ID"] = pr.identifier
-                cutout_count += _apply_slab_cutouts(
-                    ceil_obj, ceil_holes, z_ceil_m, z_ceil_m + ceil_thick_m, cx, cy, scene
+                ceil_obj = _build_pitched_ceiling_mesh(
+                    f"Ceiling_{pr.name}_{idx}",
+                    ceil_facets_m,
+                    0.5 * INCH_TO_M,
+                    ceilings_col,
+                    scene,
                 )
-                ceiling_count += 1
+                if ceil_obj is not None:
+                    ceil_obj["ESTISKETCH_ID"] = pr.identifier
+                    ceiling_count += 1
+            elif pr.height > 0.0:
+                z_ceil_m = (lvl.elevation + pr.height) * INCH_TO_M
+                ceil_thick_m = 0.5 * INCH_TO_M
+                ceil_obj = _build_ceiling_mesh(
+                    f"Ceiling_{pr.name}_{idx}",
+                    pts_m,
+                    z_ceil_m,
+                    ceil_thick_m,
+                    ceilings_col,
+                    scene,
+                )
+                if ceil_obj is not None:
+                    ceil_obj["ESTISKETCH_ID"] = pr.identifier
+                    cutout_count += _apply_slab_cutouts(
+                        ceil_obj, ceil_holes, z_ceil_m, z_ceil_m + ceil_thick_m, cx, cy, scene
+                    )
+                    ceiling_count += 1
 
     stair_count = 0
     railing_count = 0

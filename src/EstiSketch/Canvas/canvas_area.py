@@ -1,9 +1,10 @@
+import math
 from typing import Optional, Tuple
 
-from ..components import Layer, Level
+from ..components import Layer, Level, is_layer_on_ground_floor
 from ..roof_components import Roof, RoofEdge
 from .events_helpers import EventsHelpersMixin
-from .utils import UtilsMixin
+from .utils import MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, UtilsMixin
 from .events_edit import EditEventsMixin
 from .events_tools import CanvasToolsMixin
 from .events_room import CanvasRoomMixin
@@ -78,6 +79,9 @@ class CanvasArea(Gtk.DrawingArea,
         self.ruler_offset = 80
         self.offset_x = self.ruler_offset
         self.offset_y = self.ruler_offset
+        self.mouse_x: float | None = None
+        self.mouse_y: float | None = None
+        self._pinch_last_scale: float | None = None
 
         # ID stack
         self.existing_ids = []
@@ -278,14 +282,11 @@ class CanvasArea(Gtk.DrawingArea,
 
         # Set up input controllers (delegated to the events mixin)
         scroll_controller = Gtk.EventControllerScroll.new(
-            Gtk.EventControllerScrollFlags.NONE)
+            Gtk.EventControllerScrollFlags.VERTICAL
+        )
         scroll_controller.connect("scroll", self.on_scroll)
         self.add_controller(scroll_controller)
-
-        click_gesture = Gtk.GestureClick.new()
-        click_gesture.connect("pressed", self.on_click_pressed)
-        click_gesture.connect("released", self.on_click)
-        self.add_controller(click_gesture)
+        self._scroll_controller = scroll_controller
 
         drag_gesture = Gtk.GestureDrag.new()
         drag_gesture.connect("drag-begin", self.on_drag_begin)
@@ -293,14 +294,25 @@ class CanvasArea(Gtk.DrawingArea,
         drag_gesture.connect("drag-end", self.on_drag_end)
         self.add_controller(drag_gesture)
 
+        # Register click_gesture after drag_gesture (GTK4 prepends controllers,
+        # so click_gesture runs before drag_gesture on press).
+        click_gesture = Gtk.GestureClick.new()
+        click_gesture.connect("pressed", self.on_click_pressed)
+        click_gesture.connect("released", self.on_click)
+        self.add_controller(click_gesture)
+
         motion_controller = Gtk.EventControllerMotion.new()
         motion_controller.connect("motion", self.on_motion)
         motion_controller.connect("leave", self._on_pointer_leave)
         self.add_controller(motion_controller)
 
         pinch_gesture = Gtk.GestureZoom.new()
+        pinch_gesture.connect("begin", self.on_zoom_begin)
         pinch_gesture.connect("scale-changed", self.on_zoom_changed)
+        pinch_gesture.connect("end", self.on_zoom_end)
+        pinch_gesture.connect("cancel", self.on_zoom_end)
         self.add_controller(pinch_gesture)
+        self._pinch_gesture = pinch_gesture
 
         # Create a gesture click dedicated to right-click (secondary button)
         right_click_gesture = Gtk.GestureClick.new()
@@ -309,12 +321,23 @@ class CanvasArea(Gtk.DrawingArea,
         right_click_gesture.connect("pressed", self.on_right_click)
         self.add_controller(right_click_gesture)
 
-    def adjust_zoom(self, factor, center_x, center_y):
-        # Calculate the new zoom level.
-        new_zoom = self.zoom * factor
-        # Adjust offsets so that the point at (center_x, center_y) stays fixed.
-        self.offset_x = center_x - factor * (center_x - self.offset_x)
-        self.offset_y = center_y - factor * (center_y - self.offset_y)
+    def adjust_zoom(self, factor: float, center_x: float, center_y: float) -> None:
+        """Adjust canvas zoom level around a widget-space anchor point.
+
+        Args:
+            factor: Multiplicative dimensionless zoom factor (> 0.0).
+            center_x: Horizontal zoom anchor in widget coordinates (pixels).
+            center_y: Vertical zoom anchor in widget coordinates (pixels).
+        """
+        invalid_factor = not math.isfinite(factor) or factor <= 0.0
+        invalid_zoom = not math.isfinite(self.zoom) or self.zoom <= 0.0
+        if invalid_factor or invalid_zoom:
+            return
+        new_zoom = max(MIN_CANVAS_ZOOM, min(MAX_CANVAS_ZOOM, self.zoom * factor))
+        effective_factor = new_zoom / self.zoom
+        # Adjust offsets using effective_factor so clamped zoom stops cleanly without drifting.
+        self.offset_x = center_x - effective_factor * (center_x - self.offset_x)
+        self.offset_y = center_y - effective_factor * (center_y - self.offset_y)
         self.zoom = new_zoom
         self.queue_draw()
 
@@ -686,6 +709,19 @@ class CanvasArea(Gtk.DrawingArea,
         from ..components import Level
         new_level = Level(id=new_id, name=name, elevation=elevation, height=default_height)
         self.levels.append(new_level)
+
+        # Auto-link existing stairs that previously had no upper destination level.
+        linked_any = False
+        for stair in getattr(self, "stairs", []):
+            if not getattr(stair, "end_level_id", "") and getattr(stair, "start_level_id", ""):
+                if hasattr(self, "_get_next_level_up") and self._get_next_level_up(stair.start_level_id) == new_id:
+                    stair.end_level_id = new_id
+                    linked_any = True
+        if linked_any:
+            if hasattr(self, "update_stairs_for_level_change"):
+                self.update_stairs_for_level_change(new_id)
+            from ..geometry.room_holes import sync_stair_holes
+            sync_stair_holes(self)
         return new_id
 
     def remove_level(self, level_id: str) -> bool:
@@ -1284,12 +1320,17 @@ class CanvasArea(Gtk.DrawingArea,
                     identifier=wall_id,
                     layer_id=self.active_layer_id,
                     height_at_end=getattr(wall, "height_at_end", wall.height))
-                # Copy all other properties
-                new_wall.footer = wall.footer
+                # Copy all other properties (restrict footers to ground floor)
+                allow_footer = is_layer_on_ground_floor(
+                    self.active_layer_id, self.layers, self.levels
+                )
+                new_wall.footer = bool(wall.footer and allow_footer)
                 new_wall.footer_left_offset = wall.footer_left_offset
                 new_wall.footer_right_offset = wall.footer_right_offset
                 new_wall.footer_depth = wall.footer_depth
-                new_wall.symbolic = getattr(wall, "symbolic", False)
+                new_wall.symbolic = bool(
+                    getattr(wall, "symbolic", False) and allow_footer
+                )
                 new_wall.material = wall.material
                 new_wall.interior_finish = wall.interior_finish
                 new_wall.exterior_finish = wall.exterior_finish

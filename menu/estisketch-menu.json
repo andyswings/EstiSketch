@@ -4,7 +4,7 @@
     "menu_items": [
         {
             "name": "EstiSketch",
-            "description": "2D Floor Plan Sketcher & Building Estimator",
+            "description": "2D/3D Architectural Drafting & Building Estimator",
             "icon": "{{ MENU_DIR }}/estisketch.ico",
             "activate": true,
             "command": [

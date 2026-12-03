@@ -2,11 +2,11 @@
 Version=1.0
 Type=Application
 Name=EstiSketch
-Comment=A lightweight 2-D floor-plan sketcher
+Comment=2D/3D architectural drafting, floor-plan design, and building estimation tool
 Exec=estisketch
 Icon=estisketch
 Terminal=false
-Categories=Graphics;2DGraphics;Engineering;
-Keywords=floorplan;sketch;cad;
+Categories=Graphics;2DGraphics;3DGraphics;Engineering;
+Keywords=floorplan;architecture;drafting;3d;cad;estimator;
 StartupNotify=true
 StartupWMClass=com.example.estimator

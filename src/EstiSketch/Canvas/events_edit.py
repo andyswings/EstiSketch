@@ -313,8 +313,18 @@ class EditEventsMixin:
             return
 
         if self.tool_mode in ("move_blueprint", "straighten_blueprint"):
+            if gesture is not None and hasattr(gesture, "set_state"):
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
             self._blueprint_drag_update(offset_x, offset_y)
             return
+
+        if self.tool_mode in ("pointer", "design_roof"):
+            if not getattr(self, "_drag_threshold_reached", False):
+                if not self._passed_drag_threshold(offset_x, offset_y):
+                    return
+                self._drag_threshold_reached = True
+                if gesture is not None and hasattr(gesture, "set_state"):
+                    gesture.set_state(Gtk.EventSequenceState.CLAIMED)
 
         # Handle interactive ObjectGroup rotation
         if getattr(self, "rotating_group", None):
@@ -1765,6 +1775,8 @@ class EditEventsMixin:
             return
 
         if self.tool_mode == "panning":
+            if gesture is not None and hasattr(gesture, "set_state"):
+                gesture.set_state(Gtk.EventSequenceState.CLAIMED)
             self.offset_x = self.last_offset_x + offset_x
             self.offset_y = self.last_offset_y + offset_y
             self.queue_draw()
