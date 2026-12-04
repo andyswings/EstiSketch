@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import glob
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -212,3 +213,29 @@ def test_blender_save_sends_delta_back_and_applies(tmp_path: Path) -> None:
     assert canvas.custom_assets[0].identifier == by_name["MyShelf"]["new_estisketch_id"]
     assert canvas.fixtures[0].x != 0.0
     assert sys.version_info >= (3, 10)
+
+
+def test_pose_reads_quaternion_and_axis_angle_rotation_modes() -> None:
+    """``_pose`` extracts Z rotation even when Blender stores ``QUATERNION``/``AXIS_ANGLE``."""
+
+    class _FakeQuat:
+        def __init__(self, rot_z: float) -> None:
+            self._rot_z = rot_z
+
+        def to_euler(self, _order: str = "XYZ") -> tuple[float, float, float]:
+            return (0.0, 0.0, self._rot_z)
+
+    expected_z = -math.pi / 2.0
+    quat_obj = _FakeObj(
+        "QuatChair",
+        {"ESTISKETCH_ID": "fx-q1"},
+        location=(1.5, -2.0, 0.0),
+        rotation_euler=(0.0, 0.0, 0.0),
+    )
+    quat_obj.rotation_mode = "QUATERNION"  # type: ignore[attr-defined]
+    quat_obj.rotation_quaternion = _FakeQuat(expected_z)  # type: ignore[attr-defined]
+    pose = bls._pose(quat_obj)
+    assert pose[3] == pytest.approx(expected_z)
+
+    entry = bls.build_entry(quat_obj, "fx-q1")
+    assert entry["rot_z_rad"] == pytest.approx(expected_z)

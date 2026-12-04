@@ -100,6 +100,9 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Blender Bridge: Preserve Object Rotations Across Standalone & Live Sync (2026-12-04)
+- [x] Fixed Open in Blender resetting rotated fixtures and custom assets to 0° default orientation: Blender's glTF importer leaves imported objects in `rotation_mode = "QUATERNION"`, so setting `obj.rotation_euler` without switching `obj.rotation_mode = "XYZ"` caused Blender to ignore the Euler rotation (`src/EstiSketch/blender_bridge/estisketch_to_blender.py`, `src/EstiSketch/blender_bridge/blender_live_sync.py`). Also added rotation-mode-aware Z-angle extraction in `blender_live_sync.py` and `src/EstiSketch/blender_bridge/estisketch_sync_addon.py` and verified rotated fixtures in real `blender -b --factory-startup` (`tests/test_blender_standalone.py`, `tests/test_blender_live_sync.py`) (2026-12-04).
+
 ### Bug Fixes: Objects Scroll Jump, Group Immutability & Scaling, and `.xml` to `.esk` Auto-Conversion (2026-12-04)
 - [x] **Objects list scroll preservation**: Synced selection checkboxes in place in `src/EstiSketch/Dialogs/layers_panel.py` (`sync_selection_checkboxes`) and preserved `obj_scroll` vertical adjustment across list rebuilds so toggling an object checkbox no longer jumps to the top (`tests/test_layers_panel_ux.py`) (2026-12-04).
 - [x] **Group immutability & whole-group transforms**: Added whole-group scaling (`scale_group` / `scale_object`, interactive corner handles in `canvas_draw.py` / `canvas_events.py` / `events_edit.py`, and scale dialog/menu), added `GroupPropertiesWidget` (`Move`, `Rotate`, `Scale`, `Lock`, `Ungroup`, `Delete`) in `src/EstiSketch/Dialogs/properties_dock.py`, and blocked individual editing/deletion/handle-dragging of grouped pieces across 2D canvas, `LayersPanel`, `PropertiesDock`, and `src/EstiSketch/View3D/editor.py` until ungrouped (`tests/test_object_list_and_groups.py`, `tests/test_view_3d_editing.py`) (2026-12-04).

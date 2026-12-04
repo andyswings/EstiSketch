@@ -174,6 +174,7 @@ def _bake_world_transform_into_mesh(obj: object) -> None:
     obj.parent = None  # type: ignore[attr-defined]
     mesh.transform(mw)
     mesh.update()
+    obj.rotation_mode = "XYZ"  # type: ignore[attr-defined]
     obj.matrix_world = Matrix.Identity(4)  # type: ignore[attr-defined]
 
 
@@ -192,6 +193,7 @@ def _recenter_movable_object(
     inv = Matrix.Rotation(-rot_z_rad, 4, "Z") @ Matrix.Translation((-lx, -ly, -lz))
     mesh.transform(inv)
     mesh.update()
+    obj.rotation_mode = "XYZ"  # type: ignore[attr-defined]
     obj.location = (lx, ly, lz)  # type: ignore[attr-defined]
     obj.rotation_euler = (0.0, 0.0, rot_z_rad)  # type: ignore[attr-defined]
 

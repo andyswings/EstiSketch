@@ -90,10 +90,26 @@ def center_from_origin(
     return (loc[0] + ox * c - oy * s, loc[1] + ox * s + oy * c, float(loc[2]))
 
 
+def _object_rot_z(obj: object) -> float:
+    """Return world/local Z rotation in **radians** regardless of Blender ``rotation_mode``."""
+    mode = str(getattr(obj, "rotation_mode", "XYZ") or "XYZ").upper()
+    if mode == "QUATERNION":
+        quat = getattr(obj, "rotation_quaternion", None)
+        to_euler = getattr(quat, "to_euler", None)
+        if callable(to_euler):
+            return float(to_euler("XYZ")[2])
+    elif mode == "AXIS_ANGLE":
+        mb = getattr(obj, "matrix_basis", None)
+        to_euler = getattr(mb, "to_euler", None)
+        if callable(to_euler):
+            return float(to_euler("XYZ")[2])
+    rot = getattr(obj, "rotation_euler", (0.0, 0.0, 0.0))
+    return float(rot[2])
+
+
 def _pose(obj: object) -> list[float]:
     loc = getattr(obj, "location")
-    rot = getattr(obj, "rotation_euler")
-    return [float(loc[0]), float(loc[1]), float(loc[2]), float(rot[2])]
+    return [float(loc[0]), float(loc[1]), float(loc[2]), _object_rot_z(obj)]
 
 
 def pose_changed(base: object, pose: list[float]) -> bool:
@@ -159,7 +175,16 @@ def _export_glb_bytes(obj: object, tmp_dir: Path) -> bytes | None:
     import bpy
 
     saved_loc = tuple(obj.location)  # type: ignore[attr-defined]
+    saved_mode = str(getattr(obj, "rotation_mode", "XYZ") or "XYZ")
     saved_rot = tuple(obj.rotation_euler)  # type: ignore[attr-defined]
+    raw_quat = getattr(obj, "rotation_quaternion", None)
+    saved_quat = tuple(raw_quat) if raw_quat is not None else None
+    if saved_mode == "QUATERNION" and hasattr(raw_quat, "to_euler"):
+        euler_xyz = raw_quat.to_euler("XYZ")
+    elif saved_mode == "AXIS_ANGLE" and hasattr(getattr(obj, "matrix_basis", None), "to_euler"):
+        euler_xyz = obj.matrix_basis.to_euler("XYZ")  # type: ignore[attr-defined]
+    else:
+        euler_xyz = saved_rot
     prev_selected = [o for o in bpy.context.scene.objects if o.select_get()]
     tmp_glb = tmp_dir / f".tmp_{uuid.uuid4().hex}.glb"
     try:
@@ -167,7 +192,12 @@ def _export_glb_bytes(obj: object, tmp_dir: Path) -> bytes | None:
             other.select_set(False)
         obj.select_set(True)  # type: ignore[attr-defined]
         obj.location = (0.0, 0.0, 0.0)  # type: ignore[attr-defined]
-        obj.rotation_euler = (saved_rot[0], saved_rot[1], 0.0)  # type: ignore[attr-defined]
+        obj.rotation_mode = "XYZ"  # type: ignore[attr-defined]
+        obj.rotation_euler = (  # type: ignore[attr-defined]
+            float(euler_xyz[0]),
+            float(euler_xyz[1]),
+            0.0,
+        )
         bpy.ops.export_scene.gltf(
             filepath=str(tmp_glb),
             export_format="GLB",
@@ -180,7 +210,10 @@ def _export_glb_bytes(obj: object, tmp_dir: Path) -> bytes | None:
         return None
     finally:
         obj.location = saved_loc  # type: ignore[attr-defined]
+        obj.rotation_mode = saved_mode  # type: ignore[attr-defined]
         obj.rotation_euler = saved_rot  # type: ignore[attr-defined]
+        if saved_quat is not None:
+            obj.rotation_quaternion = saved_quat  # type: ignore[attr-defined]
         for other in bpy.context.scene.objects:
             other.select_set(other in prev_selected)
         if tmp_glb.is_file():
@@ -346,7 +379,22 @@ def import_custom_assets(
         roots = [o for o in created if o.parent is None]
         if not roots:
             continue
-        if len(roots) == 1:
+        use_direct_root = len(roots) == 1
+        if use_direct_root:
+            r0 = roots[0]
+            r0_loc = tuple(getattr(r0, "location", (0.0, 0.0, 0.0)))
+            r0_scale = tuple(getattr(r0, "scale", (1.0, 1.0, 1.0)))
+            r0_quat = tuple(getattr(r0, "rotation_quaternion", (1.0, 0.0, 0.0, 0.0)))
+            r0_euler = tuple(getattr(r0, "rotation_euler", (0.0, 0.0, 0.0)))
+            has_rot_or_scale = any((
+                any(abs(float(v)) > 1e-4 for v in r0_loc),
+                any(abs(float(v) - 1.0) > 1e-4 for v in r0_scale),
+                abs(float(r0_quat[0]) - 1.0) > 1e-4,
+                any(abs(float(v)) > 1e-4 for v in r0_quat[1:]),
+                any(abs(float(v)) > 1e-4 for v in r0_euler),
+            ))
+            use_direct_root = not has_rot_or_scale
+        if use_direct_root:
             root = roots[0]
         else:
             root = bpy.data.objects.new(str(item.get("name") or "Custom Asset"), None)
@@ -357,6 +405,7 @@ def import_custom_assets(
         x_m = (float(item["x"]) - plan_center_in[0]) * inch_to_m
         y_m = -(float(item["y"]) - plan_center_in[1]) * inch_to_m
         z_m = elev_m + float(item.get("z", 0.0)) * inch_to_m
+        root.rotation_mode = "XYZ"
         root.location = (x_m, y_m, z_m)
         root.rotation_euler = (0.0, 0.0, -math.radians(float(item.get("rotation", 0.0))))
         scale = item.get("scale", [1.0, 1.0, 1.0])
