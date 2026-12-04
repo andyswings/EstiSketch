@@ -75,6 +75,7 @@
 
 ## ⚡ Stage 6 — v2.0 Free Version Upgrade
 - [ ] Dormer drawing capability (popup/shed dormers and standard gable/hip dormers) *(Free)*.
+- [ ] /grill-me Wall drawing tool - When mousing over an existing wall a live measurement should be shown between the proposed edge of the wall and the nearest existing wall. This should be done for each side of the proposed wall This should be live and constantly updated as we move the cursor. Once we click to start actually drawing the wall the measurements are no longer needed.
 
 ## ⚡ Stage 7 — v2.0 Paid Major Upgrade
 *Goal: Foundational performance & structural upgrades (30–40% loyalty discount for v1.x owners).*
@@ -98,6 +99,10 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Bathroom Remodel Sample Projects: Native Objects & `00` Shower Rotation Fix (2026-12-04)
+- [x] Migrated all 7 `examples/bathroom_remodel/*.xml` sample projects (`00_existing_bathroom.xml` through `06_option6_bc_vanity_cde_shower.xml`) from legacy raw polyline/circle/arc fixture drawings to native `Fixture` objects (`vanity_double`, `bathtub`, `shower_square`, `toilet`, `tall_pantry`, `base_drawer_cabinet`, `base_cabinet`) with concrete-slab surface resolution (`base_elevation=4.0"`), modern `tile_12` floor patterns, and wall finish/baseboard attributes via a reproducible generator `examples/bathroom_remodel/generate_bathroom_remodel.py` (2026-12-04).
+- [x] Fixed the 90°-rotated `32" x 42"` shower in `examples/bathroom_remodel/00_existing_bathroom.xml` (`rotation=90.0`, `width=42.0`, `depth=32.0` spanning `x=[136.0, 168.0], y=[66.0, 108.0]` inside the SE alcove, with matching north alcove stub wall `(136.0, 63.0) -> (170.25, 63.0)` and wet-rated ceiling light) and shifted `05_option5_de_vanity_bcd_shower.xml`'s privacy half-wall `2.25"` west (`x=105.75`) so the 60" South vanity sits with zero wall penetration; added regression coverage in `tests/test_bathroom_remodel.py` (2026-12-04).
+
 ### Security: Upgrade `pyo3` to `0.29.3` (2026-12-04)
 - [x] Upgraded `pyo3` from `0.24` (`0.24.2`) to `0.29` (`0.29.3`) in `rust/crates/estisketch_3d_py/Cargo.toml` and `rust/Cargo.lock`, updated the Rust MSRV to `>=1.83.0` in `pixi.toml`, and rebuilt `src/EstiSketch/_native_3d.abi3.so` via `packaging/build_native_3d.py` to resolve `RUSTSEC-2026-0177` / `GHSA-chgr-c6px-7xpp` (`PyCFunction::new_closure` missing `Sync` bound) and `RUSTSEC-2026-0176` (2026-12-04).
 
