@@ -25,7 +25,7 @@ from EstiSketch.components import (  # noqa: E402
     is_ground_floor_level,
     is_layer_on_ground_floor,
 )
-from EstiSketch.file_menu import create_file_menu  # noqa: E402
+from EstiSketch.file_menu import create_header_menus  # noqa: E402
 from EstiSketch.floor_plan_generator import FloorPlanRequest, generate_floor_plans  # noqa: E402
 from EstiSketch.main import format_window_title  # noqa: E402
 from EstiSketch.scene_ir import build_scene_ir_from_canvas  # noqa: E402
@@ -238,8 +238,9 @@ def test_version_exposed_in_about_help_and_menu() -> None:
     finally:
         help_win.destroy()
 
-    menu_btn = create_file_menu(Gtk.Application())
-    popover = menu_btn.get_popover()
+    menus = create_header_menus(Gtk.Application())
+    popover = menus.app_button.get_popover()
     assert isinstance(popover, Gtk.PopoverMenu)
     actions = _extract_menu_actions(popover.get_menu_model())
     assert "app.about" in actions
+    assert "app.help" in actions

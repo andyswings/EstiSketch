@@ -16,7 +16,7 @@ from gi.repository import Gio, Gtk  # noqa: E402
 
 from EstiSketch import config  # noqa: E402
 from EstiSketch.Dialogs.addon_manager_dialog import AddonManagerDialog  # noqa: E402
-from EstiSketch.file_menu import create_file_menu, refresh_file_menu  # noqa: E402
+from EstiSketch.file_menu import create_header_menus, refresh_header_menus  # noqa: E402
 from EstiSketch.plugins import (  # noqa: E402
     MenuItemSpec,
     PluginContext,
@@ -307,11 +307,21 @@ def test_file_menu_exposes_addon_manager_and_dialog_constructs(tmp_path: Path) -
         pytest.skip("GTK4 display not available")
 
     app = Gtk.Application(application_id="com.example.test_addon_mgr")
-    btn = create_file_menu(app)
-    popover = btn.get_popover()
-    assert popover is not None
-    actions = _extract_menu_actions(popover.get_menu_model())
-    assert "app.addon_manager" in actions
+    menus = create_header_menus(app)
+    app_actions = _extract_menu_actions(menus.app_button.get_popover().get_menu_model())
+    assert "app.addon_manager" in app_actions
+    assert "app.settings" in app_actions
+    assert "app.help" in app_actions
+
+    file_actions = _extract_menu_actions(menus.file_button.get_popover().get_menu_model())
+    assert "app.import_blueprint" in file_actions
+    assert "app.export_glb" in file_actions
+    assert "app.print" in file_actions
+    assert "app.addon_manager" not in file_actions
+
+    tools_actions = _extract_menu_actions(menus.tools_button.get_popover().get_menu_model())
+    assert "app.layout_checks" in tools_actions
+    assert "app.generate_floor_plan" in tools_actions
 
     dlg = AddonManagerDialog(
         parent=None,
@@ -387,27 +397,37 @@ def test_live_menu_toolbar_and_dialog_hot_reload(tmp_path: Path, monkeypatch) ->
         pytest.skip("GTK4 display not available")
 
     app = Gtk.Application(application_id="com.example.test_hot_reload_ui")
-    btn = create_file_menu(app)
-    initial_actions = _extract_menu_actions(btn.get_popover().get_menu_model())
-    assert "app.live_plug_act" not in initial_actions
+    menus = create_header_menus(app)
+    initial_tools = _extract_menu_actions(menus.tools_button.get_popover().get_menu_model())
+    assert "app.live_plug_act" not in initial_tools
 
-    refresh_file_menu(
-        btn,
+    refresh_header_menus(
+        menus,
         plugin_items=[
             MenuItemSpec(
                 action_name="live_plug_act",
                 label="Live Plug Action",
                 callback=lambda *_a: None,
                 section="plugins",
-            )
+            ),
+            MenuItemSpec(
+                action_name="live_export_act",
+                label="Live Export Action",
+                callback=lambda *_a: None,
+                section="export",
+            ),
         ],
     )
-    updated_actions = _extract_menu_actions(btn.get_popover().get_menu_model())
-    assert "app.live_plug_act" in updated_actions
+    updated_tools = _extract_menu_actions(menus.tools_button.get_popover().get_menu_model())
+    updated_file = _extract_menu_actions(menus.file_button.get_popover().get_menu_model())
+    assert "app.live_plug_act" in updated_tools
+    assert "app.live_export_act" in updated_file
 
-    refresh_file_menu(btn, plugin_items=[])
-    cleared_actions = _extract_menu_actions(btn.get_popover().get_menu_model())
-    assert "app.live_plug_act" not in cleared_actions
+    refresh_header_menus(menus, plugin_items=[])
+    cleared_tools = _extract_menu_actions(menus.tools_button.get_popover().get_menu_model())
+    cleared_file = _extract_menu_actions(menus.file_button.get_popover().get_menu_model())
+    assert "app.live_plug_act" not in cleared_tools
+    assert "app.live_export_act" not in cleared_file
 
     cfg_ns = SimpleNamespace(**config.DEFAULT_SETTINGS)
     canvas_stub = SimpleNamespace(snap_manager=SimpleNamespace(snap_enabled=True))

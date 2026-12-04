@@ -15,7 +15,11 @@ from .project_io import save_project, open_project
 from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
 from .sh3d_exporter import export_sh3d  # noqa: E402
 from .sh3d_importer import apply_sh3d_import_to_canvas, import_sh3d  # noqa: E402
-from .file_menu import create_file_menu, refresh_file_menu  # noqa: E402
+from .file_menu import (  # noqa: E402
+    HeaderMenus,
+    create_header_menus,
+    refresh_header_menus,
+)
 from .Dialogs.properties_dock import PropertiesDock
 from .Dialogs import about_dialog
 from .Dialogs import help_dialog
@@ -178,6 +182,11 @@ class EstimatorApp(Gtk.Application):
         addon_mgr_action = Gio.SimpleAction.new("addon_manager", None)
         addon_mgr_action.connect("activate", self.on_addon_manager_clicked)
         self.add_action(addon_mgr_action)
+
+        # Help Center window
+        help_action = Gio.SimpleAction.new("help", None)
+        help_action.connect("activate", lambda _a, _p: self.on_help_clicked(None))
+        self.add_action(help_action)
 
         # In-app bug reporter
         report_bug_action = Gio.SimpleAction.new("report_bug", None)
@@ -428,9 +437,9 @@ class EstimatorApp(Gtk.Application):
         set_active_plugin_manager(self.plugin_manager)
         self._sync_plugin_actions()
 
-        if getattr(self, "file_menu_button", None) is not None:
-            refresh_file_menu(
-                self.file_menu_button,
+        if getattr(self, "header_menus", None) is not None:
+            refresh_header_menus(
+                self.header_menus,
                 plugin_items=self.plugin_context.menu_items,
             )
         toolset_info = getattr(self, "toolset_info", None)
@@ -441,18 +450,19 @@ class EstimatorApp(Gtk.Application):
         return loaded
 
     def _init_menu_and_viewport(self, state: dict[str, object]) -> None:
-        """Build the header bar, file menu, view mode switcher, and 3D viewport."""
+        """Build the header bar menus, view mode switcher, and 3D viewport."""
         vbox = state["vbox"]
         assert isinstance(vbox, Gtk.Box)
 
-        file_menu_button = create_file_menu(
+        self.header_menus: HeaderMenus = create_header_menus(
             self,
             plugin_items=self.plugin_context.menu_items,
         )
-        self.file_menu_button = file_menu_button
+        self.file_menu_button = self.header_menus.file_button
 
         header_box = Gtk.CenterBox()
-        header_box.set_start_widget(file_menu_button)
+        header_box.set_start_widget(self.header_menus.start_box)
+        header_box.set_end_widget(self.header_menus.app_button)
 
         view_switcher = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         view_switcher.add_css_class("linked")
