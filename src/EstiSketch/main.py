@@ -1988,17 +1988,36 @@ class EstimatorApp(Gtk.Application):
         self.canvas.queue_draw()
         self.update_dirty_state(False)
 
+    def _save_current_filepath(self) -> str:
+        """Save the active project, auto-converting legacy ``.xml`` paths to ``.esk``."""
+        assert self.current_filepath
+        target_path, converted = esk_archive.resolve_auto_upgrade_save_path(
+            self.current_filepath,
+            default_format=getattr(self.config, "DEFAULT_FILE_FORMAT", "esk"),
+        )
+        self._save_project_to_path(target_path)
+        if converted:
+            self.current_filepath = target_path
+            self._project_display_name = None
+            self.add_to_recent(target_path)
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(
+                    f"Converted legacy XML project and saved as {os.path.basename(target_path)}"
+                )
+        self.update_dirty_state(False)
+        return target_path
+
     def show_save_dialog(self, callback: Optional[Callable[[], None]] = None) -> None:
         """
         Save the current project or prompt for a save location.
 
-        If a file path already exists, saves immediately. Otherwise, presents
-        a file save dialog for project (`.esk` or `.xml`) files. An optional
-        callback is invoked after a successful save.
+        If a file path already exists, saves immediately (auto-converting
+        legacy ``.xml`` projects to ``.esk``). Otherwise, presents a file save
+        dialog for project (`.esk` or `.xml`) files. An optional callback is
+        invoked after a successful save.
         """
         if self.current_filepath:
-            self._save_project_to_path(self.current_filepath)
-            self.update_dirty_state(False)
+            self._save_current_filepath()
             if callback:
                 callback()
             return
@@ -2341,8 +2360,7 @@ class EstimatorApp(Gtk.Application):
         dialog.destroy()
         if response == Gtk.ResponseType.ACCEPT:  # Save
             if self.current_filepath:
-                self._save_project_to_path(self.current_filepath)
-                self.update_dirty_state(False)
+                self._save_current_filepath()
                 self.window.destroy()
             else:
                 def after_save(*args):

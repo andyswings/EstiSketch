@@ -10,7 +10,7 @@
 - [x] **Open-Core Plugin Host API & `.esk` Extension Passthrough (`EstiSketch` public MIT repo):** Build `src/EstiSketch/plugins/` (`PluginContext`, `estisketch.plugins` entry-point & user plugin folder discovery, menu/action/toolbar/settings/shortcut registration hooks) and non-destructive `<PluginExtensions>` / `extensions/<plugin_id>/` passthrough in `esk_archive.py` / `project_io.py`.
 - [ ] **Decouple & Separate Existing Pro Modules into `estisketch-pro` Repo:**
   - [x] Migrate Material Estimator (`Takeoff/`, `TakeoffEngine/`, `Dialogs/{takeoff_dialog,estimate_materials,manage_materials,estimate_cost}.py`, `Resources/framing.py`, icons, and takeoff unit tests) into sibling `estisketch-pro` wired via `estisketch.plugins`, and extract `format_ft_in` into `measurement_utils.py`.
-  - [ ] When ready for full Stage 2 Pro separation, extract `resolve_stroke_width` (`Printing/print_settings.py` → `Canvas/stroke_utils.py`), `_print_state` & `content_bounds` (`Printing/print_renderer.py` → `Canvas/export_bounds.py`), and migrate `Printing/` (with `reportlab`) and `floor_plan_generator/` into `estisketch-pro`.
+  - [ ] When ready for full Stage 2 Pro separation, extract `resolve_stroke_width` (`Printing/print_settings.py` → `Canvas/stroke_utils.py`), `_print_state` & `content_bounds` (`Printing/print_renderer.py` → `Canvas/export_bounds.py`), and migrate `Printing/` (with `reportlab`) and `floor_plan_generator/` into `estisketch-pro`. (keep in mind that free version should retain basic print/print to pdf)
 - [ ] (`estisketch-pro`) Consolidate `Takeoff/` (`building_takeoff.py`) and `TakeoffEngine/` into one canonical takeoff pipeline with lumber-waste cut-list minimization (`lumber.py`).
 - [ ] (`estisketch-pro`) Cost, Labor & Markup Pricing Engine (replace `"Coming Soon"` stub in `estimate_cost.py` with editable unit costs, labor rates, waste/tax/overhead/markup rules, and contractor vs. client bid views).
 - [ ] (`estisketch-pro`) DXF import and export (2D floor plan CAD interoperability).
@@ -97,11 +97,14 @@
 - [ ] External community forum & non-marketing video tutorials.
 
 ## 🐛 Known Bugs / FIXMEs
-- [ ] Objects list should not jump to the top every time an object is selected with the checkbox.
-- [ ] Objects in groups should not be individually editable. We should be able to move, rotate or scale the group as a whole, but not edit each individual piece until they are ungrouped.
-- [ ] When older xml files are opened with versions of software that support it, we should automatically convert to esk files when we save.
+*No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Bug Fixes: Objects Scroll Jump, Group Immutability & Scaling, and `.xml` to `.esk` Auto-Conversion (2026-12-04)
+- [x] **Objects list scroll preservation**: Synced selection checkboxes in place in `src/EstiSketch/Dialogs/layers_panel.py` (`sync_selection_checkboxes`) and preserved `obj_scroll` vertical adjustment across list rebuilds so toggling an object checkbox no longer jumps to the top (`tests/test_layers_panel_ux.py`) (2026-12-04).
+- [x] **Group immutability & whole-group transforms**: Added whole-group scaling (`scale_group` / `scale_object`, interactive corner handles in `canvas_draw.py` / `canvas_events.py` / `events_edit.py`, and scale dialog/menu), added `GroupPropertiesWidget` (`Move`, `Rotate`, `Scale`, `Lock`, `Ungroup`, `Delete`) in `src/EstiSketch/Dialogs/properties_dock.py`, and blocked individual editing/deletion/handle-dragging of grouped pieces across 2D canvas, `LayersPanel`, `PropertiesDock`, and `src/EstiSketch/View3D/editor.py` until ungrouped (`tests/test_object_list_and_groups.py`, `tests/test_view_3d_editing.py`) (2026-12-04).
+- [x] **Automatic `.xml` to `.esk` conversion on save**: Added `esk_archive.resolve_auto_upgrade_save_path` (`src/EstiSketch/esk_archive.py`) and wired `EstimatorApp._save_current_filepath` (`src/EstiSketch/main.py`) into Save and Save & Close so saving an opened legacy `.xml` project automatically writes and switches to `<stem>.esk` while leaving the original `.xml` intact (`tests/test_esk_archive.py`) (2026-12-04).
+
 ### Lighting & Exhaust Fan Native Symbols, 3D Models & Bathroom Remodel Update (2026-12-04)
 - [x] Added 5 native lighting and ventilation `Fixture` symbols (`recessed_light`, `recessed_light_wet`, `ceiling_light`, `wall_sconce`, `exhaust_fan`) under the new `lighting_ventilation` category and `"ceiling"` mount surface (`src/EstiSketch/fixtures_catalog.py`, `src/EstiSketch/components.py`, `src/EstiSketch/Canvas/events_fixture.py`, `src/EstiSketch/sh3d_importer.py`), with 2D AIA Cairo symbols (`src/EstiSketch/Canvas/render_fixtures.py`), multi-part 3D procedural models with `is_roof_or_ceiling` Dollhouse auto-hide flags (`rust/crates/estisketch_3d_core/src/{materials,fixtures,mesher}.rs`, staged `src/EstiSketch/_native_3d.abi3.so`), and Blender bridge meshes (`src/EstiSketch/blender_bridge/estisketch_to_hb5.py`) (2026-12-04).
 - [x] Replaced all legacy polyline/circle electrical & ventilation drawings across all 7 `examples/bathroom_remodel/*.xml` projects via `examples/bathroom_remodel/generate_bathroom_remodel.py` and expanded regression coverage in `tests/test_bathroom_remodel.py`, `tests/test_fixtures_and_cabinetry.py`, and `tests/test_scene_ir.py` (2026-12-04).

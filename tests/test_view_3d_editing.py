@@ -497,3 +497,78 @@ def test_wall_height_and_roof_pitch_direct_dragging() -> None:
     # Widget-to-NDC smoke check
     nx, ny = ndc_from_widget_xy(0.0, 0.0, 800.0, 600.0)
     assert (nx, ny) == pytest.approx((-1.0, 1.0))
+
+
+def test_grouped_objects_blocked_from_individual_3d_edit_until_ungrouped() -> None:
+    canvas, refs = _make_sample_canvas()
+    fx: Fixture = refs["fx"]  # type: ignore[assignment]
+    w_top_a: Wall = refs["w_top_a"]  # type: ignore[assignment]
+    room: Room = refs["room"]  # type: ignore[assignment]
+
+    canvas.selected_items = [
+        {"type": "fixture", "object": fx},
+        {"type": "wall", "object": w_top_a},
+    ]
+    grp = canvas.group_selected("Kitchen Unit")
+    assert grp is not None
+    canvas.selected_items = []
+
+    ctrl = Editor3DController()
+    hit_fx = native_3d.PickHit(
+        entity_id=fx.identifier,
+        entity_kind="fixture",
+        sub_part="CabinetBody",
+        world_pos_m=(0.0, 0.0, 0.5),
+        normal=(0.0, 0.0, 1.0),
+        distance_m=2.0,
+    )
+
+    # Clicking one grouped object selects the whole group in 2D/3D selection sync
+    click_res = ctrl.handle_click(canvas, hit_fx)
+    assert set(click_res.selected_ids) == {fx.identifier, w_top_a.identifier}
+    assert "(Grouped)" in click_res.hud_message
+
+    # Rotating, dragging, and painting a grouped member individually are all blocked
+    undo_before = len(getattr(canvas, "undo_stack"))
+    rot_res = ctrl.rotate_selected_fixture(canvas, 15.0)
+    assert not rot_res.mutated
+    assert "Grouped" in rot_res.hud_message
+    assert len(getattr(canvas, "undo_stack")) == undo_before
+
+    scene = build_scene_ir_from_canvas(canvas)
+    start_world = canvas_in_to_world_m((60.0, 120.0, 18.0), scene.plan_center_in)
+    drag_res = ctrl.begin_drag(
+        canvas,
+        hit_fx,
+        ray_origin=(start_world[0], start_world[1], start_world[2] + 3.0),
+        ray_dir=(0.0, 0.0, -1.0),
+        plan_center_in=scene.plan_center_in,
+    )
+    assert not drag_res.handled
+    assert "Grouped" in drag_res.hud_message
+
+    ctrl.set_tool("paint")
+    paint_res = ctrl.handle_click(
+        canvas,
+        native_3d.PickHit(
+            w_top_a.identifier, "wall", "LeftFace", (0.0, 0.0, 1.0), (0.0, 1.0, 0.0), 2.0
+        ),
+    )
+    assert not paint_res.mutated
+    assert "Grouped" in paint_res.hud_message
+
+    # Ungrouped room remains editable while grouped members stay blocked
+    paint_room = ctrl.handle_click(
+        canvas,
+        native_3d.PickHit(
+            room.identifier, "room", "Floor", (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 1.0
+        ),
+    )
+    assert paint_room.mutated
+
+    # Once ungrouped, individual fixture rotation works again
+    assert canvas.ungroup(grp) is True
+    select_from_hit(canvas, hit_fx)
+    rot_after = ctrl.rotate_selected_fixture(canvas, 15.0)
+    assert rot_after.mutated
+    assert fx.rotation == pytest.approx(15.0)

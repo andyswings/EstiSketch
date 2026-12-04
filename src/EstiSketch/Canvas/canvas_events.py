@@ -219,7 +219,7 @@ class CanvasEventsMixin:
             self._handle_pointer_click(gesture, n_press, x, y)
             return
 
-        # Check for selected ObjectGroup rotation handle before individual handles
+        # Check for selected ObjectGroup rotation and scale handles before individual handles
         if hasattr(self, "get_selected_groups"):
             sel_groups = self.get_selected_groups()
             if len(sel_groups) == 1 and not sel_groups[0].locked:
@@ -243,10 +243,38 @@ class CanvasEventsMixin:
                             pass
                         return
 
+                scale_handles = (
+                    self.get_group_scale_handles_device(grp)
+                    if hasattr(self, "get_group_scale_handles_device")
+                    else None
+                )
+                if scale_handles:
+                    hit_r = max(self.handle_radius, 12)
+                    for corner_name, sh_dev in scale_handles.items():
+                        if math.hypot(x - sh_dev[0], y - sh_dev[1]) < hit_r:
+                            pivot = self.get_group_scale_anchor_model(grp, corner_name)
+                            if pivot is not None:
+                                m_pt = self.device_to_model(x, y, pixels_per_inch)
+                                start_dist = math.hypot(m_pt[0] - pivot[0], m_pt[1] - pivot[1])
+                                if start_dist > 1e-3:
+                                    self.scaling_group = grp
+                                    self._scaling_group_pivot = pivot
+                                    self._scaling_group_handle = corner_name
+                                    self._scaling_group_start_dist = start_dist
+                                    self._scaling_group_last_factor = 1.0
+                                    self._scaling_group_current_factor = 1.0
+                                    try:
+                                        self.save_state()
+                                    except Exception:
+                                        pass
+                                    return
+
+        in_group_fn = getattr(self, "is_object_in_group", lambda _obj: False)
+
         for item in self.selected_items:
             if item.get("type") == "wall":
                 wall = item.get("object")
-                if self.is_object_on_locked_layer(wall):
+                if self.is_object_on_locked_layer(wall) or in_group_fn(wall):
                     continue
                 for handle_name, pt in [
                         ("start", wall.start), ("end", wall.end)]:
@@ -316,6 +344,9 @@ class CanvasEventsMixin:
 
             if item.get("type") == "roof_line":
                 rline = item.get("object")
+                roof_obj = item.get("roof")
+                if roof_obj is not None and in_group_fn(roof_obj):
+                    continue
                 for handle_name, pt in [("start", rline.start), ("end", rline.end)]:
                     pt_widget = (
                         (pt[0] * T) + self.offset_x,
@@ -335,7 +366,7 @@ class CanvasEventsMixin:
 
             if item.get("type") == "dimension_chain":
                 chain = item.get("object")
-                if not self.is_object_on_locked_layer(chain):
+                if not self.is_object_on_locked_layer(chain) and not in_group_fn(chain):
                     pts = getattr(chain, "points", [])
                     # Check point handles
                     for idx, pt in enumerate(pts):
@@ -372,7 +403,7 @@ class CanvasEventsMixin:
 
             if item.get("type") == "leader_callout":
                 callout = item.get("object")
-                if not self.is_object_on_locked_layer(callout):
+                if not self.is_object_on_locked_layer(callout) and not in_group_fn(callout):
                     for h_name, h_pos in [("tip", callout.tip), ("elbow", callout.elbow), ("shoulder", callout.shoulder)]:
                         h_widget = ((h_pos[0] * T) + self.offset_x, (h_pos[1] * T) + self.offset_y)
                         if math.hypot(x - h_widget[0], y - h_widget[1]) < self.handle_radius:
@@ -387,7 +418,12 @@ class CanvasEventsMixin:
 
         if len(self.selected_items) == 1 and self.selected_items[0].get("type") == "fixture":
             fix = self.selected_items[0]["object"]
-            if not self.is_object_on_locked_layer(fix) and hasattr(self, "get_fixture_rotation_handle_device"):
+            can_rotate = all((
+                not self.is_object_on_locked_layer(fix),
+                not in_group_fn(fix),
+                hasattr(self, "get_fixture_rotation_handle_device"),
+            ))
+            if can_rotate:
                 h_dev = self.get_fixture_rotation_handle_device(fix)
                 if h_dev and math.hypot(x - h_dev[0], y - h_dev[1]) < max(self.handle_radius, 12):
                     self.rotating_fixture = fix
@@ -407,6 +443,8 @@ class CanvasEventsMixin:
             for item in self.selected_items:
                 if item["type"] == "text":
                     text = item["object"]
+                    if in_group_fn(text):
+                        continue
                     # Check if click was on rotation handle (small circle at top-right)
                     # First calculate handle position in device coordinates
                     from gi.repository import Pango, PangoCairo

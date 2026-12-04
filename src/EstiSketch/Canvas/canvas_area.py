@@ -270,6 +270,7 @@ class CanvasArea(Gtk.DrawingArea,
         self.ObjectGroup = ObjectGroup
         self.dragging_group = None
         self.rotating_group = None
+        self.scaling_group = None
 
         # Blueprint underlay state
         self._init_blueprint_state()
@@ -386,6 +387,7 @@ class CanvasArea(Gtk.DrawingArea,
         self.groups = []
         self.dragging_group = None
         self.rotating_group = None
+        self.scaling_group = None
         self.reset_blueprints()
 
         # Clear selection
@@ -852,13 +854,46 @@ class CanvasArea(Gtk.DrawingArea,
         room_vertices_to_delete = {}  # room_identifier -> list of indices
         opening_vertices_to_delete = {}  # opening_identifier -> list of indices
 
+        sub_types = {
+            "vertex", "opening_vertex", "roof_line", "roof_line_handle",
+            "wall_handle", "curved_wall_handle", "polyline_handle",
+            "dimension_handle", "dimension_chain_handle", "leader_handle",
+            "circle_handle", "arc_handle", "stair_handle",
+        }
+        whole_selected_ids = set()
+        if hasattr(self, "extract_selection_object"):
+            for it in self.selected_items:
+                if it.get("type") in sub_types:
+                    continue
+                ext = self.extract_selection_object(it)
+                if ext and getattr(ext[1], "identifier", ""):
+                    whole_selected_ids.add(ext[1].identifier)
+
+        kept_items = []
         for item in list(self.selected_items):
             item_type = item.get("type") # Get type once for cleaner checks
 
             # Skip locked objects/groups
             extracted = self.extract_selection_object(item) if hasattr(self, "extract_selection_object") else None
             if extracted and self.is_object_on_locked_layer(extracted[1]):
+                kept_items.append(item)
                 continue
+
+            # Grouped members cannot be deleted individually or via sub-handles/vertices
+            if hasattr(self, "get_group_for_selection_item"):
+                grp = self.get_group_for_selection_item(item)
+                if grp is not None:
+                    if item_type in sub_types:
+                        kept_items.append(item)
+                        continue
+                    live_member_ids = {
+                        getattr(o, "identifier", "")
+                        for _, o in self.get_group_members(grp)
+                        if getattr(o, "identifier", "")
+                    }
+                    if not live_member_ids.issubset(whole_selected_ids):
+                        kept_items.append(item)
+                        continue
 
             # Walls
             if item_type == "wall":
@@ -1046,7 +1081,7 @@ class CanvasArea(Gtk.DrawingArea,
         if hasattr(self, "prune_groups"):
             self.prune_groups()
 
-        self.selected_items.clear()
+        self.selected_items = kept_items
         self.queue_draw()
 
         self.emit('selection-changed', self.selected_items)

@@ -15,12 +15,14 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../s
 
 from EstiSketch.Canvas.canvas_area import CanvasArea
 from EstiSketch.Dialogs.layers_panel import LayersPanel
+from EstiSketch.Dialogs.properties_dock import PropertiesDock  # noqa: E402
 from EstiSketch.components import (
     Arc,
     Circle,
     Dimension,
     DimensionChain,
     Door,
+    Fixture,
     LeaderCallout,
     ObjectGroup,
     Polyline,
@@ -421,3 +423,153 @@ def test_draw_group_overlays_renders_cleanly():
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 400)
     cr = cairo.Context(surface)
     canvas.draw_group_overlays(cr, 2.0)
+
+
+def test_group_scale_and_undo():
+    canvas = _make_canvas()
+    lid = canvas.active_layer_id
+    w = Wall((0.0, 0.0), (100.0, 0.0), 6.0, 96.0, layer_id=lid)
+    room = Room([(0.0, 0.0), (100.0, 0.0), (100.0, 80.0), (0.0, 80.0)], layer_id=lid)
+    fx = Fixture(
+        symbol_type="base_cabinet",
+        category="cabinet",
+        x=50.0,
+        y=40.0,
+        width=24.0,
+        depth=18.0,
+        rotation=0.0,
+        layer_id=lid,
+    )
+    door = Door("single", 36.0, 80.0, "left", "inswing", layer_id=lid)
+    circ = Circle((50.0, 40.0), 10.0, layer_id=lid)
+    txt = Text(20.0, 10.0, "Group Note", font_size=12.0, layer_id=lid)
+
+    canvas.wall_sets.append([w])
+    canvas.rooms.append(room)
+    canvas.fixtures.append(fx)
+    canvas.doors.append((w, door, 0.5))
+    canvas.circles.append(circ)
+    canvas.texts.append(txt)
+    canvas.save_state()
+
+    canvas.selected_items = [
+        {"type": "wall", "object": w},
+        {"type": "room", "object": room},
+        {"type": "fixture", "object": fx},
+        {"type": "door", "object": (w, door, 0.5)},
+        {"type": "circle", "object": circ},
+        {"type": "text", "object": txt},
+    ]
+    grp = canvas.group_selected("Scaled Room")
+    assert grp is not None
+
+    # Invalid scale factors and locked groups must fail cleanly
+    assert canvas.scale_group(grp, 0.0) is False
+    assert canvas.scale_group(grp, -1.0) is False
+    assert canvas.scale_group(grp, math.nan) is False
+
+    canvas.set_group_locked(grp, True)
+    assert canvas.scale_group(grp, 1.5) is False
+    canvas.set_group_locked(grp, False)
+
+    # Uniform 1.5x scale around origin (0, 0)
+    assert canvas.scale_group(grp, 1.5, pivot=(0.0, 0.0)) is True
+    assert w.end == pytest.approx((150.0, 0.0))
+    assert room.points[2] == pytest.approx((150.0, 120.0))
+    assert (fx.x, fx.y) == pytest.approx((75.0, 60.0))
+    assert (fx.width, fx.depth) == pytest.approx((36.0, 27.0))
+    assert door.width == pytest.approx(54.0)
+    assert circ.radius == pytest.approx(15.0)
+    assert txt.font_size == pytest.approx(18.0)
+
+    # Scale handles & overlay draw cleanly
+    sh = canvas.get_group_scale_handles_device(grp)
+    assert sh is not None and set(sh.keys()) == {"nw", "ne", "se", "sw"}
+    bounds = canvas.get_group_bounds(grp)
+    assert bounds is not None
+    assert canvas.get_group_scale_anchor_model(grp, "se") == pytest.approx(
+        (bounds[0], bounds[1])
+    )
+    canvas.scaling_group = grp
+    canvas._scaling_group_handle = "se"
+    canvas._scaling_group_current_factor = 1.5
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 400, 400)
+    canvas.draw_group_overlays(cairo.Context(surface), 2.0)
+
+    # Undo restores pre-scale geometry
+    canvas.undo()
+    restored_wall = canvas.wall_sets[0][0]
+    restored_fix = canvas.fixtures[0]
+    restored_circ = canvas.circles[0]
+    assert restored_wall.end == pytest.approx((100.0, 0.0))
+    assert (restored_fix.width, restored_fix.depth) == pytest.approx((24.0, 18.0))
+    assert restored_circ.radius == pytest.approx(10.0)
+
+
+def test_grouped_objects_block_individual_editing_in_canvas_layers_and_properties():
+    canvas = _make_canvas()
+    lid = canvas.active_layer_id
+    w = Wall((0.0, 0.0), (100.0, 0.0), 6.0, 96.0, layer_id=lid)
+    room = Room([(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)], layer_id=lid)
+    canvas.wall_sets.append([w])
+    canvas.rooms.append(room)
+
+    dock = PropertiesDock(canvas, canvas.config)
+    panel = dock.layers_page
+    expected_tabs = list(dock.tabs.keys())
+
+    canvas.selected_items = [
+        {"type": "wall", "object": w},
+        {"type": "room", "object": room},
+    ]
+    grp = canvas.group_selected("Core")
+    assert grp is not None
+
+    # PropertiesDock hides individual tabs, keeps tabs list intact, shows Group Properties
+    dock.refresh_tabs(canvas.selected_items)
+    assert list(dock.tabs.keys()) == expected_tabs
+    assert all(not btn.get_sensitive() for btn in dock.tabs.values())
+    assert dock.stack.get_visible_child_name() == "group"
+
+    # Whole-group move, rotate, and scale via GroupPropertiesWidget
+    dock.group_page.dx_spin.set_value(20.0)
+    dock.group_page.dy_spin.set_value(10.0)
+    dock.group_page._on_move_clicked(None)
+    assert w.start == pytest.approx((20.0, 10.0))
+
+    dock.group_page._apply_scale(2.0)
+    assert math.hypot(w.end[0] - w.start[0], w.end[1] - w.start[1]) == pytest.approx(200.0)
+
+    dock.group_page._apply_rotate(90.0)
+    assert math.hypot(w.end[0] - w.start[0], w.end[1] - w.start[1]) == pytest.approx(200.0)
+
+    # LayersPanel blocks per-member delete/lock/visibility while grouped
+    panel.objects_tab_btn.set_active(True)
+    panel.refresh_objects_list()
+    panel._delete_single_object("wall", w)
+    assert w in canvas.wall_sets[0]
+
+    # Partial / vertex deletion blocked in delete_selected while grouped
+    canvas.selected_items = [{"type": "vertex", "object": (room, 0)}]
+    canvas.delete_selected()
+    assert len(room.points) == 4
+    canvas.selected_items = [{"type": "wall", "object": w}]
+    canvas.delete_selected()
+    assert w in canvas.wall_sets[0]
+
+    # 2D canvas handle click and double-click edge vertex insertion are blocked
+    canvas.select_group(grp)
+    ppi = canvas.config.PIXELS_PER_INCH
+    wx, wy = canvas.model_to_device(w.start[0], w.start[1], ppi)
+    fake_gesture = SimpleNamespace(
+        get_current_event=lambda: SimpleNamespace(get_modifier_state=lambda: 0)
+    )
+    canvas._handle_pointer_click(fake_gesture, 1, wx, wy)
+    assert canvas.editing_wall is None
+
+    # Ungrouping restores individual editability in PropertiesDock
+    dock.group_page._on_ungroup_clicked(None)
+    assert canvas.groups == []
+    dock.refresh_tabs([{"type": "wall", "object": w}])
+    assert dock.tabs["wall"].get_sensitive() is True
+    assert dock.stack.get_visible_child_name() == "wall"

@@ -267,14 +267,24 @@ def is_object_visible(canvas: object, obj: object) -> bool:
     return True
 
 
+def _group_for_object(canvas: object, obj: object) -> object | None:
+    """Return the ``ObjectGroup`` owning ``obj`` when group lookup is available."""
+    group_fn = getattr(canvas, "get_group_for_object", None)
+    if callable(group_fn):
+        return group_fn(obj)
+    return None
+
+
 def is_object_editable(canvas: object, obj: object) -> bool:
-    """Return True when ``obj`` is visible and neither the object nor its layer is locked."""
+    """Return True when ``obj`` is visible, unlocked, and not inside an ObjectGroup."""
     if not is_object_visible(canvas, obj):
         return False
     if bool(getattr(obj, "locked", False)):
         return False
     lock_fn = getattr(canvas, "is_object_on_locked_layer", None)
     if callable(lock_fn) and bool(lock_fn(obj)):
+        return False
+    if _group_for_object(canvas, obj) is not None:
         return False
     return True
 
@@ -373,6 +383,12 @@ def select_from_hit(canvas: object, hit: PickHit | None, extend: bool = False) -
         if resolved is not None:
             sel_type, sel_obj, primary = resolved
             if is_object_visible(canvas, primary):
+                grp = _group_for_object(canvas, primary)
+                select_group_fn = getattr(canvas, "select_group", None)
+                if grp is not None and callable(select_group_fn):
+                    select_group_fn(grp, extend=extend, emit_signal=False)
+                    _emit_selection_changed(canvas)
+                    return selected_entity_ids_from_canvas(canvas)
                 already = any(
                     it.get("type") == sel_type and it.get("object") is sel_obj
                     for it in selected
@@ -669,11 +685,16 @@ class Editor3DController:
 
         if not is_object_editable(canvas, primary):
             ids = select_from_hit(canvas, hit, extend=shift)
+            hud = (
+                "Grouped: ungroup to edit individual pieces"
+                if _group_for_object(canvas, primary) is not None
+                else "Locked: unlock object or layer to edit"
+            )
             return EditActionResult(
                 handled=False,
                 needs_render=True,
                 selected_ids=ids,
-                hud_message="Locked: unlock object or layer to edit",
+                hud_message=hud,
             )
 
         was_selected = hit.entity_id in selected_entity_ids_from_canvas(canvas)
@@ -850,9 +871,19 @@ class Editor3DController:
                 hud_message=f"Rotation: {last_angle:.0f}°",
             )
         if locked_hit:
+            sel = getattr(canvas, "selected_items", []) or []
+            any_grouped = any(
+                _group_for_object(canvas, it.get("object")) is not None
+                for it in sel
+                if isinstance(it, dict) and it.get("type") == "fixture"
+            )
             return EditActionResult(
                 handled=False,
-                hud_message="Locked: unlock fixture or layer to rotate",
+                hud_message=(
+                    "Grouped: ungroup to edit individual pieces"
+                    if any_grouped
+                    else "Locked: unlock fixture or layer to rotate"
+                ),
             )
         return EditActionResult(handled=False)
 
@@ -866,6 +897,8 @@ class Editor3DController:
         name = str(getattr(primary, "custom_name", "") or getattr(primary, "name", "") or "")
         label = name or str(getattr(primary, "symbol_type", "") or sel_type).replace("_", " ").title()
         if not is_object_editable(canvas, primary):
+            if _group_for_object(canvas, primary) is not None:
+                return f"Selected: {label} (Grouped)"
             return f"Selected: {label} (Locked)"
         return f"Selected: {label}"
 
@@ -931,7 +964,11 @@ class Editor3DController:
         if not is_object_editable(canvas, primary):
             return EditActionResult(
                 handled=True,
-                hud_message="Locked: unlock object or layer to paint",
+                hud_message=(
+                    "Grouped: ungroup to edit individual pieces"
+                    if _group_for_object(canvas, primary) is not None
+                    else "Locked: unlock object or layer to paint"
+                ),
             )
 
         if sel_type == "wall":

@@ -22,6 +22,43 @@ def _rotate_point(
     )
 
 
+def _scale_point(
+    pt: Tuple[float, float],
+    cx: float,
+    cy: float,
+    sx: float,
+    sy: float,
+) -> Tuple[float, float]:
+    """Scale point ``pt`` around ``(cx, cy)`` in inches by ``(sx, sy)``."""
+    return (
+        cx + (pt[0] - cx) * sx,
+        cy + (pt[1] - cy) * sy,
+    )
+
+
+def _circle_from_3_points(
+    p1: Tuple[float, float],
+    p2: Tuple[float, float],
+    p3: Tuple[float, float],
+) -> Optional[Tuple[Tuple[float, float], float]]:
+    """Return ``((cx, cy), radius)`` through three non-collinear points in inches."""
+    x1, y1 = p1
+    x2, y2 = p2
+    x3, y3 = p3
+    denom = 2.0 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2))
+    if abs(denom) < 1e-6:
+        return None
+    s1 = x1 * x1 + y1 * y1
+    s2 = x2 * x2 + y2 * y2
+    s3 = x3 * x3 + y3 * y3
+    cx = (s1 * (y2 - y3) + s2 * (y3 - y1) + s3 * (y1 - y2)) / denom
+    cy = (s1 * (x3 - x2) + s2 * (x1 - x3) + s3 * (x2 - x1)) / denom
+    r = math.hypot(x1 - cx, y1 - cy)
+    if not math.isfinite(r) or r <= 1e-6:
+        return None
+    return ((cx, cy), r)
+
+
 class CanvasGroupMixin:
     """Provides unified object enumeration/management and ObjectGroup operations."""
 
@@ -132,9 +169,17 @@ class CanvasGroupMixin:
             if isinstance(obj, tuple) and len(obj) >= 1:
                 return ("leader_callout", obj[0])
             return None
+        if otype == "circle_handle":
+            if isinstance(obj, tuple) and len(obj) >= 1:
+                return ("circle", obj[0])
+            return None
         if otype == "arc_handle":
             if isinstance(obj, tuple) and len(obj) >= 1:
                 return ("arc", obj[0])
+            return None
+        if otype == "stair_handle":
+            if isinstance(obj, tuple) and len(obj) >= 1:
+                return ("stair", obj[0])
             return None
         if otype in ("roof_line", "roof_line_handle"):
             roof = item.get("roof")
@@ -145,20 +190,17 @@ class CanvasGroupMixin:
 
     def make_selection_item(self, type_name: str, obj: Any) -> Optional[Dict[str, Any]]:
         """Construct the canonical ``selected_items`` dict for ``(type_name, obj)``."""
+        obj_id = getattr(obj, "identifier", "")
         if type_name == "door":
             for door_tuple in getattr(self, "doors", []):
-                if door_tuple[1] is obj or (
-                    getattr(door_tuple[1], "identifier", "")
-                    and getattr(door_tuple[1], "identifier", "") == getattr(obj, "identifier", "")
-                ):
+                cur_id = getattr(door_tuple[1], "identifier", "")
+                if door_tuple[1] is obj or (bool(cur_id) and cur_id == obj_id):
                     return {"type": "door", "object": door_tuple}
             return None
         if type_name == "window":
             for win_tuple in getattr(self, "windows", []):
-                if win_tuple[1] is obj or (
-                    getattr(win_tuple[1], "identifier", "")
-                    and getattr(win_tuple[1], "identifier", "") == getattr(obj, "identifier", "")
-                ):
+                cur_id = getattr(win_tuple[1], "identifier", "")
+                if win_tuple[1] is obj or (bool(cur_id) and cur_id == obj_id):
                     return {"type": "window", "object": win_tuple}
             return None
         if type_name == "polyline":
@@ -410,6 +452,14 @@ class CanvasGroupMixin:
         if not extracted:
             return None
         return self.get_group_for_object(extracted[1])
+
+    def is_object_in_group(self, obj_or_id: Any) -> bool:
+        """Return True when ``obj_or_id`` belongs to an ``ObjectGroup``."""
+        return self.get_group_for_object(obj_or_id) is not None
+
+    def is_selection_item_in_group(self, item: Dict[str, Any]) -> bool:
+        """Return True when ``item``'s underlying object belongs to an ``ObjectGroup``."""
+        return self.get_group_for_selection_item(item) is not None
 
     def get_selected_groups(self) -> List[ObjectGroup]:
         """Return all distinct ``ObjectGroup`` instances represented in ``selected_items``."""
@@ -818,6 +868,46 @@ class CanvasGroupMixin:
         # 24 device pixels above the top edge of the group bounding box
         return (cx_dev, top_dev - 24.0)
 
+    def get_group_scale_handles_device(
+        self,
+        group: ObjectGroup,
+    ) -> Optional[Dict[str, Tuple[float, float]]]:
+        """Return device-space ``(x, y)`` positions of the four corner scale handles."""
+        b = self.get_group_bounds(group)
+        if b is None:
+            return None
+        pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+        T = self.zoom * pixels_per_inch
+        pad = 6.0
+        min_x_dev = b[0] * T + self.offset_x - pad
+        min_y_dev = b[1] * T + self.offset_y - pad
+        max_x_dev = b[2] * T + self.offset_x + pad
+        max_y_dev = b[3] * T + self.offset_y + pad
+        return {
+            "nw": (min_x_dev, min_y_dev),
+            "ne": (max_x_dev, min_y_dev),
+            "se": (max_x_dev, max_y_dev),
+            "sw": (min_x_dev, max_y_dev),
+        }
+
+    def get_group_scale_anchor_model(
+        self,
+        group: ObjectGroup,
+        handle_name: str,
+    ) -> Optional[Tuple[float, float]]:
+        """Return the opposite bounding-box corner in model inches for ``handle_name``."""
+        b = self.get_group_bounds(group)
+        if b is None:
+            return None
+        min_x, min_y, max_x, max_y = b
+        anchors = {
+            "nw": (max_x, max_y),
+            "ne": (min_x, max_y),
+            "se": (min_x, min_y),
+            "sw": (max_x, min_y),
+        }
+        return anchors.get(handle_name)
+
     def translate_object(
         self,
         type_name: str,
@@ -1025,6 +1115,193 @@ class CanvasGroupMixin:
         for type_name, obj in members:
             self.rotate_object(
                 type_name, obj, angle_deg, cx, cy, rotating_wall_ids=rotating_wall_ids
+            )
+
+        if save_undo and hasattr(self, "save_state"):
+            self.save_state()
+        self.queue_draw()
+        if save_undo and hasattr(self, "emit"):
+            self.emit("content-changed")
+        return True
+
+    def scale_object(
+        self,
+        type_name: str,
+        obj: Any,
+        scale_x: float,
+        scale_y: float,
+        cx: float,
+        cy: float,
+        scaling_wall_ids: Optional[Set[str]] = None,
+    ) -> None:
+        """Scale a single object in model inches around ``(cx, cy)`` by ``(scale_x, scale_y)``."""
+        del scaling_wall_ids  # Reserved for wall-coupled extensions.
+        s_avg = math.sqrt(scale_x * scale_y)
+
+        if type_name == "wall":
+            old_start = obj.start
+            old_end = obj.end
+            obj.start = _scale_point(old_start, cx, cy, scale_x, scale_y)
+            obj.end = _scale_point(old_end, cx, cy, scale_x, scale_y)
+            is_curved = bool(getattr(obj, "is_curved", False))
+            arc_center = getattr(obj, "arc_center", None)
+            arc_radius = getattr(obj, "arc_radius", None)
+            if is_curved and arc_center is not None and arc_radius is not None:
+                acx, acy = obj.arc_center
+                r_old = float(obj.arc_radius)
+                if abs(scale_x - scale_y) > 1e-6:
+                    a_start = math.atan2(old_start[1] - acy, old_start[0] - acx)
+                    a_end = math.atan2(old_end[1] - acy, old_end[0] - acx)
+                    diff = a_end - a_start
+                    while diff > math.pi:
+                        diff -= 2.0 * math.pi
+                    while diff < -math.pi:
+                        diff += 2.0 * math.pi
+                    a_mid = a_start + diff / 2.0
+                    old_mid = (acx + r_old * math.cos(a_mid), acy + r_old * math.sin(a_mid))
+                    new_mid = _scale_point(old_mid, cx, cy, scale_x, scale_y)
+                    circ = _circle_from_3_points(obj.start, new_mid, obj.end)
+                    if circ is not None:
+                        obj.arc_center, obj.arc_radius = circ
+                        return
+                obj.arc_center = _scale_point(obj.arc_center, cx, cy, scale_x, scale_y)
+                obj.arc_radius = max(
+                    0.5,
+                    math.hypot(
+                        obj.start[0] - obj.arc_center[0],
+                        obj.start[1] - obj.arc_center[1],
+                    ),
+                )
+        elif type_name == "room":
+            obj.points = [_scale_point(p, cx, cy, scale_x, scale_y) for p in obj.points]
+        elif type_name == "floor_opening":
+            obj.points = [_scale_point(p, cx, cy, scale_x, scale_y) for p in obj.points]
+            from ..geometry.room_holes import sync_stair_holes
+            sync_stair_holes(self)
+        elif type_name == "fixture":
+            obj.x, obj.y = _scale_point((obj.x, obj.y), cx, cy, scale_x, scale_y)
+            rad = math.radians(getattr(obj, "rotation", 0.0))
+            s_local_x = math.hypot(math.cos(rad) * scale_x, math.sin(rad) * scale_y)
+            s_local_y = math.hypot(math.sin(rad) * scale_x, math.cos(rad) * scale_y)
+            obj.width = max(1.0, float(getattr(obj, "width", 24.0)) * s_local_x)
+            obj.depth = max(1.0, float(getattr(obj, "depth", 24.0)) * s_local_y)
+            from ..fixtures_catalog import resolve_fixture_surface
+            resolve_fixture_surface(obj, getattr(self, "rooms", []))
+        elif type_name == "polyline":
+            obj.start = _scale_point(obj.start, cx, cy, scale_x, scale_y)
+            obj.end = _scale_point(obj.end, cx, cy, scale_x, scale_y)
+        elif type_name in ("door", "window"):
+            if getattr(obj, "floating_pos", None) is not None:
+                obj.floating_pos = _scale_point(obj.floating_pos, cx, cy, scale_x, scale_y)
+            if hasattr(obj, "width"):
+                obj.width = max(6.0, float(getattr(obj, "width", 36.0)) * s_avg)
+        elif type_name == "text":
+            obj.x, obj.y = _scale_point((obj.x, obj.y), cx, cy, scale_x, scale_y)
+            if hasattr(obj, "width"):
+                obj.width = max(1.0, float(getattr(obj, "width", 10.0)) * scale_x)
+            if hasattr(obj, "height"):
+                obj.height = max(1.0, float(getattr(obj, "height", 10.0)) * scale_y)
+            if hasattr(obj, "font_size"):
+                obj.font_size = max(4.0, float(getattr(obj, "font_size", 12.0)) * s_avg)
+        elif type_name == "dimension":
+            obj.start = _scale_point(obj.start, cx, cy, scale_x, scale_y)
+            obj.end = _scale_point(obj.end, cx, cy, scale_x, scale_y)
+            if hasattr(obj, "offset"):
+                obj.offset = float(getattr(obj, "offset", 12.0)) * s_avg
+        elif type_name == "dimension_chain":
+            obj.points = [_scale_point(p, cx, cy, scale_x, scale_y) for p in obj.points]
+            if hasattr(obj, "offset"):
+                obj.offset = float(getattr(obj, "offset", 12.0)) * s_avg
+        elif type_name == "leader_callout":
+            obj.tip = _scale_point(obj.tip, cx, cy, scale_x, scale_y)
+            obj.elbow = _scale_point(obj.elbow, cx, cy, scale_x, scale_y)
+            obj.shoulder = _scale_point(obj.shoulder, cx, cy, scale_x, scale_y)
+        elif type_name in ("circle", "arc"):
+            obj.center = _scale_point(obj.center, cx, cy, scale_x, scale_y)
+            obj.radius = max(0.5, float(getattr(obj, "radius", 12.0)) * s_avg)
+        elif type_name == "stair":
+            obj.start_point = _scale_point(obj.start_point, cx, cy, scale_x, scale_y)
+            if hasattr(obj, "width"):
+                obj.width = max(12.0, float(getattr(obj, "width", 36.0)) * s_avg)
+            if hasattr(obj, "tread_depth"):
+                obj.tread_depth = max(4.0, float(getattr(obj, "tread_depth", 11.0)) * s_avg)
+            if hasattr(obj, "total_run"):
+                obj.total_run = max(12.0, float(getattr(obj, "total_run", 143.0)) * s_avg)
+            if hasattr(obj, "landing_depth"):
+                obj.landing_depth = max(12.0, float(getattr(obj, "landing_depth", 36.0)) * s_avg)
+        elif type_name == "roof":
+            obj.outline_points = [
+                _scale_point(p, cx, cy, scale_x, scale_y)
+                for p in getattr(obj, "outline_points", [])
+            ]
+            for attr in (
+                "ridge_lines",
+                "hip_lines",
+                "valley_lines",
+                "rake_lines",
+                "eave_lines",
+                "tie_in_lines",
+            ):
+                segs = getattr(obj, attr, [])
+                setattr(
+                    obj,
+                    attr,
+                    [
+                        (
+                            _scale_point(s, cx, cy, scale_x, scale_y),
+                            _scale_point(e, cx, cy, scale_x, scale_y),
+                        )
+                        for s, e in segs
+                    ],
+                )
+            for attr in ("manual_lines", "solved_lines"):
+                for rl in getattr(obj, attr, []):
+                    rl.start = _scale_point(rl.start, cx, cy, scale_x, scale_y)
+                    rl.end = _scale_point(rl.end, cx, cy, scale_x, scale_y)
+
+    def scale_group(
+        self,
+        group: ObjectGroup,
+        scale_x: float,
+        scale_y: Optional[float] = None,
+        pivot: Optional[Tuple[float, float]] = None,
+        save_undo: bool = True,
+    ) -> bool:
+        """Scale all members of ``group`` around ``pivot`` (inches) by ``(scale_x, scale_y)``."""
+        sy = scale_x if scale_y is None else scale_y
+        valid_x = math.isfinite(scale_x) and scale_x > 1e-4
+        valid_y = math.isfinite(sy) and sy > 1e-4
+        if not (valid_x and valid_y):
+            return False
+        if group.locked:
+            return False
+        members = self.get_group_members(group)
+        if not members:
+            return False
+        for _, obj in members:
+            if self.is_object_on_locked_layer(obj):
+                return False
+
+        if pivot is None:
+            pivot = self.get_group_center(group)
+        if pivot is None:
+            return False
+
+        cx, cy = pivot
+        scaling_wall_ids = {
+            getattr(obj, "identifier", "")
+            for t, obj in members
+            if t == "wall"
+        }
+        for type_name, obj in members:
+            self.scale_object(
+                type_name,
+                obj,
+                scale_x,
+                sy,
+                cx,
+                cy,
+                scaling_wall_ids=scaling_wall_ids,
             )
 
         if save_undo and hasattr(self, "save_state"):
