@@ -39,11 +39,10 @@ def _build_sample_projects_menu() -> Gio.Menu:
     return sample_menu
 
 
-def create_file_menu(
-    app: Gtk.Application,
+def build_file_menu_model(
     plugin_items: Sequence[MenuItemSpec] = (),
-) -> Gtk.MenuButton:
-    """Create the top-left application file menu button bound to Gio actions."""
+) -> Gio.Menu:
+    """Build the top-left application ``Gio.Menu`` model with plugin entries."""
     by_section: dict[str, list[MenuItemSpec]] = {
         "file_new": [],
         "export": [],
@@ -101,10 +100,25 @@ def create_file_menu(
     exit_sec = Gio.Menu()
     exit_sec.append("Exit", "app.exit")
     menu_model.append_section(None, exit_sec)
+    return menu_model
 
-    menu_button = Gtk.MenuButton()
-    menu_button.set_icon_name("open-menu-symbolic")
+
+def refresh_file_menu(
+    menu_button: Gtk.MenuButton,
+    plugin_items: Sequence[MenuItemSpec] = (),
+) -> None:
+    """Rebuild and attach the popover menu on an existing ``Gtk.MenuButton``."""
+    menu_model = build_file_menu_model(plugin_items=plugin_items)
     popover = Gtk.PopoverMenu.new_from_model(menu_model)
     menu_button.set_popover(popover)
 
+
+def create_file_menu(
+    app: Gtk.Application,
+    plugin_items: Sequence[MenuItemSpec] = (),
+) -> Gtk.MenuButton:
+    """Create the top-left application file menu button bound to Gio actions."""
+    menu_button = Gtk.MenuButton()
+    menu_button.set_icon_name("open-menu-symbolic")
+    refresh_file_menu(menu_button, plugin_items=plugin_items)
     return menu_button

@@ -7,6 +7,7 @@ import importlib
 from importlib import metadata as importlib_metadata
 from importlib import util as importlib_util
 from pathlib import Path
+import shutil
 import sys
 import warnings
 
@@ -352,6 +353,68 @@ class PluginManager:
                     )
         self._loaded.clear()
         self.context = None
+
+    def _purge_user_plugin_modules(self, target_dir: Path) -> None:
+        """Evict pure-Python modules loaded from ``target_dir`` before reloading."""
+        base_dir = target_dir.resolve()
+        native_suffixes = (".so", ".pyd", ".dylib")
+
+        for mod_name, mod in list(sys.modules.items()):
+            if mod_name == "EstiSketch" or mod_name.startswith("EstiSketch."):
+                continue
+            mod_file = getattr(mod, "__file__", None)
+            if mod_file and str(mod_file).lower().endswith(native_suffixes):
+                continue
+            evict = mod_name.startswith("estisketch_user_plugin_")
+            if not evict and mod_file:
+                try:
+                    resolved = Path(mod_file).resolve()
+                    evict = resolved == base_dir or base_dir in resolved.parents
+                except OSError:
+                    evict = False
+            if evict:
+                sys.modules.pop(mod_name, None)
+
+        cleaned_path: list[str] = []
+        for entry in sys.path:
+            try:
+                resolved_entry = Path(entry).resolve()
+                is_user_path = resolved_entry == base_dir or base_dir in resolved_entry.parents
+            except OSError:
+                is_user_path = False
+            if is_user_path and not Path(entry).exists():
+                continue
+            cleaned_path.append(entry)
+        sys.path[:] = cleaned_path
+        if base_dir.is_dir():
+            for cache_dir in base_dir.rglob("__pycache__"):
+                if cache_dir.is_dir():
+                    shutil.rmtree(cache_dir, ignore_errors=True)
+        importlib.invalidate_caches()
+
+    def reload_all(
+        self,
+        context: PluginContext,
+        *,
+        plugins_dir: Path | None = None,
+        include_entry_points: bool = True,
+        include_user_dir: bool = True,
+        disabled_plugins: set[str] | None = None,
+        purge_user_modules: bool = True,
+    ) -> list[PluginMetadata]:
+        """Unload active plugins and reload all enabled plugins onto ``context``."""
+        self.unload_all()
+        self.load_errors.clear()
+        if purge_user_modules and include_user_dir:
+            target_dir = plugins_dir if plugins_dir is not None else get_user_plugins_dir()
+            self._purge_user_plugin_modules(target_dir)
+        return self.load_all(
+            context,
+            plugins_dir=plugins_dir,
+            include_entry_points=include_entry_points,
+            include_user_dir=include_user_dir,
+            disabled_plugins=disabled_plugins,
+        )
 
 
 _active_manager: PluginManager | None = None

@@ -184,27 +184,49 @@ def create_toolbar(
 
     tb.append(Gtk.Separator.new(Gtk.Orientation.VERTICAL))
 
-    # Group 3: Right-side plugin buttons (if any) + Settings & Help
-    ordered_plugins = sorted(plugin_buttons, key=lambda b: (b.order, b.button_id))
-    for spec in ordered_plugins:
-        button = Gtk.Button()
-        if spec.icon_path and os.path.isfile(spec.icon_path):
-            image = Gtk.Image.new_from_file(spec.icon_path)
-            image.set_pixel_size(24)
-            button.set_child(image)
-        elif spec.icon_name:
-            image = Gtk.Image.new_from_icon_name(spec.icon_name)
-            image.set_pixel_size(24)
-            button.set_child(image)
-        else:
-            button.set_label(spec.label)
-        button.set_tooltip_text(spec.tooltip or spec.label)
-        button.connect("clicked", spec.callback)
-        tool_buttons[spec.button_id] = button
-        tb.append(button)
+    # Group 3: Right-side plugin buttons (hot-reloadable container) + Settings & Help
+    plugin_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    tb.append(plugin_box)
+    plugin_sep = Gtk.Separator.new(Gtk.Orientation.VERTICAL)
+    tb.append(plugin_sep)
+    active_plugin_ids: list[str] = []
 
-    if ordered_plugins:
-        tb.append(Gtk.Separator.new(Gtk.Orientation.VERTICAL))
+    def populate_plugin_buttons(buttons: Sequence[ToolbarButtonSpec]) -> None:
+        """Replace plugin toolbar buttons in place for startup or hot-reload."""
+        for old_id in active_plugin_ids:
+            tool_buttons.pop(old_id, None)
+        active_plugin_ids.clear()
+
+        child = plugin_box.get_first_child()
+        while child is not None:
+            next_child = child.get_next_sibling()
+            plugin_box.remove(child)
+            child = next_child
+
+        ordered_plugins = sorted(buttons, key=lambda b: (b.order, b.button_id))
+        for spec in ordered_plugins:
+            button = Gtk.Button()
+            if spec.icon_path and os.path.isfile(spec.icon_path):
+                image = Gtk.Image.new_from_file(spec.icon_path)
+                image.set_pixel_size(24)
+                button.set_child(image)
+            elif spec.icon_name:
+                image = Gtk.Image.new_from_icon_name(spec.icon_name)
+                image.set_pixel_size(24)
+                button.set_child(image)
+            else:
+                button.set_label(spec.label)
+            button.set_tooltip_text(spec.tooltip or spec.label)
+            button.connect("clicked", spec.callback)
+            tool_buttons[spec.button_id] = button
+            active_plugin_ids.append(spec.button_id)
+            plugin_box.append(button)
+
+        has_plugins = bool(ordered_plugins)
+        plugin_box.set_visible(has_plugins)
+        plugin_sep.set_visible(has_plugins)
+
+    populate_plugin_buttons(plugin_buttons)
 
     settings_button = create_icon_button(
         "settings", f"{config_constants.SETTINGS_LABEL} (Ctrl+,)")
@@ -248,7 +270,8 @@ def create_toolbar(
     toolset_info = {
         "dropdown": toolset_dropdown,
         "definitions": TOOLSETS,
-        "set_visibility": set_toolset_visibility
+        "set_visibility": set_toolset_visibility,
+        "refresh_plugin_buttons": populate_plugin_buttons,
     }
 
     return tb, tool_buttons, extra_buttons, toolset_info

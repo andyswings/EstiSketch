@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import threading
 from types import SimpleNamespace
+from typing import Callable
 
 import gi
 
@@ -51,6 +52,7 @@ class AddonManagerDialog(Gtk.Window):
         config_ns: SimpleNamespace,
         *,
         plugins_dir: Path | None = None,
+        on_plugins_changed: Callable[[], object] | None = None,
     ) -> None:
         """Create the Add-on Manager dialog.
 
@@ -59,6 +61,8 @@ class AddonManagerDialog(Gtk.Window):
             plugin_manager: Active ``PluginManager`` instance for status lookup.
             config_ns: Mutable runtime configuration namespace.
             plugins_dir: Optional override for the writable user plugins directory.
+            on_plugins_changed: Optional host callback that reloads plugins live
+                (unloading/re-registering actions, menus, and toolbar buttons).
         """
         super().__init__(title="Add-on Manager")
         if parent is not None:
@@ -71,6 +75,7 @@ class AddonManagerDialog(Gtk.Window):
         self._plugins_dir = (
             plugins_dir if plugins_dir is not None else get_user_plugins_dir()
         )
+        self._on_plugins_changed = on_plugins_changed
         self._catalog_entries: list[CatalogAddonEntry] = []
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -142,6 +147,12 @@ class AddonManagerDialog(Gtk.Window):
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
         actions.append(spacer)
+
+        if self._on_plugins_changed is not None:
+            reload_btn = Gtk.Button(label="Reload All")
+            reload_btn.set_tooltip_text("Unload and reload active add-ons without restarting")
+            reload_btn.connect("clicked", self._on_reload_all_clicked)
+            actions.append(reload_btn)
 
         refresh_btn = Gtk.Button(label="Refresh")
         refresh_btn.connect("clicked", lambda _b: self.refresh_installed_list())
@@ -251,6 +262,26 @@ class AddonManagerDialog(Gtk.Window):
         if message:
             self._banner_label.set_text(message)
         self._banner.set_visible(True)
+
+    def _apply_live_reload(self, action_summary: str) -> None:
+        """Reload plugins live when supported, falling back to a restart banner."""
+        if self._on_plugins_changed is None:
+            self._show_restart_banner(f"{action_summary} Restart EstiSketch to apply changes.")
+            return
+        try:
+            self._on_plugins_changed()
+        except Exception as exc:
+            self._set_status(f"{action_summary} Live reload error: {exc}")
+            self._show_restart_banner(
+                f"{action_summary} Live reload hit an error ({exc}); restart EstiSketch."
+            )
+            return
+        self._banner.set_visible(False)
+        self._set_status(f"{action_summary} Applied immediately — no restart required.")
+
+    def _on_reload_all_clicked(self, _button: Gtk.Button) -> None:
+        self._apply_live_reload("Add-ons reloaded.")
+        self.refresh_installed_list()
 
     def _collect_display_rows(self) -> list[_DisplayAddonRow]:
         disabled = self._disabled_set()
@@ -422,10 +453,8 @@ class AddonManagerDialog(Gtk.Window):
             disabled.add(addon_id)
         self._save_config_key("DISABLED_PLUGINS", sorted(disabled))
         state_word = "enabled" if enabled else "disabled"
-        self._show_restart_banner(
-            f"Add-on '{addon_id}' {state_word}. Restart EstiSketch to apply changes."
-        )
-        self.refresh_installed_list()
+        self._apply_live_reload(f"Add-on '{addon_id}' {state_word}.")
+        GLib.idle_add(lambda: (self.refresh_installed_list(), False)[1])
         return False
 
     def _confirm_uninstall(self, item: _DisplayAddonRow) -> None:
@@ -466,10 +495,7 @@ class AddonManagerDialog(Gtk.Window):
         if item.addon_id in disabled:
             disabled.discard(item.addon_id)
             self._save_config_key("DISABLED_PLUGINS", sorted(disabled))
-        self._show_restart_banner(
-            f"Uninstalled '{item.name or item.addon_id}'. Restart EstiSketch to complete removal."
-        )
-        self._set_status(f"Removed '{item.install_path.name}'.")
+        self._apply_live_reload(f"Uninstalled '{item.name or item.addon_id}'.")
         self.refresh_installed_list()
 
     def _on_open_plugins_folder(self, _button: Gtk.Button) -> None:
@@ -531,10 +557,7 @@ class AddonManagerDialog(Gtk.Window):
         self._handle_install_result(res)
 
     def _handle_install_result(self, res: InstallResult) -> None:
-        self._set_status(res.message)
-        self._show_restart_banner(
-            f"Installed '{res.name}'. Restart EstiSketch to activate the add-on."
-        )
+        self._apply_live_reload(f"Installed '{res.name}'.")
         self.refresh_installed_list()
         self._stack.set_visible_child_name("installed")
 

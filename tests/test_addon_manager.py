@@ -16,8 +16,14 @@ from gi.repository import Gio, Gtk  # noqa: E402
 
 from EstiSketch import config  # noqa: E402
 from EstiSketch.Dialogs.addon_manager_dialog import AddonManagerDialog  # noqa: E402
-from EstiSketch.file_menu import create_file_menu  # noqa: E402
-from EstiSketch.plugins import PluginContext, PluginManager  # noqa: E402
+from EstiSketch.file_menu import create_file_menu, refresh_file_menu  # noqa: E402
+from EstiSketch.plugins import (  # noqa: E402
+    MenuItemSpec,
+    PluginContext,
+    PluginManager,
+    ToolbarButtonSpec,
+)
+from EstiSketch.toolbar import create_toolbar  # noqa: E402
 from EstiSketch.plugins.installer import (  # noqa: E402
     discover_installed_manifests,
     fetch_addon_catalog,
@@ -317,3 +323,130 @@ def test_file_menu_exposes_addon_manager_and_dialog_constructs(tmp_path: Path) -
         plugins_dir=tmp_path / "plugins",
     )
     dlg.close()
+
+
+def test_plugin_manager_reload_all_unloads_purges_and_reloads(tmp_path: Path) -> None:
+    """reload_all invokes unregister(), respects disabled_plugins, and purges cached modules."""
+    plugins_dir = tmp_path / "plugins"
+    plugins_dir.mkdir()
+    plugin_file = plugins_dir / "hot_mod.py"
+    events: list[str] = []
+
+    def _write_plugin(ver: str) -> None:
+        plugin_file.write_text(
+            "from EstiSketch.plugins import PluginMetadata\n"
+            "class HotPlugin:\n"
+            f"    metadata = PluginMetadata(plugin_id='sample.hot', name='Hot', version='{ver}')\n"
+            "    def __init__(self):\n"
+            "        self._log = None\n"
+            "    def register(self, ctx):\n"
+            "        self._log = ctx.canvas.log\n"
+            f"        self._log.append('reg:{ver}')\n"
+            "    def unregister(self):\n"
+            "        if self._log is not None:\n"
+            f"            self._log.append('unreg:{ver}')\n"
+            "def create_plugin():\n"
+            "    return HotPlugin()\n",
+            encoding="utf-8",
+        )
+
+    _write_plugin("1.0.0")
+    mgr = PluginManager()
+    ctx1 = PluginContext(canvas=SimpleNamespace(log=events), config=SimpleNamespace())
+    loaded1 = mgr.load_all(ctx1, plugins_dir=plugins_dir, include_entry_points=False)
+    assert [(m.plugin_id, m.version) for m in loaded1] == [("sample.hot", "1.0.0")]
+    assert events == ["reg:1.0.0"]
+
+    # Disable and reload_all -> unregisters cleanly and loads nothing
+    ctx2 = PluginContext(canvas=SimpleNamespace(log=events), config=SimpleNamespace())
+    loaded2 = mgr.reload_all(
+        ctx2,
+        plugins_dir=plugins_dir,
+        include_entry_points=False,
+        disabled_plugins={"sample.hot"},
+    )
+    assert loaded2 == []
+    assert events == ["reg:1.0.0", "unreg:1.0.0"]
+
+    # Upgrade on disk, re-enable, and reload_all -> loads new 2.0.0 code cleanly
+    _write_plugin("2.0.0")
+    ctx3 = PluginContext(canvas=SimpleNamespace(log=events), config=SimpleNamespace())
+    loaded3 = mgr.reload_all(
+        ctx3,
+        plugins_dir=plugins_dir,
+        include_entry_points=False,
+        disabled_plugins=set(),
+    )
+    assert [(m.plugin_id, m.version) for m in loaded3] == [("sample.hot", "2.0.0")]
+    assert events == ["reg:1.0.0", "unreg:1.0.0", "reg:2.0.0"]
+
+
+def test_live_menu_toolbar_and_dialog_hot_reload(tmp_path: Path, monkeypatch) -> None:
+    """Menu popover, toolbar buttons, and AddonManagerDialog reload plugins in place."""
+    if not Gtk.init_check():
+        pytest.skip("GTK4 display not available")
+
+    app = Gtk.Application(application_id="com.example.test_hot_reload_ui")
+    btn = create_file_menu(app)
+    initial_actions = _extract_menu_actions(btn.get_popover().get_menu_model())
+    assert "app.live_plug_act" not in initial_actions
+
+    refresh_file_menu(
+        btn,
+        plugin_items=[
+            MenuItemSpec(
+                action_name="live_plug_act",
+                label="Live Plug Action",
+                callback=lambda *_a: None,
+                section="plugins",
+            )
+        ],
+    )
+    updated_actions = _extract_menu_actions(btn.get_popover().get_menu_model())
+    assert "app.live_plug_act" in updated_actions
+
+    refresh_file_menu(btn, plugin_items=[])
+    cleared_actions = _extract_menu_actions(btn.get_popover().get_menu_model())
+    assert "app.live_plug_act" not in cleared_actions
+
+    cfg_ns = SimpleNamespace(**config.DEFAULT_SETTINGS)
+    canvas_stub = SimpleNamespace(snap_manager=SimpleNamespace(snap_enabled=True))
+    _tb, tool_buttons, _extra, toolset_info = create_toolbar(cfg_ns, {}, canvas_stub)
+    assert "live_plug_btn" not in tool_buttons
+
+    toolset_info["refresh_plugin_buttons"]([
+        ToolbarButtonSpec(
+            button_id="live_plug_btn",
+            label="LiveBtn",
+            tooltip="Live plugin button",
+            callback=lambda _b: None,
+        )
+    ])
+    assert "live_plug_btn" in tool_buttons
+
+    toolset_info["refresh_plugin_buttons"]([])
+    assert "live_plug_btn" not in tool_buttons
+
+    monkeypatch.setattr("EstiSketch.Dialogs.addon_manager_dialog.app_config.load_config", dict)
+    monkeypatch.setattr(
+        "EstiSketch.Dialogs.addon_manager_dialog.app_config.save_config",
+        lambda _d: None,
+    )
+    reload_calls: list[str] = []
+    dlg = AddonManagerDialog(
+        parent=None,
+        plugin_manager=PluginManager(),
+        config_ns=SimpleNamespace(
+            ADDON_REGISTRY_URL=config.DEFAULT_ADDON_REGISTRY_URL,
+            DISABLED_PLUGINS=[],
+        ),
+        plugins_dir=tmp_path / "plugins",
+        on_plugins_changed=lambda: reload_calls.append("reloaded"),
+    )
+    try:
+        dlg._on_toggle_addon("sample.hot", False)
+        assert reload_calls == ["reloaded"]
+        assert not dlg._banner.get_visible()
+        assert "no restart required" in dlg._status_bar.get_text()
+    finally:
+        dlg.close()

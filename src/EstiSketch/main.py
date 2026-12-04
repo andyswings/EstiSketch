@@ -15,7 +15,7 @@ from .project_io import save_project, open_project
 from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
 from .sh3d_exporter import export_sh3d  # noqa: E402
 from .sh3d_importer import apply_sh3d_import_to_canvas, import_sh3d  # noqa: E402
-from .file_menu import create_file_menu
+from .file_menu import create_file_menu, refresh_file_menu  # noqa: E402
 from .Dialogs.properties_dock import PropertiesDock
 from .Dialogs import about_dialog
 from .Dialogs import help_dialog
@@ -40,7 +40,12 @@ from . import blender_bridge
 from .blender_bridge.live_delta import DeltaWatcher, apply_live_delta
 from . import esk_archive
 from . import native_3d
-from .plugins import PluginContext, PluginManager, set_active_plugin_manager
+from .plugins import (  # noqa: E402
+    PluginContext,
+    PluginManager,
+    PluginMetadata,
+    set_active_plugin_manager,
+)
 from .View3D import Viewport3DWidget
 from types import SimpleNamespace
 
@@ -109,6 +114,7 @@ class EstimatorApp(Gtk.Application):
         self._summary_window: Optional[Gtk.Window] = None
         self.plugin_manager: Optional[PluginManager] = None
         self.plugin_context: Optional[PluginContext] = None
+        self._plugin_action_names: list[str] = []
 
     def do_startup(self) -> None:
         """
@@ -373,6 +379,19 @@ class EstimatorApp(Gtk.Application):
 
         self.canvas = canvas_area.create_canvas_area(self.config)
 
+    def _sync_plugin_actions(self) -> None:
+        """Replace active plugin ``Gio.SimpleAction`` entries on the application."""
+        for action_name in self._plugin_action_names:
+            self.remove_action(action_name)
+        self._plugin_action_names.clear()
+        if self.plugin_context is None:
+            return
+        for menu_spec in self.plugin_context.menu_items:
+            plugin_action = Gio.SimpleAction.new(menu_spec.action_name, None)
+            plugin_action.connect("activate", menu_spec.callback)
+            self.add_action(plugin_action)
+            self._plugin_action_names.append(menu_spec.action_name)
+
     def _init_plugins(self) -> None:
         """Instantiate the plugin manager and load enabled user/package add-ons."""
         self.plugin_context = PluginContext(
@@ -385,10 +404,41 @@ class EstimatorApp(Gtk.Application):
         self.plugin_manager = PluginManager()
         self.plugin_manager.load_all(self.plugin_context, disabled_plugins=disabled)
         set_active_plugin_manager(self.plugin_manager)
-        for menu_spec in self.plugin_context.menu_items:
-            plugin_action = Gio.SimpleAction.new(menu_spec.action_name, None)
-            plugin_action.connect("activate", menu_spec.callback)
-            self.add_action(plugin_action)
+        self._sync_plugin_actions()
+
+    def reload_plugins(self) -> list[PluginMetadata]:
+        """Unload active plugins and reload enabled add-ons live without restart."""
+        for action_name in self._plugin_action_names:
+            self.remove_action(action_name)
+        self._plugin_action_names.clear()
+
+        self.plugin_context = PluginContext(
+            app=self,
+            window=self.window,
+            canvas=self.canvas,
+            config=self.config,
+        )
+        disabled = set(getattr(self.config, "DISABLED_PLUGINS", []) or [])
+        if self.plugin_manager is None:
+            self.plugin_manager = PluginManager()
+        loaded = self.plugin_manager.reload_all(
+            self.plugin_context,
+            disabled_plugins=disabled,
+        )
+        set_active_plugin_manager(self.plugin_manager)
+        self._sync_plugin_actions()
+
+        if getattr(self, "file_menu_button", None) is not None:
+            refresh_file_menu(
+                self.file_menu_button,
+                plugin_items=self.plugin_context.menu_items,
+            )
+        toolset_info = getattr(self, "toolset_info", None)
+        if isinstance(toolset_info, dict) and callable(
+            toolset_info.get("refresh_plugin_buttons")
+        ):
+            toolset_info["refresh_plugin_buttons"](self.plugin_context.toolbar_buttons)
+        return loaded
 
     def _init_menu_and_viewport(self, state: dict[str, object]) -> None:
         """Build the header bar, file menu, view mode switcher, and 3D viewport."""
@@ -1640,6 +1690,7 @@ class EstimatorApp(Gtk.Application):
             parent=self.window,
             plugin_manager=self.plugin_manager,
             config_ns=self.config,
+            on_plugins_changed=self.reload_plugins,
         )
         dlg.present()
 
