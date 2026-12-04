@@ -98,6 +98,9 @@
 *No known open bugs tracked right now.*
 
 ## Done ✅ (latest first)
+### Security: Upgrade `pyo3` to `0.29.3` (2026-12-04)
+- [x] Upgraded `pyo3` from `0.24` (`0.24.2`) to `0.29` (`0.29.3`) in `rust/crates/estisketch_3d_py/Cargo.toml` and `rust/Cargo.lock`, updated the Rust MSRV to `>=1.83.0` in `pixi.toml`, and rebuilt `src/EstiSketch/_native_3d.abi3.so` via `packaging/build_native_3d.py` to resolve `RUSTSEC-2026-0177` / `GHSA-chgr-c6px-7xpp` (`PyCFunction::new_closure` missing `Sync` bound) and `RUSTSEC-2026-0176` (2026-12-04).
+
 ### Open-Core Plugin Host API & Material Estimator Split (`estisketch-pro`) (2026-12-02)
 - [x] Split the Material Estimator (`Takeoff/`, `TakeoffEngine/`, `Resources/framing.py`, `Dialogs/{takeoff_dialog,estimate_materials,manage_materials,estimate_cost}.py`, estimator toolbar icons, and takeoff unit tests) out of `EstiSketch` into sibling repository `/home/andrew/Documents/Python_Projects/estisketch-pro` (`estisketch_pro`), while keeping `Printing/` and `floor_plan_generator/` in Free for now (2026-12-02).
 - [x] Built the headless Open-Core Plugin Host API (`src/EstiSketch/plugins/api.py`, `manager.py`, `__init__.py`) with `estisketch.plugins` entry-point and user plugin folder discovery, plugin registration hooks in `toolbar.py`, `file_menu.py`, `Dialogs/settings_ui.py`, and `main.py`, and non-destructive `<TakeoffState>`, `<PluginExtensions>`, and `.esk` `extensions/<plugin_id>/` round-trip passthrough (`Canvas/canvas_area.py`, `Canvas/project_reset.py`, `project_io.py`, `esk_archive.py`), plus extracted `format_ft_in` into `src/EstiSketch/measurement_utils.py` (`Dialogs/properties_dock.py`) and added regression suites in `tests/test_plugin_host.py` and `estisketch-pro/tests/test_plugin_integration.py` (2026-12-02).
