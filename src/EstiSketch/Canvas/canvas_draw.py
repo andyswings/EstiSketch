@@ -1026,6 +1026,7 @@ class CanvasDrawMixin:
         self.draw_group_overlays(cr, pixels_per_inch)
         if getattr(self.config, "SHOW_MEASUREMENT_HINTS", True):
             self.draw_live_measurements(cr, pixels_per_inch)
+            self.draw_wall_hover_measurements(cr, pixels_per_inch)
         self.draw_alignment_guide(cr, pixels_per_inch)
         self.draw_snap_indicator(cr, pixels_per_inch)
         self.draw_edit_face_guide(cr, pixels_per_inch)
@@ -1438,6 +1439,161 @@ class CanvasDrawMixin:
         cr.line_to(cand[0], cand[1])
         cr.stroke()
         cr.restore()
+
+    def draw_wall_hover_measurements(
+        self,
+        cr: cairo.Context,
+        pixels_per_inch: float,
+    ) -> None:
+        """Draw pre-click hover distances along an existing wall before drawing starts.
+
+        Renders a subtle proposed-wall thickness notch on the host wall together
+        with live dimension lines from both proposed wall faces to the nearest
+        intersecting wall face (or open wall end) on each side.
+
+        Args:
+            cr: Active Cairo context transformed into model space (inches).
+            pixels_per_inch: Base screen scale factor in pixels per inch.
+        """
+        if getattr(self, "drawing_wall", False):
+            return
+        if getattr(self, "tool_mode", None) != "draw_walls":
+            return
+        meas = getattr(self, "wall_hover_measurements", None)
+        if meas is None:
+            return
+        scale = float(getattr(self, "zoom", 1.0)) * float(pixels_per_inch)
+        if scale <= 1e-9:
+            return
+
+        sx, sy = meas.snap_point
+        ux, uy = meas.unit_dir
+        nx, ny = meas.unit_normal
+        half_new = meas.new_wall_width / 2.0
+        half_host = meas.host_width / 2.0
+
+        # Place dimension lines outside the host wall on the side closest to cursor.
+        dim_sign = 1.0
+        last_pos = getattr(self, "_last_mouse_pos", None)
+        if last_pos is not None:
+            rel_n = (last_pos[0] - sx) * nx + (last_pos[1] - sy) * ny
+            if rel_n < -1e-3:
+                dim_sign = -1.0
+        dnx, dny = nx * dim_sign, ny * dim_sign
+
+        angle = math.atan2(uy, ux)
+        label_angle = upright_angle(angle)
+
+        cr.save()
+        try:
+            # 1. Proposed wall thickness notch across host wall
+            p0 = (sx - half_new * ux - half_host * nx, sy - half_new * uy - half_host * ny)
+            p1 = (sx + half_new * ux - half_host * nx, sy + half_new * uy - half_host * ny)
+            p2 = (sx + half_new * ux + half_host * nx, sy + half_new * uy + half_host * ny)
+            p3 = (sx - half_new * ux + half_host * nx, sy - half_new * uy + half_host * ny)
+
+            cr.new_path()
+            cr.move_to(p0[0], p0[1])
+            cr.line_to(p1[0], p1[1])
+            cr.line_to(p2[0], p2[1])
+            cr.line_to(p3[0], p3[1])
+            cr.close_path()
+            cr.set_source_rgba(0.12, 0.52, 0.88, 0.22)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.10, 0.45, 0.85, 0.90)
+            cr.set_line_width(1.25 / scale)
+            cr.set_dash([4.0 / scale, 3.0 / scale])
+            cr.stroke()
+            cr.set_dash([])
+
+            # 2. Dual side dimension lines + upright measurement pills
+            base_offset = half_host + 18.0 / scale
+            ext_past = 4.0 / scale
+            tick_half = 4.0 / scale
+
+            sides = [meas.neg_side, meas.pos_side]
+            for idx, side in enumerate(sides):
+                if side is None or side.distance_in < 0.05:
+                    continue
+                ax, ay = side.proposed_edge_pt
+                bx, by = side.target_pt
+
+                w1_start = (ax + half_host * dnx, ay + half_host * dny)
+                w2_start = (bx + half_host * dnx, by + half_host * dny)
+                d1 = (ax + base_offset * dnx, ay + base_offset * dny)
+                d2 = (bx + base_offset * dnx, by + base_offset * dny)
+                w1_end = (
+                    ax + (base_offset + ext_past) * dnx,
+                    ay + (base_offset + ext_past) * dny,
+                )
+                w2_end = (
+                    bx + (base_offset + ext_past) * dnx,
+                    by + (base_offset + ext_past) * dny,
+                )
+
+                cr.set_source_rgba(0.12, 0.45, 0.80, 0.65)
+                cr.set_line_width(1.0 / scale)
+                cr.move_to(w1_start[0], w1_start[1])
+                cr.line_to(w1_end[0], w1_end[1])
+                cr.move_to(w2_start[0], w2_start[1])
+                cr.line_to(w2_end[0], w2_end[1])
+                cr.stroke()
+
+                cr.set_source_rgba(0.08, 0.38, 0.75, 0.95)
+                cr.set_line_width(1.4 / scale)
+                cr.move_to(d1[0], d1[1])
+                cr.line_to(d2[0], d2[1])
+                for pt in (d1, d2):
+                    tx = (ux - dnx) * tick_half * 0.7
+                    ty = (uy - dny) * tick_half * 0.7
+                    cr.move_to(pt[0] - tx, pt[1] - ty)
+                    cr.line_to(pt[0] + tx, pt[1] + ty)
+                cr.stroke()
+
+                converter = getattr(self, "converter", None)
+                if converter is not None:
+                    label = converter.format_measurement(side.distance_in, use_fraction=False)
+                else:
+                    label = f'{side.distance_in:.1f}"'
+
+                mid_x = (d1[0] + d2[0]) / 2.0
+                mid_y = (d1[1] + d2[1]) / 2.0
+                seg_px = math.hypot(d2[0] - d1[0], d2[1] - d1[1]) * scale
+
+                cr.save()
+                cr.translate(mid_x, mid_y)
+                cr.rotate(label_angle)
+                nudge = (16.0 if seg_px < 48.0 else 11.0) / scale
+                if idx == 1 and seg_px < 48.0:
+                    nudge += 4.0 / scale
+                rot_ny = -math.sin(label_angle) * dnx + math.cos(label_angle) * dny
+                label_y = math.copysign(nudge, rot_ny) if abs(rot_ny) > 1e-6 else -nudge
+
+                cr.select_font_face("Sans", 0, 1)
+                cr.set_font_size(11.0 / scale)
+                ext = cr.text_extents(label)
+                pad_x = 4.5 / scale
+                pad_y = 2.5 / scale
+                rx = -ext.width / 2.0 - pad_x
+                ry = label_y - ext.height / 2.0 - pad_y
+                rw = ext.width + 2.0 * pad_x
+                rh = ext.height + 2.0 * pad_y
+
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.92)
+                cr.rectangle(rx, ry, rw, rh)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.10, 0.45, 0.85, 0.85)
+                cr.set_line_width(0.9 / scale)
+                cr.stroke()
+
+                cr.set_source_rgba(0.05, 0.22, 0.48, 1.0)
+                text_x = -ext.width / 2.0 - ext.x_bearing
+                text_y = label_y - ext.height / 2.0 - ext.y_bearing
+                cr.move_to(text_x, text_y)
+                cr.show_text(label)
+                cr.restore()
+        finally:
+            cr.restore()
 
     def _stroke_face_guide(self, cr, guide, pixels_per_inch):
         """Stroke a face-flush or centerline guide.

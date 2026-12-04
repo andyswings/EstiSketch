@@ -15,6 +15,7 @@ from .api import (
 from .manager import (
     PluginLoadError,
     PluginManager,
+    PluginRecord,
     get_active_plugin_manager,
     get_user_plugins_dir,
     set_active_plugin_manager,
@@ -29,6 +30,7 @@ __all__ = [
     "PluginLoadError",
     "PluginManager",
     "PluginMetadata",
+    "PluginRecord",
     "ShortcutSpec",
     "ToolbarButtonSpec",
     "get_active_plugin_manager",

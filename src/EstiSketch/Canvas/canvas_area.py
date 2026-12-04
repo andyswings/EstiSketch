@@ -126,6 +126,7 @@ class CanvasArea(Gtk.DrawingArea,
         self.walls = []
         self.current_wall = None
         self.drawing_wall = False
+        self.wall_hover_measurements = None
         self.wall_sets = []
 
         # Curved wall state (for 3-point arc walls)
@@ -396,6 +397,7 @@ class CanvasArea(Gtk.DrawingArea,
         # Reset drawing states
         self.current_wall = None
         self.drawing_wall = False
+        self.wall_hover_measurements = None
         self.current_room_points = []
         self.current_room_preview = None
         self.current_opening_points = []

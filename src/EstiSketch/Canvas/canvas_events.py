@@ -3,6 +3,7 @@ from typing import Optional, Tuple
 
 from gi.repository import Gdk, Gtk
 
+from ..geometry.wall_hover_measure import compute_wall_hover_measurements
 from .utils import scroll_delta_to_zoom_factor
 
 
@@ -546,6 +547,10 @@ class CanvasEventsMixin:
             self.snap_type = "none"
             self.current_room_preview = None
             self.current_opening_preview = None
+            self.wall_hover_measurements = None
+            self.queue_draw()
+        elif getattr(self, "wall_hover_measurements", None) is not None:
+            self.wall_hover_measurements = None
             self.queue_draw()
         if getattr(self, "_compass_hover", False):
             self._compass_hover = False
@@ -612,6 +617,7 @@ class CanvasEventsMixin:
             self.queue_draw()
 
         if self.tool_mode == "draw_walls" and self.drawing_wall and self.current_wall:
+            self.wall_hover_measurements = None
             (snapped_x, snapped_y), self.snap_type, candidate, _ = (
                 self._compute_wall_draw_snap(canvas_x, canvas_y, apply_near_foot_auto=True)
             )
@@ -631,11 +637,19 @@ class CanvasEventsMixin:
             (hx, hy), self.snap_type, _, _ = self._compute_wall_draw_snap(
                 canvas_x, canvas_y, apply_near_foot_auto=False)
             self.snap_pos = (hx, hy)
+            new_wall_width = float(getattr(self.config, "DEFAULT_WALL_WIDTH", 4.5))
+            self.wall_hover_measurements = compute_wall_hover_measurements(
+                (hx, hy), new_wall_width, self._get_snap_walls()
+            )
             self.queue_draw()
-        elif self.tool_mode not in ("draw_walls", "draw_rooms", "add_floor_opening"):
-            if getattr(self, "_hover_snap_shown", False):
-                self.snap_pos = None
-                self.snap_type = "none"
+        else:
+            if getattr(self, "wall_hover_measurements", None) is not None:
+                self.wall_hover_measurements = None
+                self.queue_draw()
+            if self.tool_mode not in ("draw_walls", "draw_rooms", "add_floor_opening"):
+                if getattr(self, "_hover_snap_shown", False):
+                    self.snap_pos = None
+                    self.snap_type = "none"
         self._hover_snap_shown = self.tool_mode in ("draw_walls", "draw_rooms", "add_floor_opening")
 
         # Live preview for polylines

@@ -87,6 +87,7 @@ def create_file_menu(
     for spec in by_section["tools"]:
         tools_sec.append(spec.label, f"app.{spec.action_name}")
     tools_sec.append("Settings", "app.settings")
+    tools_sec.append("Add-on Manager...", "app.addon_manager")
     tools_sec.append("Report a Bug...", "app.report_bug")
     tools_sec.append("About EstiSketch", "app.about")
     menu_model.append_section(None, tools_sec)

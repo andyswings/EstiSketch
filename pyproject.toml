@@ -43,6 +43,7 @@ where = ["src"]
 EstiSketch = [
     "*.json",
     "Resources/*.json",
+    "Resources/*.jpeg",
     "Icons/*",
     "assets_3d/*.json",
     "assets_3d/*.md",

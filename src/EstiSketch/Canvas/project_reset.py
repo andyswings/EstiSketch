@@ -30,7 +30,8 @@ TRANSIENT_NONE_ATTRS: tuple[str, ...] = (
     "editing_wall", "editing_handle", "dragging_group", "rotating_group",
     "scaling_group",
     "ghost_level_id", "alignment_candidate", "raw_current_end",
-    "edit_face_guide", "active_blueprint", "calibrating_blueprint",
+    "edit_face_guide", "wall_hover_measurements", "active_blueprint",
+    "calibrating_blueprint",
 )
 
 TRANSIENT_FALSE_ATTRS: tuple[str, ...] = (

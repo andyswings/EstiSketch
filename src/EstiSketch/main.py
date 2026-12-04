@@ -20,6 +20,8 @@ from .Dialogs.properties_dock import PropertiesDock
 from .Dialogs import about_dialog
 from .Dialogs import help_dialog
 from .Dialogs import settings_ui
+from .Dialogs.addon_manager_dialog import AddonManagerDialog  # noqa: E402
+from .Dialogs.splash_screen import SplashScreen  # noqa: E402
 from .Dialogs import recovery_dialog  # noqa: E402
 from .Dialogs import bug_report_dialog  # noqa: E402
 from .Dialogs import image_export_dialog  # noqa: E402
@@ -166,6 +168,11 @@ class EstimatorApp(Gtk.Application):
         settings_action.connect("activate", self.on_settings_clicked)
         self.add_action(settings_action)
 
+        # Open Add-on Manager dialog
+        addon_mgr_action = Gio.SimpleAction.new("addon_manager", None)
+        addon_mgr_action.connect("activate", self.on_addon_manager_clicked)
+        self.add_action(addon_mgr_action)
+
         # In-app bug reporter
         report_bug_action = Gio.SimpleAction.new("report_bug", None)
         report_bug_action.connect("activate", self.on_report_bug)
@@ -272,67 +279,128 @@ class EstimatorApp(Gtk.Application):
         )
 
     def do_activate(self) -> None:
-        """
-        Create and present the main application window.
+        """Create and present the main application window with optional splash progress."""
+        show_splash = bool(getattr(self.config, "SHOW_SPLASH_SCREEN", True))
+        self._splash: Optional[SplashScreen] = None
+        if show_splash:
+            self._splash = SplashScreen(application=self)
+            self._splash.set_progress(0.05, "Starting EstiSketch...")
+            self._splash.present()
 
-        This method overrides Gtk.Application.do_activate() to build the primary UI:
-        - Create/configure the main Gtk.ApplicationWindow (size, optional maximize, app icon)
-        - Construct the layout containers and top-level widgets (file menu, toolbar, canvas)
-        - Wire tool toggle callbacks to switch the canvas tool mode
-        - Optionally attach the properties sidebar (Gtk.Paned) when enabled in config
-        - Connect UI signals (keyboard shortcuts, selection/status updates, dirty-state tracking)
-        - Present the window to the user
-        """
+        state: dict[str, object] = {}
+
+        def step_workspace() -> None:
+            self._init_main_window_and_canvas(state)
+
+        def step_plugins() -> None:
+            self._init_plugins()
+
+        def step_viewport() -> None:
+            self._init_menu_and_viewport(state)
+
+        def step_toolbars() -> None:
+            self._init_toolbars_and_panels(state)
+
+        def step_finalize() -> None:
+            self._finalize_workspace(state)
+
+        def step_present() -> None:
+            self.window.present()
+            if self._splash is not None:
+                self._splash.close()
+                self._splash = None
+
+        steps: list[tuple[float, str, Callable[[], None]]] = [
+            (0.18, "Creating drafting workspace...", step_workspace),
+            (0.38, "Loading add-ons and plugins...", step_plugins),
+            (0.58, "Building menus and 3D viewport...", step_viewport),
+            (0.78, "Initializing toolbars and property panels...", step_toolbars),
+            (0.95, "Finalizing workspace...", step_finalize),
+            (1.00, "Ready", step_present),
+        ]
+
+        if not show_splash:
+            for _fraction, _label, fn in steps:
+                fn()
+            return
+
+        def run_step(idx: int) -> bool:
+            if idx >= len(steps):
+                return False
+            fraction, label, fn = steps[idx]
+            if self._splash is not None:
+                self._splash.set_progress(fraction, label)
+            try:
+                fn()
+            except Exception:
+                if self._splash is not None:
+                    self._splash.close()
+                    self._splash = None
+                raise
+            if idx + 1 < len(steps):
+                GLib.idle_add(run_step, idx + 1)
+            return False
+
+        GLib.idle_add(run_step, 0)
+
+    def _init_main_window_and_canvas(self, state: dict[str, object]) -> None:
+        """Create the main application window, root container, and 2D canvas."""
         self.window = Gtk.ApplicationWindow(
             application=self,
-            title=self.config.WINDOW_TITLE
+            title=self.config.WINDOW_TITLE,
         )
         self._update_window_title()
         self.window.set_default_size(
             self.config.WINDOW_WIDTH,
-            self.config.WINDOW_HEIGHT)
-            
-        if getattr(self.config, 'WINDOW_MAXIMIZED', False):
+            self.config.WINDOW_HEIGHT,
+        )
+
+        if getattr(self.config, "WINDOW_MAXIMIZED", False):
             self.window.maximize()
 
-        # Set application icon
-        icon_path = os.path.join(os.path.dirname(__file__), 'Icons', 'estisketch.png')
+        icon_path = os.path.join(os.path.dirname(__file__), "Icons", "estisketch.png")
         if os.path.exists(icon_path):
-            self.window.set_icon_name(None)  # Clear any theme icon
-            # Load the icon as a paintable and set it
+            self.window.set_icon_name(None)
             icon_file = Gio.File.new_for_path(icon_path)
-            icon_texture = Gdk.Texture.new_from_file(icon_file)
-            # GTK4 uses the icon theme; we need to add our icon to the search path
+            _icon_texture = Gdk.Texture.new_from_file(icon_file)
             icon_theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
-            icon_theme.add_search_path(os.path.join(os.path.dirname(__file__), 'Icons'))
-            self.window.set_icon_name('estisketch')
+            icon_theme.add_search_path(os.path.join(os.path.dirname(__file__), "Icons"))
+            self.window.set_icon_name("estisketch")
 
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.window.set_child(vbox)
+        state["vbox"] = vbox
 
         self.canvas = canvas_area.create_canvas_area(self.config)
+
+    def _init_plugins(self) -> None:
+        """Instantiate the plugin manager and load enabled user/package add-ons."""
         self.plugin_context = PluginContext(
             app=self,
             window=self.window,
             canvas=self.canvas,
             config=self.config,
         )
+        disabled = set(getattr(self.config, "DISABLED_PLUGINS", []) or [])
         self.plugin_manager = PluginManager()
-        self.plugin_manager.load_all(self.plugin_context)
+        self.plugin_manager.load_all(self.plugin_context, disabled_plugins=disabled)
         set_active_plugin_manager(self.plugin_manager)
         for menu_spec in self.plugin_context.menu_items:
             plugin_action = Gio.SimpleAction.new(menu_spec.action_name, None)
             plugin_action.connect("activate", menu_spec.callback)
             self.add_action(plugin_action)
 
-        # Create the file menu button and add it at the top
+    def _init_menu_and_viewport(self, state: dict[str, object]) -> None:
+        """Build the header bar, file menu, view mode switcher, and 3D viewport."""
+        vbox = state["vbox"]
+        assert isinstance(vbox, Gtk.Box)
+
         file_menu_button = create_file_menu(
             self,
             plugin_items=self.plugin_context.menu_items,
         )
-        # save a reference so we can anchor the recent‑files popover
         self.file_menu_button = file_menu_button
-        # Top header bar with file menu on the left and 2D | Split | 3D switcher centered.
+
         header_box = Gtk.CenterBox()
         header_box.set_start_widget(file_menu_button)
 
@@ -363,31 +431,26 @@ class EstimatorApp(Gtk.Application):
         )
         self.view_mode: str = "2d"
         self.canvas.connect("content-changed", self._on_canvas_content_changed)
-
         self.canvas.connect("selection-changed", self._on_canvas_selection_changed)
 
-        # Define toggle callbacks.
+    def _init_toolbars_and_panels(self, state: dict[str, object]) -> None:
+        """Create toolbars, paned workspace container, properties dock, and status bar."""
+        vbox = state["vbox"]
+        assert isinstance(vbox, Gtk.Box)
 
-        TOGGLE_BTNS = ["pointer", "draw_walls", "draw_rooms", "add_floor_opening", "add_doors", "add_windows", 
-        "add_polyline", "add_dimension", "add_text", "add_stair", "add_fixture", "add_kitchen_layout", "draw_cabinet_run", "panning", "add_dimension_chain", 
-        "add_leader", "design_roof", "add_roof_line", "add_arc", "add_circle"]
+        TOGGLE_BTNS = [
+            "pointer", "draw_walls", "draw_rooms", "add_floor_opening",
+            "add_doors", "add_windows", "add_polyline", "add_dimension",
+            "add_text", "add_stair", "add_fixture", "add_kitchen_layout",
+            "draw_cabinet_run", "panning", "add_dimension_chain",
+            "add_leader", "design_roof", "add_roof_line", "add_arc", "add_circle",
+        ]
 
-
-        def on_btn_toggled(btn_to_toggle: str, toggle_button: Gtk.Button, toggle_btn_list: list):
-            """
-            Handle toolbar button toggling.
-
-            This method is called when a toolbar button is clicked, selecting the clicked button 
-            and deselecting all the others. Sets tool mode which tells the canvas which tool to draw or select with.
-
-            Args:
-                btn_to_toggle (str): name of button we want to select.
-                toggle_button (Gtk.button): Gtk button
-                toggle_btn_list (list): List of all the names of the toggle buttons available.
-            
-            Returns:
-                None
-            """
+        def on_btn_toggled(
+            btn_to_toggle: str,
+            toggle_button: Gtk.Button,
+            toggle_btn_list: list[str],
+        ) -> None:
             if toggle_button.get_active():
                 for btn in toggle_btn_list:
                     if btn == btn_to_toggle:
@@ -404,7 +467,6 @@ class EstimatorApp(Gtk.Application):
                         print(f"{btn} mode activated")
             else:
                 self.canvas.set_tool_mode(None)
-        
 
         def on_pointer_toggled(toggle_button):
             on_btn_toggled("pointer", toggle_button, TOGGLE_BTNS)
@@ -510,7 +572,7 @@ class EstimatorApp(Gtk.Application):
             "add_fixture": on_add_fixture_toggled,
             "add_kitchen_layout": on_add_kitchen_layout_toggled,
             "draw_cabinet_run": on_draw_cabinet_run_toggled,
-            "add_roof_line": on_add_roof_line_toggled
+            "add_roof_line": on_add_roof_line_toggled,
         }
 
         toolbar_box, self.tool_buttons, extra_buttons, self.toolset_info = toolbar.create_toolbar(
@@ -525,7 +587,6 @@ class EstimatorApp(Gtk.Application):
         )
         vbox.append(toolbar_box)
 
-        # Clicking an already-active fixture or layout button re-presents its palette/dialog
         for btn_key, opener in (
             ("add_fixture", open_fixture_browser),
             ("add_kitchen_layout", open_kitchen_layout_dialog),
@@ -542,9 +603,9 @@ class EstimatorApp(Gtk.Application):
         self._open_fixture_browser = open_fixture_browser
         self._open_kitchen_layout_dialog = open_kitchen_layout_dialog
 
-        # Connect toolset dropdown to switch handler
         self.toolset_info["dropdown"].connect(
-            "notify::selected", self.on_toolset_changed)
+            "notify::selected", self.on_toolset_changed
+        )
 
         self.workspace_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         self.workspace_paned.set_hexpand(True)
@@ -560,88 +621,78 @@ class EstimatorApp(Gtk.Application):
         main_paned.set_start_child(self.workspace_paned)
         self.main_paned = main_paned
 
-        # Only show properties panel if enabled in config
-        if getattr(self.config, 'SHOW_PROPERTIES_PANEL', False):
-            # Add Properties Dock
+        if getattr(self.config, "SHOW_PROPERTIES_PANEL", False):
             self.properties_dock = PropertiesDock(self.canvas, self.config)
-            # Give canvas a reference to properties dock so it can update
-            # sidebar values
             self.canvas.properties_dock = self.properties_dock
 
-            # Use Paned for resizing
             main_paned.set_end_child(self.properties_dock)
             main_paned.set_resize_end_child(False)
             main_paned.set_shrink_end_child(False)
             main_paned.set_shrink_start_child(True)
 
-            # Set initial position based on config
-
-            # Defer position setting until window is mapped (realized)
-            # This ensures we get the correct window dimensions
-            def set_initial_position(*args):
+            def set_initial_position(*_args):
                 width = self.window.get_width()
                 if width > 0:
                     main_paned.set_position(width - 320)
-                return False  # Disconnect the handler
-            
-            self.window.connect('map', set_initial_position)
+                return False
 
-            # Update toggle behavior to use paned
+            self.window.connect("map", set_initial_position)
             self.properties_dock.connect(
-                'sidebar-toggled', self.on_sidebar_toggled)
+                "sidebar-toggled", self.on_sidebar_toggled
+            )
 
         vbox.append(main_paned)
 
-        # Connect non-toggle button actions.
         self.tool_buttons["save"].connect(
-            "clicked", lambda btn: self.show_save_dialog())
+            "clicked", lambda btn: self.show_save_dialog()
+        )
         self.tool_buttons["open"].connect(
-            "clicked", lambda btn: self.show_open_dialog())
+            "clicked", lambda btn: self.show_open_dialog()
+        )
         self.tool_buttons["export"].connect(
-            "clicked", lambda btn: self.on_print())
+            "clicked", lambda btn: self.on_print()
+        )
         self.tool_buttons["undo"].connect(
-            "clicked", lambda btn: self.canvas.undo())
+            "clicked", lambda btn: self.canvas.undo()
+        )
         self.tool_buttons["redo"].connect(
-            "clicked", lambda btn: self.canvas.redo())
+            "clicked", lambda btn: self.canvas.redo()
+        )
         self.tool_buttons["zoom_in"].connect(
-            "clicked", self.on_zoom_in_clicked)
+            "clicked", self.on_zoom_in_clicked
+        )
         self.tool_buttons["zoom_out"].connect(
-            "clicked", self.on_zoom_out_clicked)
+            "clicked", self.on_zoom_out_clicked
+        )
         self.tool_buttons["zoom_reset"].connect(
-            "clicked", self.on_zoom_reset_clicked)
+            "clicked", self.on_zoom_reset_clicked
+        )
 
-        # Connect extra buttons.
         extra_buttons["settings"].connect("clicked", self.on_settings_clicked)
         extra_buttons["help"].connect("clicked", self.on_help_clicked)
 
-        # Status Bar Area
-        # Status Bar Area (CenterBox to center the hint)
         status_box = Gtk.CenterBox()
         status_box.set_margin_start(10)
         status_box.set_margin_end(10)
         status_box.set_margin_bottom(4)
         vbox.append(status_box)
 
-        # Dirty Indicator (Circle icon) - Left widget
         self.dirty_indicator = Gtk.Image.new_from_icon_name("media-record-symbolic")
         self.dirty_indicator.set_pixel_size(16)
         status_box.set_start_widget(self.dirty_indicator)
-        
-        # Tool Hints Label - Center widget
+
         self.status_label = Gtk.Label(label="Ready")
-        # Ensure label doesn't expand to push others if text is long, use ellipsization if needed?
-        # Actually Gtk.CenterBox handles it well.
         status_box.set_center_widget(self.status_label)
 
-        # Version Label - Right widget
         self.version_label = Gtk.Label(label=f"v{__version__}")
         self.version_label.add_css_class("dim-label")
         self.version_label.set_tooltip_text(f"EstiSketch {__version__}")
         status_box.set_end_widget(self.version_label)
-        
-        # Connect to canvas status updates
-        self.canvas.connect('status-update', self.on_status_update)
 
+        self.canvas.connect("status-update", self.on_status_update)
+
+    def _finalize_workspace(self, _state: dict[str, object]) -> None:
+        """Connect shortcuts, dirty state tracking, close handler, and autosave."""
         self.tool_buttons["pointer"].set_active(True)
 
         key_controller = Gtk.EventControllerKey.new()
@@ -651,24 +702,16 @@ class EstimatorApp(Gtk.Application):
         if hasattr(self, "properties_dock") and self.properties_dock:
             self.properties_dock.refresh_tabs(self.canvas.selected_items)
 
-        self.window.present()
-
-        # ---- Dirty State Handling ----
-        # Connect the "changed" signal of the canvas to set the dirty state.
         orig_save_state = self.canvas.save_state
 
         def save_state_mark_dirty(*args, **kwargs):
             orig_save_state(*args, **kwargs)
             self.update_dirty_state(True)
+
         self.canvas.save_state = save_state_mark_dirty
-
-        # Initialize as clean
         self.update_dirty_state(False)
-
-        # Connect the "destroy" signal to check for unsaved changes.
         self.window.connect("close-request", self.on_close_request)
 
-        # Start periodic auto-save and check for crash-recovery snapshots.
         self._configure_autosave_timer()
         GLib.idle_add(self._check_crash_recovery)
 
@@ -1590,6 +1633,15 @@ class EstimatorApp(Gtk.Application):
             config.save_config(self.config.__dict__)
             self._configure_autosave_timer()
         dialog.destroy()
+
+    def on_addon_manager_clicked(self, *_args: object) -> None:
+        """Open the modal Add-on Manager dialog."""
+        dlg = AddonManagerDialog(
+            parent=self.window,
+            plugin_manager=self.plugin_manager,
+            config_ns=self.config,
+        )
+        dlg.present()
 
     def on_about_clicked(self, *_args: object) -> None:
         """Open the modal About EstiSketch dialog displaying version info."""
