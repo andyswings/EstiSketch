@@ -104,10 +104,14 @@
 
 ## 🐛 Known Bugs / FIXMEs
 
-- [ ] Snapshot feature in the 3D view outputs a blank png file. It should output a png showing the 3D home.
-- [ ] When trying to place objects in the plan, they snap into a corner far sooner than they should, making it hard to place them where I want them.
+*(No open known bugs.)*
 
 ## Done ✅ (latest first)
+
+### Bug Fixes: Blank 3D Snapshot and Premature Corner Snapping (2026-12-04)
+
+- [x] **3D Snapshot produced a blank PNG**: `render_offscreen` (`rust/crates/estisketch_3d_gl/src/offscreen.rs`) called `init_gl()` on the live renderer, which deleted the `Gtk.GLArea` context's GPU objects from the temporary EGL context (clobbering the offscreen FBO, so the first snapshot after the 3D view was shown came out fully transparent) and then left the thread without a current GL context (later aborting on window destroy). It now sets aside the live GPU state and restores it, and saves/restores the previously current EGL context, display, surfaces, and bound API (`tests/test_snapshot_live_glarea.py`) (2026-12-04).
+- [x] **Objects snapped into corners too early**: Corner snapping in `snap_fixture_to_walls` (`src/EstiSketch/fixtures_catalog.py`) triggered whenever the cursor was within roughly 30–50" of an inside corner. It now only snaps when the cursor is within `_CORNER_SNAP_TOLERANCE_IN` (8") of the fixture's corner-flush position along the wall, so cabinets can be placed freely near corners (`tests/test_fixtures_and_cabinetry.py`) (2026-12-04).
 
 ### Stage 2 (`estisketch-pro`): Unified Takeoff, Cost Pricing, DXF, Excel, and Schedules (2026-12-04)
 

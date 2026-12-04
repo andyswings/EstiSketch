@@ -893,3 +893,31 @@ def test_lighting_and_exhaust_fan_surface_snapping_and_cairo() -> None:
     draw_fixture_list(cr, placed, zoom_transform=2.0)
     for sym in light_syms:
         draw_fixture_preview_icon(cr, sym, 44.0, 44.0)
+
+
+def test_fixture_corner_snap_requires_cursor_near_corner_position():
+    """Cabinets near (but not touching) a corner stay where placed instead of jumping in."""
+    walls = [
+        Wall(start=(0.0, 0.0), end=(160.0, 0.0), width=4.0, height=96.0),
+        Wall(start=(0.0, 140.0), end=(0.0, 0.0), width=4.0, height=96.0),
+    ]
+    # Cursor ~14" from the corner-flush position (center x=14): stays on the wall at x=28.
+    far_x, far_y, _rot, hit = snap_fixture_to_walls(
+        28.0, 16.0, 24.0, 24.0, walls, snap_dist=24.0, symbol_type="base_cabinet"
+    )
+    assert hit is not None
+    assert pytest.approx(far_x, abs=0.5) == 28.0
+    assert pytest.approx(far_y, abs=0.5) == 14.0
+
+    # Cursor within a few inches of the corner-flush position: snaps into the corner.
+    near_x, near_y, _rot, _hit = snap_fixture_to_walls(
+        20.0, 16.0, 24.0, 24.0, walls, snap_dist=24.0, symbol_type="base_cabinet"
+    )
+    assert pytest.approx(near_x, abs=0.5) == 14.0
+    assert pytest.approx(near_y, abs=0.5) == 14.0
+
+    # Corner cabinets likewise only snap when close to the corner.
+    cx, _cy, _crot, _chit = snap_fixture_to_walls(
+        60.0, 20.0, 36.0, 36.0, walls, snap_dist=24.0, symbol_type="corner_base_cabinet"
+    )
+    assert cx > 40.0

@@ -21,8 +21,10 @@ pub struct OffscreenImage {
 
 /// Render `renderer`'s current compiled scene headlessly to an RGBA8 image of size `(width, height)`.
 ///
-/// Uses a temporary offscreen EGL context and FBO on Linux without requiring X11/GTK4 windows, and
-/// leaves `renderer`'s GL resource state clean upon return.
+/// Uses a temporary offscreen EGL context and FBO on Linux without requiring X11/GTK4 windows.
+/// Any GPU state already owned by `renderer` (for example objects created inside a live
+/// `Gtk.GLArea` context) belongs to a different GL context, so it is set aside untouched and
+/// restored after the render instead of being deleted from the offscreen context.
 pub fn render_offscreen(
     renderer: &mut GlRenderer,
     width: u32,
@@ -30,7 +32,12 @@ pub fn render_offscreen(
 ) -> Result<OffscreenImage, String> {
     #[cfg(target_os = "linux")]
     {
-        render_offscreen_linux_egl(renderer, width.max(1), height.max(1))
+        let live_gpu = renderer.gpu.take();
+        let live_mesh_dirty = renderer.mesh_dirty;
+        let result = render_offscreen_linux_egl(renderer, width.max(1), height.max(1));
+        renderer.gpu = live_gpu;
+        renderer.mesh_dirty = live_mesh_dirty;
+        result
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -88,6 +95,20 @@ fn render_offscreen_linux_egl(
         unsafe extern "C" fn(EglDisplay, EglSurface, EglSurface, EglContext) -> c_uint;
     type FnEglGetProcAddress = unsafe extern "C" fn(*const c_char) -> *const c_void;
     type FnEglGetError = unsafe extern "C" fn() -> c_int;
+    type FnEglGetCurrentContext = unsafe extern "C" fn() -> EglContext;
+    type FnEglGetCurrentDisplay = unsafe extern "C" fn() -> EglDisplay;
+    type FnEglGetCurrentSurface = unsafe extern "C" fn(c_int) -> EglSurface;
+    type FnEglQueryApi = unsafe extern "C" fn() -> c_uint;
+
+    /// EGL state that was current on this thread before offscreen rendering (for example the
+    /// live `Gtk.GLArea` context), restored on drop so the host toolkit keeps working.
+    struct PrevEglState {
+        dpy: EglDisplay,
+        draw: EglSurface,
+        read: EglSurface,
+        ctx: EglContext,
+        api: c_uint,
+    }
 
     struct EglGuard {
         dpy: EglDisplay,
@@ -97,6 +118,8 @@ fn render_offscreen_linux_egl(
         destroy_ctx: FnEglDestroyContext,
         make_current: FnEglMakeCurrent,
         terminate: FnEglTerminate,
+        bind_api: FnEglBindApi,
+        prev: PrevEglState,
     }
 
     impl Drop for EglGuard {
@@ -115,8 +138,20 @@ fn render_offscreen_linux_egl(
                 if !self.surf.is_null() {
                     (self.destroy_surf)(self.dpy, self.surf);
                 }
-                if !self.dpy.is_null() {
+                if !self.dpy.is_null() && self.dpy != self.prev.dpy {
                     (self.terminate)(self.dpy);
+                }
+                // Hand the thread back to whatever GL context the host (GTK) had current.
+                if !self.prev.ctx.is_null() {
+                    (self.make_current)(
+                        self.prev.dpy,
+                        self.prev.draw,
+                        self.prev.read,
+                        self.prev.ctx,
+                    );
+                }
+                if self.prev.api != 0 {
+                    (self.bind_api)(self.prev.api);
                 }
             }
         }
@@ -125,6 +160,31 @@ fn render_offscreen_linux_egl(
     // SAFETY: Standard Linux EGL dynamic library lookup; cleaned up via EglGuard before return.
     let egl_lib = unsafe { libloading::Library::new("libEGL.so.1") }
         .map_err(|e| format!("Failed to load libEGL.so.1: {e}"))?;
+
+    // SAFETY: Resolving optional EGL 1.4 query symbols from loaded `libEGL.so.1`; absent symbols
+    // simply mean no previous context can be captured.
+    let prev = unsafe {
+        let get_ctx = egl_lib.get::<FnEglGetCurrentContext>(b"eglGetCurrentContext\0");
+        let get_dpy = egl_lib.get::<FnEglGetCurrentDisplay>(b"eglGetCurrentDisplay\0");
+        let get_surf = egl_lib.get::<FnEglGetCurrentSurface>(b"eglGetCurrentSurface\0");
+        let query_api = egl_lib.get::<FnEglQueryApi>(b"eglQueryAPI\0");
+        match (get_ctx, get_dpy, get_surf, query_api) {
+            (Ok(c), Ok(d), Ok(s), Ok(q)) => PrevEglState {
+                ctx: c(),
+                dpy: d(),
+                draw: s(0x3059),
+                read: s(0x305A),
+                api: q(),
+            },
+            _ => PrevEglState {
+                ctx: std::ptr::null_mut(),
+                dpy: std::ptr::null_mut(),
+                draw: std::ptr::null_mut(),
+                read: std::ptr::null_mut(),
+                api: 0,
+            },
+        }
+    };
 
     // SAFETY: Resolving standard EGL 1.4/1.5 symbols from loaded `libEGL.so.1`.
     let (
@@ -240,6 +300,8 @@ fn render_offscreen_linux_egl(
         destroy_ctx: egl_destroy_context,
         make_current: egl_make_current,
         terminate: egl_terminate,
+        bind_api: egl_bind_api,
+        prev,
     };
 
     // SAFETY: Binding desktop OpenGL API on initialized EGL display.

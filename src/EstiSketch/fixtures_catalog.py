@@ -877,6 +877,11 @@ def _angle_diff_deg(a: float, b: float) -> float:
     return abs(((a - b + 180.0) % 360.0) - 180.0)
 
 
+# Max distance (inches, along the primary wall) between the cursor and a fixture's corner-flush
+# position for the fixture to snap into an inside corner.
+_CORNER_SNAP_TOLERANCE_IN = 8.0
+
+
 def snap_fixture_to_walls(
     x: float,
     y: float,
@@ -894,33 +899,33 @@ def snap_fixture_to_walls(
         return (x, y, float(current_rotation) % 360.0, None)
 
     _, _, c1, n1, w1, t1, wall1 = candidates[0]
-    corner_reach = max(width, depth) * 0.75 + snap_dist
 
-    # Check if a second perpendicular wall forms an inside corner near (x, y)
+    # Check if a second perpendicular wall forms an inside corner near (x, y). The cursor only
+    # snaps into the corner when it is within ``_CORNER_SNAP_TOLERANCE_IN`` (measured along the
+    # primary wall) of the fixture's corner-flush position, so cabinets can still be placed
+    # freely along a wall near, but not touching, a corner.
     for _, _, c2, n2, w2, _t2, _wall2 in candidates[1:]:
         if abs(n1[0] * n2[0] + n1[1] * n2[1]) >= 0.15:
             continue
         p_corner = _intersect_inner_faces(c1, n1, w1, c2, n2, w2)
         if p_corner is None:
             continue
-        if math.hypot(p_corner[0] - c1[0], p_corner[1] - c1[1]) > corner_reach:
-            continue
-        if math.hypot(p_corner[0] - c2[0], p_corner[1] - c2[1]) > corner_reach:
-            continue
         if is_corner:
             lx, ly, rot_deg = _corner_axes_from_normals(n1, n2)
             sx = p_corner[0] + lx[0] * (width / 2.0) + ly[0] * (depth / 2.0)
             sy = p_corner[1] + lx[1] * (width / 2.0) + ly[1] * (depth / 2.0)
-            return (sx, sy, rot_deg, wall1)
-        # Regular cabinet: flush back against primary wall1 and check if side edge sits near wall2
-        rot_deg = math.degrees(math.atan2(-n1[0], n1[1])) % 360.0
-        q1x, q1y = c1[0] + n1[0] * (w1 / 2.0), c1[1] + n1[1] * (w1 / 2.0)
-        # Distance from corner along wall1's tangent toward wall2's inward half-space
-        along = (x - p_corner[0]) * n2[0] + (y - p_corner[1]) * n2[1]
-        if 0.0 <= along <= width / 2.0 + snap_dist * 0.6:
+        else:
+            # Regular cabinet: flush back against primary wall1 with side edge against wall2
+            rot_deg = math.degrees(math.atan2(-n1[0], n1[1])) % 360.0
             sx = p_corner[0] + n1[0] * (depth / 2.0) + n2[0] * (width / 2.0)
             sy = p_corner[1] + n1[1] * (depth / 2.0) + n2[1] * (width / 2.0)
-            return (sx, sy, rot_deg, wall1)
+            along = (x - p_corner[0]) * n2[0] + (y - p_corner[1]) * n2[1]
+            if along < 0.0:
+                continue
+        tangential_gap = abs((x - sx) * t1[0] + (y - sy) * t1[1])
+        if tangential_gap > _CORNER_SNAP_TOLERANCE_IN:
+            continue
+        return (sx, sy, rot_deg, wall1)
 
     wall_rot = math.degrees(math.atan2(-n1[0], n1[1])) % 360.0
     if is_corner:
