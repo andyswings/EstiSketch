@@ -1544,6 +1544,11 @@ _PLUMBING_MECHANICAL_SYMBOLS = {
     "water_heater",
     "furnace",
     "air_conditioner",
+    "recessed_light",
+    "recessed_light_wet",
+    "ceiling_light",
+    "wall_sconce",
+    "exhaust_fan",
 }
 
 _FURNITURE_SYMBOLS = {
@@ -1965,9 +1970,18 @@ def _build_plumbing_mechanical_mesh(
     import bmesh
 
     sym = fx.symbol_type
-    w_m = max(0.15, fx.width * INCH_TO_M)
-    d_m = max(0.15, fx.depth * INCH_TO_M)
-    h_m = max(0.15, fx.height * INCH_TO_M)
+    is_light_or_fan = sym in (
+        "recessed_light",
+        "recessed_light_wet",
+        "ceiling_light",
+        "wall_sconce",
+        "exhaust_fan",
+    )
+    min_xy = 0.04 if is_light_or_fan else 0.15
+    min_z = 0.02 if is_light_or_fan else 0.15
+    w_m = max(min_xy, fx.width * INCH_TO_M)
+    d_m = max(min_xy, fx.depth * INCH_TO_M)
+    h_m = max(min_z, fx.height * INCH_TO_M)
     hw, hd = w_m / 2.0, d_m / 2.0
 
     porcelain = _get_or_create_simple_material(
@@ -2043,6 +2057,51 @@ def _build_plumbing_mechanical_mesh(
         r = min(hw, hd) * 0.92
         _bm_add_cylinder(bm, 0.0, 0.0, 0.0, h_m, r, segments=24, mat_index=0)
         _bm_add_cylinder(bm, 0.0, 0.0, h_m, h_m + 0.15, r * 0.25, segments=14, mat_index=1)
+    elif sym in ("recessed_light", "recessed_light_wet", "ceiling_light"):
+        diffuser = _get_or_create_simple_material(
+            "EstiSketch_LightDiffuser", (1.0, 0.97, 0.88, 1.0), metallic=0.0, roughness=0.22
+        )
+        mats = [porcelain, chrome, diffuser]
+        outer_r = min(hw, hd)
+        if sym == "ceiling_light":
+            canopy_t = max(0.012, h_m * 0.24)
+            _bm_add_cylinder(bm, 0.0, 0.0, h_m - canopy_t, h_m, outer_r * 0.94, segments=20, mat_index=1)
+            _bm_add_cylinder(bm, 0.0, 0.0, h_m * 0.14, h_m - canopy_t, outer_r * 0.86, segments=20, mat_index=2)
+            _bm_add_cylinder(bm, 0.0, 0.0, 0.0, h_m * 0.14, outer_r * 0.16, segments=12, mat_index=1)
+        else:
+            trim_t = max(0.008, h_m * 0.32)
+            _bm_add_cylinder(bm, 0.0, 0.0, h_m - trim_t, h_m, outer_r, segments=20, mat_index=0)
+            if sym == "recessed_light_wet":
+                _bm_add_cylinder(bm, 0.0, 0.0, h_m * 0.22, h_m - trim_t, outer_r * 0.84, segments=20, mat_index=1)
+                _bm_add_cylinder(bm, 0.0, 0.0, 0.0, h_m * 0.38, outer_r * 0.72, segments=18, mat_index=2)
+            else:
+                _bm_add_cylinder(bm, 0.0, 0.0, h_m * 0.15, h_m * 0.42, outer_r * 0.72, segments=18, mat_index=2)
+    elif sym == "wall_sconce":
+        diffuser = _get_or_create_simple_material(
+            "EstiSketch_LightDiffuser", (1.0, 0.97, 0.88, 1.0), metallic=0.0, roughness=0.22
+        )
+        mats = [chrome, diffuser]
+        plate_d = max(0.012, d_m * 0.16)
+        _bm_add_box(bm, -hw * 0.72, hd - plate_d, h_m * 0.22, hw * 0.72, hd, h_m * 0.78, mat_index=0)
+        shade_y = -d_m * 0.12
+        _bm_add_box(bm, -0.014, shade_y, h_m * 0.28, 0.014, hd - plate_d, h_m * 0.38, mat_index=0)
+        shade_r = max(0.03, min(w_m * 0.26, d_m * 0.34))
+        _bm_add_cylinder(bm, 0.0, shade_y, h_m * 0.16, h_m * 0.94, shade_r, segments=18, mat_index=1)
+    elif sym == "exhaust_fan":
+        plenum = _get_or_create_simple_material(
+            "EstiSketch_FanPlenum", (0.14, 0.15, 0.17, 1.0), metallic=0.1, roughness=0.6
+        )
+        mats = [porcelain, plenum]
+        rim_t = max(0.010, h_m * 0.42)
+        _bm_add_box(bm, -hw, -hd, h_m - rim_t, hw, hd, h_m, mat_index=0)
+        _bm_add_box(bm, -hw + 0.018, -hd + 0.018, h_m * 0.38, hw - 0.018, hd - 0.018, h_m - rim_t, mat_index=1)
+        frame_w = max(0.012, min(w_m, d_m) * 0.08)
+        _bm_add_box(bm, -hw, -hd, h_m * 0.10, -hw + frame_w, hd, h_m * 0.42, mat_index=0)
+        _bm_add_box(bm, hw - frame_w, -hd, h_m * 0.10, hw, hd, h_m * 0.42, mat_index=0)
+        inner_d = max(0.03, d_m - 2.0 * frame_w)
+        for i in range(1, 7):
+            sy = -inner_d * 0.5 + i * (inner_d / 7.0)
+            _bm_add_box(bm, -hw + frame_w, sy - 0.005, h_m * 0.10, hw - frame_w, sy + 0.005, h_m * 0.42, mat_index=0)
     else:
         # furnace / air_conditioner
         mats = [mech, chrome]
@@ -2076,9 +2135,18 @@ def _build_furniture_mesh(
     import bmesh
 
     sym = fx.symbol_type
-    w_m = max(0.15, fx.width * INCH_TO_M)
-    d_m = max(0.15, fx.depth * INCH_TO_M)
-    h_m = max(0.15, fx.height * INCH_TO_M)
+    is_light_or_fan = sym in (
+        "recessed_light",
+        "recessed_light_wet",
+        "ceiling_light",
+        "wall_sconce",
+        "exhaust_fan",
+    )
+    min_xy = 0.04 if is_light_or_fan else 0.15
+    min_z = 0.02 if is_light_or_fan else 0.15
+    w_m = max(min_xy, fx.width * INCH_TO_M)
+    d_m = max(min_xy, fx.depth * INCH_TO_M)
+    h_m = max(min_z, fx.height * INCH_TO_M)
     hw, hd = w_m / 2.0, d_m / 2.0
 
     wood_mat = _get_or_create_simple_material(

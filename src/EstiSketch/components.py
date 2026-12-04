@@ -400,10 +400,12 @@ class Fixture:
 
     @property
     def is_upper(self) -> bool:
-        """Return True if this fixture is wall-hung above counter height (drawn dashed)."""
+        """Return True if this fixture is wall- or ceiling-hung above counter height."""
         from .fixtures_catalog import get_fixture_spec
 
         if bool(get_fixture_spec(self.symbol_type).get("is_upper", False)):
+            return True
+        if self.mount_surface == "ceiling":
             return True
         return self.elevation >= 42.0 and self.mount_surface == "wall"
 

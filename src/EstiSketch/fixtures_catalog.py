@@ -27,6 +27,7 @@ MOUNT_SURFACES = [
     "floor",
     "slab",
     "wall",
+    "ceiling",
     "countertop",
 ]
 
@@ -37,6 +38,7 @@ FIXTURE_CATEGORIES = [
     ("kitchen_appliance", "Kitchen Appliances"),
     ("laundry_appliance", "Laundry Appliances"),
     ("mechanical_utility", "HVAC & Mechanical"),
+    ("lighting_ventilation", "Lighting & Ventilation"),
     ("living_furniture", "Living Room Furniture"),
     ("bedroom_furniture", "Bedroom Furniture"),
     ("dining_furniture", "Dining Furniture"),
@@ -448,6 +450,72 @@ FIXTURE_CATALOG: Dict[str, Dict] = {
         "is_upper": False,
         "short_tag": "A/C",
     },
+    # ── Lighting & Ventilation ──
+    "recessed_light": {
+        "label": "Recessed Ceiling Light",
+        "category": "lighting_ventilation",
+        "width": 6.0,
+        "depth": 6.0,
+        "height": 2.0,
+        "elevation": 94.0,
+        "mount_surface": "ceiling",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": True,
+        "short_tag": "LT",
+    },
+    "recessed_light_wet": {
+        "label": "Wet-Rated Shower Light",
+        "category": "lighting_ventilation",
+        "width": 6.0,
+        "depth": 6.0,
+        "height": 2.0,
+        "elevation": 94.0,
+        "mount_surface": "ceiling",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": True,
+        "short_tag": "WLT",
+    },
+    "ceiling_light": {
+        "label": "Flush-Mount Ceiling Light",
+        "category": "lighting_ventilation",
+        "width": 14.0,
+        "depth": 14.0,
+        "height": 4.5,
+        "elevation": 91.5,
+        "mount_surface": "ceiling",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": True,
+        "short_tag": "CL",
+    },
+    "wall_sconce": {
+        "label": "Vanity Wall Sconce",
+        "category": "lighting_ventilation",
+        "width": 10.0,
+        "depth": 6.0,
+        "height": 8.0,
+        "elevation": 68.0,
+        "mount_surface": "wall",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": True,
+        "short_tag": "SC",
+    },
+    "exhaust_fan": {
+        "label": "Ceiling Exhaust Fan",
+        "category": "lighting_ventilation",
+        "width": 10.0,
+        "depth": 10.0,
+        "height": 2.5,
+        "elevation": 93.5,
+        "mount_surface": "ceiling",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": True,
+        "short_tag": "EF",
+    },
     # ── Living Room Furniture ──
     "sofa": {
         "label": "Sofa (3-Seat)",
@@ -721,6 +789,13 @@ def resolve_fixture_surface(fixture, rooms) -> Tuple[str, float]:
             return ("slab", slab_elev)
         fixture.base_elevation = 0.0
         return ("floor", 0.0)
+    if mount == "ceiling":
+        fixture.base_elevation = slab_elev
+        if enclosing_room is not None:
+            room_h = float(getattr(enclosing_room, "height", 96.0) or 96.0)
+            fx_h = float(getattr(fixture, "height", 2.0) or 2.0)
+            fixture.elevation = max(0.0, room_h - fx_h)
+        return ("ceiling", slab_elev)
     if mount in ("wall", "countertop"):
         fixture.base_elevation = slab_elev
         return (mount, slab_elev)

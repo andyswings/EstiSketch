@@ -1741,6 +1741,11 @@ mod tests {
             "water_heater",
             "furnace",
             "air_conditioner",
+            "recessed_light",
+            "recessed_light_wet",
+            "ceiling_light",
+            "wall_sconce",
+            "exhaust_fan",
             "sofa",
             "loveseat",
             "armchair",
@@ -1862,6 +1867,110 @@ mod tests {
             has_left_wall_bs,
             "missing -X wall backsplash on corner sink/cabinet"
         );
+    }
+
+    #[test]
+    fn lighting_and_exhaust_fan_ceiling_flags_and_bounds() {
+        let mut scene = rich_scene();
+        scene.walls.clear();
+        scene.openings.clear();
+        scene.rooms.clear();
+        scene.roofs.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.stairs.clear();
+        let specs = [
+            (
+                "fx_rec",
+                "recessed_light",
+                0.1524,
+                0.1524,
+                0.0508,
+                2.3876,
+                true,
+            ),
+            (
+                "fx_wet",
+                "recessed_light_wet",
+                0.1524,
+                0.1524,
+                0.0508,
+                2.3876,
+                true,
+            ),
+            (
+                "fx_ceil",
+                "ceiling_light",
+                0.3556,
+                0.3556,
+                0.1143,
+                2.3241,
+                true,
+            ),
+            (
+                "fx_fan",
+                "exhaust_fan",
+                0.2540,
+                0.2540,
+                0.0635,
+                2.3749,
+                true,
+            ),
+            (
+                "fx_sc",
+                "wall_sconce",
+                0.2540,
+                0.1524,
+                0.2032,
+                1.7272,
+                false,
+            ),
+        ];
+        scene.fixtures = specs
+            .iter()
+            .map(|(id, sym, w, d, h, z, _)| crate::scene_ir::FixtureIR {
+                id: (*id).into(),
+                level_id: "lvl_1".into(),
+                symbol_type: (*sym).into(),
+                category: "lighting_ventilation".into(),
+                loc_m: [0.0, 0.0, *z],
+                rot_z_rad: 0.0,
+                width_m: *w,
+                depth_m: *d,
+                height_m: *h,
+                has_countertop: false,
+                countertop_overhang_m: 0.0,
+                countertop_thickness_m: 0.038,
+                countertop_material: "quartz".into(),
+                has_backsplash: false,
+                fill_color: None,
+                countertop_color: None,
+            })
+            .collect();
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
+        let built = build_scene_mesh(&state);
+
+        for (id, _sym, _w, _d, h, z, expect_ceil) in specs {
+            let entity_parts: Vec<_> = built.parts.iter().filter(|p| p.entity_id == id).collect();
+            assert!(!entity_parts.is_empty(), "missing mesh parts for {id}");
+            for p in entity_parts {
+                assert_eq!(
+                    p.is_roof_or_ceiling, expect_ceil,
+                    "wrong ceiling flag on {id}"
+                );
+                for v in &p.vertices {
+                    assert!(
+                        v.pos[2] >= (z as f32) - 1e-4 && v.pos[2] <= (z + h) as f32 + 1e-4,
+                        "{id} vertex z={} out of [{}, {}]",
+                        v.pos[2],
+                        z,
+                        z + h
+                    );
+                }
+            }
+        }
     }
 
     #[test]

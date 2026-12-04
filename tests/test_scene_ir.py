@@ -286,7 +286,7 @@ def test_all_46_fixture_symbols_and_asset_manifest() -> None:
     if not native_3d.is_native_3d_available():
         pytest.skip(f"_native_3d not built: {native_3d.native_3d_load_error()}")
 
-    assert len(fixtures_catalog.FIXTURE_CATALOG) == 46
+    assert len(fixtures_catalog.FIXTURE_CATALOG) == 51
     for idx, (sym, spec) in enumerate(fixtures_catalog.FIXTURE_CATALOG.items()):
         fx = FixtureIR(
             id=f"fx_{idx}",

@@ -76,6 +76,7 @@
 ## ⚡ Stage 6 — v2.0 Free Version Upgrade
 - [ ] Dormer drawing capability (popup/shed dormers and standard gable/hip dormers) *(Free)*.
 - [ ] /grill-me Wall drawing tool - When mousing over an existing wall a live measurement should be shown between the proposed edge of the wall and the nearest existing wall. This should be done for each side of the proposed wall This should be live and constantly updated as we move the cursor. Once we click to start actually drawing the wall the measurements are no longer needed.
+- [ ] Add option to display or hide object names in the plan.
 
 ## ⚡ Stage 7 — v2.0 Paid Major Upgrade
 *Goal: Foundational performance & structural upgrades (30–40% loyalty discount for v1.x owners).*
@@ -96,9 +97,15 @@
 - [ ] External community forum & non-marketing video tutorials.
 
 ## 🐛 Known Bugs / FIXMEs
-*No known open bugs tracked right now.*
+- [ ] Objects list should not jump to the top every time an object is selected with the checkbox.
+- [ ] Objects in groups should not be individually editable. We should be able to move, rotate or scale the group as a whole, but not edit each individual piece until they are ungrouped.
+- [ ] When older xml files are opened with versions of software that support it, we should automatically convert to esk files when we save.
 
 ## Done ✅ (latest first)
+### Lighting & Exhaust Fan Native Symbols, 3D Models & Bathroom Remodel Update (2026-12-04)
+- [x] Added 5 native lighting and ventilation `Fixture` symbols (`recessed_light`, `recessed_light_wet`, `ceiling_light`, `wall_sconce`, `exhaust_fan`) under the new `lighting_ventilation` category and `"ceiling"` mount surface (`src/EstiSketch/fixtures_catalog.py`, `src/EstiSketch/components.py`, `src/EstiSketch/Canvas/events_fixture.py`, `src/EstiSketch/sh3d_importer.py`), with 2D AIA Cairo symbols (`src/EstiSketch/Canvas/render_fixtures.py`), multi-part 3D procedural models with `is_roof_or_ceiling` Dollhouse auto-hide flags (`rust/crates/estisketch_3d_core/src/{materials,fixtures,mesher}.rs`, staged `src/EstiSketch/_native_3d.abi3.so`), and Blender bridge meshes (`src/EstiSketch/blender_bridge/estisketch_to_hb5.py`) (2026-12-04).
+- [x] Replaced all legacy polyline/circle electrical & ventilation drawings across all 7 `examples/bathroom_remodel/*.xml` projects via `examples/bathroom_remodel/generate_bathroom_remodel.py` and expanded regression coverage in `tests/test_bathroom_remodel.py`, `tests/test_fixtures_and_cabinetry.py`, and `tests/test_scene_ir.py` (2026-12-04).
+
 ### Bathroom Remodel Sample Projects: Native Objects & `00` Shower Rotation Fix (2026-12-04)
 - [x] Migrated all 7 `examples/bathroom_remodel/*.xml` sample projects (`00_existing_bathroom.xml` through `06_option6_bc_vanity_cde_shower.xml`) from legacy raw polyline/circle/arc fixture drawings to native `Fixture` objects (`vanity_double`, `bathtub`, `shower_square`, `toilet`, `tall_pantry`, `base_drawer_cabinet`, `base_cabinet`) with concrete-slab surface resolution (`base_elevation=4.0"`), modern `tile_12` floor patterns, and wall finish/baseboard attributes via a reproducible generator `examples/bathroom_remodel/generate_bathroom_remodel.py` (2026-12-04).
 - [x] Fixed the 90°-rotated `32" x 42"` shower in `examples/bathroom_remodel/00_existing_bathroom.xml` (`rotation=90.0`, `width=42.0`, `depth=32.0` spanning `x=[136.0, 168.0], y=[66.0, 108.0]` inside the SE alcove, with matching north alcove stub wall `(136.0, 63.0) -> (170.25, 63.0)` and wet-rated ceiling light) and shifted `05_option5_de_vanity_bcd_shower.xml`'s privacy half-wall `2.25"` west (`x=105.75`) so the 60" South vanity sits with zero wall penetration; added regression coverage in `tests/test_bathroom_remodel.py` (2026-12-04).

@@ -71,12 +71,18 @@ def _to_device(canvas, mx: float, my: float):
 
 
 def test_catalog_and_fixture_dataclass_properties():
-    assert len(FIXTURE_CATALOG) == 46
-    assert len(FIXTURE_CATEGORIES) >= 9
-    for cat_key in ("living_furniture", "bedroom_furniture", "dining_furniture", "office_furniture"):
+    assert len(FIXTURE_CATALOG) == 51
+    assert len(FIXTURE_CATEGORIES) >= 10
+    for cat_key in (
+        "lighting_ventilation",
+        "living_furniture",
+        "bedroom_furniture",
+        "dining_furniture",
+        "office_furniture",
+    ):
         assert any(k == cat_key for k, _ in FIXTURE_CATEGORIES)
     assert "quartz" in COUNTERTOP_MATERIALS
-    assert "floor" in MOUNT_SURFACES and "slab" in MOUNT_SURFACES
+    assert "floor" in MOUNT_SURFACES and "slab" in MOUNT_SURFACES and "ceiling" in MOUNT_SURFACES
 
     base = Fixture(symbol_type="base_cabinet", x=100.0, y=50.0)
     assert base.identifier.startswith("fixture-")
@@ -816,3 +822,74 @@ def test_fixture_drag_single_and_multi_snaps_to_neighbor_fixtures():
     )
     assert drag_cab1.x == pytest.approx(74.0)
     assert drag_cab1.y == pytest.approx(60.0)
+
+
+def test_lighting_and_exhaust_fan_surface_snapping_and_cairo() -> None:
+    """Verify lighting & exhaust fan properties, ceiling resolution, preview snap, and 2D render."""
+    from EstiSketch.Canvas.render_fixtures import draw_fixture_list, draw_fixture_preview_icon
+
+    light_syms = (
+        "recessed_light",
+        "recessed_light_wet",
+        "ceiling_light",
+        "wall_sconce",
+        "exhaust_fan",
+    )
+    for sym in light_syms:
+        fx = Fixture(symbol_type=sym, x=40.0, y=40.0)
+        assert fx.is_upper is True
+        assert fx.has_countertop is False
+
+    # Ceiling mount resolves elevation to room.height - fx.height across room heights.
+    room_8 = _make_room(
+        [(0.0, 0.0), (120.0, 0.0), (120.0, 120.0), (0.0, 120.0)],
+        name="Bath",
+        is_slab=True,
+        slab_thickness=4.0,
+    )
+    room_8.height = 96.0
+    room_9 = _make_room(
+        [(200.0, 0.0), (320.0, 0.0), (320.0, 120.0), (200.0, 120.0)],
+        name="Living",
+        is_slab=False,
+    )
+    room_9.height = 108.0
+
+    rec_8 = Fixture(symbol_type="recessed_light", x=60.0, y=60.0)
+    surf_8, base_8 = resolve_fixture_surface(rec_8, [room_8, room_9])
+    assert surf_8 == "ceiling"
+    assert base_8 == pytest.approx(4.0)
+    assert rec_8.elevation == pytest.approx(94.0)
+
+    fan_9 = Fixture(symbol_type="exhaust_fan", x=250.0, y=60.0)
+    surf_9, base_9 = resolve_fixture_surface(fan_9, [room_8, room_9])
+    assert surf_9 == "ceiling"
+    assert base_9 == pytest.approx(0.0)
+    assert fan_9.elevation == pytest.approx(105.5)
+
+    # Ceiling fixtures skip wall snapping in preview, whereas wall_sconce snaps flush to wall.
+    canvas = _make_canvas()
+    north_wall = Wall(start=(0.0, 0.0), end=(120.0, 0.0), width=6.0, height=96.0)
+    canvas.wall_sets.append([north_wall])
+    canvas.rooms.append(room_8)
+
+    canvas.active_fixture_type = "recessed_light"
+    preview_ceil = canvas._build_fixture_preview(40.0, 12.0)
+    assert preview_ceil.x == pytest.approx(40.0)
+    assert preview_ceil.y == pytest.approx(12.0)
+
+    canvas.active_fixture_type = "wall_sconce"
+    preview_wall = canvas._build_fixture_preview(40.0, 10.0)
+    assert preview_wall.y == pytest.approx(6.0)
+    assert preview_wall.rotation == pytest.approx(0.0)
+
+    # Headless Cairo list + preview-icon rendering succeeds for all 5 symbols.
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 240, 240)
+    cr = cairo.Context(surf)
+    placed = [
+        Fixture(symbol_type=sym, x=30.0 + idx * 40.0, y=60.0)
+        for idx, sym in enumerate(light_syms)
+    ]
+    draw_fixture_list(cr, placed, zoom_transform=2.0)
+    for sym in light_syms:
+        draw_fixture_preview_icon(cr, sym, 44.0, 44.0)

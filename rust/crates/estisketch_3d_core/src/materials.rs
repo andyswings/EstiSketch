@@ -594,6 +594,34 @@ pub fn fabric_linen_material() -> MaterialDef {
     }
 }
 
+/// Warm luminous acrylic/frosted-glass diffuser material for light fixtures.
+pub fn light_diffuser_material() -> MaterialDef {
+    MaterialDef {
+        name: "LightDiffuser".to_string(),
+        base_color: [1.0, 0.97, 0.88, 1.0],
+        roughness: 0.22,
+        metallic: 0.0,
+        style: MaterialStyle::Solid,
+        pattern_scale: 1.0,
+        pattern_rotation_deg: 0.0,
+        transparent: false,
+    }
+}
+
+/// Satin-white ceiling housing and louver grille material for exhaust fans.
+pub fn vent_grille_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
+    MaterialDef {
+        name: "VentGrille".to_string(),
+        base_color: color3(rgb_override, [0.95, 0.95, 0.94]),
+        roughness: 0.45,
+        metallic: 0.0,
+        style: MaterialStyle::Solid,
+        pattern_scale: 1.0,
+        pattern_rotation_deg: 0.0,
+        transparent: false,
+    }
+}
+
 /// Natural warm furniture wood for tables, desks, nightstands, dressers, and shelves.
 pub fn wood_furniture_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
     MaterialDef {

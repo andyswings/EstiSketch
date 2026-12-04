@@ -29,37 +29,135 @@ BATH_DIR = os.path.join(PROJECT_ROOT, "examples", "bathroom_remodel")
 BATH_SPECS: list[tuple[str, list[str], bool]] = [
     (
         "00_existing_bathroom.xml",
-        ["vanity_double", "bathtub", "shower_square", "toilet"],
+        [
+            "vanity_double",
+            "bathtub",
+            "shower_square",
+            "toilet",
+            "wall_sconce",
+            "wall_sconce",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light_wet",
+            "exhaust_fan",
+        ],
         False,
     ),
     (
         "01_option1_dry_window_open.xml",
-        ["vanity_double", "tall_pantry", "base_drawer_cabinet", "shower_square", "toilet"],
+        [
+            "vanity_double",
+            "tall_pantry",
+            "base_drawer_cabinet",
+            "shower_square",
+            "toilet",
+            "wall_sconce",
+            "wall_sconce",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light_wet",
+            "recessed_light_wet",
+            "exhaust_fan",
+        ],
         False,
     ),
     (
         "02_option2_partitioned_spa_shower.xml",
-        ["vanity_double", "tall_pantry", "base_drawer_cabinet", "toilet", "shower_square"],
+        [
+            "vanity_double",
+            "tall_pantry",
+            "base_drawer_cabinet",
+            "toilet",
+            "shower_square",
+            "wall_sconce",
+            "wall_sconce",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light_wet",
+            "recessed_light_wet",
+            "exhaust_fan",
+        ],
         False,
     ),
     (
         "03_option3_bcd_shower_linen_wall.xml",
-        ["vanity_double", "tall_pantry", "shower_square", "tall_pantry", "toilet"],
+        [
+            "vanity_double",
+            "tall_pantry",
+            "shower_square",
+            "tall_pantry",
+            "toilet",
+            "wall_sconce",
+            "wall_sconce",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light_wet",
+            "recessed_light_wet",
+            "exhaust_fan",
+        ],
         True,
     ),
     (
         "04_option4_cd_vanity_bcd_shower.xml",
-        ["base_drawer_cabinet", "tall_pantry", "shower_square", "vanity_double", "toilet"],
+        [
+            "base_drawer_cabinet",
+            "tall_pantry",
+            "shower_square",
+            "vanity_double",
+            "toilet",
+            "wall_sconce",
+            "wall_sconce",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light_wet",
+            "recessed_light_wet",
+            "exhaust_fan",
+        ],
         True,
     ),
     (
         "05_option5_de_vanity_bcd_shower.xml",
-        ["base_drawer_cabinet", "tall_pantry", "shower_square", "vanity_double", "toilet"],
+        [
+            "base_drawer_cabinet",
+            "tall_pantry",
+            "shower_square",
+            "vanity_double",
+            "toilet",
+            "wall_sconce",
+            "wall_sconce",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light_wet",
+            "recessed_light_wet",
+            "exhaust_fan",
+        ],
         True,
     ),
     (
         "06_option6_bc_vanity_cde_shower.xml",
-        ["base_drawer_cabinet", "vanity_double", "base_cabinet", "shower_square", "toilet"],
+        [
+            "base_drawer_cabinet",
+            "vanity_double",
+            "base_cabinet",
+            "shower_square",
+            "toilet",
+            "wall_sconce",
+            "wall_sconce",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light",
+            "recessed_light_wet",
+            "recessed_light_wet",
+            "exhaust_fan",
+        ],
         False,
     ),
 ]
@@ -110,14 +208,25 @@ def test_bathroom_remodel_loads_with_native_fixtures(
     assert actual_symbols == expected_symbols
     assert all(fx.base_elevation == pytest.approx(4.0) for fx in canvas.fixtures)
 
-    fix_layer = next(ly for ly in canvas.layers if ly.name == "Fixtures & Millwork")
+    for fx in canvas.fixtures:
+        if fx.symbol_type in ("recessed_light", "recessed_light_wet"):
+            assert fx.elevation == pytest.approx(94.0)
+        elif fx.symbol_type == "exhaust_fan":
+            assert fx.elevation == pytest.approx(93.5)
+        elif fx.symbol_type == "wall_sconce":
+            assert fx.elevation == pytest.approx(68.0)
+
+    protected_layer_ids = {
+        ly.id for ly in canvas.layers
+        if ly.name in ("Fixtures & Millwork", "Electrical & Ventilation")
+    }
     for pset in canvas.polyline_sets:
         for pl in pset:
-            assert pl.layer_id != fix_layer.id
+            assert pl.layer_id not in protected_layer_ids
     for circle in canvas.circles:
-        assert circle.layer_id != fix_layer.id
+        assert circle.layer_id not in protected_layer_ids
     for arc in canvas.arcs:
-        assert arc.layer_id != fix_layer.id
+        assert arc.layer_id not in protected_layer_ids
 
 
 def test_existing_bathroom_shower_rotation_and_alcove() -> None:
@@ -147,9 +256,15 @@ def test_bathroom_remodel_layout_design_checks(
     open_project(canvas, os.path.join(BATH_DIR, filename))
 
     for i in range(len(canvas.fixtures)):
-        ax0, ay0, ax1, ay1 = _fx_aabb(canvas.fixtures[i])
+        a = canvas.fixtures[i]
+        az0, az1 = float(a.elevation), float(a.elevation) + float(a.height)
+        ax0, ay0, ax1, ay1 = _fx_aabb(a)
         for j in range(i + 1, len(canvas.fixtures)):
-            bx0, by0, bx1, by1 = _fx_aabb(canvas.fixtures[j])
+            b = canvas.fixtures[j]
+            bz0, bz1 = float(b.elevation), float(b.elevation) + float(b.height)
+            if min(az1, bz1) - max(az0, bz0) <= 0.5:
+                continue
+            bx0, by0, bx1, by1 = _fx_aabb(b)
             ox = min(ax1, bx1) - max(ax0, bx0)
             oy = min(ay1, by1) - max(ay0, by0)
             assert ox <= 0.5 or oy <= 0.5
