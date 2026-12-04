@@ -4,23 +4,13 @@
 
 ## 🚀 Stage 1 — v1.0 Free Public Launch (Testing Underway)
 
-- [x] Add-on / Plugin Manager (`Dialogs/addon_manager_dialog.py`, `plugins/installer.py`, `plugins/manager.py`) (see **Done** below).
-- [x] Startup Splash Screen (`Dialogs/splash_screen.py`, `Resources/splash.jpeg`) (see **Done** below).
-- [x] Wall drawing tool pre-click hover distance measurements (`geometry/wall_hover_measure.py`, `Canvas/`) (see **Done** below).
+*(No open Stage 1 backlog items — see **Done** below.)*
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch
 
 *Goal: Separate existing Pro features into the private* *`estisketch-pro`* *plugin repository and launch the $99–$149 one-time Pro edition (waste-optimized takeoffs, bid pricing, PDF plan sets, DXF/Excel exports).*
 
-- [x] **Open-Core Plugin Host API \&** **`.esk`** **Extension Passthrough (`EstiSketch`** **public MIT repo):** Build `src/EstiSketch/plugins/` (`PluginContext`, `estisketch.plugins` entry-point \& user plugin folder discovery, menu/action/toolbar/settings/shortcut registration hooks) and non-destructive `<PluginExtensions>` / `extensions/<plugin_id>/` passthrough in `esk_archive.py` / `project_io.py`.
-- [ ] **Decouple \& Separate Existing Pro Modules into** **`estisketch-pro`** **Repo:**
-    - [x] Migrate Material Estimator (`Takeoff/`, `TakeoffEngine/`, `Dialogs/{takeoff_dialog,estimate_materials,manage_materials,estimate_cost}.py`, `Resources/framing.py`, icons, and takeoff unit tests) into sibling `estisketch-pro` wired via `estisketch.plugins`, and extract `format_ft_in` into `measurement_utils.py`.
-    - [ ] When ready for full Stage 2 Pro separation, extract `resolve_stroke_width` (`Printing/print_settings.py` → `Canvas/stroke_utils.py`), `_print_state` \& `content_bounds` (`Printing/print_renderer.py` → `Canvas/export_bounds.py`), and migrate `Printing/` (with `reportlab`) and `floor_plan_generator/` into `estisketch-pro`. (keep in mind that free version should retain basic print/print to pdf)
-- [ ] (`estisketch-pro`) Consolidate `Takeoff/` (`building_takeoff.py`) and `TakeoffEngine/` into one canonical takeoff pipeline with lumber-waste cut-list minimization (`lumber.py`).
-- [ ] (`estisketch-pro`) Cost, Labor \& Markup Pricing Engine (replace `"Coming Soon"` stub in `estimate_cost.py` with editable unit costs, labor rates, waste/tax/overhead/markup rules, and contractor vs. client bid views).
-- [ ] (`estisketch-pro`) DXF import and export (2D floor plan CAD interoperability).
-- [ ] (`estisketch-pro`) Native Excel (`.xlsx`) BOM \& Cost export (CSV/JSON takeoff \& supplier quote CSV already exist).
-- [ ] (`estisketch-pro`) Schedules \& Drawing Tags (formal door/window/room/material schedule tables paired with plan tags `D1`, `W1` across 2D, PDF, DXF, and Excel; opening counts and fixture/material reports already exist).
+- [ ] **Decouple \& Separate Remaining Pro Modules into** **`estisketch-pro`** **Repo:** When ready for full Stage 2 Pro separation, extract `resolve_stroke_width` (`Printing/print_settings.py` → `Canvas/stroke_utils.py`), `_print_state` \& `content_bounds` (`Printing/print_renderer.py` → `Canvas/export_bounds.py`), and migrate `Printing/` (with `reportlab`) and `floor_plan_generator/` into `estisketch-pro` (retaining basic print / print-to-PDF in Free).
 - [ ] (`estisketch-pro`) Custom Wall Assemblies \& Reusable Project Templates UI (save/load custom wall build-ups and prebuilt design templates; `floor_plan_generator/` \& `examples/` already exist).
 - [ ] (`estisketch-pro` candidate) Blender 3D auto-render setup: when opening a model in Blender, automatically configure a camera rig, lighting setup, and complete materials/textures so projects produce polished renders out of the box.
 - [ ] (`estisketch-pro`) Offline-friendly Ed25519 license key verification \& activation UI, Pro CI installers (bundling pinned `EstiSketch` + `estisketch-pro` for Windows/Linux), product website + Merchant of Record checkout (Lemon Squeezy / Paddle), and trade-focused YouTube walkthroughs.
@@ -117,6 +107,14 @@
 - [ ] When trying to place objects in the plan, they snap into a corner far sooner than they should, making it hard to place them where I want them.
 
 ## Done ✅ (latest first)
+
+### Stage 2 (`estisketch-pro`): Unified Takeoff, Cost Pricing, DXF, Excel, and Schedules (2026-12-04)
+
+- [x] **Unified Takeoff Pipeline \& Lumber-Waste Optimization**: Consolidated `Takeoff/building_takeoff.py` and `TakeoffEngine/` into one canonical takeoff pipeline with cut-list packing and waste minimization (`TakeoffEngine/lumber.py`, `tests/test_unified_takeoff_pipeline.py`, `tests/test_lumber_optimization.py`) (2026-12-04).
+- [x] **Cost, Labor \& Markup Pricing Engine + PDF Styling**: Replaced the cost estimation stub with `Pricing/{catalog,engine,exporters}.py` and interactive `Dialogs/estimate_cost.py` supporting unit costs, labor rates, waste/tax/overhead/markup rules, and bid exports, alongside `Exports/pdf_style.py` and `Dialogs/pdf_export_dialog.py` (`tests/test_cost_pricing_engine.py`, `tests/test_pdf_style_and_preview.py`) (2026-12-04).
+- [x] **DXF Import \& Export + Viewer**: Added `Exports/dxf_export.py`, `Exports/dxf_parser.py`, and interactive `Dialogs/dxf_viewer_dialog.py` for 2D CAD interoperability and schedule/plan exports (`tests/test_dxf_viewer_and_import.py`) (2026-12-04).
+- [x] **Native Excel (`.xlsx`) BOM \& Cost Workbooks**: Added multi-sheet `.xlsx` BOM, lumber cut-list, and cost/bid exporters (`Exports/excel_export.py`, `tests/test_excel_export.py`) (2026-12-04).
+- [x] **Schedules \& 2D Drawing Tags**: Added formal door, window, room finish, and material schedule tables paired with synced 2D plan tags (`Schedules/{models,engine,plan_tags,exporters}.py`, `Dialogs/schedules_dialog.py`, `tests/test_schedules_and_tags.py`) (2026-12-04).
 
 ### Stage 1 UX & Plugin Features: Header Menu Reorganization, Add-on Manager, Startup Splash Screen, and Wall Hover Measurements (2026-12-04)
 
