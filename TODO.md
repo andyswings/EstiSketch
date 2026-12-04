@@ -78,6 +78,7 @@
 
 - [ ] Dormer drawing capability (popup/shed dormers and standard gable/hip dormers) *(Free)*.
 - [ ] Add option to display or hide object names in the plan.
+- [ ] Add dark mode
 
 ## ⚡ Stage 7 — v2.0 Paid Major Upgrade
 
