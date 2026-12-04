@@ -355,14 +355,14 @@ HELP_TOPICS: tuple[HelpTopic, ...] = (
         ),
     ),
     HelpTopic(
-        topic_id="printing_and_takeoffs",
-        title="Printing, PDF/SVG Export & Takeoffs",
+        topic_id="printing_and_checks",
+        title="Printing, PDF/SVG Export & Layout Checks",
         category="3D & Export",
         summary=(
-            "Print scaled or tiled plan sets to physical printers, PDF, or SVG, run architectural "
-            "layout checks, and generate material estimates."
+            "Print scaled or tiled plan sets to physical printers, PDF, or SVG, review project "
+            "area summaries, and run architectural layout checks."
         ),
-        keywords=("print", "pdf", "svg", "tiling", "line weight", "takeoff", "materials", "layout check"),
+        keywords=("print", "pdf", "svg", "tiling", "line weight", "summary", "layout check"),
         related_tools=("pointer",),
         sections=(
             HelpSection(
@@ -374,12 +374,11 @@ HELP_TOPICS: tuple[HelpTopic, ...] = (
                 ),
             ),
             HelpSection(
-                title="Layout Checks & Material Takeoffs",
+                title="Project Summary & Layout Checks",
                 body=(
-                    "Run File > Check Architectural Layout... (Ctrl+Shift+L) to inspect door swing, "
-                    "fixture, bathroom, kitchen walkway, stair landing, and primary-suite access rules. "
-                    "Use Manage Materials (Ctrl+M) and Estimate Materials (Ctrl+Shift+M) to configure "
-                    "framing/waste assumptions and review calculated quantities."
+                    "Open File > Project Summary... for room area and linear wall totals, and run "
+                    "File > Check Architectural Layout... (Ctrl+Shift+L) to inspect door swing, "
+                    "fixture, bathroom, kitchen walkway, stair landing, and primary-suite access rules."
                 ),
             ),
         ),
@@ -642,8 +641,6 @@ KEYBOARD_SHORTCUTS: tuple[ShortcutEntry, ...] = (
     ShortcutEntry("Ctrl+O", "Open project (.esk / .xml)", "File & Project", "2D"),
     ShortcutEntry("Ctrl+S / Ctrl+Shift+S", "Save / Save As", "File & Project", "2D"),
     ShortcutEntry("Ctrl+P / Ctrl+E", "Print / Export PDF & SVG", "File & Project", "2D"),
-    ShortcutEntry("Ctrl+M", "Manage Materials & takeoff assumptions", "File & Project", "2D"),
-    ShortcutEntry("Ctrl+Shift+M", "Estimate Materials (Takeoff)", "File & Project", "2D"),
     ShortcutEntry("Ctrl+Shift+L", "Check Architectural Layout", "File & Project", "2D"),
     # 3D Viewport
     ShortcutEntry("V / O / B", "3D Select / Orbit / Paint Material Brush mode", "3D Viewport", "3D"),

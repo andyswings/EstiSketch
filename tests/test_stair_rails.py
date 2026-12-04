@@ -7,11 +7,6 @@ from EstiSketch.Canvas.stair_rail_geometry import (
     stair_rail_length_3d,
     stair_railing_linear_ft
 )
-from EstiSketch.Takeoff.building_takeoff import (
-    generate_stair_takeoff,
-    generate_stair_takeoff_report,
-    get_supplier_quote_items
-)
 
 
 class DummyCanvas:
@@ -149,47 +144,3 @@ def test_spiral_stair_railings():
     world_paths = stair_rail_world_paths(stair)
     assert len(world_paths["left"]) == 1
     assert len(world_paths["right"]) == 1
-
-
-def test_stair_takeoff_and_supplier_quotes():
-    """Verify stair material takeoff report and supplier quote line items."""
-    s1 = Stair()
-    s1.identifier = "STAIR-01"
-    s1.stair_type = "straight"
-    s1.total_run = 143.0
-    s1.total_rise = 106.0
-    s1.has_left_rail = True
-    s1.has_right_rail = True
-
-    s2 = Stair()
-    s2.identifier = "STAIR-02"
-    s2.stair_type = "L-shaped"
-    s2.turn_direction = "right"
-    s2.num_steps = 14
-    s2.tread_depth = 11.0
-    s2.landing_depth = 36.0
-    s2.total_rise = 106.0
-    s2.has_left_rail = True
-    s2.has_right_rail = False
-
-    canvas = DummyCanvas(stairs=[s1, s2])
-    data = generate_stair_takeoff(canvas)
-
-    assert data["stair_count"] == 2
-    assert data["total_steps"] == 28
-    assert data["total_rail_lf"] > 30.0
-    assert data["balusters"] > 90
-    assert data["newel_posts"] >= 6
-    assert data["handrail_12ft_sticks"] >= 3
-
-    report = generate_stair_takeoff_report(canvas)
-    assert "ESTISKETCH STAIR & RAILING MATERIAL TAKEOFF REPORT" in report
-    assert "STAIR-01" in report
-    assert "STAIR-02" in report
-    assert "Balusters" in report
-
-    quote_items = get_supplier_quote_items(canvas, None)
-    descriptions = [item["description"] for item in quote_items]
-    assert any("Molded Handrail" in d for d in descriptions)
-    assert any("Newel Posts" in d for d in descriptions)
-    assert any("Balusters" in d for d in descriptions)

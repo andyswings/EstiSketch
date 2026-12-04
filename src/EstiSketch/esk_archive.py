@@ -56,6 +56,14 @@ def _sanitize_archive_relpath(rel_path: str) -> str:
     return str(posix)
 
 
+def _validate_plugin_id(plugin_id: str) -> str:
+    """Validate a plugin extension namespace identifier for archive paths."""
+    cleaned = str(plugin_id or "").strip()
+    if not cleaned or "/" in cleaned or "\\" in cleaned or ".." in cleaned:
+        raise ValueError(f"Unsafe plugin extension id '{plugin_id}'")
+    return cleaned
+
+
 def _guess_image_ext(image_data: bytes, orig_path: str) -> str:
     if image_data.startswith(b"\x89PNG\r\n\x1a\n"):
         return ".png"
@@ -196,6 +204,19 @@ def save_esk_project(
             zf.writestr(_sanitize_archive_relpath(rel), data)
         for rel, data in sorted(asset_files.items()):
             zf.writestr(_sanitize_archive_relpath(rel), data)
+        raw_ext = getattr(canvas, "plugin_extensions", None)
+        if isinstance(raw_ext, dict):
+            for plugin_id in sorted(raw_ext.keys()):
+                plugin_files = raw_ext[plugin_id]
+                if not isinstance(plugin_files, dict):
+                    continue
+                safe_pid = _validate_plugin_id(plugin_id)
+                for rel_path in sorted(plugin_files.keys()):
+                    payload = plugin_files[rel_path]
+                    if not isinstance(payload, (bytes, bytearray)):
+                        continue
+                    safe_rel = _sanitize_archive_relpath(str(rel_path))
+                    zf.writestr(f"extensions/{safe_pid}/{safe_rel}", bytes(payload))
         if preview_png:
             zf.writestr("preview.png", preview_png)
 
@@ -254,6 +275,19 @@ def open_esk_project(canvas: object, filepath: str | Path) -> tuple[int, int]:
             loaded_sync = json.loads(zf.read("sync/blender_state.json").decode("utf-8"))
             if isinstance(loaded_sync, dict):
                 setattr(canvas, "blender_sync_state", loaded_sync)
+
+        # Restore opaque plugin archive extensions non-destructively
+        restored_ext: dict[str, dict[str, bytes]] = {}
+        for member in sorted(names):
+            if not member.startswith("extensions/") or member.endswith("/"):
+                continue
+            parts = PurePosixPath(_sanitize_archive_relpath(member)).parts
+            if len(parts) < 3 or parts[0] != "extensions":
+                continue
+            pid = _validate_plugin_id(parts[1])
+            rel = "/".join(parts[2:])
+            restored_ext.setdefault(pid, {})[rel] = zf.read(member)
+        setattr(canvas, "plugin_extensions", restored_ext)
 
     materialize_project_assets(canvas)
     return (win_w, win_h)

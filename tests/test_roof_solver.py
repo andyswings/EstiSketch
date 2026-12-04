@@ -2,7 +2,6 @@ import pytest
 import math
 from EstiSketch.roof_components import RoofLine, RoofEdge, Roof, ROOF_LINE_COLORS
 from EstiSketch.Canvas.roof_solver import cluster_and_snap_endpoints, solve_and_clean_roof
-from EstiSketch.Takeoff.building_takeoff import generate_roof_takeoff, extract_walls_from_canvas
 
 
 class DummyWall:
@@ -59,44 +58,6 @@ def test_solve_and_clean_roof():
     assert len(roof.roof_planes) > 0
     total_area = sum(p["area_3d_sqft"] for p in roof.roof_planes)
     assert total_area > 0.0
-
-
-def test_takeoff_integration():
-    class DummyCanvas:
-        def __init__(self):
-            self.walls = [
-                DummyWall("W1", (0, 0), (240, 0)),
-                DummyWall("W2", (240, 0), (240, 360)),
-                DummyWall("W3", (240, 360), (0, 360)),
-                DummyWall("W4", (0, 360), (0, 0))
-            ]
-            self.wall_sets = [self.walls]
-            self.doors = []
-            self.windows = []
-            self.rooms = []
-            roof = Roof(identifier="ROOF-01", pitch_rise=6.0, overhang=24.0)
-            roof.roof_planes = [{"area_3d_sqft": 850.0}]
-            roof.solved_lines = [
-                RoofLine(start=(120, 0), end=(120, 360), line_type="ridge")
-            ]
-            self.roofs = [roof]
-
-    class DummyConfig:
-        ROOF_WASTE_PCT = 10.0
-        ROOF_SHEATHING_THICKNESS = '5/8"'
-        ROOF_SHEATHING_TYPE = 'OSB'
-        ROOF_FRAMING_TYPE = 'truss'
-        ROOF_RAFTER_SPACING_IN = 16.0
-        ROOF_USE_LVL_RIDGE = False
-
-    canvas = DummyCanvas()
-    config = DummyConfig()
-    takeoff = generate_roof_takeoff(canvas, config)
-    
-    assert takeoff['total_net_area_sqft'] == 850.0
-    assert takeoff['total_gross_area_sqft'] == 850.0 * 1.10
-    assert takeoff['total_squares_needed'] == math.ceil((850.0 * 1.10) / 100.0)
-    assert takeoff['total_ridge_lf'] == 30.0
 
 
 def test_solve_marked_wall_roof_preserves_ridge():
@@ -430,41 +391,6 @@ def test_roof_line_canvas_interactions():
     canvas.selected_items = [{"type": "roof_line", "object": rline}]
     canvas.delete_selected()
     assert rline not in roof.manual_lines
-
-
-def test_takeoff_warns_on_empty_roof_points_and_no_fallback():
-    import warnings
-    from EstiSketch.Takeoff.building_takeoff import generate_roof_takeoff
-
-    class DummyEmptyRoofCanvas:
-        def __init__(self):
-            self.wall_sets = []
-            self.walls = []
-            self.doors = []
-            self.windows = []
-            self.rooms = []
-            # Roof with no points at all
-            empty_roof = Roof(identifier="ROOF-EMPTY", pitch_rise=6.0, overhang=12.0)
-            self.roofs = [empty_roof]
-
-    class DummyConfig:
-        ROOF_WASTE_PCT = 10.0
-        ROOF_SHEATHING_THICKNESS = '5/8"'
-        ROOF_SHEATHING_TYPE = 'OSB'
-        ROOF_FRAMING_TYPE = 'truss'
-        ROOF_RAFTER_SPACING_IN = 16.0
-        ROOF_USE_LVL_RIDGE = False
-
-    canvas = DummyEmptyRoofCanvas()
-    config = DummyConfig()
-
-    with warnings.catch_warnings(record=True) as w:
-        warnings.simplefilter("always")
-        result = generate_roof_takeoff(canvas, config)
-        # Verify a warning was raised
-        assert any("no defined geometry points" in str(item.message) for item in w)
-        # Verify it did NOT produce fallback 24x30 / 28x40 sections
-        assert result == {}
 
 
 def test_gable_ridge_overhang_extension_and_retraction():

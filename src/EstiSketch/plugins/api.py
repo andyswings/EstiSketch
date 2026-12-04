@@ -1,0 +1,180 @@
+"""Headless plugin contract and registration context for EstiSketch."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Callable, Protocol
+
+from ..settings_schema import SettingGroup
+
+PLUGIN_API_VERSION: int = 1
+PLUGIN_ENTRY_POINT_GROUP: str = "estisketch.plugins"
+
+VALID_MENU_SECTIONS: tuple[str, ...] = ("file_new", "export", "tools", "plugins")
+
+
+@dataclass(frozen=True)
+class PluginMetadata:
+    """Identity and compatibility metadata declared by an EstiSketch plugin."""
+
+    plugin_id: str
+    name: str
+    version: str
+    description: str = ""
+    api_version: int = PLUGIN_API_VERSION
+
+
+@dataclass(frozen=True)
+class ToolbarButtonSpec:
+    """Declarative specification for a plugin toolbar action button."""
+
+    button_id: str
+    label: str
+    tooltip: str
+    callback: Callable[[object], None]
+    icon_path: str | None = None
+    icon_name: str | None = None
+    order: int = 100
+
+
+@dataclass(frozen=True)
+class MenuItemSpec:
+    """Declarative specification for a plugin entry in the application File menu."""
+
+    action_name: str
+    label: str
+    callback: Callable[..., None]
+    section: str = "tools"
+    order: int = 100
+
+
+@dataclass(frozen=True)
+class ShortcutSpec:
+    """Declarative specification for a plugin keyboard shortcut."""
+
+    key: str
+    callback: Callable[[], None]
+    ctrl: bool = False
+    shift: bool = False
+    alt: bool = False
+    label: str = ""
+    category: str = "Plugins"
+    context: str = "2D"
+
+
+@dataclass
+class PluginContext:
+    """Host context passed to ``EstiSketchPlugin.register`` at startup."""
+
+    app: object | None = None
+    window: object | None = None
+    canvas: object | None = None
+    config: object | None = None
+    api_version: int = PLUGIN_API_VERSION
+    toolbar_buttons: list[ToolbarButtonSpec] = field(default_factory=list)
+    menu_items: list[MenuItemSpec] = field(default_factory=list)
+    shortcuts: list[ShortcutSpec] = field(default_factory=list)
+    settings_groups: list[tuple[str, SettingGroup]] = field(default_factory=list)
+    settings_defaults: dict[str, object] = field(default_factory=dict)
+    help_topics: list[object] = field(default_factory=list)
+
+    def register_toolbar_button(self, spec: ToolbarButtonSpec) -> None:
+        """Register a toolbar button specification."""
+        self.toolbar_buttons.append(spec)
+
+    def register_menu_item(self, spec: MenuItemSpec) -> None:
+        """Register a File menu item specification."""
+        self.menu_items.append(spec)
+
+    def register_shortcut(self, spec: ShortcutSpec) -> None:
+        """Register a global keyboard shortcut specification."""
+        self.shortcuts.append(spec)
+
+    def register_settings_defaults(self, defaults: dict[str, object]) -> None:
+        """Register plugin default configuration keys and apply missing values to config."""
+        self.settings_defaults.update(defaults)
+        if self.config is not None:
+            for key, value in defaults.items():
+                if not hasattr(self.config, key):
+                    setattr(self.config, key, value)
+
+    def register_settings_group(
+        self,
+        page_id: str,
+        group: SettingGroup,
+        defaults: dict[str, object] | None = None,
+    ) -> None:
+        """Register a settings group on a target Settings page alongside optional defaults."""
+        self.settings_groups.append((page_id, group))
+        if defaults:
+            self.register_settings_defaults(defaults)
+
+    def register_help_topic(self, topic: object) -> None:
+        """Register a help topic payload."""
+        self.help_topics.append(topic)
+
+    def save_config(self) -> None:
+        """Persist ``self.config.__dict__`` using EstiSketch user configuration storage."""
+        if self.config is None:
+            return
+        from .. import config as app_config
+
+        data = getattr(self.config, "__dict__", None)
+        if isinstance(data, dict):
+            app_config.save_config(data)
+
+    def get_extension_bytes(self, plugin_id: str, rel_path: str) -> bytes | None:
+        """Read a binary extension payload stored on the active canvas."""
+        if self.canvas is None:
+            return None
+        extensions = getattr(self.canvas, "plugin_extensions", None)
+        if not isinstance(extensions, dict):
+            return None
+        plugin_map = extensions.get(plugin_id)
+        if not isinstance(plugin_map, dict):
+            return None
+        payload = plugin_map.get(rel_path)
+        return bytes(payload) if isinstance(payload, (bytes, bytearray)) else None
+
+    def set_extension_bytes(self, plugin_id: str, rel_path: str, data: bytes) -> None:
+        """Store a binary extension payload on the active canvas for ``.esk`` persistence."""
+        if self.canvas is None:
+            return
+        extensions = getattr(self.canvas, "plugin_extensions", None)
+        if not isinstance(extensions, dict):
+            extensions = {}
+            setattr(self.canvas, "plugin_extensions", extensions)
+        plugin_map = extensions.get(plugin_id)
+        if not isinstance(plugin_map, dict):
+            plugin_map = {}
+            extensions[plugin_id] = plugin_map
+        plugin_map[rel_path] = bytes(data)
+
+    def get_xml_extension(self, plugin_id: str) -> str | None:
+        """Read a string/XML extension payload stored on the active canvas."""
+        if self.canvas is None:
+            return None
+        extensions = getattr(self.canvas, "plugin_xml_extensions", None)
+        if not isinstance(extensions, dict):
+            return None
+        val = extensions.get(plugin_id)
+        return str(val) if val is not None else None
+
+    def set_xml_extension(self, plugin_id: str, payload: str) -> None:
+        """Store a string/XML extension payload on the active canvas."""
+        if self.canvas is None:
+            return
+        extensions = getattr(self.canvas, "plugin_xml_extensions", None)
+        if not isinstance(extensions, dict):
+            extensions = {}
+            setattr(self.canvas, "plugin_xml_extensions", extensions)
+        extensions[plugin_id] = str(payload)
+
+
+class EstiSketchPlugin(Protocol):
+    """Protocol implemented by EstiSketch plugin objects."""
+
+    metadata: PluginMetadata
+
+    def register(self, context: PluginContext) -> None:
+        """Register plugin actions, UI extensions, and defaults on ``context``."""

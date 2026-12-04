@@ -81,3 +81,5 @@ def reset_canvas_content(canvas: Any) -> None:
     canvas.takeoff_state = {
         "assumptions": {}, "overrides": {}, "custom_items": [], "reference": None,
     }
+    canvas.plugin_extensions = {}
+    canvas.plugin_xml_extensions = {}

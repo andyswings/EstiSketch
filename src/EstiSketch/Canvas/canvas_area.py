@@ -212,6 +212,8 @@ class CanvasArea(Gtk.DrawingArea,
         self.overrides_3d = {}
         self.views_3d = {}
         self.blender_sync_state = {}
+        self.plugin_extensions: dict[str, dict[str, bytes]] = {}
+        self.plugin_xml_extensions: dict[str, str] = {}
 
         # Undo/Redo stacks
         self.undo_stack = []

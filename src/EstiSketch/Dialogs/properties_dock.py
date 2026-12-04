@@ -2810,7 +2810,7 @@ class DoorPropertiesWidget(Gtk.Box):
             self.pocket_width_row.set_visible(False)
             return
         from ..geometry.wall_chain import pocket_door_total_width
-        from ..Takeoff.building_takeoff import format_ft_in
+        from ..measurement_utils import format_ft_in
         total_w = pocket_door_total_width(pocket_doors[0].width)
         self.pocket_width_label.set_text(f'{format_ft_in(total_w)} ({total_w:g}")')
         self.pocket_width_row.set_visible(True)

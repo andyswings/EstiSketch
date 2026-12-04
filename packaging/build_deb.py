@@ -140,10 +140,10 @@ Depends: {", ".join(DEPENDENCIES)}
 Recommends: {", ".join(RECOMMENDS)}
 Maintainer: {AUTHOR} <{EMAIL}>
 Description: {DESCRIPTION}
- EstiSketch is a GTK4 architectural drafting and estimation suite for
- designing multi-story 2D floor plans, inspecting real-time 3D models with
- Blender sync, modeling roofs, stairs, and fixtures, generating material
- takeoffs, and exporting scaled PDF/SVG construction prints.
+ EstiSketch is a GTK4 2D/3D architectural drafting suite for designing
+ multi-story 2D floor plans, inspecting real-time 3D models with Blender
+ sync, modeling roofs, stairs, and fixtures, and exporting scaled
+ PDF/SVG construction prints.
 """
     control_path = BUILD_DIR / "DEBIAN/control"
     with open(control_path, "w", encoding="utf-8") as f:
