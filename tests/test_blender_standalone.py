@@ -138,6 +138,17 @@ bpy.context.active_object.name = "UserAddedCube"
 bpy.ops.wm.save_mainfile()
 
 delta_path = os.path.join({sync!r}, "delta.esk-delta.zip")
+upgraded_mats = [m.name for m in bpy.data.materials if m.get("estisketch_procedural")]
+linked_base_mats = [
+    m.name
+    for m in bpy.data.materials
+    if m.get("estisketch_procedural")
+    and m.node_tree
+    and any(
+        n.type == "BSDF_PRINCIPLED" and n.inputs["Base Color"].is_linked
+        for n in m.node_tree.nodes
+    )
+]
 out = {{
     "stats": stats,
     "target_id": target_id,
@@ -147,6 +158,8 @@ out = {{
     "rotated_checked": rotated_checked,
     "delta_exists": os.path.isfile(delta_path),
     "fx_count": len(fx_objs),
+    "upgraded_mats": upgraded_mats,
+    "linked_base_mats": linked_base_mats,
 }}
 print("STANDALONE_PROBE_JSON" + json.dumps(out))
 '''
@@ -195,6 +208,9 @@ def test_blender_factory_startup_standalone_without_hb5_and_live_sync(
     assert out["stats"]["backend"] == "estisketch"
     assert out["stats"]["hb5_fallback"] is (asset_source == "hb5")
     assert out["stats"]["entities"] >= 20
+    assert out["stats"]["materials_upgraded"] >= 5
+    assert len(out["upgraded_mats"]) >= 5
+    assert len(out["linked_base_mats"]) >= 3
     assert out["fx_count"] >= 10
     assert out["rotated_checked"] >= 5
     assert out["delta_exists"] is True

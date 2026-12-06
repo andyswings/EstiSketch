@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::glb_export::export_loaded_asset_to_glb;
-use crate::mesh::{MaterialDef, MaterialStyle, MeshPart, Vertex};
+use crate::mesh::{linear_to_srgb, MaterialDef, MaterialStyle, MeshPart, Vertex};
 use crate::scene_ir::{CustomAssetIR, FixtureIR};
 
 const GLB_MAGIC: u32 = 0x4654_6C67;
@@ -875,7 +875,12 @@ fn extract_gltf_material(mats: Option<&Vec<Value>>, prim: &Value) -> MaterialDef
     {
         for (i, v) in arr.iter().take(4).enumerate() {
             if let Some(f) = v.as_f64() {
-                base_color[i] = f as f32;
+                // glTF stores linear-light RGB; MaterialDef colors are display-referred sRGB.
+                base_color[i] = if i < 3 {
+                    linear_to_srgb(f as f32)
+                } else {
+                    f as f32
+                };
             }
         }
     }

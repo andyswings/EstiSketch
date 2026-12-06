@@ -104,6 +104,7 @@ def _load_sibling_module(module_name: str, filename: str) -> object | None:
     if spec is None or spec.loader is None:
         return None
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = mod
     spec.loader.exec_module(mod)
     return mod
 
@@ -220,6 +221,12 @@ def _schedule_viewport_frame() -> None:
     def _frame() -> None:
         for area in bpy.context.screen.areas:
             if area.type == "VIEW_3D":
+                for space in area.spaces:
+                    if space.type == "VIEW_3D":
+                        try:
+                            space.shading.type = "MATERIAL"
+                        except Exception:
+                            pass
                 for region in area.regions:
                     if region.type == "WINDOW":
                         with bpy.context.temp_override(area=area, region=region):
@@ -364,6 +371,11 @@ def build_standalone_in_blender(
         _move_to_collection(obj, fallback_col)
         built_count += 1
 
+    materials_upgraded = 0
+    mat_mod = _load_sibling_module("estisketch_blender_materials", "blender_materials.py")
+    if mat_mod is not None and hasattr(mat_mod, "upgrade_materials"):
+        materials_upgraded = int(mat_mod.upgrade_materials())  # type: ignore[attr-defined]
+
     bpy.context.view_layer.update()
 
     if save_blend_path:
@@ -389,6 +401,7 @@ def build_standalone_in_blender(
         "objects": built_count,
         "entities": len(grouped_meshes),
         "levels": len(levels_meta),
+        "materials_upgraded": materials_upgraded,
     }
 
 

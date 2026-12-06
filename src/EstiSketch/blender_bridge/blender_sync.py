@@ -27,6 +27,7 @@ from ..components import CustomAsset
 from ..esk_archive import materialize_project_assets
 from ..scene_ir import build_scene_ir_from_canvas
 from ..scene_ir.parsed import INCH_TO_M
+from . import blender_materials
 
 TierKind = Literal["parametric", "override_3d", "custom_asset"]
 
@@ -38,8 +39,10 @@ DEFAULT_UNANCHORED_NAMES: frozenset[str] = frozenset(
 )
 
 _BOOTSTRAP_SCRIPT = '''"""EstiSketch -> Blender glTF sync bootstrap script (MIT)."""
+import importlib.util
 import json
 from pathlib import Path
+import sys
 import bpy
 
 sync_dir = Path(__file__).resolve().parent
@@ -49,6 +52,15 @@ manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=str(glb_path))
+
+mat_helper = sync_dir / "blender_materials.py"
+if mat_helper.is_file():
+    spec = importlib.util.spec_from_file_location("estisketch_blender_materials", mat_helper)
+    if spec is not None and spec.loader is not None:
+        mat_mod = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = mat_mod
+        spec.loader.exec_module(mat_mod)
+        mat_mod.upgrade_materials()
 
 scene = bpy.context.scene
 scene.render.engine = "CYCLES" if hasattr(bpy.types, "CyclesRenderSettings") else "BLENDER_EEVEE"
@@ -147,6 +159,7 @@ def export_gltf_sync_bundle(
 
     bootstrap_path = out / "blender_bootstrap.py"
     bootstrap_path.write_text(_BOOTSTRAP_SCRIPT, encoding="utf-8")
+    blender_materials.copy_into_bundle(out)
 
     setattr(canvas, "blender_sync_state", sync_state)
     return SyncBundleResult(

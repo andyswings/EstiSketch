@@ -151,9 +151,15 @@
 
 ## 🐛 Known Bugs / FIXMEs
 
-- [ ] Adding objects seems to be broken. When I click to add objects from the Object Browser, it doesn't add it to the plan. 
+- [ ] Adding objects to some scenes seems to be broken. When I click to add objects from the Object Browser, it doesn't add it to the plan. Although I can see the preview of that object. I'm not sure if this happens only sometimes or just with certain plans.
 
 ## Done ✅ (latest first)
+
+### Blender Bridge & Studio: sRGB-Linear glTF Export, Procedural Materials & Sky Exposure Calibration (2026-12-05)
+
+- [x] **Fixed washed-out flat-white Blender exports & renders**: Converted `MaterialDef.base_color` from display-referred sRGB to linear light in glTF `baseColorFactor` (and inverse linear→sRGB on glTF asset import) while preserving `estisketch_style`, `estisketch_pattern_scale`, `estisketch_pattern_rotation_deg`, and `estisketch_base_color_srgb` in glTF material `extras` (`rust/crates/estisketch_3d_core/src/{mesh.rs,glb_export.rs,assets.rs}`).
+- [x] **Procedural Blender shader reconstruction**: Added `src/EstiSketch/blender_bridge/blender_materials.py` (`upgrade_materials`) to rebuild node-based brick, siding, shingle, wood/vinyl plank, herringbone/chevron, tile, stone, concrete, carpet, and glass shaders from glTF `extras`, wired it into `estisketch_to_blender.py`, `blender_sync.py`, and `estisketch-pro`'s `BlenderStudio/generator.py`, and switched interactive Blender viewports to `MATERIAL` shading (`tests/test_blender_materials.py`, `tests/test_blender_standalone.py`).
+- [x] **Calibrated Blender Auto-Render Studio physical sky exposure**: Disabled `sky.sun_disc` and tuned `Background` strength (`0.12–0.26`) when using physical sky nodes (`NISHITA`, `MULTIPLE_SCATTERING`, `SINGLE_SCATTERING`) alongside `EstiSketch_Sun`, added elevation-based sun colour tinting and subtle ground plane noise variation (`estisketch-pro/src/estisketch_pro/BlenderStudio/generator.py`, `tests/test_blender_studio.py`).
 
 ### Bug Fixes: Blank 3D Snapshot and Premature Corner Snapping (2026-12-04)
 
