@@ -117,16 +117,16 @@ def test_wall_properties_widget_per_side_controls():
     assert wall.left_color == pytest.approx((0.8, 0.2, 0.1))
 
     w_ui.left_baseboard_check.set_active(True)
-    assert wall.left_baseboard is True
-    assert wall.right_baseboard is False
+    assert wall.left_baseboard
+    assert not wall.right_baseboard
 
     w_ui.on_swap_wall_sides(None)
     assert wall.left_finish == "Vinyl Siding"
     assert wall.right_finish == "Tile"
     assert wall.left_color is None
     assert wall.right_color == pytest.approx((0.8, 0.2, 0.1))
-    assert wall.left_baseboard is False
-    assert wall.right_baseboard is True
+    assert not wall.left_baseboard
+    assert wall.right_baseboard
 
     w_ui.on_clear_right_color(None)
     assert wall.right_color is None

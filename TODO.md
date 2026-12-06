@@ -14,7 +14,8 @@
 - [ ] (`estisketch-pro`) Custom Wall Assemblies \& Reusable Project Templates UI (save/load custom wall build-ups and prebuilt design templates; `floor_plan_generator/` \& `examples/` already exist).
 - [ ] (`estisketch-pro` candidate) Blender 3D auto-render setup: when opening a model in Blender, automatically configure a camera rig, lighting setup, and complete materials/textures so projects produce polished renders out of the box.
 - [ ] (`estisketch-pro`) Offline-friendly Ed25519 license key verification \& activation UI, Pro CI installers (bundling pinned `EstiSketch` + `estisketch-pro` for Windows/Linux), product website + Merchant of Record checkout (Lemon Squeezy / Paddle), and trade-focused YouTube walkthroughs.
-- [ ] Add a lightweight local MCP endpoint to EstiSketch for generating rough framing layouts, room additions, or takeoff queries via natural language.
+- [ ] When estisketch-pro add-on is installed we should swap out the splash screen for one that indicates that the pro version is installed. And we should switch to the Pro icon. When we disable or uninstall the estisketch pro add-on we need to revert both back to the original splash screen and icon for estisketch. (it would probably make sense in this case to ship both with the add-on? or is it better to ship them with the main program and only use them if the user installs pro? Maybe they don't want pro...) In any case I already have these two assets made, I just need to know where to put them.
+
 
 ## 🏗️ Stage 3 — v1.1 Pro Builder Expansion
 
@@ -31,6 +32,7 @@
 - [ ] Auto-heal (detect and fix tiny gaps between near-miss wall endpoints).
 - [ ] Automatic wall join improvements (3-way T-junctions and complex mixed-thickness joins; miter joins \& face-flush snapping already exist).
 - [ ] 3D Asset Library Phases A1–A3 (`docs/3d_asset_library_plan.md`: build `tools/asset_pipeline/`, `manifest.json` v2, expand core catalog from 46 to \~120–150 stylized models `< 10 MB`, auto-projected `"polylines"` 2D symbols, and upgrade `Dialogs/fixture_browser.py` with grid/2D/3D previews, tags, Favorites, and Recents).
+- [ ] Add a lightweight local MCP endpoint to EstiSketch for generating rough framing layouts, room additions, or takeoff queries via natural language.
 
 ### Native Rust Ray Tracing Renderer (estisketch_3d_rt)
 

@@ -3028,24 +3028,16 @@ def build_in_blender(
                     ])
                     cutout_rail_h_in = max(cutout_rail_h_in, rh_in)
             if cutout_rail_paths_in:
-                rail_mat = _get_or_create_stair_material(
-                    "EstiSketch_Stair_Rail", (0.15, 0.15, 0.16, 1.0), metallic=0.6, roughness=0.35
-                )
-                rail_mesh = _build_stair_railing_mesh(
-                    f"CutoutRail_{pr.identifier}",
+                rail_obj = _build_stair_railing_mesh(
+                    f"CutoutRail_{pr.name}_{idx}",
                     cutout_rail_paths_in,
                     cutout_rail_h_in,
                     cx,
                     cy,
+                    rooms_col,
                 )
-                if rail_mesh is not None:
-                    rail_obj = bpy.data.objects.new(
-                        f"CutoutRail_{pr.name}_{idx}", rail_mesh
-                    )
+                if rail_obj is not None:
                     rail_obj["ESTISKETCH_ID"] = pr.identifier
-                    rail_obj.data.materials.append(rail_mat)
-                    rail_obj.color = rail_mat.diffuse_color
-                    rooms_col.objects.link(rail_obj)
 
         if pr.ceiling_type != "none":
             ceil_holes = [h.points for h in holes_for_room if h.cuts_ceiling]
