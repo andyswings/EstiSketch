@@ -9,7 +9,7 @@ from ..geometry.wall_joins import (
     WallJoinSegment,
     collect_wall_corner_joins,
 )
-from ..Printing.print_settings import resolve_stroke_width
+from .stroke_utils import resolve_stroke_width
 from ..scene_ir import (
     compute_cutout_railing_segments,
     compute_stair_footprint_parts,

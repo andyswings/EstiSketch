@@ -85,7 +85,7 @@ def build_file_menu_model(
     save_sec = Gio.Menu()
     save_sec.append("Save", "app.save")
     save_sec.append("Save As", "app.save_as")
-    save_sec.append("Print / Export (PDF / SVG)...", "app.print")
+    save_sec.append("Print / Export PDF...", "app.print")
     menu_model.append_section(None, save_sec)
 
     import_sub = Gio.Menu()
@@ -116,7 +116,6 @@ def build_tools_menu_model(
     menu_model = Gio.Menu()
 
     tools_sec = Gio.Menu()
-    tools_sec.append("Generate Floor Plan...", "app.generate_floor_plan")
     tools_sec.append("Project Summary...", "app.project_summary")
     tools_sec.append("Check Architectural Layout...", "app.layout_checks")
     for spec in by_section["tools"]:

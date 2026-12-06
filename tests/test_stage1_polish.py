@@ -26,7 +26,6 @@ from EstiSketch.components import (  # noqa: E402
     is_layer_on_ground_floor,
 )
 from EstiSketch.file_menu import create_header_menus  # noqa: E402
-from EstiSketch.floor_plan_generator import FloorPlanRequest, generate_floor_plans  # noqa: E402
 from EstiSketch.main import format_window_title  # noqa: E402
 from EstiSketch.scene_ir import build_scene_ir_from_canvas  # noqa: E402
 from EstiSketch.version import APP_DESCRIPTION, __version__  # noqa: E402
@@ -163,31 +162,6 @@ def test_draw_footers_and_scene_ir_restrict_footers_to_ground_floor() -> None:
     assert dock.wall_page.footer_check.get_sensitive() is False
     assert dock.wall_page.symbolic_check.get_sensitive() is False
     assert dock.wall_page.footer_left_combo.get_sensitive() is False
-
-
-def test_two_story_generated_plans_only_have_ground_footers() -> None:
-    """Generated 2-story plans must place wall footers on Level 1 only."""
-    req = FloorPlanRequest(
-        levels=2,
-        bedrooms=3,
-        bathrooms=2.5,
-        garage_cars=2,
-        styles=("craftsman",),
-        options_per_style=2,
-    )
-    plans = generate_floor_plans(req)
-    assert plans
-    for plan in plans:
-        c = plan.canvas
-        all_walls = [w for ws in c.wall_sets for w in ws]  # type: ignore[attr-defined]
-        footer_walls = [w for w in all_walls if getattr(w, "footer", False)]
-        assert footer_walls
-        for w in footer_walls:
-            assert is_layer_on_ground_floor(
-                w.layer_id,
-                c.layers,  # type: ignore[attr-defined]
-                c.levels,  # type: ignore[attr-defined]
-            )
 
 
 def test_format_window_title_variants() -> None:

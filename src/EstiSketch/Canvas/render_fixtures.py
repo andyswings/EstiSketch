@@ -5,7 +5,7 @@ from typing import Optional, Tuple
 import cairo
 
 from ..fixtures_catalog import get_fixture_spec, pack_cabinet_run
-from ..Printing.print_settings import resolve_stroke_width
+from .stroke_utils import resolve_stroke_width
 
 COUNTERTOP_RGB = {
     "quartz": (0.94, 0.94, 0.93),

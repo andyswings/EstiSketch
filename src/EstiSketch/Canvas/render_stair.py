@@ -4,7 +4,7 @@ Stair rendering logic for EstiSketch canvas.
 import math
 import cairo
 from ..components import Stair
-from ..Printing.print_settings import resolve_stroke_width
+from .stroke_utils import resolve_stroke_width
 from .winder_geometry import winder_treads, polygon_centroid, l_stair_layout
 
 

@@ -10,11 +10,10 @@
 
 *Goal: Separate existing Pro features into the private* *`estisketch-pro`* *plugin repository and launch the $99–$149 one-time Pro edition (waste-optimized takeoffs, bid pricing, PDF plan sets, DXF/Excel exports).*
 
-- [ ] **Decouple \& Separate Remaining Pro Modules into** **`estisketch-pro`** **Repo:** When ready for full Stage 2 Pro separation, extract `resolve_stroke_width` (`Printing/print_settings.py` → `Canvas/stroke_utils.py`), `_print_state` \& `content_bounds` (`Printing/print_renderer.py` → `Canvas/export_bounds.py`), and migrate `Printing/` (with `reportlab`) and `floor_plan_generator/` into `estisketch-pro` (retaining basic print / print-to-PDF in Free).
 - [ ] (`estisketch-pro`) Custom Wall Assemblies \& Reusable Project Templates UI (save/load custom wall build-ups and prebuilt design templates; `floor_plan_generator/` \& `examples/` already exist).
-- [ ] (`estisketch-pro` candidate) Blender 3D auto-render setup: when opening a model in Blender, automatically configure a camera rig, lighting setup, and complete materials/textures so projects produce polished renders out of the box.
+- [ ] (`estisketch-pro`) Blender Auto-Render Studio (`BlenderStudio`): optional camera rigs, lighting/sky presets, and render quality bundles on top of **EstiSketch Free's** built-in `Export → 3D Model (.glb)...` and `Open 3D in Blender...` (with procedural materials & live sync).
 - [ ] (`estisketch-pro`) Offline-friendly Ed25519 license key verification \& activation UI, Pro CI installers (bundling pinned `EstiSketch` + `estisketch-pro` for Windows/Linux), product website + Merchant of Record checkout (Lemon Squeezy / Paddle), and trade-focused YouTube walkthroughs.
-- [ ] When estisketch-pro add-on is installed we should swap out the splash screen for one that indicates that the pro version is installed. And we should switch to the Pro icon. When we disable or uninstall the estisketch pro add-on we need to revert both back to the original splash screen and icon for estisketch. (it would probably make sense in this case to ship both with the add-on? or is it better to ship them with the main program and only use them if the user installs pro? Maybe they don't want pro...) In any case I already have these two assets made, I just need to know where to put them.
+- [ ] (`estisketch-pro`) Drop final Pro branding image assets into `estisketch-pro`: place Pro splash image at `estisketch-pro/src/estisketch_pro/Resources/splash_pro.jpeg` (or `.jpg`/`.png`) and Pro app icon at `estisketch-pro/src/estisketch_pro/Icons/estisketch_pro.png` (dynamic startup/runtime branding & revert-on-disable hooks are already wired).
 
 
 ## 🏗️ Stage 3 — v1.1 Pro Builder Expansion
@@ -156,6 +155,11 @@
 *(No open known bugs.)*
 
 ## Done ✅ (latest first)
+
+### Stage 2 Pro Decoupling: Printing, Floor Plan Generator & Dynamic Plugin Branding (2026-12-05)
+
+- [x] **Decoupled & migrated `Printing/` (plus `reportlab`) and `floor_plan_generator/` into `estisketch-pro`**: Extracted shared Free helpers `src/EstiSketch/Canvas/stroke_utils.py` (`resolve_stroke_width`) and `src/EstiSketch/Canvas/export_bounds.py` (`Bounds`, `_print_state`, `content_bounds`), added fit-to-page PyCairo/GTK4 `src/EstiSketch/basic_print.py` (`export_basic_pdf`, `run_basic_print`, `show_basic_print_dialog`) in EstiSketch Free, removed `reportlab` from `pyproject.toml`, and moved `Printing/`, `FloorPlanGenerator/`, and `Dialogs/floor_plan_generator_dialog.py` into `estisketch-pro` with plugin `print_handlers` and `apply_external_plan` integration (`tests/test_basic_print.py`, `estisketch-pro/tests/test_printing.py`, `estisketch-pro/tests/test_floor_plan_generator.py`).
+- [x] **Dynamic Pro/Free splash, app icon & window title branding**: Added `BrandingSpec`, `PluginContext.register_branding` / `active_branding()`, and `discover_startup_branding()` in `src/EstiSketch/plugins/{api.py, manager.py}` plus `Dialogs/splash_screen.py` and `main.py` (`_apply_app_branding`, `_base_app_title`), wired `estisketch-pro`'s `get_branding()` to resolve assets shipped inside `estisketch-pro/src/estisketch_pro/{Resources,Icons}/` (documented in `Resources/README.md`), and ensured disabling or uninstalling the Pro add-on reverts splash, icon, and title cleanly back to Free EstiSketch (`tests/test_splash_screen.py`, `estisketch-pro/tests/test_plugin_integration.py`).
 
 ### Bug Fix: Gable End Triangle Walls & Rim Bands Inherit Wall Colour/Finish (2026-12-05)
 

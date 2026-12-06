@@ -15,6 +15,7 @@ from .. import config as app_config
 from .api import (
     PLUGIN_API_VERSION,
     PLUGIN_ENTRY_POINT_GROUP,
+    BrandingSpec,
     EstiSketchPlugin,
     PluginContext,
     PluginMetadata,
@@ -429,3 +430,50 @@ def set_active_plugin_manager(manager: PluginManager | None) -> None:
     """Set the active process-level ``PluginManager``."""
     global _active_manager
     _active_manager = manager
+
+
+def discover_startup_branding(
+    disabled_plugins: set[str] | None = None,
+    user_plugins_dir: Path | None = None,
+    *,
+    include_entry_points: bool = True,
+    include_user_dir: bool = True,
+) -> BrandingSpec | None:
+    """Inspect enabled plugins for a :class:`BrandingSpec` before main window creation.
+
+    Never calls ``register()`` or creates GTK widgets; only reads ``plugin.get_branding()``
+    or ``plugin.branding`` so the splash screen reflects active Pro branding immediately.
+    """
+    disabled = {str(pid).strip() for pid in (disabled_plugins or set()) if str(pid).strip()}
+    probe = PluginManager()
+    discovered: list[tuple[str, EstiSketchPlugin]] = []
+    if include_entry_points:
+        try:
+            discovered.extend(probe.discover_entry_points())
+        except Exception:
+            pass
+    if include_user_dir:
+        try:
+            discovered.extend(probe.discover_user_plugins(user_plugins_dir))
+        except Exception:
+            pass
+
+    specs: list[BrandingSpec] = []
+    seen_ids: set[str] = set()
+    for _source, plugin in discovered:
+        meta = getattr(plugin, "metadata", None)
+        pid = str(getattr(meta, "plugin_id", "") or "").strip()
+        if not pid or pid in disabled or pid in seen_ids:
+            continue
+        seen_ids.add(pid)
+        try:
+            getter = getattr(plugin, "get_branding", None)
+            cand = getter() if callable(getter) else getattr(plugin, "branding", None)
+        except Exception:
+            continue
+        if isinstance(cand, BrandingSpec):
+            specs.append(cand)
+
+    if not specs:
+        return None
+    return max(specs, key=lambda item: item.priority)

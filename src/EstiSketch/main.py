@@ -31,10 +31,8 @@ from .Dialogs import bug_report_dialog  # noqa: E402
 from .Dialogs import image_export_dialog  # noqa: E402
 from .Dialogs import summary_panel  # noqa: E402
 from .Dialogs import layout_checks_dialog
-from .Dialogs import floor_plan_generator_dialog
 from .Dialogs.file_dialogs import open_file_dialog  # noqa: E402
-from .floor_plan_generator import GeneratedFloorPlan, populate_canvas_from_plan
-from .Printing import print_dialog
+from . import basic_print  # noqa: E402
 from .Canvas import canvas_area
 from .Canvas.project_reset import reset_canvas_content
 from .components import CustomAsset
@@ -45,9 +43,11 @@ from .blender_bridge.live_delta import DeltaWatcher, apply_live_delta
 from . import esk_archive
 from . import native_3d
 from .plugins import (  # noqa: E402
+    BrandingSpec,
     PluginContext,
     PluginManager,
     PluginMetadata,
+    discover_startup_branding,
     set_active_plugin_manager,
 )
 from .View3D import Viewport3DWidget
@@ -137,11 +137,6 @@ class EstimatorApp(Gtk.Application):
         new_action = Gio.SimpleAction.new("new")
         new_action.connect("activate", self.on_new)
         self.add_action(new_action)
-
-        # Auto-populate multi-option / multi-style floor plan generator
-        gen_plan_action = Gio.SimpleAction.new("generate_floor_plan", None)
-        gen_plan_action.connect("activate", self.on_generate_floor_plan)
-        self.add_action(gen_plan_action)
 
         # Print / export PDF
         print_action = Gio.SimpleAction.new("print", None)
@@ -297,9 +292,13 @@ class EstimatorApp(Gtk.Application):
         """Create and present the main application window with optional splash progress."""
         show_splash = bool(getattr(self.config, "SHOW_SPLASH_SCREEN", True))
         self._splash: Optional[SplashScreen] = None
+        disabled_startup = set(getattr(self.config, "DISABLED_PLUGINS", []) or [])
+        startup_branding: BrandingSpec | None = None
         if show_splash:
-            self._splash = SplashScreen(application=self)
-            self._splash.set_progress(0.05, "Starting EstiSketch...")
+            startup_branding = discover_startup_branding(disabled_plugins=disabled_startup)
+            self._splash = SplashScreen(application=self, branding=startup_branding)
+            splash_title = self._splash.app_title
+            self._splash.set_progress(0.05, f"Starting {splash_title}...")
             self._splash.present()
 
         state: dict[str, object] = {}
@@ -378,9 +377,15 @@ class EstimatorApp(Gtk.Application):
             self.window.set_icon_name(None)
             icon_file = Gio.File.new_for_path(icon_path)
             _icon_texture = Gdk.Texture.new_from_file(icon_file)
-            icon_theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
-            icon_theme.add_search_path(os.path.join(os.path.dirname(__file__), "Icons"))
+            display = Gdk.Display.get_default()
+            if display is not None:
+                icon_theme = Gtk.IconTheme.get_for_display(display)
+                icon_theme.add_search_path(os.path.join(os.path.dirname(__file__), "Icons"))
             self.window.set_icon_name("estisketch")
+            Gtk.Window.set_default_icon_name("estisketch")
+        self._base_app_title: str = str(
+            getattr(self.config, "WINDOW_TITLE", "EstiSketch") or "EstiSketch"
+        )
 
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.window.set_child(vbox)
@@ -414,6 +419,49 @@ class EstimatorApp(Gtk.Application):
         self.plugin_manager.load_all(self.plugin_context, disabled_plugins=disabled)
         set_active_plugin_manager(self.plugin_manager)
         self._sync_plugin_actions()
+        self._apply_app_branding()
+
+    def _apply_app_branding(self) -> None:
+        """Apply active plugin branding (title and icon) or revert to Free defaults."""
+        branding = (
+            self.plugin_context.active_branding()
+            if getattr(self, "plugin_context", None) is not None
+            else None
+        )
+        default_title = str(
+            getattr(self.config, "WINDOW_TITLE", "EstiSketch") or "EstiSketch"
+        )
+        if branding is not None and branding.app_title and branding.app_title.strip():
+            self._base_app_title = branding.app_title.strip()
+        else:
+            self._base_app_title = default_title
+        self._update_window_title()
+
+        win = getattr(self, "window", None)
+        if win is None:
+            return
+        display = Gdk.Display.get_default()
+        icon_name = "estisketch"
+        if branding is not None and branding.app_icon_path:
+            icon_file = Path(branding.app_icon_path)
+            if icon_file.is_file():
+                if display is not None:
+                    icon_theme = Gtk.IconTheme.get_for_display(display)
+                    search_paths = set(icon_theme.get_search_path() or ())
+                    icon_dir = str(icon_file.parent)
+                    if icon_dir not in search_paths:
+                        icon_theme.add_search_path(icon_dir)
+                icon_name = (branding.app_icon_name or icon_file.stem).strip() or "estisketch"
+        elif branding is not None and branding.app_icon_name:
+            icon_name = branding.app_icon_name.strip() or "estisketch"
+
+        if icon_name == "estisketch" and display is not None:
+            free_icons_dir = os.path.join(os.path.dirname(__file__), "Icons")
+            icon_theme = Gtk.IconTheme.get_for_display(display)
+            if free_icons_dir not in set(icon_theme.get_search_path() or ()):
+                icon_theme.add_search_path(free_icons_dir)
+        win.set_icon_name(icon_name)
+        Gtk.Window.set_default_icon_name(icon_name)
 
     def reload_plugins(self) -> list[PluginMetadata]:
         """Unload active plugins and reload enabled add-ons live without restart."""
@@ -447,6 +495,7 @@ class EstimatorApp(Gtk.Application):
             toolset_info.get("refresh_plugin_buttons")
         ):
             toolset_info["refresh_plugin_buttons"](self.plugin_context.toolbar_buttons)
+        self._apply_app_branding()
         return loaded
 
     def _init_menu_and_viewport(self, state: dict[str, object]) -> None:
@@ -858,7 +907,11 @@ class EstimatorApp(Gtk.Application):
         win = getattr(self, "window", None)
         if win is None:
             return
-        app_name = str(getattr(self.config, "WINDOW_TITLE", "EstiSketch") or "EstiSketch")
+        app_name = str(
+            getattr(self, "_base_app_title", None)
+            or getattr(self.config, "WINDOW_TITLE", "EstiSketch")
+            or "EstiSketch"
+        )
         win.set_title(
             format_window_title(
                 app_name,
@@ -1274,9 +1327,6 @@ class EstimatorApp(Gtk.Application):
             elif keyname == "l":
                 self.on_layout_checks(None, None)
                 return True
-            elif keyname == "n":
-                self.on_generate_floor_plan(None, None)
-                return True
 
         if self.plugin_context is not None:
             for shortcut in self.plugin_context.shortcuts:
@@ -1322,15 +1372,27 @@ class EstimatorApp(Gtk.Application):
         self.canvas.reset_zoom()
 
     def on_print(self) -> None:
-        """Open the print / PDF export dialog with live preview."""
+        """Open the active plugin print dialog or Free basic print / PDF dialog."""
         name = ""
         if self.current_filepath:
             name = os.path.splitext(os.path.basename(self.current_filepath))[0]
-        print_dialog.show_print_dialog(
+        handler = (
+            self.plugin_context.active_print_handler()
+            if getattr(self, "plugin_context", None) is not None
+            else None
+        )
+        if callable(handler):
+            handler(
+                self.window,
+                self.canvas,
+                name,
+                on_settings_changed=lambda: self.update_dirty_state(True),
+            )
+            return
+        basic_print.show_basic_print_dialog(
             self.window,
             self.canvas,
-            name,
-            on_settings_changed=lambda: self.update_dirty_state(True),
+            default_name=name or "plan",
         )
 
     def on_export_image(self, action: Gio.SimpleAction, parameter: object) -> None:
@@ -1601,31 +1663,28 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("response", lambda d, _r: d.destroy())
         dlg.present()
 
-    def on_generate_floor_plan(self, action: object, parameter: object) -> None:
-        """Open the Multi-Style / Multi-Option Floor Plan Generator dialog."""
-        floor_plan_generator_dialog.show_floor_plan_generator_dialog(
-            self.window,
-            on_apply_plan=self._apply_generated_floor_plan,
-        )
-
-    def _apply_generated_floor_plan(
-        self, plan: GeneratedFloorPlan, save_as: bool
+    def apply_external_plan(
+        self,
+        populate_fn: Callable[[object], None],
+        display_name: str,
+        *,
+        save_as: bool = False,
+        hint: str = "",
     ) -> None:
-        """Load a generated floor plan into the editor (confirming if unsaved)."""
+        """Load a plugin-generated or template plan into the editor safely."""
+
         def _do_load() -> None:
             self._stop_blender_watcher()
-            populate_canvas_from_plan(plan, self.canvas)
+            populate_fn(self.canvas)
             self.canvas.save_state()
             self.current_filepath = None
-            self._project_display_name = f"{plan.style_name} ({plan.variant_name})"
+            self._project_display_name = display_name
             self.update_dirty_state(True)
             self._refresh_sidebar_layers()
             self.viewport_3d.reset_for_new_project(None)
             self.canvas.queue_draw()
-            if hasattr(self.canvas, "update_hint"):
-                self.canvas.update_hint(
-                    f"Loaded {plan.style_name} ({plan.variant_name}, {plan.living_sqft:,.0f} sq ft)"
-                )
+            if hint and hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(hint)
             if save_as:
                 self.show_save_as_dialog()
 
@@ -1639,7 +1698,7 @@ class EstimatorApp(Gtk.Application):
             message_type=Gtk.MessageType.WARNING,
             buttons=Gtk.ButtonsType.NONE,
             text="Unsaved Changes",
-            secondary_text="Replace your current unsaved drawing with the generated floor plan?",
+            secondary_text="Replace your current unsaved drawing with the new floor plan?",
         )
         dlg.add_buttons(
             "Cancel", Gtk.ResponseType.CANCEL,

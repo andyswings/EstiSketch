@@ -7,7 +7,7 @@ from . import wall_room_renderer as wr
 from . import render_fixtures as rf
 from .label_utils import upright_angle
 from .compass import draw_north_arrow
-from ..Printing.print_settings import resolve_stroke_width
+from .stroke_utils import resolve_stroke_width
 
 
 class CanvasDrawMixin:

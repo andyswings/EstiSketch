@@ -1,7 +1,7 @@
 import math
 from typing import Optional
 from .label_utils import upright_angle
-from ..Printing.print_settings import resolve_stroke_width
+from .stroke_utils import resolve_stroke_width
 from ..geometry.arc_wall import (
     arc_opening_cutout,
     arc_wall_point,

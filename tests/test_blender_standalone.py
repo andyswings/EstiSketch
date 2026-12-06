@@ -24,7 +24,7 @@ from EstiSketch.native_3d import is_native_3d_available
 from EstiSketch.project_io import open_project
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-HOUSE1 = REPO_ROOT / "examples" / "demo_houses" / "house1_gable_2bed_1_5bath_1200sqft.xml"
+HOUSE1 = REPO_ROOT / "examples" / "demo_houses" / "2_bed_1.5_bath_1200-sq-ft.esk"
 
 
 def test_config_default_blender_asset_source() -> None:

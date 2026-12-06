@@ -24,7 +24,6 @@ from EstiSketch.components import (  # noqa: E402
     Wall,
     Window,
 )
-from EstiSketch.floor_plan_generator.builder import PlanCanvas  # noqa: E402
 from EstiSketch.geometry.design_checks import (  # noqa: E402
     bathroom_clearance_violations,
     bathroom_enclosure_violations,
@@ -719,7 +718,7 @@ def test_half_hip_and_flush_tie_in_against_taller_wall() -> None:
     assert abs(min(pt[0] for seg in ridges for pt in seg) - 240.0) < 1e-6
 
     # 2. Full CanvasRoofEventsMixin -> SceneIR 3D solver verification
-    canvas = PlanCanvas()
+    canvas = CanvasArea(SimpleNamespace(**config.DEFAULT_SETTINGS))
     canvas.levels = [lvl1, lvl2]
     canvas.layers = [lyr1, lyr2]
     canvas.active_layer_id = lyr1.id

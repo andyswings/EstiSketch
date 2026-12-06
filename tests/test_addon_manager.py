@@ -316,12 +316,13 @@ def test_file_menu_exposes_addon_manager_and_dialog_constructs(tmp_path: Path) -
     file_actions = _extract_menu_actions(menus.file_button.get_popover().get_menu_model())
     assert "app.import_blueprint" in file_actions
     assert "app.export_glb" in file_actions
+    assert "app.open_in_blender" in file_actions
     assert "app.print" in file_actions
     assert "app.addon_manager" not in file_actions
 
     tools_actions = _extract_menu_actions(menus.tools_button.get_popover().get_menu_model())
     assert "app.layout_checks" in tools_actions
-    assert "app.generate_floor_plan" in tools_actions
+    assert "app.generate_floor_plan" not in tools_actions
 
     dlg = AddonManagerDialog(
         parent=None,

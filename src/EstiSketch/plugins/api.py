@@ -62,6 +62,17 @@ class ShortcutSpec:
     context: str = "2D"
 
 
+@dataclass(frozen=True)
+class BrandingSpec:
+    """Optional application branding override supplied by an enabled plugin."""
+
+    app_title: str | None = None
+    splash_image_path: str | None = None
+    app_icon_path: str | None = None
+    app_icon_name: str | None = None
+    priority: int = 0
+
+
 @dataclass
 class PluginContext:
     """Host context passed to ``EstiSketchPlugin.register`` at startup."""
@@ -77,6 +88,8 @@ class PluginContext:
     settings_groups: list[tuple[str, SettingGroup]] = field(default_factory=list)
     settings_defaults: dict[str, object] = field(default_factory=dict)
     help_topics: list[object] = field(default_factory=list)
+    branding: list[BrandingSpec] = field(default_factory=list)
+    print_handlers: list[tuple[int, Callable[..., object]]] = field(default_factory=list)
 
     def register_toolbar_button(self, spec: ToolbarButtonSpec) -> None:
         """Register a toolbar button specification."""
@@ -112,6 +125,31 @@ class PluginContext:
     def register_help_topic(self, topic: object) -> None:
         """Register a help topic payload."""
         self.help_topics.append(topic)
+
+    def register_branding(self, spec: BrandingSpec) -> None:
+        """Register an application branding override (splash image, title, icon)."""
+        self.branding.append(spec)
+
+    def active_branding(self) -> BrandingSpec | None:
+        """Return the highest-priority registered :class:`BrandingSpec`, if any."""
+        if not self.branding:
+            return None
+        return max(self.branding, key=lambda item: item.priority)
+
+    def register_print_handler(
+        self,
+        handler: Callable[..., object],
+        priority: int = 0,
+    ) -> None:
+        """Register a custom Print / Export dialog handler overriding basic print."""
+        self.print_handlers.append((int(priority), handler))
+
+    def active_print_handler(self) -> Callable[..., object] | None:
+        """Return the highest-priority registered print handler, if any."""
+        if not self.print_handlers:
+            return None
+        _prio, handler = max(self.print_handlers, key=lambda item: item[0])
+        return handler
 
     def save_config(self) -> None:
         """Persist ``self.config.__dict__`` using EstiSketch user configuration storage."""

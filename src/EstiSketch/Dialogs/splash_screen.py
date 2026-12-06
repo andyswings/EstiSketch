@@ -9,11 +9,16 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, Gtk  # noqa: E402
 
+from ..plugins.api import BrandingSpec  # noqa: E402
 from ..version import APP_DESCRIPTION, __version__  # noqa: E402
 
 
-def get_splash_image_path() -> Path:
-    """Return the filesystem path to the bundled startup splash image."""
+def get_splash_image_path(override_path: Path | str | None = None) -> Path:
+    """Return the filesystem path to the active startup splash image."""
+    if override_path:
+        candidate = Path(override_path)
+        if candidate.is_file():
+            return candidate
     return Path(__file__).resolve().parent.parent / "Resources" / "splash.jpeg"
 
 
@@ -64,21 +69,33 @@ _SPLASH_CSS = b"""
 class SplashScreen(Gtk.Window):
     """Undecorated startup splash window showing image, metadata, and progress bar."""
 
-    def __init__(self, application: Gtk.Application | None = None) -> None:
+    def __init__(
+        self,
+        application: Gtk.Application | None = None,
+        *,
+        branding: BrandingSpec | None = None,
+    ) -> None:
         """Create the splash window.
 
         Args:
             application: Optional owning ``Gtk.Application`` instance.
+            branding: Optional plugin branding override (title, splash image, icon).
         """
         super().__init__(application=application)
-        self.set_title("EstiSketch")
+        app_title = (
+            branding.app_title.strip()
+            if branding is not None and branding.app_title and branding.app_title.strip()
+            else "EstiSketch"
+        )
+        self._app_title: str = app_title
+        self.set_title(app_title)
         self.set_decorated(False)
         self.set_resizable(False)
         self.set_default_size(560, -1)
         self.add_css_class("splash-window")
 
         self._fraction: float = 0.0
-        self._status_text: str = "Starting EstiSketch..."
+        self._status_text: str = f"Starting {app_title}..."
 
         display = Gdk.Display.get_default()
         if display is not None:
@@ -89,11 +106,25 @@ class SplashScreen(Gtk.Window):
                 provider,
                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
             )
+            if branding is not None and branding.app_icon_path:
+                icon_file = Path(branding.app_icon_path)
+                if icon_file.is_file():
+                    icon_theme = Gtk.IconTheme.get_for_display(display)
+                    search_paths = set(icon_theme.get_search_path() or ())
+                    icon_dir = str(icon_file.parent)
+                    if icon_dir not in search_paths:
+                        icon_theme.add_search_path(icon_dir)
+                    icon_name = (branding.app_icon_name or icon_file.stem).strip()
+                    if icon_name:
+                        self.set_icon_name(icon_name)
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         self.set_child(root)
 
-        img_path = get_splash_image_path()
+        img_path = get_splash_image_path(
+            branding.splash_image_path if branding is not None else None
+        )
+        self._splash_image_path: Path = img_path
         if img_path.is_file():
             picture = Gtk.Picture.new_for_file(Gio.File.new_for_path(str(img_path)))
             picture.set_can_shrink(True)
@@ -108,7 +139,7 @@ class SplashScreen(Gtk.Window):
 
         header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         header.set_valign(Gtk.Align.CENTER)
-        title_label = Gtk.Label(label="EstiSketch")
+        title_label = Gtk.Label(label=app_title)
         title_label.set_xalign(0.0)
         title_label.set_hexpand(True)
         title_label.add_css_class("splash-title")
@@ -136,6 +167,16 @@ class SplashScreen(Gtk.Window):
         self._progress_bar.add_css_class("splash-progress")
         self._progress_bar.set_fraction(0.0)
         body.append(self._progress_bar)
+
+    @property
+    def app_title(self) -> str:
+        """Active application title shown on the splash window."""
+        return self._app_title
+
+    @property
+    def splash_image_path(self) -> Path:
+        """Resolved filesystem path of the rendered splash image."""
+        return self._splash_image_path
 
     @property
     def progress(self) -> float:

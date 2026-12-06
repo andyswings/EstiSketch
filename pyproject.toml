@@ -24,9 +24,6 @@ dependencies = [
     "numpy",
 ]
 
-[project.optional-dependencies]
-pdf-takeoff = ["reportlab"]
-
 [project.scripts]
 estisketch = "EstiSketch.main:main"
 

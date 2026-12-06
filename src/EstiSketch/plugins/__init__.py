@@ -5,6 +5,7 @@ from __future__ import annotations
 from .api import (
     PLUGIN_API_VERSION,
     PLUGIN_ENTRY_POINT_GROUP,
+    BrandingSpec,
     EstiSketchPlugin,
     MenuItemSpec,
     PluginContext,
@@ -16,12 +17,14 @@ from .manager import (
     PluginLoadError,
     PluginManager,
     PluginRecord,
+    discover_startup_branding,
     get_active_plugin_manager,
     get_user_plugins_dir,
     set_active_plugin_manager,
 )
 
 __all__ = [
+    "BrandingSpec",
     "EstiSketchPlugin",
     "MenuItemSpec",
     "PLUGIN_API_VERSION",
@@ -33,6 +36,7 @@ __all__ = [
     "PluginRecord",
     "ShortcutSpec",
     "ToolbarButtonSpec",
+    "discover_startup_branding",
     "get_active_plugin_manager",
     "get_user_plugins_dir",
     "set_active_plugin_manager",

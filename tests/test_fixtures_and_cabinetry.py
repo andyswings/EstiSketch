@@ -38,7 +38,7 @@ from EstiSketch.Canvas.render_fixtures import draw_fixture_preview_icon, draw_fi
 from EstiSketch.Dialogs.fixture_browser import FixtureBrowserDialog, KitchenLayoutDialog
 from EstiSketch.Dialogs.layers_panel import LayersPanel
 from EstiSketch.Dialogs.properties_dock import PropertiesDock
-from EstiSketch.Printing.print_renderer import PrintSettings, export_svg
+from EstiSketch.basic_print import export_basic_pdf
 from EstiSketch.project_io import open_project, save_project
 
 
@@ -301,10 +301,12 @@ def test_cairo_three_pass_masking_and_svg_export(tmp_path):
     icon_surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 40, 40)
     draw_fixture_preview_icon(cairo.Context(icon_surf), "toilet", 40, 40)
 
-    # SVG export succeeds cleanly with fixtures present
-    svg_path = tmp_path / "fixtures_export.svg"
-    export_svg(canvas, PrintSettings(), str(svg_path))
-    assert svg_path.exists() and svg_path.stat().st_size > 100
+    # Basic PDF export succeeds cleanly with fixtures present
+    pdf_path = tmp_path / "fixtures_export.pdf"
+    export_basic_pdf(canvas, pdf_path)
+    assert pdf_path.exists()
+    assert pdf_path.read_bytes().startswith(b"%PDF-")
+    assert pdf_path.stat().st_size > 100
 
 
 def test_dialogs_properties_dock_layers_and_xml_roundtrip(tmp_path):
