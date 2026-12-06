@@ -1545,6 +1545,7 @@ class DemoReplayController:
         if not self._cursor_visible and not self._paused and abs(self._speed - 1.0) < 1e-3:
             return
 
+        cr.new_path()
         if self._cursor_visible:
             cx, cy = self._model_to_device(self._cursor_model)
 
@@ -1554,6 +1555,7 @@ class DemoReplayController:
                 radius = 5.0 + 19.0 * u
                 alpha = 0.75 * (1.0 - u)
                 cr.save()
+                cr.new_path()
                 cr.set_source_rgba(0.10, 0.55, 0.92, alpha)
                 cr.set_line_width(2.0)
                 cr.arc(cx, cy, radius, 0, 2.0 * math.pi)
@@ -1578,6 +1580,7 @@ class DemoReplayController:
                 }
                 badge = badge_map.get(snap_type, snap_type.title())
                 cr.save()
+                cr.new_path()
                 cr.set_source_rgba(0.08, 0.68, 0.48, 0.85)
                 cr.set_line_width(2.0)
                 cr.arc(cx, cy, 8.0, 0, 2.0 * math.pi)

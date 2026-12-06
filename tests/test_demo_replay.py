@@ -365,3 +365,41 @@ def test_playback_controls_and_timestamp_report() -> None:
     assert "Act 2: 22.00s" in report
     assert "Act 3:  8.50s" in report
     assert "01:07.5" in report
+
+
+def test_compass_and_demo_overlay_do_not_connect_stray_line() -> None:
+    """Compass rose and demo cursor rings must clear Cairo paths before arc() calls."""
+    import cairo
+
+    from EstiSketch.Canvas.compass import draw_north_arrow
+
+    surface = cairo.ImageSurface(cairo.Format.ARGB32, 1000, 600)
+    cr = cairo.Context(surface)
+    cr.set_source_rgb(1.0, 1.0, 1.0)
+    cr.paint()
+
+    # Draw compass rose in top-right; it must not leave an active current point.
+    draw_north_arrow(cr, 952.0, 64.0, 28.0, 0.0, show_degree_label=True)
+    assert cr.has_current_point() is False
+
+    # Even if a caller leaves an active current point at (950, 60), the overlay
+    # must clear it before drawing click/snap arcs around (300, 300).
+    canvas = _HeadlessCanvasStub()
+    app = _HeadlessAppStub(canvas)
+    ctrl = demo_replay.DemoReplayController(app, FARMHOUSE_ESK, speed=1.0)
+    ctrl._cursor_visible = True
+    ctrl._cursor_model = canvas.device_to_model(300.0, 300.0, 2.0)
+    ctrl._click_pulse_age = 0.05
+    canvas.snap_type = "endpoint"
+
+    cr.move_to(950.0, 60.0)
+    ctrl._draw_canvas_overlay(cr, 1000, 600)
+    surface.flush()
+
+    # Midpoint between (950, 60) and (300, 300) is (625, 180) — far outside
+    # both compass and cursor, so it must stay pure white (0xFF, 0xFF, 0xFF).
+    stride = surface.get_stride()
+    data = surface.get_data()
+    off = 180 * stride + 625 * 4
+    b, g, r = data[off], data[off + 1], data[off + 2]
+    assert (r, g, b) == (255, 255, 255)
