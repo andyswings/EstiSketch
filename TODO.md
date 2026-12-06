@@ -156,6 +156,10 @@
 
 ## Done ✅ (latest first)
 
+### Bug Fix: Hamburger Menu "Exit" Action Does Nothing (2026-12-05)
+
+- [x] **Fixed hamburger menu `Exit` failing to close EstiSketch**: `EstimatorApp.on_exit` (`src/EstiSketch/main.py`) previously called `self.window.emit("close-request")`, which in GTK4 invokes signal handlers without closing the window when the handler returns `False`. Switched to `win.close()` (with fallback to `self.quit()` when no window exists) so `on_close_request` runs and closes/shuts down cleanly (`tests/test_stage1_polish.py`).
+
 ### Stage 2 Pro Decoupling: Printing, Floor Plan Generator & Dynamic Plugin Branding (2026-12-05)
 
 - [x] **Decoupled & migrated `Printing/` (plus `reportlab`) and `floor_plan_generator/` into `estisketch-pro`**: Extracted shared Free helpers `src/EstiSketch/Canvas/stroke_utils.py` (`resolve_stroke_width`) and `src/EstiSketch/Canvas/export_bounds.py` (`Bounds`, `_print_state`, `content_bounds`), added fit-to-page PyCairo/GTK4 `src/EstiSketch/basic_print.py` (`export_basic_pdf`, `run_basic_print`, `show_basic_print_dialog`) in EstiSketch Free, removed `reportlab` from `pyproject.toml`, and moved `Printing/`, `FloorPlanGenerator/`, and `Dialogs/floor_plan_generator_dialog.py` into `estisketch-pro` with plugin `print_handlers` and `apply_external_plan` integration (`tests/test_basic_print.py`, `estisketch-pro/tests/test_printing.py`, `estisketch-pro/tests/test_floor_plan_generator.py`).

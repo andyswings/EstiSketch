@@ -2368,9 +2368,13 @@ class EstimatorApp(Gtk.Application):
         self.config.RECENT_FILES = self.recent_files
         config.save_config(self.config.__dict__)
 
-    def on_exit(self, action: Gio.SimpleAction, parameter) -> None:
-        """Handle exit action."""
-        self.window.emit("close-request")
+    def on_exit(self, action: Gio.SimpleAction | None, parameter: object = None) -> None:
+        """Handle exit action by requesting a clean GTK4 window close."""
+        win = getattr(self, "window", None)
+        if win is not None:
+            win.close()
+        else:
+            self.quit()
 
     def on_close_request(self, window: Gtk.Window) -> bool:
         """

@@ -11,7 +11,7 @@ import gi
 import pytest
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, Gtk  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from EstiSketch import config  # noqa: E402
 from EstiSketch.Canvas import canvas_area  # noqa: E402
@@ -26,7 +26,7 @@ from EstiSketch.components import (  # noqa: E402
     is_layer_on_ground_floor,
 )
 from EstiSketch.file_menu import create_header_menus  # noqa: E402
-from EstiSketch.main import format_window_title  # noqa: E402
+from EstiSketch.main import EstimatorApp, format_window_title  # noqa: E402
 from EstiSketch.scene_ir import build_scene_ir_from_canvas  # noqa: E402
 from EstiSketch.version import APP_DESCRIPTION, __version__  # noqa: E402
 
@@ -218,3 +218,41 @@ def test_version_exposed_in_about_help_and_menu() -> None:
     actions = _extract_menu_actions(popover.get_menu_model())
     assert "app.about" in actions
     assert "app.help" in actions
+    assert "app.exit" in actions
+
+
+def test_app_menu_exit_calls_window_close() -> None:
+    """Hamburger Exit calls Gtk.Window.close() (not emit('close-request')) or quit()."""
+    _require_gtk_display()
+
+    menus = create_header_menus(Gtk.Application())
+    popover = menus.app_button.get_popover()
+    assert isinstance(popover, Gtk.PopoverMenu)
+    assert "app.exit" in _extract_menu_actions(popover.get_menu_model())
+
+    win = Gtk.Window()
+    close_requests: list[bool] = []
+    win.connect("close-request", lambda _w: (close_requests.append(True), False)[1])
+    win.present()
+    assert win in Gtk.Window.get_toplevels()
+    assert win.get_visible() is True
+
+    quit_calls: list[bool] = []
+    fake_app = SimpleNamespace(window=win, quit=lambda: quit_calls.append(True))
+    try:
+        EstimatorApp.on_exit(fake_app, None, None)  # type: ignore[arg-type]
+
+        ctx = GLib.MainContext.default()
+        while ctx.pending():
+            ctx.iteration(False)
+
+        assert close_requests == [True]
+        assert win not in Gtk.Window.get_toplevels()
+        assert win.get_visible() is False
+        assert quit_calls == []
+    finally:
+        win.destroy()
+
+    fake_no_win = SimpleNamespace(window=None, quit=lambda: quit_calls.append(True))
+    EstimatorApp.on_exit(fake_no_win, None, None)  # type: ignore[arg-type]
+    assert quit_calls == [True]
