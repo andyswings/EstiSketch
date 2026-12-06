@@ -164,6 +164,7 @@ class EstimatorApp(Gtk.Application):
         self._demo_replay_path: Optional[str] = demo_replay_path
         self._demo_speed: float = float(demo_speed)
         self._demo_exit_on_finish: bool = bool(demo_exit_on_finish)
+        self._demo_mode_active: bool = False
         self._demo_controller: object | None = None
         self._suppress_tool_popups: bool = False
         # Remember where the current project is saved
@@ -999,10 +1000,14 @@ class EstimatorApp(Gtk.Application):
             GLib.source_remove(self._autosave_timer_id)
             self._autosave_timer_id = None
 
+    def _is_demo_active(self) -> bool:
+        """Return True when CLI or GUI-triggered demo replay is active."""
+        return self._demo_replay_path is not None or self._demo_mode_active
+
     def _configure_autosave_timer(self) -> None:
         """Start or reschedule the periodic auto-save timer from settings."""
         self._stop_autosave_timer()
-        if self._demo_replay_path is not None:
+        if self._is_demo_active():
             return
         if not getattr(self.config, "ENABLE_AUTO_SAVE", True):
             return
@@ -1042,7 +1047,7 @@ class EstimatorApp(Gtk.Application):
 
     def _check_crash_recovery(self) -> bool:
         """Check at startup for orphaned auto-save snapshots and prompt recovery."""
-        if self._demo_replay_path is not None:
+        if self._is_demo_active():
             return False
         entries = self.autosave_manager.find_recoverable_sessions()
         if not entries or not self.window:
@@ -1585,16 +1590,33 @@ class EstimatorApp(Gtk.Application):
             self._suppress_tool_popups = False
 
     def _start_demo_replay(self) -> bool:
-        """Launch the automated promo demo controller after the window presents."""
+        """Launch automated promo demo playback via the ``estisketch-demo-studio`` plugin."""
         if self._demo_replay_path is None:
             return False
-        from .demo_replay import DemoReplayController
+        launcher = getattr(self, "_demo_studio_launcher", None)
+        if callable(launcher):
+            self._demo_controller = launcher(
+                self._demo_replay_path,
+                speed=self._demo_speed,
+                exit_on_finish=self._demo_exit_on_finish,
+            )
+            return False
+        try:
+            from estisketch_demo_studio.replay import DemoReplayConfig, DemoReplayController
+        except ImportError:
+            warnings.warn(
+                "estisketch-demo-studio plugin is not installed or enabled; "
+                "cannot run --demo-replay.",
+                UserWarning,
+            )
+            return False
 
         controller = DemoReplayController(
             self,
             self._demo_replay_path,
             speed=self._demo_speed,
             exit_on_finish=self._demo_exit_on_finish,
+            config=DemoReplayConfig(show_canvas_status_pill=True),
         )
         self._demo_controller = controller
         controller.start()
@@ -2502,7 +2524,7 @@ class EstimatorApp(Gtk.Application):
         Returns True to block the default close behavior while awaiting
         user input, or False to allow the window to close immediately.
         """
-        if self._demo_replay_path is not None:
+        if self._is_demo_active():
             ctrl = getattr(self, "_demo_controller", None)
             if ctrl is not None and hasattr(ctrl, "abort"):
                 ctrl.abort()
@@ -2600,7 +2622,7 @@ class EstimatorApp(Gtk.Application):
         Merges window and sidebar layout state into the loaded user settings
         and persists them via ``config.save_config``.
         """
-        if self._demo_replay_path is not None:
+        if self._is_demo_active():
             return
         # Collect values to save
         layout_data = {
@@ -2638,7 +2660,7 @@ class EstimatorApp(Gtk.Application):
         the canvas is dirty. Returns True to block the default close behavior,
         or False to allow the window to close immediately.
         """
-        if self._demo_replay_path is not None:
+        if self._is_demo_active():
             ctrl = getattr(self, "_demo_controller", None)
             if ctrl is not None and hasattr(ctrl, "abort"):
                 ctrl.abort()
@@ -2706,7 +2728,7 @@ class EstimatorApp(Gtk.Application):
         self._stop_autosave_timer()
         self._stop_blender_watcher()
         self.autosave_manager.clear_session_autosave()
-        if self._demo_replay_path is None:
+        if not self._is_demo_active():
             self.config.RECENT_FILES = self.recent_files
             config.save_config(self.config.__dict__)
         Gtk.Application.do_shutdown(self)

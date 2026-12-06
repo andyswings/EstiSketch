@@ -156,9 +156,9 @@
 
 ## Done ✅ (latest first)
 
-### Feature: Automated Promo Demo Mode (`--demo-replay`) (2026-12-05)
+### Feature: Automated Promo Demo Studio Plugin (`estisketch-demo-studio` & `--demo-replay`) (2026-12-05)
 
-- [x] **Hands-free 3-act Automated Promo Demo mode (`--demo-replay`)**: Implemented `src/EstiSketch/demo_replay.py` (`DemoReplayController`, `load_demo_snapshot`, `order_walls_into_chains`, `order_fixtures_spatially`, `build_demo_choreography`, `format_timestamp_report`) wired via `--demo-replay [path/to/plan.esk]` (defaulting to `examples/demo_houses/simple_two_story_colonial.esk`), `--demo-speed`, and `--demo-exit-on-finish` in `src/EstiSketch/main.py` (`parse_cli_args`, `EstimatorApp`, `show_export_glb_dialog`, `select_tool_for_demo`), plus device-space virtual pointer/snap overlay hook in `src/EstiSketch/Canvas/canvas_draw.py` and camera/roof helpers in `src/EstiSketch/View3D/viewport.py`. Drives Act 1 2D floor plan drafting (~36.8s), Act 2 native Rust 3D camera orbit & roof toggle exploration (~22.0s), and Act 3 File/Export menu & native `.glb` export dialog showcase (~8.5s) at 60 FPS with `Space` pause/resume, `Up`/`Down` speed controls, `Escape` abort, and startup prompt suppression (`tests/test_demo_replay.py`).
+- [x] **Extracted Automated Promo Demo into standalone plugin repo `estisketch-demo-studio` with floating GUI & speed controls**: Moved the 3-act choreography engine out of core into `/home/andrew/Documents/Python_Projects/estisketch-demo-studio` (`replay.py`, `studio_window.py`, `plugin.py`) with a floating GTK4 Demo Studio controller window (plan picker/browser, Play/Pause/Restart/Stop, jump-to-Act 1/2/3, live `0.25×`–`4.0×` speed slider & presets, per-act target durations, Clean Capture Mode, and copyable timestamp breakdown), symlinked into `~/.config/estisketch/plugins/estisketch_demo_studio`. Core EstiSketch retains minimal hooks in `src/EstiSketch/main.py` (`parse_cli_args`, `--demo-replay`, `_demo_studio_launcher`), `src/EstiSketch/Canvas/canvas_draw.py` (`_demo_overlay_draw`), `src/EstiSketch/Canvas/compass.py` (`cr.new_path()` path hygiene fix), and `src/EstiSketch/View3D/viewport.py` (`tests/test_demo_hooks.py`, `estisketch-demo-studio/tests/test_demo_studio.py`).
 
 ### Bug Fix: Hamburger Menu "Exit" Action Does Nothing (2026-12-05)
 
