@@ -1275,6 +1275,12 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
                     z_peak=z_peak,
                     thickness=pw.width,
                     level_id=pw.level_id,
+                    wall_id=pw.identifier,
+                    left_finish=pw.left_finish,
+                    right_finish=pw.right_finish,
+                    left_color=pw.left_color,
+                    right_color=pw.right_color,
+                    exterior_finish=pw.exterior_finish,
                 )
             )
 

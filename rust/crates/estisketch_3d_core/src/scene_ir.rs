@@ -159,6 +159,16 @@ pub struct GableInfillIR {
     pub finish: String,
     #[serde(default)]
     pub level_id: String,
+    #[serde(default)]
+    pub color: Option<RgbColor>,
+    #[serde(default)]
+    pub left_finish: String,
+    #[serde(default)]
+    pub right_finish: String,
+    #[serde(default)]
+    pub left_color: Option<RgbColor>,
+    #[serde(default)]
+    pub right_color: Option<RgbColor>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -189,6 +199,10 @@ pub struct RimBandIR {
     pub footprint_m: Vec<Point2D>,
     pub z_bottom_m: f64,
     pub height_m: f64,
+    #[serde(default)]
+    pub finish: String,
+    #[serde(default)]
+    pub color: Option<RgbColor>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

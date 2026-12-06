@@ -3114,10 +3114,13 @@ def build_in_blender(
     for pw in project.walls:
         if pw.exterior_wall and not pw.symbolic and pw.level_id not in ext_mat_by_level:
             lf, rf = _resolve_wall_side_finishes(pw)
-            use_fin = rf if rf.lower() != "drywall" else lf
-            if use_fin.lower() != "drywall":
+            if rf.lower() != "drywall":
+                use_fin, use_col = rf, pw.right_color
+            else:
+                use_fin, use_col = lf, pw.left_color
+            if use_fin.lower() != "drywall" or use_col is not None:
                 ext_mat_by_level[pw.level_id] = _get_or_create_wall_finish_material(
-                    use_fin, None, surface_materials
+                    use_fin, use_col, surface_materials
                 )
 
     roof_count = 0
@@ -3131,7 +3134,28 @@ def build_in_blender(
         for i_idx, infill in enumerate(solved.gable_infills):
             infill_lvl = level_by_id.get(infill.level_id, lvl)
             walls_col = level_cols[infill_lvl.id]["walls"]
-            infill_mat = ext_mat_by_level.get(infill_lvl.id)
+            lf_in = infill.left_finish or "Drywall"
+            rf_in = infill.right_finish or "Drywall"
+            if rf_in.lower() != "drywall":
+                infill_fin, infill_col = rf_in, infill.right_color
+            elif lf_in.lower() != "drywall":
+                infill_fin, infill_col = lf_in, infill.left_color
+            elif infill.exterior_finish:
+                infill_fin = infill.exterior_finish
+                infill_col = (
+                    infill.right_color if infill.right_color is not None else infill.left_color
+                )
+            elif infill.right_color is not None:
+                infill_fin, infill_col = rf_in, infill.right_color
+            elif infill.left_color is not None:
+                infill_fin, infill_col = lf_in, infill.left_color
+            else:
+                infill_fin, infill_col = "", None
+            infill_mat = (
+                _get_or_create_wall_finish_material(infill_fin, infill_col, surface_materials)
+                if infill_fin or infill_col is not None
+                else ext_mat_by_level.get(infill_lvl.id)
+            )
             infill_obj = _build_gable_infill_mesh(
                 f"GableInfill_{r_idx}_{i_idx}",
                 infill,

@@ -14,6 +14,7 @@ from .parsed import (
     ParsedWall,
     Point2D,
     Point3D,
+    RgbColor,
     parse_estisketch_canvas,
     parse_estisketch_xml,
 )
@@ -98,6 +99,44 @@ def _seg_id(base_id: str, seg_idx: int, total_segs: int) -> str:
     if total_segs <= 1:
         return base_id
     return f"{base_id}__seg_{seg_idx}"
+
+
+def _resolve_exterior_finish_and_color(
+    left_finish: str,
+    right_finish: str,
+    left_color: RgbColor | None,
+    right_color: RgbColor | None,
+    exterior_finish: str,
+    fallback_finish: str = "Drywall",
+) -> tuple[str, RgbColor | None]:
+    """Select the exterior-side finish name and RGB tint for a wall, gable, or rim band."""
+    lf = left_finish or "Drywall"
+    rf = right_finish or "Drywall"
+    ext = exterior_finish or ""
+    lf_dry = lf.lower() == "drywall"
+    rf_dry = rf.lower() == "drywall"
+
+    if lf_dry and not rf_dry:
+        return (rf, right_color)
+    if rf_dry and not lf_dry:
+        return (lf, left_color)
+
+    if ext:
+        ext_low = ext.lower()
+        if rf.lower() == ext_low:
+            return (rf, right_color)
+        if lf.lower() == ext_low:
+            return (lf, left_color)
+        if lf_dry and rf_dry:
+            return (ext, right_color if right_color is not None else left_color)
+
+    if right_color is not None:
+        return (rf or fallback_finish, right_color)
+    if left_color is not None:
+        return (lf or fallback_finish, left_color)
+    if not rf_dry:
+        return (rf, None)
+    return (ext or fallback_finish, None)
 
 
 def build_scene_ir(project: ParsedProject) -> SceneIR:
@@ -457,6 +496,14 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
 
         infills_ir: list[GableInfillIR] = []
         for infill in solved.gable_infills:
+            infill_fin, infill_col = _resolve_exterior_finish_and_color(
+                infill.left_finish,
+                infill.right_finish,
+                infill.left_color,
+                infill.right_color,
+                infill.exterior_finish,
+                ext_siding or "Drywall",
+            )
             infills_ir.append(
                 GableInfillIR(
                     p_start_m=inches_to_blender_xy(
@@ -467,8 +514,13 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                     z_base_m=infill.z_base * INCH_TO_M,
                     z_peak_m=infill.z_peak * INCH_TO_M,
                     thickness_m=max(0.02, infill.thickness * INCH_TO_M),
-                    finish=ext_siding or "Drywall",
+                    finish=infill_fin,
                     level_id=infill.level_id,
+                    color=infill_col,
+                    left_finish=infill.left_finish,
+                    right_finish=infill.right_finish,
+                    left_color=infill.left_color,
+                    right_color=infill.right_color,
                 )
             )
         roofs_ir.append(
@@ -561,6 +613,14 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
 
         polys = compute_mitered_strip_polygons(segs)
         for pw, s_idx, e_idx in seg_ranges:
+            rim_fin, rim_col = _resolve_exterior_finish_and_color(
+                pw.left_finish,
+                pw.right_finish,
+                pw.left_color,
+                pw.right_color,
+                pw.exterior_finish,
+                ext_siding or "Drywall",
+            )
             seg_polys = [poly for poly in polys[s_idx:e_idx] if len(poly) >= 3]
             for p_idx, poly in enumerate(seg_polys):
                 rim_bands_ir.append(
@@ -570,6 +630,8 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                         footprint_m=poly,
                         z_bottom_m=z_bot_m,
                         height_m=height_m,
+                        finish=rim_fin,
+                        color=rim_col,
                     )
                 )
 

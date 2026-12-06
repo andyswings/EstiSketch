@@ -1,4 +1,7 @@
+import json
 import os
+from pathlib import Path
+import struct
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -12,12 +15,15 @@ gi.require_version("Gdk", "4.0")
 import cairo  # noqa: E402
 from gi.repository import Gdk  # noqa: E402
 
-from EstiSketch import config  # noqa: E402
+from EstiSketch import config, native_3d  # noqa: E402
 from EstiSketch.Canvas import canvas_area  # noqa: E402
 from EstiSketch.Canvas.wall_room_renderer import draw_walls  # noqa: E402
 from EstiSketch.Dialogs.properties_dock import WallPropertiesWidget  # noqa: E402
 from EstiSketch.components import Wall  # noqa: E402
+from EstiSketch.roof_components import Roof, RoofEdge  # noqa: E402
 from EstiSketch.project_io import save_project, open_project  # noqa: E402
+from EstiSketch.scene_ir.builder import build_scene_ir, diff_scene_ir  # noqa: E402
+from EstiSketch.scene_ir.parsed import parse_estisketch_canvas  # noqa: E402
 
 
 def _make_canvas():
@@ -146,3 +152,94 @@ def test_draw_walls_renders_per_side_accents():
     styled.right_baseboard = True
 
     assert _render(plain) != _render(styled)
+
+
+def test_gable_infill_and_rim_band_inherit_wall_colors(tmp_path: Path) -> None:
+    """Gable end triangles and rim bands inherit host wall finishes and colours."""
+    c = _make_canvas()
+    lid = c.active_layer_id
+    sky_blue = (0.45, 0.65, 0.88)
+    crimson = (0.78, 0.18, 0.22)
+
+    pts = [(0.0, 0.0), (240.0, 0.0), (240.0, 180.0), (0.0, 180.0)]
+    walls = []
+    for idx in range(4):
+        w = Wall(
+            pts[idx],
+            pts[(idx + 1) % 4],
+            width=6.0,
+            height=96.0,
+            exterior_wall=True,
+            identifier=f"w-gable-{idx}",
+            layer_id=lid,
+        )
+        w.left_finish = "Drywall"
+        w.right_finish = "Hardie Lap Siding"
+        w.exterior_finish = "Hardie Lap Siding"
+        w.right_color = sky_blue
+        walls.append(w)
+    c.wall_sets = [walls]
+
+    edges = [
+        RoofEdge(wall_identifier=walls[0].identifier, edge_type="eave", pitch_rise=6.0),
+        RoofEdge(wall_identifier=walls[1].identifier, edge_type="gable", pitch_rise=6.0),
+        RoofEdge(wall_identifier=walls[2].identifier, edge_type="eave", pitch_rise=6.0),
+        RoofEdge(wall_identifier=walls[3].identifier, edge_type="gable", pitch_rise=6.0),
+    ]
+    c.roofs = [
+        Roof(
+            identifier="roof-gable-1",
+            edges=edges,
+            roof_type="gable",
+            ridge_lines=[((0.0, 90.0), (240.0, 90.0))],
+            pitch_rise=6.0,
+            overhang=12.0,
+            layer_id=lid,
+        )
+    ]
+
+    ir1 = build_scene_ir(parse_estisketch_canvas(c))
+    assert len(ir1.roofs) == 1
+    assert len(ir1.roofs[0].gable_infills) == 2
+    for infill in ir1.roofs[0].gable_infills:
+        assert infill.finish == "Hardie Lap Siding"
+        assert infill.color == pytest.approx(sky_blue)
+        assert infill.right_color == pytest.approx(sky_blue)
+
+    if native_3d.is_native_3d_available():
+        glb_path = tmp_path / "gable.glb"
+        session = native_3d.create_native_session()
+        session.load_scene(ir1.to_json())
+        session.export_glb(str(glb_path))
+        data = glb_path.read_bytes()
+        json_len = struct.unpack_from("<I", data, 12)[0]
+        doc = json.loads(data[20:20 + json_len])
+        gable_nodes = [
+            n for n in doc["nodes"]
+            if n.get("extras", {}).get("sub_part") == "GableInfill"
+        ]
+        assert gable_nodes
+        gable_mat_indices = {
+            prim["material"]
+            for node in gable_nodes
+            for prim in doc["meshes"][node["mesh"]]["primitives"]
+        }
+        gable_srgb = [
+            tuple(doc["materials"][i]["extras"]["estisketch_base_color_srgb"][:3])
+            for i in gable_mat_indices
+        ]
+        assert any(
+            all(abs(a - b) < 1e-4 for a, b in zip(col, sky_blue))
+            for col in gable_srgb
+        ), f"Expected sky_blue in {gable_srgb}"
+
+    # Repainting one gable wall updates the SceneIR delta and gable infill color
+    walls[1].right_color = crimson
+    ir2 = build_scene_ir(parse_estisketch_canvas(c))
+    delta = diff_scene_ir(ir1, ir2)
+    assert len(delta.roofs) == 1
+    colors = {infill.color for infill in delta.roofs[0].gable_infills}
+    assert any(
+        col is not None and all(abs(a - b) < 1e-4 for a, b in zip(col, crimson))
+        for col in colors
+    )
