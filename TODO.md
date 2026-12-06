@@ -14,6 +14,7 @@
 - [ ] (`estisketch-pro`) Custom Wall Assemblies \& Reusable Project Templates UI (save/load custom wall build-ups and prebuilt design templates; `floor_plan_generator/` \& `examples/` already exist).
 - [ ] (`estisketch-pro` candidate) Blender 3D auto-render setup: when opening a model in Blender, automatically configure a camera rig, lighting setup, and complete materials/textures so projects produce polished renders out of the box.
 - [ ] (`estisketch-pro`) Offline-friendly Ed25519 license key verification \& activation UI, Pro CI installers (bundling pinned `EstiSketch` + `estisketch-pro` for Windows/Linux), product website + Merchant of Record checkout (Lemon Squeezy / Paddle), and trade-focused YouTube walkthroughs.
+- [ ] Add a lightweight local MCP endpoint to EstiSketch for generating rough framing layouts, room additions, or takeoff queries via natural language.
 
 ## 🏗️ Stage 3 — v1.1 Pro Builder Expansion
 
@@ -30,6 +31,52 @@
 - [ ] Auto-heal (detect and fix tiny gaps between near-miss wall endpoints).
 - [ ] Automatic wall join improvements (3-way T-junctions and complex mixed-thickness joins; miter joins \& face-flush snapping already exist).
 - [ ] 3D Asset Library Phases A1–A3 (`docs/3d_asset_library_plan.md`: build `tools/asset_pipeline/`, `manifest.json` v2, expand core catalog from 46 to \~120–150 stylized models `< 10 MB`, auto-projected `"polylines"` 2D symbols, and upgrade `Dialogs/fixture_browser.py` with grid/2D/3D previews, tags, Favorites, and Recents).
+
+### Native Rust Ray Tracing Renderer (estisketch_3d_rt)
+
+#### Target Window: After EstiSketch 1.0 & EstiSketch Pro 1.0 release, prior to EstiSketch 2.0.
+
+*Architecture Policy: Keep estisketch_3d_gl (OpenGL) as the real-time interactive 3D viewport and keep blender_bridge (estisketch_to_blender.py, Live Sync, and .glb export) fully intact as the advanced/studio Cycles workflow. Introduce estisketch_3d_rt as a zero-dependency, one-click photo rendering option for users without Blender installed.*
+
+#### Milestone v1.1.1 — Shared Scene Acceleration & Geometry Prep (estisketch_3d_core)
+
+- [ ] Audit Mesh & Material Buffers (mesh.rs, materials.rs): Expose clean, read-only slice access to triangle positions, normals, UVs, indices, and full PBR parameters (base color/texture, roughness, metallic, emission, and glass transmission) for ray-tracing consumption.
+- [ ] Implement Shared BVH Acceleration (rust/crates/estisketch_3d_core/src/bvh.rs): Build a Surface Area Heuristic (SAH) Bounding Volume Hierarchy over mesher.rs structural geometry and loaded .glb assets (assets.rs).
+- [ ] Upgrade 3D Viewport Picking (picking.rs): Route existing 3D viewport ray-cast object selection through the new BVH for near-instant picking on complex multi-story plans.
+- [ ] Unit & Benchmark Tests: Add ray-mesh intersection accuracy and BVH build/traversal benchmarks against qa_test_plans/.
+
+#### Milestone v1.1.2 — Core CPU Path Tracer (estisketch_3d_rt)
+
+- [ ] Scaffold rust/crates/estisketch_3d_rt: Register the new crate in rust/Cargo.toml depending on estisketch_3d_core and rayon for multi-core CPU tile parallelism.
+- [ ] Camera Synchronization: Reuse camera projection and transform math from estisketch_3d_gl/src/camera.rs so rendered images match the active 3D viewport framing pixel-for-pixel.
+- [ ] Physical Sun & Sky Lighting: Implement a Hosek-Wilkie or Preetham procedural sky dome linked to EstiSketch's compass/north orientation and configurable sun elevation/azimuth.
+- [ ] Direct Lighting & PBR Shader Evaluation:
+- [ ] Implement Cook-Torrance microfacet BRDF (Lambertian diffuse + GGX specular) with texture UV sampling.
+- [ ] Implement shadow rays for directional sunlight and interior emissive light fixtures.
+- [ ] Add transparent shadow-ray attenuation for architectural glass (openings.rs windows/doors and shower enclosures) so sunlight enters interiors cleanly without expensive caustics.
+
+#### Milestone v1.1.3 — Global Illumination & Interior Architectural Realism
+
+- [ ] Multi-Bounce Path Tracing: Support configurable bounce depth (default 3–4 bounces) with cosine-weighted hemisphere and GGX importance sampling for indirect diffuse/specular bounce light.
+- [ ] Window Light Portals / Next Event Estimation (NEE): Extract exterior window/opening bounds from openings.rs to guide interior indirect rays toward natural light entry points and reduce indoor variance.
+- [ ] Tone Mapping & Color Pipeline: Add ACES Filmic / AgX tone mapping, exposure control, and linear-to-sRGB gamma encoding so bright exterior views do not clip interior shadows.
+- [ ] Visual Regression Suite: Render reference thumbnails for key qa_test_plans/ scenes (e.g., 01_tiny_studio_cabin.esk, 16_two_story_open_to_below_foyer.esk) to verify lighting and material parity.
+
+#### Milestone v1.1.4 — PyO3 Tile Streaming & GTK 4 Photo Render UI
+
+- [ ] Async Tile Renderer in estisketch_3d_py: Render in 32×32 or 64×64 pixel tiles across rayon worker threads with a thread-safe progress/framebuffer handle and cancellation flag so the GTK 4 main thread remains responsive.
+- [ ] Build PhotoRenderDialog (src/EstiSketch/View3D/):
+- [ ] Add a "Render Image" action alongside "Open in Blender" in the 3D toolbar (View3D/editor.py / View3D/viewport.py).
+- [ ] Stream progressive tile updates into a Gtk.Picture / Gdk.Texture preview widget with live sample counter, elapsed time, and Cancel button.
+- [ ] Add quality presets: Draft (32 spp), Standard (128 spp), and Presentation (512 spp), plus resolution selectors (1080p, 1440p, 4K) and PNG/JPEG export.
+- [ ] Expose sun angle/time-of-day and exposure controls directly in the render dialog.
+
+#### Milestone v1.1.5 — Denoising & Cross-Platform Packaging Polish
+
+- [ ] Auxiliary AOV Buffers: Output first-hit Albedo and World Normal buffers alongside the beauty pass.
+- [ ] Optional Intel Open Image Denoise (oidn) Integration: Wire oidn behind a Cargo feature flag (--features denoiser) to denoise low-sample renders in seconds.
+- [ ] Packaging & CI Verification: Bundle any required native denoiser libraries in packaging/build_pyinstaller_appimage.sh, packaging/build_deb.py, packaging/build_windows_installer.ps1, and packaging/qa_packaging.py.
+- [ ] Documentation & Release Notes: Document native rendering vs. Blender Cycles workflows in help_content.py and README.md.
 
 ## 🤖 Stage 4 — v1.2 Dual-Mode AI \& Credit Add-On
 
@@ -104,7 +151,7 @@
 
 ## 🐛 Known Bugs / FIXMEs
 
-*(No open known bugs.)*
+- [ ] Adding objects seems to be broken. When I click to add objects from the Object Browser, it doesn't add it to the plan. 
 
 ## Done ✅ (latest first)
 
