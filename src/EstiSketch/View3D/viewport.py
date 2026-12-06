@@ -1015,6 +1015,104 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session.set_time_of_day(float(scale.get_value()))
             self._gl_area.queue_render()
 
+    def is_ready_for_camera(self) -> bool:
+        """Return True when the native 3D session is initialized without GL errors."""
+        return self._session is not None and self._gl_error is None
+
+    def demo_reset_camera_preset(self, preset: str = "iso") -> bool:
+        """Reset camera to Orbit mode and apply a named preset for automated playback."""
+        session = self._session
+        if session is None or self._gl_error is not None:
+            return False
+        if self._walk_btn.get_active():
+            self._select_btn.set_active(True)
+        session.set_camera_mode("orbit")
+        session.set_camera_preset(preset)
+        self._gl_area.queue_render()
+        return True
+
+    def demo_step_camera(
+        self,
+        *,
+        orbit_dx: float = 0.0,
+        orbit_dy: float = 0.0,
+        pan_dx: float = 0.0,
+        pan_dy: float = 0.0,
+        zoom_delta: float = 0.0,
+    ) -> bool:
+        """Apply incremental orbit, pan, and zoom deltas (pixels / wheel steps) to 3D camera."""
+        session = self._session
+        if session is None or self._gl_error is not None:
+            return False
+        if orbit_dx != 0.0 or orbit_dy != 0.0:
+            session.orbit_drag(float(orbit_dx), float(orbit_dy))
+        if pan_dx != 0.0 or pan_dy != 0.0:
+            session.pan_drag(float(pan_dx), float(pan_dy))
+        if zoom_delta != 0.0:
+            session.zoom_scroll(float(zoom_delta))
+        self._gl_area.queue_render()
+        return True
+
+    def demo_set_auto_hide_roofs(self, enabled: bool) -> None:
+        """Toggle auto-hide roofs button and native renderer state."""
+        flag = bool(enabled)
+        if self._auto_hide_btn.get_active() != flag:
+            self._auto_hide_btn.set_active(flag)
+        if self._session is not None:
+            self._session.set_auto_hide_roofs(flag)
+            if self._gl_error is None:
+                self._gl_area.queue_render()
+
+    def demo_set_dollhouse_level(self, level_id: str | None) -> None:
+        """Select a dollhouse level filter (or ``None`` for all levels) in 3D view."""
+        self._updating_dropdowns = True
+        try:
+            if level_id and level_id in self._level_ids:
+                self._level_combo.set_selected(self._level_ids.index(level_id))
+            elif self._level_ids:
+                self._level_combo.set_selected(0)
+        finally:
+            self._updating_dropdowns = False
+        if self._session is not None:
+            self._session.set_dollhouse_level(level_id or None)
+            if self._gl_error is None:
+                self._gl_area.queue_render()
+
+    def demo_set_render_style(self, style: str = "textured") -> None:
+        """Select visual render style (``textured``, ``clay``, ``sketch``, ``xray``)."""
+        styles = ["textured", "clay", "sketch", "xray"]
+        norm = style.lower()
+        if norm in styles:
+            self._updating_dropdowns = True
+            try:
+                self._style_combo.set_selected(styles.index(norm))
+            finally:
+                self._updating_dropdowns = False
+            if self._session is not None:
+                self._session.set_render_style(norm)
+                if self._gl_error is None:
+                    self._gl_area.queue_render()
+
+    def demo_set_time_of_day(self, hour: float) -> None:
+        """Set sun daylight hour (`6.0` to `20.0`) on the 3D HUD slider."""
+        clamped = max(6.0, min(20.0, float(hour)))
+        self._sun_scale.set_value(clamped)
+
+    def demo_set_roofs_visible(self, visible: bool) -> None:
+        """Toggle visibility on all canvas roofs and immediately resync the 3D scene."""
+        flag = bool(visible)
+        for roof in getattr(self._canvas, "roofs", []) or []:
+            roof.visible = flag
+        if hasattr(self._canvas, "emit"):
+            self._canvas.emit("content-changed")
+        if hasattr(self._canvas, "queue_draw"):
+            self._canvas.queue_draw()
+        self.sync_from_canvas()
+
+    def demo_set_hud_message(self, message: str) -> None:
+        """Display a concise status pill message in the 3D viewport."""
+        self._set_hud_message(message)
+
     def get_view_state(self) -> dict[str, object]:
         """Return serialized 3D viewport camera/style settings for `views.json`."""
         presets = ["iso", "top", "front", "back", "left", "right"]

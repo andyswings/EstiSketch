@@ -142,6 +142,14 @@ class CanvasDrawMixin:
         # Draw interactive compass rose overlay in device coordinates.
         self.draw_compass_rose(cr, width, height)
 
+        demo_overlay = getattr(self, "_demo_overlay_draw", None)
+        if callable(demo_overlay):
+            cr.save()
+            try:
+                demo_overlay(cr, width, height)
+            finally:
+                cr.restore()
+
     def _compass_geometry(
             self,
             width: Optional[float] = None,

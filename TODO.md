@@ -156,6 +156,10 @@
 
 ## Done ✅ (latest first)
 
+### Feature: Automated Promo Demo Mode (`--demo-replay`) (2026-12-05)
+
+- [x] **Hands-free 3-act Automated Promo Demo mode (`--demo-replay`)**: Implemented `src/EstiSketch/demo_replay.py` (`DemoReplayController`, `load_demo_snapshot`, `order_walls_into_chains`, `order_fixtures_spatially`, `build_demo_choreography`, `format_timestamp_report`) wired via `--demo-replay [path/to/plan.esk]` (defaulting to `examples/demo_houses/simple_two_story_colonial.esk`), `--demo-speed`, and `--demo-exit-on-finish` in `src/EstiSketch/main.py` (`parse_cli_args`, `EstimatorApp`, `show_export_glb_dialog`, `select_tool_for_demo`), plus device-space virtual pointer/snap overlay hook in `src/EstiSketch/Canvas/canvas_draw.py` and camera/roof helpers in `src/EstiSketch/View3D/viewport.py`. Drives Act 1 2D floor plan drafting (~36.8s), Act 2 native Rust 3D camera orbit & roof toggle exploration (~22.0s), and Act 3 File/Export menu & native `.glb` export dialog showcase (~8.5s) at 60 FPS with `Space` pause/resume, `Up`/`Down` speed controls, `Escape` abort, and startup prompt suppression (`tests/test_demo_replay.py`).
+
 ### Bug Fix: Hamburger Menu "Exit" Action Does Nothing (2026-12-05)
 
 - [x] **Fixed hamburger menu `Exit` failing to close EstiSketch**: `EstimatorApp.on_exit` (`src/EstiSketch/main.py`) previously called `self.window.emit("close-request")`, which in GTK4 invokes signal handlers without closing the window when the handler returns `False`. Switched to `win.close()` (with fallback to `self.quit()` when no window exists) so `on_close_request` runs and closes/shuts down cleanly (`tests/test_stage1_polish.py`).

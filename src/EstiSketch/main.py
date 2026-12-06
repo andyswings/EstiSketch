@@ -53,6 +53,56 @@ from .plugins import (  # noqa: E402
 from .View3D import Viewport3DWidget
 from types import SimpleNamespace
 
+DEFAULT_DEMO_REPLAY_PATH = "examples/demo_houses/simple_two_story_colonial.esk"
+
+
+def parse_cli_args(argv: list[str]) -> SimpleNamespace:
+    """Parse EstiSketch CLI flags (``--version``, ``--demo-replay``, ``--demo-speed``)."""
+    show_version = False
+    demo_replay_path: str | None = None
+    demo_speed = 1.0
+    demo_exit_on_finish = False
+
+    idx = 0
+    n = len(argv)
+    while idx < n:
+        arg = argv[idx]
+        if arg in ("--version", "-V"):
+            show_version = True
+        elif arg == "--demo-replay":
+            if idx + 1 < n and not argv[idx + 1].startswith("-"):
+                demo_replay_path = argv[idx + 1]
+                idx += 1
+            else:
+                demo_replay_path = DEFAULT_DEMO_REPLAY_PATH
+        elif arg.startswith("--demo-replay="):
+            raw_val = arg.split("=", 1)[1].strip()
+            demo_replay_path = raw_val or DEFAULT_DEMO_REPLAY_PATH
+        elif arg == "--demo-speed":
+            if idx + 1 < n:
+                try:
+                    demo_speed = float(argv[idx + 1])
+                except ValueError:
+                    demo_speed = 1.0
+                idx += 1
+        elif arg.startswith("--demo-speed="):
+            try:
+                demo_speed = float(arg.split("=", 1)[1].strip())
+            except ValueError:
+                demo_speed = 1.0
+        elif arg == "--demo-exit-on-finish":
+            demo_exit_on_finish = True
+        idx += 1
+
+    demo_speed = max(0.25, min(8.0, float(demo_speed)))
+    return SimpleNamespace(
+        show_version=show_version,
+        demo_replay_path=demo_replay_path,
+        demo_speed=demo_speed,
+        demo_exit_on_finish=demo_exit_on_finish,
+    )
+
+
 def format_window_title(
     app_name: str,
     filepath: str | None = None,
@@ -92,15 +142,30 @@ class EstimatorApp(Gtk.Application):
     including startup, activation, and shutdown phases. It handles file
     operations, UI construction, and application state management.
     """
-    def __init__(self, config_constants: SimpleNamespace) -> None:
+    def __init__(
+        self,
+        config_constants: SimpleNamespace,
+        *,
+        demo_replay_path: Optional[str] = None,
+        demo_speed: float = 1.0,
+        demo_exit_on_finish: bool = False,
+    ) -> None:
         """
         Initialize the application.
 
         Args:
             config_constants: Configuration constants loaded from the config file.
+            demo_replay_path: Optional project path for automated promo demo replay mode.
+            demo_speed: Playback speed multiplier for demo replay mode.
+            demo_exit_on_finish: Whether to exit automatically once demo playback finishes.
         """
         super().__init__(application_id="com.example.estimator")
         self.config = config_constants
+        self._demo_replay_path: Optional[str] = demo_replay_path
+        self._demo_speed: float = float(demo_speed)
+        self._demo_exit_on_finish: bool = bool(demo_exit_on_finish)
+        self._demo_controller: object | None = None
+        self._suppress_tool_popups: bool = False
         # Remember where the current project is saved
         self.current_filepath = None
         self._project_display_name: Optional[str] = None
@@ -290,7 +355,9 @@ class EstimatorApp(Gtk.Application):
 
     def do_activate(self) -> None:
         """Create and present the main application window with optional splash progress."""
-        show_splash = bool(getattr(self.config, "SHOW_SPLASH_SCREEN", True))
+        show_splash = bool(getattr(self.config, "SHOW_SPLASH_SCREEN", True)) and (
+            self._demo_replay_path is None
+        )
         self._splash: Optional[SplashScreen] = None
         disabled_startup = set(getattr(self.config, "DISABLED_PLUGINS", []) or [])
         startup_branding: BrandingSpec | None = None
@@ -323,6 +390,8 @@ class EstimatorApp(Gtk.Application):
             if self._splash is not None:
                 self._splash.close()
                 self._splash = None
+            if self._demo_replay_path is not None:
+                GLib.timeout_add(350, self._start_demo_replay)
 
         steps: list[tuple[float, str, Callable[[], None]]] = [
             (0.18, "Creating drafting workspace...", step_workspace),
@@ -653,12 +722,12 @@ class EstimatorApp(Gtk.Application):
 
         def on_add_fixture_toggled(toggle_button):
             on_btn_toggled("add_fixture", toggle_button, TOGGLE_BTNS)
-            if toggle_button.get_active():
+            if toggle_button.get_active() and not self._suppress_tool_popups:
                 open_fixture_browser()
 
         def on_add_kitchen_layout_toggled(toggle_button):
             on_btn_toggled("add_kitchen_layout", toggle_button, TOGGLE_BTNS)
-            if toggle_button.get_active():
+            if toggle_button.get_active() and not self._suppress_tool_popups:
                 open_kitchen_layout_dialog()
 
         def on_draw_cabinet_run_toggled(toggle_button):
@@ -742,7 +811,10 @@ class EstimatorApp(Gtk.Application):
         main_paned.set_start_child(self.workspace_paned)
         self.main_paned = main_paned
 
-        if getattr(self.config, "SHOW_PROPERTIES_PANEL", False):
+        show_props = bool(getattr(self.config, "SHOW_PROPERTIES_PANEL", False)) or (
+            self._demo_replay_path is not None
+        )
+        if show_props:
             self.properties_dock = PropertiesDock(self.canvas, self.config)
             self.canvas.properties_dock = self.properties_dock
 
@@ -930,6 +1002,8 @@ class EstimatorApp(Gtk.Application):
     def _configure_autosave_timer(self) -> None:
         """Start or reschedule the periodic auto-save timer from settings."""
         self._stop_autosave_timer()
+        if self._demo_replay_path is not None:
+            return
         if not getattr(self.config, "ENABLE_AUTO_SAVE", True):
             return
         try:
@@ -968,6 +1042,8 @@ class EstimatorApp(Gtk.Application):
 
     def _check_crash_recovery(self) -> bool:
         """Check at startup for orphaned auto-save snapshots and prompt recovery."""
+        if self._demo_replay_path is not None:
+            return False
         entries = self.autosave_manager.find_recoverable_sessions()
         if not entries or not self.window:
             return False
@@ -1462,14 +1538,23 @@ class EstimatorApp(Gtk.Application):
         """Handle File -> Export 3D Model (.glb) action."""
         self.show_export_glb_dialog()
 
-    def show_export_glb_dialog(self) -> None:
+    def show_export_glb_dialog(
+        self,
+        *,
+        cancellable: Gio.Cancellable | None = None,
+        initial_name: str | None = None,
+    ) -> Gtk.FileDialog:
         """Prompt user for a destination path and export the 3D scene as a `.glb` file."""
         dlg = Gtk.FileDialog.new()
         dlg.set_title("Export 3D Model (.glb)")
         dlg.set_modal(True)
-        if self.current_filepath:
+        if initial_name:
+            dlg.set_initial_name(initial_name)
+        elif self.current_filepath:
             stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
             dlg.set_initial_name(f"{stem}.glb")
+        elif self._project_display_name:
+            dlg.set_initial_name(f"{self._project_display_name}.glb")
         else:
             dlg.set_initial_name("house.glb")
 
@@ -1481,7 +1566,39 @@ class EstimatorApp(Gtk.Application):
         dlg.set_filters(filter_store)
         dlg.set_default_filter(glb_filter)
 
-        dlg.save(self.window, None, self._on_export_glb_done, None)
+        dlg.save(self.window, cancellable, self._on_export_glb_done, None)
+        return dlg
+
+    def select_tool_for_demo(self, tool_name: str) -> None:
+        """Activate a toolbar drafting tool cleanly without opening modal popups."""
+        self._suppress_tool_popups = True
+        try:
+            btn = getattr(self, "tool_buttons", {}).get(tool_name)
+            if btn is not None:
+                if not btn.get_active():
+                    btn.set_active(True)
+                else:
+                    self.canvas.set_tool_mode(tool_name)
+            else:
+                self.canvas.set_tool_mode(tool_name)
+        finally:
+            self._suppress_tool_popups = False
+
+    def _start_demo_replay(self) -> bool:
+        """Launch the automated promo demo controller after the window presents."""
+        if self._demo_replay_path is None:
+            return False
+        from .demo_replay import DemoReplayController
+
+        controller = DemoReplayController(
+            self,
+            self._demo_replay_path,
+            speed=self._demo_speed,
+            exit_on_finish=self._demo_exit_on_finish,
+        )
+        self._demo_controller = controller
+        controller.start()
+        return False
 
     def _on_export_glb_done(
         self, obj: Gtk.FileDialog, result: Gio.AsyncResult, _user_data: object
@@ -2385,6 +2502,12 @@ class EstimatorApp(Gtk.Application):
         Returns True to block the default close behavior while awaiting
         user input, or False to allow the window to close immediately.
         """
+        if self._demo_replay_path is not None:
+            ctrl = getattr(self, "_demo_controller", None)
+            if ctrl is not None and hasattr(ctrl, "abort"):
+                ctrl.abort()
+            return False
+
         try:
             self.on_window_destroy(self)
         except Exception as e:
@@ -2477,6 +2600,8 @@ class EstimatorApp(Gtk.Application):
         Merges window and sidebar layout state into the loaded user settings
         and persists them via ``config.save_config``.
         """
+        if self._demo_replay_path is not None:
+            return
         # Collect values to save
         layout_data = {
             "WINDOW_WIDTH": self.config.WINDOW_WIDTH,
@@ -2513,6 +2638,13 @@ class EstimatorApp(Gtk.Application):
         the canvas is dirty. Returns True to block the default close behavior,
         or False to allow the window to close immediately.
         """
+        if self._demo_replay_path is not None:
+            ctrl = getattr(self, "_demo_controller", None)
+            if ctrl is not None and hasattr(ctrl, "abort"):
+                ctrl.abort()
+            self.window.destroy()
+            return True
+
         try:
             self.on_window_destroy(self)
         except Exception as e:
@@ -2574,8 +2706,9 @@ class EstimatorApp(Gtk.Application):
         self._stop_autosave_timer()
         self._stop_blender_watcher()
         self.autosave_manager.clear_session_autosave()
-        self.config.RECENT_FILES = self.recent_files
-        config.save_config(self.config.__dict__)
+        if self._demo_replay_path is None:
+            self.config.RECENT_FILES = self.recent_files
+            config.save_config(self.config.__dict__)
         Gtk.Application.do_shutdown(self)
 
 
@@ -2583,17 +2716,23 @@ def main(argv: Optional[list[str]] = None) -> None:
     """
     Entry point for the application.
 
-    Handles CLI flags like ``--version`` and otherwise loads configuration,
-    creates the application instance, and runs it.
+    Handles CLI flags like ``--version`` and ``--demo-replay`` and otherwise
+    loads configuration, creates the application instance, and runs it.
     """
     args = sys.argv[1:] if argv is None else argv
-    if "--version" in args or "-V" in args:
+    parsed = parse_cli_args(args)
+    if parsed.show_version:
         print(f"EstiSketch {__version__}")
         return
 
     config_dict = config.load_config()
     settings = SimpleNamespace(**config_dict)
-    app = EstimatorApp(settings)
+    app = EstimatorApp(
+        settings,
+        demo_replay_path=parsed.demo_replay_path,
+        demo_speed=parsed.demo_speed,
+        demo_exit_on_finish=parsed.demo_exit_on_finish,
+    )
     app.run(None)
 
 
