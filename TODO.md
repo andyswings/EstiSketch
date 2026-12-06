@@ -10,6 +10,14 @@
 
 *Goal: Separate existing Pro features into the private* *`estisketch-pro`* *plugin repository and launch the $99–$149 one-time Pro edition (waste-optimized takeoffs, bid pricing, PDF plan sets, DXF/Excel exports).*
 
+- [ ] I feel like we need a  welcome panel that appears when the app is launched. It should include:
+    - [ ] A link to open a new plan
+    - [ ] The ability to import an existing plan
+    - [ ] Some release information, like what version of the app is running etc.
+    we can add other options later
+    - [ ] The ability to select a template to start from
+    - [ ] A button to see video tutorials, etc.
+    I have seen something like this in Blender 3D, GIMP, and other similar software. I think we should use something similar to the look of our current splash screen, but with the added options. We should also make sure that the design is consistent with our brand identity and that the app opens to this welcome panel when launched. And that it should be able to be toggled to not show up when the app is launched. We should also make sure that if the welcome panel is closed, it can be reopened later via Help → Welcome Panel. Also, it should remain consistent with the splash when a add-on changes the splash.
 - [ ] (`estisketch-pro`) Custom Wall Assemblies \& Reusable Project Templates UI (save/load custom wall build-ups and prebuilt design templates; `floor_plan_generator/` \& `examples/` already exist).
 - [ ] (`estisketch-pro`) Blender Auto-Render Studio (`BlenderStudio`): optional camera rigs, lighting/sky presets, and render quality bundles on top of **EstiSketch Free's** built-in `Export → 3D Model (.glb)...` and `Open 3D in Blender...` (with procedural materials & live sync).
 - [ ] (`estisketch-pro`) Offline-friendly Ed25519 license key verification \& activation UI, Pro CI installers (bundling pinned `EstiSketch` + `estisketch-pro` for Windows/Linux), product website + Merchant of Record checkout (Lemon Squeezy / Paddle), and trade-focused YouTube walkthroughs.
@@ -152,7 +160,11 @@
 
 ## 🐛 Known Bugs / FIXMEs
 
-*(No open known bugs.)*
+- [ ] When Drawing rooms there is a line connecting the cursor to the label of the last drawn room. 
+- [ ] On the Simple_Two_Story_Colonial model, the windows on the first floor toward the porch are opaque. They should be transparent like the other windows. (Not sure if this bug affects the other models). I just did some checking and it does seem to affect other models as well. Another model seems to have the issue with a door... it almost seems as though the wall cut-out is not working correctly in those cases.
+- [ ] estisketch-pro options should be listed under the Plugins label like the demo studio option is. That will be much more consistent.
+- [ ] The workbench selector (main, roof, etc.) should be more obvious that it directly affects what tools are displayed in the tools palette. I also feel that the tools could be better organized between the workbenches. Whatever we do, we need to make it as intuitive as possible for newcomers and pros alike. Like, maybe we don't need workbenches at all... let's discuss this and figure out the best solution.
+- [ ] Not all of the options in the top of the 3D view can me seen, they run off the viewport to the left and to the right. Should we add a scroll bar when this happens? Or maybe we should group them based on type. Or something else? Can we better organize?
 
 ## Done ✅ (latest first)
 
