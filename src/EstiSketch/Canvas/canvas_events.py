@@ -65,11 +65,29 @@ class CanvasEventsMixin:
         ]
         
         if self.tool_mode in creating_tools:
-             active_layer = self.get_layer_by_id(self.active_layer_id)
-             if active_layer and active_layer.locked:
-                 print("Active layer is locked")
-                 self.update_hint("Cannot place objects on a locked layer.")
-                 return
+            active_layer = self.get_layer_by_id(self.active_layer_id)
+            show_all = bool(getattr(self, "show_all_levels", False))
+            layer_level = getattr(active_layer, "level_id", "") if active_layer else ""
+            off_level = all((
+                active_layer is not None,
+                not show_all,
+                bool(layer_level),
+                layer_level != getattr(self, "active_level_id", ""),
+            ))
+            if (active_layer is None or off_level) and hasattr(
+                self, "_ensure_valid_active_layer"
+            ):
+                self._ensure_valid_active_layer()
+                active_layer = self.get_layer_by_id(self.active_layer_id)
+            if active_layer and active_layer.locked:
+                self.update_hint("Cannot place objects on a locked layer.")
+                return
+            if active_layer and not active_layer.visible:
+                self.update_hint(
+                    "Cannot place objects on a hidden layer — "
+                    "unhide or select a visible layer."
+                )
+                return
 
         if self.tool_mode == "draw_walls":
             self._handle_wall_click(n_press, x, y)
@@ -179,6 +197,7 @@ class CanvasEventsMixin:
             return
         self._last_handled_press_token = press_token
 
+        self._compass_click_consumed = False
         if self._hit_test_compass(x, y):
             self._compass_click_consumed = True
             if n_press == 2:

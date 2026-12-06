@@ -506,27 +506,39 @@ class EstimatorApp(Gtk.Application):
             "add_leader", "design_roof", "add_roof_line", "add_arc", "add_circle",
         ]
 
+        self._updating_tool_buttons = False
+
         def on_btn_toggled(
             btn_to_toggle: str,
             toggle_button: Gtk.Button,
             toggle_btn_list: list[str],
         ) -> None:
+            if self._updating_tool_buttons:
+                return
             if toggle_button.get_active():
-                for btn in toggle_btn_list:
-                    if btn == btn_to_toggle:
-                        self.tool_buttons[btn].set_active(True)
-                        self.canvas.set_tool_mode(btn)
-                    else:
-                        self.tool_buttons[btn].set_active(False)
-                    if btn == "panning":
+                self._updating_tool_buttons = True
+                try:
+                    for btn in toggle_btn_list:
+                        if btn == btn_to_toggle:
+                            if not self.tool_buttons[btn].get_active():
+                                self.tool_buttons[btn].set_active(True)
+                        elif self.tool_buttons[btn].get_active():
+                            self.tool_buttons[btn].set_active(False)
+                    self.canvas.set_tool_mode(btn_to_toggle)
+                    if btn_to_toggle == "panning":
                         cursor = Gdk.Cursor.new_from_name("grab", None)
                         self.canvas.set_cursor(cursor)
                     else:
                         self.canvas.set_cursor(None)
                     if self.config.DEBUG:
-                        print(f"{btn} mode activated")
-            else:
+                        print(f"{btn_to_toggle} mode activated")
+                finally:
+                    self._updating_tool_buttons = False
+            elif not any(
+                self.tool_buttons[btn].get_active() for btn in toggle_btn_list
+            ):
                 self.canvas.set_tool_mode(None)
+                self.canvas.set_cursor(None)
 
         def on_pointer_toggled(toggle_button):
             on_btn_toggled("pointer", toggle_button, TOGGLE_BTNS)

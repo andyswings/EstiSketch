@@ -1945,6 +1945,10 @@ class LayersPanel(Gtk.Box):
         button.set_label("👁" if layer.visible else "○")
         if not layer.visible:
             self.canvas.deselect_items_on_layer(layer.id)
+            is_active = getattr(self.canvas, "active_layer_id", None) == layer.id
+            if is_active and hasattr(self.canvas, "_ensure_valid_active_layer"):
+                self.canvas._ensure_valid_active_layer()
+                self.refresh_layers()
         self.canvas.queue_draw()
         self.emit('layer-changed')
 

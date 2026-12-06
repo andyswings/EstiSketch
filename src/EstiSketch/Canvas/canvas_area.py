@@ -817,26 +817,36 @@ class CanvasArea(Gtk.DrawingArea,
         # For now, it's an empty placeholder.
         pass
 
-    def _ensure_valid_active_layer(self):
-        """Ensure the active layer belongs to the active level or is global."""
+    def _ensure_valid_active_layer(self) -> None:
+        """Ensure the active layer belongs to the active level (or global) and prefer visible."""
         active_layer = self.get_layer_by_id(self.active_layer_id)
+        show_all = bool(getattr(self, "show_all_levels", False))
+        on_level_ok = active_layer is not None and (
+            show_all or not active_layer.level_id or active_layer.level_id == self.active_level_id
+        )
 
-        # If active layer is global or on current level, we're good
-        if active_layer and (
-                not active_layer.level_id or active_layer.level_id == self.active_level_id):
+        # Preserve explicitly selected visible layers on the active level (even if locked)
+        # so locked-layer placement warnings continue to work as expected.
+        if on_level_ok and active_layer is not None and getattr(active_layer, "visible", True):
             return
 
-        # Otherwise try to find a layer on this level
-        for layer in self.layers:
-            if layer.level_id == self.active_level_id:
-                self.active_layer_id = layer.id
-                return
+        layers = list(getattr(self, "layers", []))
+        on_level = [ly for ly in layers if ly.level_id == self.active_level_id]
+        global_layers = [ly for ly in layers if not ly.level_id]
 
-        # Or a global layer
-        for layer in self.layers:
-            if not layer.level_id:
-                self.active_layer_id = layer.id
-                return
+        candidates = [
+            next((ly for ly in on_level if ly.visible and not ly.locked), None),
+            next((ly for ly in global_layers if ly.visible and not ly.locked), None),
+            next((ly for ly in on_level if ly.visible), None),
+            next((ly for ly in global_layers if ly.visible), None),
+            active_layer if on_level_ok else None,
+            on_level[0] if on_level else None,
+            global_layers[0] if global_layers else None,
+        ]
+        chosen = next((ly for ly in candidates if ly is not None), None)
+        if chosen is not None:
+            self.active_layer_id = chosen.id
+            return
 
         # If all else fails, create a default layer for this level
         new_id = self.add_layer(f"Layer {len(self.layers)}", level_id=self.active_level_id)

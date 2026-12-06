@@ -151,9 +151,13 @@
 
 ## 🐛 Known Bugs / FIXMEs
 
-- [ ] Adding objects to some scenes seems to be broken. When I click to add objects from the Object Browser, it doesn't add it to the plan. Although I can see the preview of that object. I'm not sure if this happens only sometimes or just with certain plans.
+*(No open known bugs.)*
 
 ## Done ✅ (latest first)
+
+### Bug Fix: Object Browser Placement Missing on Certain Plans (2026-12-05)
+
+- [x] **Fixed Object/Fixture Browser placement appearing to do nothing on multi-level & stale-layer plans**: `open_project()` (`src/EstiSketch/project_io.py`) restored `active_layer_id` even when it belonged to another level (e.g., `house2_two_story_3bed_2bath_garage_1800sqft.xml` had Level 1 active with Level 2's layer active), so the ghost preview drew at the cursor while clicked objects landed on the hidden off-level layer. Validated `active_level_id`/`active_layer_id` on load, improved `CanvasArea._ensure_valid_active_layer()` (`src/EstiSketch/Canvas/canvas_area.py`) to prefer visible unlocked layers on the active level, guarded creation clicks against off-level/hidden layers and cleared stale `_compass_click_consumed` flags (`src/EstiSketch/Canvas/canvas_events.py`), auto-switched away from hidden active layers in `LayersPanel.on_visibility_toggled` (`src/EstiSketch/Dialogs/layers_panel.py`), and fixed `on_btn_toggled` re-entrancy (`src/EstiSketch/main.py`) (`tests/test_fixtures_and_cabinetry.py`).
 
 ### Blender Bridge & Studio: sRGB-Linear glTF Export, Procedural Materials & Sky Exposure Calibration (2026-12-05)
 

@@ -2,8 +2,10 @@
 
 import math
 import os
+from pathlib import Path
 import sys
 from types import SimpleNamespace
+import xml.etree.ElementTree as ET
 
 import cairo
 import gi
@@ -921,3 +923,143 @@ def test_fixture_corner_snap_requires_cursor_near_corner_position():
         60.0, 20.0, 36.0, 36.0, walls, snap_dist=24.0, symbol_type="corner_base_cabinet"
     )
     assert cx > 40.0
+
+
+def test_open_project_repairs_off_level_active_layer_for_fixture_placement(
+    tmp_path: Path,
+) -> None:
+    """Loading a plan whose active_layer_id is on another level repairs it so objects appear."""
+    root = ET.Element(
+        "Project",
+        {
+            "window_width": "1200",
+            "window_height": "800",
+            "active_level_id": "level-1",
+            "active_layer_id": "layer-lvl2",
+        },
+    )
+    levels_el = ET.SubElement(root, "Levels")
+    ET.SubElement(
+        levels_el,
+        "Level",
+        {"id": "level-1", "name": "Level 1", "elevation": "0.0", "height": "96.0"},
+    )
+    ET.SubElement(
+        levels_el,
+        "Level",
+        {"id": "level-2", "name": "Level 2", "elevation": "106.0", "height": "96.0"},
+    )
+    layers_el = ET.SubElement(root, "Layers")
+    ET.SubElement(
+        layers_el,
+        "Layer",
+        {
+            "id": "layer-lvl1",
+            "name": "Level 1 Plan",
+            "visible": "True",
+            "locked": "False",
+            "opacity": "1.0",
+            "level_id": "level-1",
+        },
+    )
+    ET.SubElement(
+        layers_el,
+        "Layer",
+        {
+            "id": "layer-lvl2",
+            "name": "Level 2 Plan",
+            "visible": "True",
+            "locked": "False",
+            "opacity": "1.0",
+            "level_id": "level-2",
+        },
+    )
+    xml_path = tmp_path / "off_level_layer.xml"
+    ET.ElementTree(root).write(xml_path, encoding="utf-8", xml_declaration=True)
+
+    canvas = _make_canvas()
+    canvas.show_all_levels = True
+    open_project(canvas, str(xml_path))
+
+    assert canvas.active_level_id == "level-1"
+    assert canvas.active_layer_id == "layer-lvl1"
+    assert canvas.show_all_levels is False
+
+    canvas.set_tool_mode("add_fixture")
+    canvas.active_fixture_type = "sofa_3seat"
+    dev_x, dev_y = _to_device(canvas, 120.0, 120.0)
+    canvas.on_motion(None, dev_x, dev_y)
+    assert canvas.fixture_ghost is not None
+
+    canvas.on_click(None, 1, dev_x, dev_y)
+    assert len(canvas.fixtures) == 1
+    placed = canvas.fixtures[0]
+    assert placed.layer_id == "layer-lvl1"
+    assert canvas.is_object_on_visible_layer(placed) is True
+
+
+def test_fixture_click_repairs_off_level_layer_and_blocks_hidden_layer() -> None:
+    """Fixture placement repairs off-level active layers and refuses hidden layers."""
+    canvas = _make_canvas()
+    lvl1_id = canvas.levels[0].id
+    lvl1_layer_id = canvas.active_layer_id
+    lvl2_id = canvas.add_level("Level 2")
+    lvl2_layer_id = canvas.add_layer("Level 2 Plan", level_id=lvl2_id)
+    assert canvas.active_level_id == lvl1_id
+
+    # Simulate stale off-level active_layer_id while viewing Level 1
+    canvas.active_layer_id = lvl2_layer_id
+    canvas.show_all_levels = False
+    canvas.set_tool_mode("add_fixture")
+    canvas.active_fixture_type = "base_cabinet"
+
+    dev_x, dev_y = _to_device(canvas, 80.0, 80.0)
+    canvas.on_click(None, 1, dev_x, dev_y)
+    assert canvas.active_layer_id == lvl1_layer_id
+    assert len(canvas.fixtures) == 1
+    assert canvas.fixtures[0].layer_id == lvl1_layer_id
+    assert canvas.is_object_on_visible_layer(canvas.fixtures[0]) is True
+
+    # If the only layer on Level 1 is hidden, clicking must not silently add an invisible object
+    hints: list[str] = []
+    canvas.update_hint = lambda msg: hints.append(msg)  # type: ignore[method-assign]
+    lvl1_layer = canvas.get_layer_by_id(lvl1_layer_id)
+    assert lvl1_layer is not None
+    lvl1_layer.visible = False
+
+    canvas.on_click(None, 1, dev_x + 40.0, dev_y)
+    assert len(canvas.fixtures) == 1
+    assert any("hidden" in h.lower() for h in hints)
+
+
+def test_stale_compass_click_consumed_does_not_swallow_fixture_click() -> None:
+    """An aborted compass drag must not eat the user's subsequent placement click."""
+    canvas = _make_canvas()
+    canvas._compass_click_consumed = True
+    canvas.set_tool_mode("add_fixture")
+    canvas.active_fixture_type = "base_cabinet"
+
+    dev_x, dev_y = _to_device(canvas, 100.0, 100.0)
+    canvas.on_click_pressed(None, 1, dev_x, dev_y)
+    canvas.on_click(None, 1, dev_x, dev_y)
+    assert len(canvas.fixtures) == 1
+
+
+def test_layers_panel_hiding_active_layer_switches_to_visible_layer() -> None:
+    """Hiding the active layer in LayersPanel switches to a remaining visible layer."""
+    canvas = _make_canvas()
+    first_layer_id = canvas.active_layer_id
+    second_layer_id = canvas.add_layer("Furniture", level_id=canvas.active_level_id)
+    assert second_layer_id is not None
+    canvas.set_active_layer(second_layer_id)
+
+    panel = LayersPanel(canvas)
+    second_layer = canvas.get_layer_by_id(second_layer_id)
+    assert second_layer is not None
+
+    fake_btn = Gtk.ToggleButton()
+    fake_btn.set_active(False)
+    panel.on_visibility_toggled(fake_btn, second_layer)
+
+    assert second_layer.visible is False
+    assert canvas.active_layer_id == first_layer_id
