@@ -152,7 +152,14 @@ def resolve_welcome_banner_path(
         candidate = Path(welcome_override)
         if candidate.is_file():
             return candidate
-    return resolve_splash_image_path(splash_override)
+    if splash_override:
+        splash_cand = Path(splash_override)
+        if splash_cand.is_file():
+            return splash_cand
+    free_banner = Path(__file__).resolve().parent / "Resources" / "welcome_banner.jpeg"
+    if free_banner.is_file():
+        return free_banner
+    return resolve_splash_image_path()
 
 
 def resolve_branding(

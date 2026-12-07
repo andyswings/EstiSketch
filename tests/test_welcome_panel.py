@@ -8,8 +8,9 @@ import cairo
 import gi
 import pytest
 
+gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+from gi.repository import GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
 from EstiSketch import config  # noqa: E402
 from EstiSketch.Dialogs import help_dialog  # noqa: E402
@@ -98,10 +99,17 @@ def test_branding_and_splash_resolution(tmp_path: Path) -> None:
     )
     assert fallback_banner == custom_splash
 
+    default_banner = resolve_welcome_banner_path()
+    assert default_banner.is_file()
+    assert default_banner.name == "welcome_banner.jpeg"
+    assert default_banner.stat().st_size < 500_000
+    pb = GdkPixbuf.Pixbuf.new_from_file(str(default_banner))
+    assert pb is not None and (pb.get_width() / max(1, pb.get_height())) > 2.0
+
     resolved_free = resolve_branding(None)
     assert resolved_free.app_title == "EstiSketch"
     assert resolved_free.splash_image_path == default_splash
-    assert resolved_free.welcome_banner_path == default_splash
+    assert resolved_free.welcome_banner_path == default_banner
     assert resolved_free.app_icon_name == "estisketch"
 
 
@@ -285,6 +293,7 @@ def test_welcome_panel_branding_actions_and_startup_toggle(tmp_path: Path) -> No
     try:
         assert free_panel.app_title == "EstiSketch"
         assert free_panel.splash_image_path == get_splash_image_path()
+        assert free_panel.welcome_banner_path == resolve_welcome_banner_path()
         assert free_panel.show_on_startup is False
     finally:
         free_panel.destroy()
