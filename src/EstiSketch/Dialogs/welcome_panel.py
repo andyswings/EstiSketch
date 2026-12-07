@@ -43,6 +43,10 @@ _WELCOME_CSS = b"""
     background-color: rgba(255, 255, 255, 0.10);
     min-height: 1px;
 }
+.welcome-hero-overlay {
+    border-top-left-radius: 12px;
+    border-top-right-radius: 12px;
+}
 .welcome-hero-scrim {
     background-image: linear-gradient(
         to bottom,
@@ -395,6 +399,9 @@ class WelcomePanel(Gtk.Window):
         self._body_scroll.set_hexpand(True)
         self._body_scroll.set_vexpand(True)
         self._body_scroll.set_propagate_natural_height(False)
+        self._body_scroll.set_min_content_height(
+            min(220, max(140, self._geometry.height - self._geometry.hero_height - 70))
+        )
         self._body_scroll.set_child(
             self._build_body(
                 on_new_plan=on_new_plan,
@@ -469,17 +476,28 @@ class WelcomePanel(Gtk.Window):
     def _build_hero_banner(self) -> Gtk.Widget:
         """Build the splash-matched top banner with title, version, and close button."""
         overlay = Gtk.Overlay()
+        overlay.add_css_class("welcome-hero-overlay")
+        overlay.set_overflow(Gtk.Overflow.HIDDEN)
+        self._hero_overlay = overlay
 
         banner_path = self._resolved_branding.splash_image_path
         has_picture = banner_path.is_file()
         if has_picture:
+            # Keep a plain box as the overlay's sizing child so Gtk.Picture's
+            # aspect-ratio measurement does not expand the banner vertically.
+            spacer = Gtk.Box()
+            spacer.set_hexpand(True)
+            spacer.set_size_request(-1, self._geometry.hero_height)
+            overlay.set_child(spacer)
+
             picture = Gtk.Picture.new_for_file(Gio.File.new_for_path(str(banner_path)))
             picture.set_can_shrink(True)
             if hasattr(picture, "set_content_fit") and hasattr(Gtk, "ContentFit"):
                 picture.set_content_fit(Gtk.ContentFit.COVER)
             picture.set_hexpand(True)
-            picture.set_size_request(-1, self._geometry.hero_height)
-            overlay.set_child(picture)
+            picture.set_vexpand(True)
+            overlay.add_overlay(picture)
+            overlay.set_clip_overlay(picture, True)
 
         header_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         header_box.add_css_class(

@@ -101,19 +101,27 @@ def compute_welcome_panel_geometry(
         else 800
     )
 
-    width = max(320, min(740, int(avail_w * 0.90), max(320, avail_w - 24)))
-    height = max(320, min(680, int(avail_h * 0.88), max(320, avail_h - 48)))
+    width = max(320, min(860, int(avail_w * 0.90), max(320, avail_w - 24)))
+    height = max(320, min(780, int(avail_h * 0.88), max(320, avail_h - 60)))
 
-    if height >= 640:
+    if height >= 720:
+        hero_height = 230
+    elif height >= 640:
         hero_height = 190
-    elif height >= 540:
-        hero_height = 155
+    elif height >= 560:
+        hero_height = 165
     else:
-        hero_height = 120
+        hero_height = 130
 
-    template_max_height = 210 if height >= 600 else 160
+    if height >= 700:
+        template_max_height = 240
+    elif height >= 600:
+        template_max_height = 200
+    else:
+        template_max_height = 160
+
     stacked = width < 640
-    left_column_width = -1 if stacked else min(300, max(230, width // 2 - 42))
+    left_column_width = -1 if stacked else min(340, max(240, width // 2 - 42))
 
     return WelcomePanelGeometry(
         width=width,

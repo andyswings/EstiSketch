@@ -9,7 +9,7 @@ import gi
 import pytest
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, Gtk  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from EstiSketch import config  # noqa: E402
 from EstiSketch.Dialogs import help_dialog  # noqa: E402
@@ -295,29 +295,31 @@ def test_help_dialog_supports_initial_tutorials_and_welcome_callback() -> None:
 def test_compute_welcome_panel_geometry_scales_for_screen_sizes() -> None:
     """compute_welcome_panel_geometry clamps dimensions and switches layout cleanly."""
     desktop = compute_welcome_panel_geometry(1920, 1080)
-    assert desktop.width == 740
-    assert desktop.height == 680
-    assert desktop.hero_height == 190
-    assert desktop.template_max_height == 210
+    assert desktop.width == 860
+    assert desktop.height == 780
+    assert desktop.hero_height == 230
+    assert desktop.template_max_height == 240
     assert desktop.stacked is False
-    assert desktop.left_column_width == 300
+    assert desktop.left_column_width == 340
 
     laptop_768 = compute_welcome_panel_geometry(1366, 768)
-    assert laptop_768.width == 740
+    assert laptop_768.width == 860
     assert laptop_768.height == 675
     assert laptop_768.hero_height == 190
+    assert laptop_768.template_max_height == 200
     assert laptop_768.stacked is False
 
     laptop_720 = compute_welcome_panel_geometry(1280, 720)
-    assert laptop_720.width == 740
+    assert laptop_720.width == 860
     assert laptop_720.height == 633
-    assert laptop_720.hero_height == 155
+    assert laptop_720.hero_height == 165
+    assert laptop_720.template_max_height == 200
     assert laptop_720.stacked is False
 
     compact = compute_welcome_panel_geometry(600, 500)
     assert compact.width == 540
     assert compact.height == 440
-    assert compact.hero_height == 120
+    assert compact.hero_height == 130
     assert compact.template_max_height == 160
     assert compact.stacked is True
     assert compact.left_column_width == -1
@@ -342,3 +344,41 @@ def test_welcome_panel_responsive_scrollable_on_small_screen() -> None:
         assert panel._body_scroll.get_propagate_natural_height() is False
     finally:
         panel.destroy()
+
+
+def _pump_events() -> None:
+    ctx = GLib.MainContext.default()
+    for _ in range(30):
+        while ctx.pending():
+            ctx.iteration(False)
+
+
+def test_welcome_panel_hero_does_not_crush_body_allocation() -> None:
+    """Hero Gtk.Picture overlay stays bounded so body_scroll receives full space."""
+    _require_gtk_display()
+
+    desktop_panel = WelcomePanel(branding=None, available_size=(1920, 1200))
+    try:
+        desktop_panel.present()
+        _pump_events()
+        assert desktop_panel.get_width() >= 800
+        assert desktop_panel.get_height() >= 700
+        assert desktop_panel._hero_overlay.get_height() <= (
+            desktop_panel.panel_geometry.hero_height + 24
+        )
+        assert desktop_panel._body_scroll.get_height() >= 420
+    finally:
+        desktop_panel.destroy()
+
+    compact_panel = WelcomePanel(branding=None, available_size=(600, 500))
+    try:
+        compact_panel.present()
+        _pump_events()
+        assert compact_panel.get_width() <= 600
+        assert compact_panel.get_height() <= 500
+        assert compact_panel._hero_overlay.get_height() <= (
+            compact_panel.panel_geometry.hero_height + 24
+        )
+        assert compact_panel._body_scroll.get_height() >= 220
+    finally:
+        compact_panel.destroy()
