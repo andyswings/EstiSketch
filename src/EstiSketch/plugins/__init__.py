@@ -12,6 +12,7 @@ from .api import (
     PluginMetadata,
     ShortcutSpec,
     ToolbarButtonSpec,
+    WelcomeTemplateSpec,
 )
 from .manager import (
     PluginLoadError,
@@ -36,6 +37,7 @@ __all__ = [
     "PluginRecord",
     "ShortcutSpec",
     "ToolbarButtonSpec",
+    "WelcomeTemplateSpec",
     "discover_startup_branding",
     "get_active_plugin_manager",
     "get_user_plugins_dir",

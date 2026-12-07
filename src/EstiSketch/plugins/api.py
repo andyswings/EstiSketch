@@ -73,6 +73,19 @@ class BrandingSpec:
     priority: int = 0
 
 
+@dataclass(frozen=True)
+class WelcomeTemplateSpec:
+    """Declarative specification for a plugin-provided Welcome Panel template."""
+
+    template_id: str
+    title: str
+    category: str
+    description: str
+    callback: Callable[[], None]
+    badge: str = ""
+    order: int = 100
+
+
 @dataclass
 class PluginContext:
     """Host context passed to ``EstiSketchPlugin.register`` at startup."""
@@ -90,6 +103,7 @@ class PluginContext:
     help_topics: list[object] = field(default_factory=list)
     branding: list[BrandingSpec] = field(default_factory=list)
     print_handlers: list[tuple[int, Callable[..., object]]] = field(default_factory=list)
+    welcome_templates: list[WelcomeTemplateSpec] = field(default_factory=list)
 
     def register_toolbar_button(self, spec: ToolbarButtonSpec) -> None:
         """Register a toolbar button specification."""
@@ -129,6 +143,10 @@ class PluginContext:
     def register_branding(self, spec: BrandingSpec) -> None:
         """Register an application branding override (splash image, title, icon)."""
         self.branding.append(spec)
+
+    def register_welcome_template(self, spec: WelcomeTemplateSpec) -> None:
+        """Register a starter template entry shown in the Welcome Panel."""
+        self.welcome_templates.append(spec)
 
     def active_branding(self) -> BrandingSpec | None:
         """Return the highest-priority registered :class:`BrandingSpec`, if any."""

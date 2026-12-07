@@ -112,6 +112,15 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         ),
                     ),
                     SettingField(
+                        key="SHOW_WELCOME_PANEL",
+                        label="Show Welcome Panel on startup",
+                        kind="bool",
+                        tooltip=(
+                            "Display the Welcome Panel with quick actions, templates, "
+                            "and release info when launching EstiSketch."
+                        ),
+                    ),
+                    SettingField(
                         key="LAYER_FOCUS_MODE",
                         label="Layer focus mode",
                         kind="bool",

@@ -10,14 +10,6 @@
 
 *Goal: Separate existing Pro features into the private* *`estisketch-pro`* *plugin repository and launch the $99–$149 one-time Pro edition (waste-optimized takeoffs, bid pricing, PDF plan sets, DXF/Excel exports).*
 
-- [ ] I feel like we need a  welcome panel that appears when the app is launched. It should include:
-    - [ ] A link to open a new plan
-    - [ ] The ability to import an existing plan
-    - [ ] Some release information, like what version of the app is running etc.
-    we can add other options later
-    - [ ] The ability to select a template to start from
-    - [ ] A button to see video tutorials, etc.
-    I have seen something like this in Blender 3D, GIMP, and other similar software. I think we should use something similar to the look of our current splash screen, but with the added options. We should also make sure that the design is consistent with our brand identity and that the app opens to this welcome panel when launched. And that it should be able to be toggled to not show up when the app is launched. We should also make sure that if the welcome panel is closed, it can be reopened later via Help → Welcome Panel. Also, it should remain consistent with the splash when a add-on changes the splash.
 - [ ] (`estisketch-pro`) Custom Wall Assemblies \& Reusable Project Templates UI (save/load custom wall build-ups and prebuilt design templates; `floor_plan_generator/` \& `examples/` already exist).
 - [ ] (`estisketch-pro`) Blender Auto-Render Studio (`BlenderStudio`): optional camera rigs, lighting/sky presets, and render quality bundles on top of **EstiSketch Free's** built-in `Export → 3D Model (.glb)...` and `Open 3D in Blender...` (with procedural materials & live sync).
 - [ ] (`estisketch-pro`) Offline-friendly Ed25519 license key verification \& activation UI, Pro CI installers (bundling pinned `EstiSketch` + `estisketch-pro` for Windows/Linux), product website + Merchant of Record checkout (Lemon Squeezy / Paddle), and trade-focused YouTube walkthroughs.
@@ -163,6 +155,10 @@
 *(No open known bugs.)*
 
 ## Done ✅ (latest first)
+
+### Feature: Startup Welcome Panel with Dynamic Branding & Reopen Support (2026-12-06)
+
+- [x] **Added splash-matched Startup Welcome Panel**: Created headless `src/EstiSketch/welcome_content.py` (`resolve_splash_image_path`, `resolve_branding`, `load_release_info`, `filter_existing_recent_files`, `collect_welcome_templates`), added `WelcomeTemplateSpec` / `PluginContext.register_welcome_template` (`src/EstiSketch/plugins/{api.py,__init__.py}`), added `VIDEO_TUTORIALS_URL` (`src/EstiSketch/version.py`) and `SHOW_WELCOME_PANEL` setting (`src/EstiSketch/config.py`, `src/EstiSketch/settings_schema.py`), built `WelcomePanel` (`src/EstiSketch/Dialogs/welcome_panel.py`) with New/Open/Import/Recent/Templates/Tutorials/Release Notes/About actions and startup toggle, wired startup presentation, `Help -> Welcome Panel` (`src/EstiSketch/file_menu.py`, `src/EstiSketch/Dialogs/help_dialog.py`), and live add-on branding synchronization (`src/EstiSketch/main.py`) (`tests/test_welcome_panel.py`).
 
 ### Known Bugs & UX Fixes: Room Cursor Line, Overlapping Wall Cutouts, Pro Menu Section, Unified 2D Toolbar & Compact 3D HUD (2026-12-06)
 

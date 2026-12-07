@@ -11,15 +11,12 @@ from gi.repository import Gdk, Gio, Gtk  # noqa: E402
 
 from ..plugins.api import BrandingSpec  # noqa: E402
 from ..version import APP_DESCRIPTION, __version__  # noqa: E402
+from ..welcome_content import resolve_splash_image_path  # noqa: E402
 
 
 def get_splash_image_path(override_path: Path | str | None = None) -> Path:
     """Return the filesystem path to the active startup splash image."""
-    if override_path:
-        candidate = Path(override_path)
-        if candidate.is_file():
-            return candidate
-    return Path(__file__).resolve().parent.parent / "Resources" / "splash.jpeg"
+    return resolve_splash_image_path(override_path)
 
 
 _SPLASH_CSS = b"""

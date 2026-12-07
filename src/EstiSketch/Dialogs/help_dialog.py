@@ -387,9 +387,11 @@ def create_help_dialog(
     parent: Gtk.Window | None,
     *,
     active_tool: str | None = None,
+    initial_page: str | None = None,
     on_open_sample: Callable[[str], None] | None = None,
     on_report_bug: Callable[[], None] | None = None,
     on_about: Callable[[], None] | None = None,
+    on_welcome_panel: Callable[[], None] | None = None,
 ) -> Gtk.Window:
     """Create and return the non-modal searchable EstiSketch Help Center window."""
     window = Gtk.Window(
@@ -531,7 +533,10 @@ def create_help_dialog(
     search_box.append(search_listbox)
     stack.add_named(search_box, "search")
 
-    last_selected_page = f"topic:{resolve_topic_for_tool(active_tool)}"
+    default_page = f"topic:{resolve_topic_for_tool(active_tool)}"
+    last_selected_page = (
+        initial_page if initial_page and initial_page in page_to_row else default_page
+    )
 
     def _on_nav_selected(_listbox: Gtk.ListBox, row: Gtk.ListBoxRow | None) -> None:
         nonlocal last_selected_page
@@ -639,6 +644,12 @@ def create_help_dialog(
     ver_lbl.set_selectable(True)
     ver_lbl.add_css_class("dim-label")
     footer.append(ver_lbl)
+
+    if on_welcome_panel is not None:
+        welcome_btn = Gtk.Button(label="Welcome Panel...")
+        welcome_btn.set_tooltip_text("Open the EstiSketch Welcome Panel")
+        welcome_btn.connect("clicked", lambda _b: on_welcome_panel())
+        footer.append(welcome_btn)
 
     if on_about is not None:
         about_btn = Gtk.Button(label="About...")

@@ -141,10 +141,11 @@ def build_app_menu_model() -> Gio.Menu:
     menu_model.append_section(None, prefs_sec)
 
     help_sec = Gio.Menu()
+    help_sec.append("Welcome Panel", "app.welcome_panel")
     help_sec.append("Help Center", "app.help")
     help_sec.append("Report a Bug...", "app.report_bug")
     help_sec.append("About EstiSketch", "app.about")
-    menu_model.append_section(None, help_sec)
+    menu_model.append_section("Help", help_sec)
 
     exit_sec = Gio.Menu()
     exit_sec.append("Exit", "app.exit")

@@ -5,11 +5,12 @@ from pathlib import Path
 import sys
 from typing import Callable, Optional
 import warnings
+import webbrowser
 import xml.etree.ElementTree as ET
 import zipfile
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, GObject
-from .version import __version__
+from .version import VIDEO_TUTORIALS_URL, __version__  # noqa: E402
 from .autosave import AutoSaveManager, RecoveryEntry  # noqa: E402
 from .project_io import save_project, open_project
 from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
@@ -26,6 +27,8 @@ from .Dialogs import help_dialog
 from .Dialogs import settings_ui
 from .Dialogs.addon_manager_dialog import AddonManagerDialog  # noqa: E402
 from .Dialogs.splash_screen import SplashScreen  # noqa: E402
+from .Dialogs.welcome_panel import WelcomePanel  # noqa: E402
+from .welcome_content import WelcomeTemplateItem  # noqa: E402
 from .Dialogs import recovery_dialog  # noqa: E402
 from .Dialogs import bug_report_dialog  # noqa: E402
 from .Dialogs import image_export_dialog  # noqa: E402
@@ -182,6 +185,7 @@ class EstimatorApp(Gtk.Application):
         self._last_autosaved_revision: int = 0
         self._help_window: Optional[Gtk.Window] = None
         self._summary_window: Optional[Gtk.Window] = None
+        self._welcome_panel: Optional[WelcomePanel] = None
         self.plugin_manager: Optional[PluginManager] = None
         self.plugin_context: Optional[PluginContext] = None
         self._plugin_action_names: list[str] = []
@@ -248,6 +252,11 @@ class EstimatorApp(Gtk.Application):
         help_action = Gio.SimpleAction.new("help", None)
         help_action.connect("activate", lambda _a, _p: self.on_help_clicked(None))
         self.add_action(help_action)
+
+        # Startup Welcome Panel
+        welcome_action = Gio.SimpleAction.new("welcome_panel", None)
+        welcome_action.connect("activate", self.on_welcome_panel_clicked)
+        self.add_action(welcome_action)
 
         # In-app bug reporter
         report_bug_action = Gio.SimpleAction.new("report_bug", None)
@@ -393,6 +402,8 @@ class EstimatorApp(Gtk.Application):
                 self._splash = None
             if self._demo_replay_path is not None:
                 GLib.timeout_add(350, self._start_demo_replay)
+            else:
+                GLib.idle_add(self._run_startup_dialogs)
 
         steps: list[tuple[float, str, Callable[[], None]]] = [
             (0.18, "Creating drafting workspace...", step_workspace),
@@ -532,6 +543,11 @@ class EstimatorApp(Gtk.Application):
                 icon_theme.add_search_path(free_icons_dir)
         win.set_icon_name(icon_name)
         Gtk.Window.set_default_icon_name(icon_name)
+
+        if self._welcome_panel is not None and self._welcome_panel.get_visible():
+            self._welcome_panel.close()
+            self._welcome_panel = None
+            self.show_welcome_panel()
 
     def reload_plugins(self) -> list[PluginMetadata]:
         """Unload active plugins and reload enabled add-ons live without restart."""
@@ -911,7 +927,6 @@ class EstimatorApp(Gtk.Application):
         self.window.connect("close-request", self.on_close_request)
 
         self._configure_autosave_timer()
-        GLib.idle_add(self._check_crash_recovery)
 
     def on_status_update(self, canvas: canvas_area.CanvasArea, message: str) -> None:
         """Update the status bar text."""
@@ -1049,6 +1064,16 @@ class EstimatorApp(Gtk.Application):
             warnings.warn(f"Auto-save failed: {exc}", UserWarning)
         return True
 
+    def _run_startup_dialogs(self) -> bool:
+        """Present crash recovery if needed, otherwise show the startup Welcome Panel."""
+        if self._is_demo_active():
+            return False
+        if self._check_crash_recovery():
+            return False
+        if bool(getattr(self.config, "SHOW_WELCOME_PANEL", True)):
+            self.show_welcome_panel()
+        return False
+
     def _check_crash_recovery(self) -> bool:
         """Check at startup for orphaned auto-save snapshots and prompt recovery."""
         if self._is_demo_active():
@@ -1062,7 +1087,7 @@ class EstimatorApp(Gtk.Application):
             on_recover=self._recover_autosave_entry,
             on_discard_all=self.autosave_manager.discard_all_recovery_entries,
         )
-        return False
+        return True
 
     def _recover_autosave_entry(self, entry: RecoveryEntry) -> None:
         """Load a crash-recovery snapshot into the editor as unsaved work."""
@@ -1923,7 +1948,132 @@ class EstimatorApp(Gtk.Application):
         dlg = about_dialog.create_about_dialog(self.window)
         dlg.present()
 
-    def on_help_clicked(self, button: Gtk.Button | None, *args) -> None:
+    def _get_active_branding(self) -> BrandingSpec | None:
+        """Return the highest-priority plugin branding spec, if any."""
+        if getattr(self, "plugin_context", None) is None:
+            return None
+        return self.plugin_context.active_branding()
+
+    def on_welcome_panel_clicked(self, *_args: object) -> None:
+        """Handle Help -> Welcome Panel action."""
+        self.show_welcome_panel()
+
+    def show_welcome_panel(self) -> Optional[WelcomePanel]:
+        """Show or focus the startup Welcome Panel styled with active branding."""
+        if self._welcome_panel is not None:
+            self._welcome_panel.present()
+            return self._welcome_panel
+
+        plugin_templates = (
+            self.plugin_context.welcome_templates
+            if getattr(self, "plugin_context", None) is not None
+            else ()
+        )
+        panel = WelcomePanel(
+            parent=self.window,
+            branding=self._get_active_branding(),
+            recent_files=self.recent_files,
+            plugin_templates=plugin_templates,
+            show_on_startup=bool(getattr(self.config, "SHOW_WELCOME_PANEL", True)),
+            on_new_plan=lambda: self.on_new(None, None),
+            on_open_plan=self.show_open_dialog,
+            on_open_recent=self.open_recent_project_path,
+            on_import_blueprint=lambda: self.on_import_blueprint(None, None),
+            on_import_sh3d=lambda: self.on_import_sh3d(None, None),
+            on_select_template=self._on_welcome_template_selected,
+            on_video_tutorials=self.on_video_tutorials_clicked,
+            on_help_center=lambda: self.on_help_clicked(None),
+            on_about=self.on_about_clicked,
+            on_toggle_show_on_startup=self._set_show_welcome_on_startup,
+        )
+
+        def _clear_welcome_ref(*_args: object) -> bool:
+            if self._welcome_panel is panel:
+                self._welcome_panel = None
+            return False
+
+        panel.connect("close-request", _clear_welcome_ref)
+        panel.connect("destroy", lambda *_a: _clear_welcome_ref())
+        self._welcome_panel = panel
+        panel.present()
+        return panel
+
+    def _set_show_welcome_on_startup(self, enabled: bool) -> None:
+        """Persist the Welcome Panel startup visibility preference."""
+        self.config.SHOW_WELCOME_PANEL = bool(enabled)
+        try:
+            config.save_config(self.config.__dict__)
+        except OSError as exc:
+            warnings.warn(f"Unable to save Welcome Panel setting: {exc}", UserWarning)
+
+    def _on_welcome_template_selected(self, item: WelcomeTemplateItem) -> None:
+        """Launch a plugin starter template or bundled sample project from Welcome Panel."""
+        if callable(item.callback):
+            item.callback()
+        elif item.sample_id:
+            self.open_sample_project(item.sample_id)
+
+    def open_recent_project_path(self, path: str) -> None:
+        """Open a recent project path from the Welcome Panel, confirming unsaved edits."""
+        if not path or not os.path.isfile(path):
+            self._show_message_dialog(
+                "Project File Not Found",
+                f"Could not find '{path}'.",
+                Gtk.MessageType.ERROR,
+            )
+            return
+
+        if not self.is_dirty:
+            self.add_to_recent(path)
+            self._load_project_from_path(path)
+            return
+
+        dlg = Gtk.MessageDialog(
+            transient_for=self.window,
+            modal=True,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.NONE,
+            text="Unsaved Changes",
+            secondary_text=(
+                f"Discard your current unsaved changes and open '{os.path.basename(path)}'?"
+            ),
+        )
+        dlg.add_buttons(
+            "Cancel",
+            Gtk.ResponseType.CANCEL,
+            "Discard & Open",
+            Gtk.ResponseType.ACCEPT,
+        )
+
+        def _on_resp(d: Gtk.MessageDialog, response: Gtk.ResponseType) -> None:
+            d.destroy()
+            if response == Gtk.ResponseType.ACCEPT:
+                self.add_to_recent(path)
+                self._load_project_from_path(path)
+
+        dlg.connect("response", _on_resp)
+        dlg.present()
+
+    def on_video_tutorials_clicked(self) -> None:
+        """Open online video tutorials or fall back to in-app Starter Tutorials."""
+        url = str(
+            getattr(self.config, "VIDEO_TUTORIALS_URL", "") or VIDEO_TUTORIALS_URL
+        ).strip()
+        if url:
+            try:
+                Gio.AppInfo.launch_default_for_uri(url, None)
+                return
+            except (GLib.Error, OSError):
+                if webbrowser.open(url):
+                    return
+        self.on_help_clicked(None, initial_page="tutorials")
+
+    def on_help_clicked(
+        self,
+        button: Gtk.Button | None,
+        *args,
+        initial_page: str | None = None,
+    ) -> None:
         """Open the searchable, contextual EstiSketch Help Center window."""
         if self._help_window is not None:
             self._help_window.close()
@@ -1932,9 +2082,11 @@ class EstimatorApp(Gtk.Application):
         win = help_dialog.create_help_dialog(
             self.window,
             active_tool=active_tool,
+            initial_page=initial_page,
             on_open_sample=self.open_sample_project,
             on_report_bug=self.on_report_bug,
             on_about=self.on_about_clicked,
+            on_welcome_panel=self.show_welcome_panel,
         )
         win.connect(
             "close-request",
@@ -2647,7 +2799,12 @@ class EstimatorApp(Gtk.Application):
             "SHOW_PROPERTIES_PANEL": getattr(
                 self.config,
                 "SHOW_PROPERTIES_PANEL",
-                True)}
+                True),
+            "SHOW_WELCOME_PANEL": bool(
+                getattr(
+                    self.config,
+                    "SHOW_WELCOME_PANEL",
+                    True))}
 
         try:
             data = config.load_config()
