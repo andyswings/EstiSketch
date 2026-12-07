@@ -10,10 +10,9 @@
 
 *Goal: Separate existing Pro features into the private* *`estisketch-pro`* *plugin repository and launch the $99–$149 one-time Pro edition (waste-optimized takeoffs, bid pricing, PDF plan sets, DXF/Excel exports).*
 
-- [ ] (`estisketch-pro`) Custom Wall Assemblies \& Reusable Project Templates UI (save/load custom wall build-ups and prebuilt design templates; `floor_plan_generator/` \& `examples/` already exist).
-- [ ] (`estisketch-pro`) Blender Auto-Render Studio (`BlenderStudio`): optional camera rigs, lighting/sky presets, and render quality bundles on top of **EstiSketch Free's** built-in `Export → 3D Model (.glb)...` and `Open 3D in Blender...` (with procedural materials & live sync).
-- [ ] (`estisketch-pro`) Offline-friendly Ed25519 license key verification \& activation UI, Pro CI installers (bundling pinned `EstiSketch` + `estisketch-pro` for Windows/Linux), product website + Merchant of Record checkout (Lemon Squeezy / Paddle), and trade-focused YouTube walkthroughs.
-- [ ] (`estisketch-pro`) Drop final Pro branding image assets into `estisketch-pro`: place Pro splash image at `estisketch-pro/src/estisketch_pro/Resources/splash_pro.jpeg` (or `.jpg`/`.png`) and Pro app icon at `estisketch-pro/src/estisketch_pro/Icons/estisketch_pro.png` (dynamic startup/runtime branding & revert-on-disable hooks are already wired).
+- [ ] (`estisketch-pro`) Full Pro platform installers bundling pinned `EstiSketch` + `estisketch-pro` for Windows (`.exe`) and Linux (`.deb` / `AppImage`) on top of the existing wheel CI workflow (`.github/workflows/pro-release.yml`), plus optimizing oversized `splash_pro.jpeg` / `estisketch_pro.png` assets.
+- [ ] Product website + Merchant of Record checkout (Lemon Squeezy / Paddle) wired to Ed25519 license key fulfillment.
+- [ ] Trade-focused YouTube walkthroughs and wiring the published channel/playlist URL into `VIDEO_TUTORIALS_URL` (`src/EstiSketch/version.py`).
 
 
 ## 🏗️ Stage 3 — v1.1 Pro Builder Expansion
@@ -158,7 +157,14 @@
 
 ### Feature: Startup Welcome Panel with Dynamic Branding & Reopen Support (2026-12-06)
 
-- [x] **Added splash-matched Startup Welcome Panel**: Created headless `src/EstiSketch/welcome_content.py` (`resolve_splash_image_path`, `resolve_branding`, `load_release_info`, `filter_existing_recent_files`, `collect_welcome_templates`), added `WelcomeTemplateSpec` / `PluginContext.register_welcome_template` (`src/EstiSketch/plugins/{api.py,__init__.py}`), added `VIDEO_TUTORIALS_URL` (`src/EstiSketch/version.py`) and `SHOW_WELCOME_PANEL` setting (`src/EstiSketch/config.py`, `src/EstiSketch/settings_schema.py`), built `WelcomePanel` (`src/EstiSketch/Dialogs/welcome_panel.py`) with New/Open/Import/Recent/Templates/Tutorials/Release Notes/About actions and startup toggle, wired startup presentation, `Help -> Welcome Panel` (`src/EstiSketch/file_menu.py`, `src/EstiSketch/Dialogs/help_dialog.py`), and live add-on branding synchronization (`src/EstiSketch/main.py`) (`tests/test_welcome_panel.py`).
+- [x] **Added splash-matched Startup Welcome Panel**: Created headless `src/EstiSketch/welcome_content.py` (`resolve_splash_image_path`, `resolve_welcome_banner_path`, `resolve_branding`, `compute_welcome_panel_geometry`, `load_release_info`, `filter_existing_recent_files`, `collect_welcome_templates`), added `WelcomeTemplateSpec` / `PluginContext.register_welcome_template` and `BrandingSpec.welcome_banner_path` (`src/EstiSketch/plugins/{api.py,__init__.py}`), added `VIDEO_TUTORIALS_URL` (`src/EstiSketch/version.py`) and `SHOW_WELCOME_PANEL` setting (`src/EstiSketch/config.py`, `src/EstiSketch/settings_schema.py`), built responsive/scrollable `WelcomePanel` (`src/EstiSketch/Dialogs/welcome_panel.py`) with unobstructed widescreen Free/Pro banners (`src/EstiSketch/Resources/welcome_banner.jpeg`, `estisketch-pro/src/estisketch_pro/Resources/welcome_pro.jpeg`), slim release info bar, New/Open/Import/Recent/Templates/Tutorials/Release Notes/About actions, and startup toggle, wired startup presentation, `Help -> Welcome Panel` (`src/EstiSketch/file_menu.py`, `src/EstiSketch/Dialogs/help_dialog.py`), and live add-on branding synchronization (`src/EstiSketch/main.py`) (`tests/test_welcome_panel.py`).
+
+### Stage 2 (`estisketch-pro`): Wall Assemblies & Templates, Blender Auto-Render Studio, Ed25519 Licensing & Pro Branding Assets (2026-12-06)
+
+- [x] **Custom Wall Assemblies & Reusable Project Templates UI**: Implemented custom wall assembly presets and reusable project templates in `estisketch-pro` (`Templates/{wall_assemblies,project_templates}.py`, `Dialogs/assemblies_templates_dialog.py`, `tests/test_assemblies_and_templates.py`).
+- [x] **Blender Auto-Render Studio (`BlenderStudio`)**: Implemented camera rig, lighting/sky presets, and Cycles render studio presets in `estisketch-pro` (`BlenderStudio/{presets,generator}.py`, `Dialogs/blender_studio_dialog.py`, `tests/test_blender_studio.py`).
+- [x] **Offline Ed25519 Licensing, Activation UI & Wheel CI**: Implemented Ed25519 license key verification, keygen CLI, activation dialog, and GitHub Actions wheel CI/release workflows (`Licensing/{verifier,keygen_cli}.py`, `Dialogs/license_dialog.py`, `.github/workflows/{pro-ci,pro-release}.yml`, `tests/test_licensing.py`).
+- [x] **Pro Branding Assets Installed**: Added Pro splash, welcome banner, and application icon in `estisketch-pro` (`src/estisketch_pro/Resources/{splash_pro.jpeg,welcome_pro.jpeg}`, `src/estisketch_pro/Icons/estisketch_pro.png`, `tests/test_plugin_integration.py`).
 
 ### Known Bugs & UX Fixes: Room Cursor Line, Overlapping Wall Cutouts, Pro Menu Section, Unified 2D Toolbar & Compact 3D HUD (2026-12-06)
 
@@ -184,10 +190,6 @@
 ### Bug Fix: Gable End Triangle Walls & Rim Bands Inherit Wall Colour/Finish (2026-12-05)
 
 - [x] **Gable end triangles & rim bands now match host wall finishes and colours**: Propagated host wall `left_finish`/`right_finish`/`left_color`/`right_color`/`exterior_finish` through `SolvedGableInfill` (`src/EstiSketch/scene_ir/parsed.py`, `solvers.py`) into `GableInfillIR` & `RimBandIR` (`src/EstiSketch/scene_ir/schema.py`, `builder.py`, `rust/crates/estisketch_3d_core/src/scene_ir.rs`), updated Rust `mesher.rs` (`emit_roof_meshes`, `emit_rim_band_mesh`) to shade gable exterior/interior faces and rim bands with their host wall's finish and RGB tint, and updated `src/EstiSketch/blender_bridge/estisketch_to_hb5.py` to pass gable wall colours (`tests/test_wall_finishes.py`) (2026-12-05).
-
-### Bug Fix: Object Browser Placement Missing on Certain Plans (2026-12-05)
-
-- [x] **Fixed Object/Fixture Browser placement appearing to do nothing on multi-level & stale-layer plans**: `open_project()` (`src/EstiSketch/project_io.py`) restored `active_layer_id` even when it belonged to another level (e.g., `house2_two_story_3bed_2bath_garage_1800sqft.xml` had Level 1 active with Level 2's layer active), so the ghost preview drew at the cursor while clicked objects landed on the hidden off-level layer. Validated `active_level_id`/`active_layer_id` on load, improved `CanvasArea._ensure_valid_active_layer()` (`src/EstiSketch/Canvas/canvas_area.py`) to prefer visible unlocked layers on the active level, guarded creation clicks against off-level/hidden layers and cleared stale `_compass_click_consumed` flags (`src/EstiSketch/Canvas/canvas_events.py`), auto-switched away from hidden active layers in `LayersPanel.on_visibility_toggled` (`src/EstiSketch/Dialogs/layers_panel.py`), and fixed `on_btn_toggled` re-entrancy (`src/EstiSketch/main.py`) (`tests/test_fixtures_and_cabinetry.py`).
 
 ### Bug Fix: Object Browser Placement Missing on Certain Plans (2026-12-05)
 
