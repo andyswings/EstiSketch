@@ -155,6 +155,10 @@
 
 ## Done ✅ (latest first)
 
+### Bug Fix: Symlink-Safe Add-on Uninstallation in Add-on Manager (2026-12-06)
+
+- [x] **Fixed `Uninstall` failing on symlinked user add-ons**: Updated `uninstall_addon()` (`src/EstiSketch/plugins/installer.py`) to detect symlinks inside `plugins_dir` before `.resolve()` and call `.unlink()` directly (removing only the symlink without deleting linked development repositories), and clarified the symlink prompt in `AddonManagerDialog._confirm_uninstall()` (`src/EstiSketch/Dialogs/addon_manager_dialog.py`) (`tests/test_addon_manager.py`).
+
 ### Release `0.7.0-beta` Version Bump, Bundled Release Notes, Linux Installers & Pro Add-on Archive (2026-12-06)
 
 - [x] Bumped release version to `0.7.0-beta` (`0.7.0b0` / `0.7.0~beta`) across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `README.md`, and `tests/test_basic.py`, added a safe `getattr(self, "_is_demo_active", None)` guard in `EstimatorApp._save_settings` (`src/EstiSketch/main.py`), updated `RELEASE_NOTES.md`, bundled `RELEASE_NOTES.md` across `.deb` (`packaging/build_deb.py`), AppImage (`packaging/estisketch.spec`), and Windows Conda (`conda-recipe/bld.bat`) with `packaging/qa_packaging.py` payload checks for `RELEASE_NOTES.md` and `Resources/welcome_banner.jpeg`, built and smoke-verified `dist/estisketch_0.7.0~beta_amd64.deb` and `dist/EstiSketch-0.7.0-beta-x86_64.AppImage`, and packaged/smoke-tested `/home/andrew/Documents/Python_Projects/estisketch-pro/dist/estisketch-pro-0.1.0-addon.zip` for Add-on Manager installation.

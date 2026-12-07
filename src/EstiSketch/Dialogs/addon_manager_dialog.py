@@ -462,9 +462,16 @@ class AddonManagerDialog(Gtk.Window):
             return
         alert = Gtk.AlertDialog()
         alert.set_message(f"Uninstall '{item.name or item.addon_id}'?")
-        alert.set_detail(
-            f"This removes '{item.install_path}' from your user plugins directory."
-        )
+        if item.install_path.is_symlink():
+            detail = (
+                f"This removes the symlink '{item.install_path}' from your user "
+                "plugins directory (the linked target folder will be preserved)."
+            )
+        else:
+            detail = (
+                f"This removes '{item.install_path}' from your user plugins directory."
+            )
+        alert.set_detail(detail)
         alert.set_buttons(["Cancel", "Uninstall"])
         alert.set_cancel_button(0)
         alert.set_default_button(0)

@@ -471,3 +471,28 @@ def test_live_menu_toolbar_and_dialog_hot_reload(tmp_path: Path, monkeypatch) ->
         assert "no restart required" in dlg._status_bar.get_text()
     finally:
         dlg.close()
+
+
+def test_uninstall_addon_unlinks_symlink_preserving_target(tmp_path: Path) -> None:
+    """uninstall_addon unlinks a symlink inside plugins_dir without deleting its target."""
+    plugins_dir = tmp_path / "plugins"
+    plugins_dir.mkdir()
+
+    external_repo = tmp_path / "external_repo" / "src" / "demo_pkg"
+    external_repo.mkdir(parents=True)
+    marker = external_repo / "plugin.py"
+    marker.write_text("# external plugin\n", encoding="utf-8")
+
+    symlink_path = plugins_dir / "demo_pkg"
+    symlink_path.symlink_to(external_repo, target_is_directory=True)
+
+    uninstall_addon(symlink_path, plugins_dir=plugins_dir)
+    assert not symlink_path.exists()
+    assert not symlink_path.is_symlink()
+    assert marker.is_file()
+
+    outside_symlink = tmp_path / "outside_link"
+    outside_symlink.symlink_to(external_repo, target_is_directory=True)
+    with pytest.raises(ValueError, match="must reside directly inside"):
+        uninstall_addon(outside_symlink, plugins_dir=plugins_dir)
+    assert outside_symlink.is_symlink()

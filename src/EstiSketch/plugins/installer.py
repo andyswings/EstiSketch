@@ -574,14 +574,25 @@ def discover_installed_manifests(plugins_dir: Path | None = None) -> list[Instal
 
 
 def uninstall_addon(install_path: Path, plugins_dir: Path | None = None) -> None:
-    """Safely remove a user-installed add-on file or directory inside ``plugins_dir``.
+    """Safely remove a user-installed add-on file, directory, or symlink inside ``plugins_dir``.
+
+    Symlinks are unlinked directly so linked development repositories are preserved.
 
     Raises:
         ValueError: If ``install_path`` does not reside directly inside ``plugins_dir``.
         FileNotFoundError: If ``install_path`` does not exist.
     """
     base_dir = (plugins_dir if plugins_dir is not None else app_config.get_plugins_dir()).resolve()
-    target = Path(install_path).resolve()
+    raw_target = Path(install_path)
+    if raw_target.is_symlink():
+        if raw_target.name in ("", ".", "..") or raw_target.parent.resolve() != base_dir:
+            raise ValueError(
+                f"Refusing to remove '{raw_target}': symlink must reside directly inside '{base_dir}'"
+            )
+        raw_target.unlink()
+        return
+
+    target = raw_target.resolve()
     if target == base_dir or target.parent != base_dir:
         raise ValueError(
             f"Refusing to remove '{target}': path must reside directly inside '{base_dir}'"
