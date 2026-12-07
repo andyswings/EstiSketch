@@ -1,6 +1,6 @@
 # EstiSketch ![Status](https://img.shields.io/badge/Status-Beta-blue)
 
-> **Beta Release (v0.6.0-beta)**: EstiSketch is now in beta! Core 2D/3D architectural drafting, real-time native 3D viewport and Blender sync, roof and stair modeling, architectural fixtures, material takeoffs, and PDF/SVG printing are functional. Please report any bugs or rough edges on our issue tracker.
+> **Beta Release (v0.7.0-beta)**: EstiSketch is now in beta! Core 2D/3D architectural drafting, real-time native 3D viewport and Blender sync, roof and stair modeling, architectural fixtures, material takeoffs, and PDF/SVG printing are functional. Please report any bugs or rough edges on our issue tracker.
 
 EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation tool designed for contractors, builders, and designers to draft multi-story floor plans, inspect real-time 3D models, generate material takeoffs, and produce scaled PDF/SVG construction prints.
 
@@ -44,15 +44,15 @@ EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation 
 ### Prebuilt Packages (`.deb`, `AppImage`, Windows `.exe`)
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./dist/estisketch_0.6.0~beta_amd64.deb
+  sudo apt install ./dist/estisketch_0.7.0~beta_amd64.deb
   estisketch
   ```
 - **Linux Portable (`AppImage`):**
   ```bash
-  chmod +x dist/EstiSketch-0.6.0-beta-x86_64.AppImage
-  ./dist/EstiSketch-0.6.0-beta-x86_64.AppImage
+  chmod +x dist/EstiSketch-0.7.0-beta-x86_64.AppImage
+  ./dist/EstiSketch-0.7.0-beta-x86_64.AppImage
   ```
-- **Windows (`.exe`):** Run the Conda `constructor` installer (`EstiSketch-0.6.0-beta-Windows-x86_64.exe`).
+- **Windows (`.exe`):** Run the Conda `constructor` installer (`EstiSketch-0.7.0-beta-Windows-x86_64.exe`).
 
 ### Run or Build from Source
 

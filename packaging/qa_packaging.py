@@ -238,6 +238,12 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
             return [f"dpkg-deb -x failed: {ext.stderr.strip()}"]
 
         dist_pkgs = tmp_path / "usr" / "lib" / "python3" / "dist-packages"
+        deb_notes = tmp_path / "usr" / "share" / "estisketch" / "RELEASE_NOTES.md"
+        if not deb_notes.is_file():
+            errors.append(f"Extracted .deb is missing {deb_notes}")
+        deb_banner = dist_pkgs / "EstiSketch" / "Resources" / "welcome_banner.jpeg"
+        if not deb_banner.is_file():
+            errors.append(f"Extracted .deb is missing {deb_banner}")
 
         env = os.environ.copy()
         env["PYTHONPATH"] = str(dist_pkgs)
@@ -321,6 +327,10 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
                 errors.append("Extracted AppImage is missing _native_3d*.so")
             if not any(sq.rglob("assets_3d/manifest.json")):
                 errors.append("Extracted AppImage is missing assets_3d/manifest.json")
+            if not any(sq.rglob("RELEASE_NOTES.md")):
+                errors.append("Extracted AppImage is missing RELEASE_NOTES.md")
+            if not any(sq.rglob("Resources/welcome_banner.jpeg")):
+                errors.append("Extracted AppImage is missing Resources/welcome_banner.jpeg")
         else:
             errors.append(f"AppImage --appimage-extract failed: {ext.stderr.strip()}")
 

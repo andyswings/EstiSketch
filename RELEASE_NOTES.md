@@ -1,5 +1,37 @@
 # EstiSketch Release Notes
 
+## Version 0.7.0-beta
+**Date:** 2026-12-06
+
+### Highlights
+- **Startup Splash Screen & Responsive Welcome Panel:** Launch straight into an unobstructed widescreen Welcome Panel (`1280×543`) with quick actions (New Blank Plan, Open Existing Plan, Blueprint & `.sh3d` import, recent plans, starter templates, What's New highlights, Release Notes, Help Center, and startup toggle), reopenable anytime via **☰ → Help → Welcome Panel**.
+- **Open-Core Plugin Host API & Live Add-on Manager:** Added the `estisketch.plugins` host contract (`PluginManager`, live hot-reloadable Add-on Manager, `File · Tools · ☰` header menu layout, and dynamic add-on branding with clean Free fallback), decoupled Pro Estimator/Printing/Floor Plan Generator into `estisketch-pro`, and added built-in fit-to-page PDF printing in Free.
+- **Unified 2D Toolbar & Compact 3D HUD:** Replaced 2D workbench mode switching with a unified grouped toolbar + 4 flyout menus, and organized the 3D viewport HUD bar into compact `Camera ▾`, `Floors ▾`, `Display ▾`, and `Export ▾` popovers.
+- **Blender Material Fidelity, Wall Hover Measures & Native Lighting Symbols:** Added sRGB-linear glTF export with procedural Blender shaders, pre-click wall clear-space measurements, 5 native ceiling/wall lighting & exhaust fan fixtures, gable/rim-band wall finish inheritance, and automatic `.xml` → `.esk` project upgrade on save.
+
+### New Features
+- **Startup Splash Screen & Welcome Panel:**
+  - Undecorated splash screen with live startup progress (`SHOW_SPLASH_SCREEN`) and plugin-overridable branding.
+  - Responsive, vertically scrollable Welcome Panel (`SHOW_WELCOME_PANEL`) adapting cleanly from large desktop monitors down to small laptop screens, with dedicated Free and Pro widescreen banners and live add-on branding synchronization.
+- **Add-on / Plugin Manager & Open-Core Architecture:**
+  - Install, enable, disable, or uninstall add-ons from local folders, `.zip`, `.whl`, `.tar.gz`, `.py`, or catalog URLs with zero restart required.
+  - Added Free fit-to-page PyCairo/GTK4 `basic_print` PDF/print support (`File → Print / Export PDF...`) when no Pro print handler is active.
+- **Drafting, 3D & Interop Enhancements:**
+  - Pre-click wall hover clear-space readouts (`compute_wall_hover_measurements`), whole-group scaling handles & `GroupPropertiesWidget` immutability guards, and 5 native lighting/ventilation symbols (`recessed_light`, `recessed_light_wet`, `ceiling_light`, `wall_sconce`, `exhaust_fan`).
+  - Automatic conversion of legacy `.xml` files to portable `.esk` bundles on Save, plus host wall finish & color propagation to gable triangle infills and rim bands.
+  - `estisketch-demo-studio` standalone plugin extraction with `--demo-replay` hooks.
+
+### Bug Fixes
+- **3D Snapshot, Cutouts & Rendering:** Fixed blank 3D snapshots after live `Gtk.GLArea` realization (`render_offscreen` EGL/GPU state preservation), fixed opaque windows/doors across overlapping parallel walls, eliminated stray Cairo line between room tags and cursor (`cr.new_path()`), and fixed rotated fixtures resetting to 0° in Blender standalone/live sync.
+- **UI & Placement Stability:** Fixed premature corner snapping on cabinets (`8"` tolerance), multi-level & stale-layer Object Browser placement misfires, Objects list scroll jumping on checkbox toggle, and hamburger **Exit** failing to close the main window.
+- **Security:** Upgraded `pyo3` to `0.29.3` (resolving `RUSTSEC-2026-0177` and `RUSTSEC-2026-0176`).
+
+### Packaging & Infrastructure
+- Bumped release version to `0.7.0-beta` (`0.7.0b0` / `0.7.0~beta`) across `version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `README.md`, and `tests/test_basic.py`.
+- Bundled `RELEASE_NOTES.md` and `welcome_banner.jpeg` into Linux `.deb`, `AppImage`, and Windows Conda installers so in-app Release Notes work out of the box.
+
+---
+
 ## Version 0.6.0-beta
 **Date:** 2026-12-02
 
@@ -168,14 +200,14 @@
 ## Installation
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./dist/estisketch_0.6.0~beta_amd64.deb
+  sudo apt install ./dist/estisketch_0.7.0~beta_amd64.deb
   ```
 - **Linux Portable (`AppImage`):**
   ```bash
-  chmod +x dist/EstiSketch-0.6.0-beta-x86_64.AppImage
-  ./dist/EstiSketch-0.6.0-beta-x86_64.AppImage
+  chmod +x dist/EstiSketch-0.7.0-beta-x86_64.AppImage
+  ./dist/EstiSketch-0.7.0-beta-x86_64.AppImage
   ```
-- **Windows (`.exe` Installer):** Download and run `EstiSketch-0.6.0-beta-Windows-x86_64.exe` from the Releases page.
+- **Windows (`.exe` Installer):** Download and run `EstiSketch-0.7.0-beta-Windows-x86_64.exe` from the Releases page.
 - **From Source (pip):**
   ```bash
   pip install .

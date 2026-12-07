@@ -79,6 +79,7 @@ def create_structure():
     (BUILD_DIR / "usr/bin").mkdir(parents=True)
     (BUILD_DIR / "usr/lib/python3/dist-packages").mkdir(parents=True)
     (BUILD_DIR / "usr/share/applications").mkdir(parents=True)
+    (BUILD_DIR / "usr/share/estisketch").mkdir(parents=True)
     (BUILD_DIR / "usr/share/icons/hicolor/128x128/apps").mkdir(parents=True)
 
 
@@ -92,6 +93,12 @@ def copy_files():
         shutil.rmtree(p)
 
     print("Copying resources...")
+    release_notes_src = PROJECT_ROOT / "RELEASE_NOTES.md"
+    if release_notes_src.is_file():
+        release_notes_dest = BUILD_DIR / "usr/share/estisketch/RELEASE_NOTES.md"
+        shutil.copy(release_notes_src, release_notes_dest)
+        release_notes_dest.chmod(0o644)
+
     desktop_dest = BUILD_DIR / "usr/share/applications/estisketch.desktop"
     shutil.copy(
         PROJECT_ROOT / "packaging" / "estisketch.desktop",

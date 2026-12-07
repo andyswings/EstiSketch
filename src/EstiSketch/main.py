@@ -1026,7 +1026,8 @@ class EstimatorApp(Gtk.Application):
     def _configure_autosave_timer(self) -> None:
         """Start or reschedule the periodic auto-save timer from settings."""
         self._stop_autosave_timer()
-        if self._is_demo_active():
+        is_demo_fn = getattr(self, "_is_demo_active", None)
+        if callable(is_demo_fn) and is_demo_fn():
             return
         if not getattr(self.config, "ENABLE_AUTO_SAVE", True):
             return
@@ -1066,7 +1067,8 @@ class EstimatorApp(Gtk.Application):
 
     def _run_startup_dialogs(self) -> bool:
         """Present crash recovery if needed, otherwise show the startup Welcome Panel."""
-        if self._is_demo_active():
+        is_demo_fn = getattr(self, "_is_demo_active", None)
+        if callable(is_demo_fn) and is_demo_fn():
             return False
         if self._check_crash_recovery():
             return False
@@ -1076,7 +1078,8 @@ class EstimatorApp(Gtk.Application):
 
     def _check_crash_recovery(self) -> bool:
         """Check at startup for orphaned auto-save snapshots and prompt recovery."""
-        if self._is_demo_active():
+        is_demo_fn = getattr(self, "_is_demo_active", None)
+        if callable(is_demo_fn) and is_demo_fn():
             return False
         entries = self.autosave_manager.find_recoverable_sessions()
         if not entries or not self.window:
@@ -2778,7 +2781,8 @@ class EstimatorApp(Gtk.Application):
         Merges window and sidebar layout state into the loaded user settings
         and persists them via ``config.save_config``.
         """
-        if self._is_demo_active():
+        is_demo_fn = getattr(self, "_is_demo_active", None)
+        if callable(is_demo_fn) and is_demo_fn():
             return
         # Collect values to save
         layout_data = {

@@ -13,7 +13,7 @@ def test_version_import():
     except ImportError:
         pytest.fail("version module not found")
     assert hasattr(version, "__version__"), "__version__ attribute missing"
-    assert version.__version__ == "0.6.0-beta", "Version string mismatch"
+    assert version.__version__ == "0.7.0-beta", "Version string mismatch"
 
 
 def test_main_import():

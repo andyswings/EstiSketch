@@ -18,3 +18,9 @@ if errorlevel 1 exit 1
 
 python "packaging\make_ico.py" "packaging\estisketch_128.png" "%PREFIX%\Menu\estisketch.ico"
 if errorlevel 1 exit 1
+
+if not exist "%PREFIX%\share\estisketch" mkdir "%PREFIX%\share\estisketch"
+if errorlevel 1 exit 1
+
+copy /Y "RELEASE_NOTES.md" "%PREFIX%\share\estisketch\RELEASE_NOTES.md"
+if errorlevel 1 exit 1
