@@ -160,13 +160,17 @@
 
 ## 🐛 Known Bugs / FIXMEs
 
-- [ ] When Drawing rooms there is a line connecting the cursor to the label of the last drawn room. 
-- [ ] On the Simple_Two_Story_Colonial model, the windows on the first floor toward the porch are opaque. They should be transparent like the other windows. (Not sure if this bug affects the other models). I just did some checking and it does seem to affect other models as well. Another model seems to have the issue with a door... it almost seems as though the wall cut-out is not working correctly in those cases.
-- [ ] estisketch-pro options should be listed under the Plugins label like the demo studio option is. That will be much more consistent.
-- [ ] The workbench selector (main, roof, etc.) should be more obvious that it directly affects what tools are displayed in the tools palette. I also feel that the tools could be better organized between the workbenches. Whatever we do, we need to make it as intuitive as possible for newcomers and pros alike. Like, maybe we don't need workbenches at all... let's discuss this and figure out the best solution.
-- [ ] Not all of the options in the top of the 3D view can me seen, they run off the viewport to the left and to the right. Should we add a scroll bar when this happens? Or maybe we should group them based on type. Or something else? Can we better organize?
+*(No open known bugs.)*
 
 ## Done ✅ (latest first)
+
+### Known Bugs & UX Fixes: Room Cursor Line, Overlapping Wall Cutouts, Pro Menu Section, Unified 2D Toolbar & Compact 3D HUD (2026-12-06)
+
+- [x] **Eliminated stray Cairo line between room label and cursor**: Added `cr.new_path()` cleanup in `draw_room_tags()` (`src/EstiSketch/Canvas/wall_room_renderer.py`) and `draw_snap_indicator()` (`src/EstiSketch/Canvas/canvas_draw.py`) so Cairo's `show_text()` current point cannot bridge to snap arcs (`tests/test_room_tags_and_summary.py`).
+- [x] **Fixed opaque windows & blocked doors across overlapping/duplicate parallel walls**: Added `find_parallel_overlapping_wall_cuts()` to `resolve_opening_chain_placement()` (`src/EstiSketch/scene_ir/solvers.py`), disambiguated colliding `WallIR.id`s via `(set_index, wall_index)` keys in `src/EstiSketch/scene_ir/builder.py`, and ensured Blender boolean cutters generate span cutters for parallel-offset neighbor walls in `src/EstiSketch/blender_bridge/estisketch_to_hb5.py` (`tests/test_blender_bridge.py`, `tests/test_opening_cutouts.py`).
+- [x] **Moved `estisketch-pro` Tools menu entries under `Plugins`**: Updated all 9 `MenuItemSpec` entries in `estisketch-pro/src/estisketch_pro/plugin.py` to `section="plugins"` (`estisketch-pro/tests/test_plugin_integration.py`).
+- [x] **Removed 2D workbenches in favor of a unified grouped toolbar**: Replaced the `TOOLSETS` dropdown in `src/EstiSketch/toolbar.py` and `src/EstiSketch/main.py` with direct core tools and 4 compact linked split/flyout menus (Interior & Cabinets, Roof, Annotate, Shapes) so every tool remains visible and reachable without workbench mode switching (`tests/test_addon_manager.py`).
+- [x] **Organized the 3D viewport HUD bar into compact category popovers**: Grouped `View3D/viewport.py`'s top overlay bar into `Select/Orbit/Paint/Walk` + `Brush`, `Camera ▾`, `Floors ▾`, `Display ▾`, and `Export ▾` popovers so controls never overflow narrow viewports (`tests/test_cutout_railings_and_dialogs.py`).
 
 ### Feature: Automated Promo Demo Studio Plugin (`estisketch-demo-studio` & `--demo-replay`) (2026-12-05)
 

@@ -194,6 +194,28 @@ class Viewport3DWidget(Gtk.Overlay):
         self._status_label.set_text(text)
         self._status_pill.set_visible(True)
 
+    @staticmethod
+    def _make_popover_box() -> tuple[Gtk.Popover, Gtk.Box]:
+        """Create a padded vertical ``Gtk.Popover`` container."""
+        pop = Gtk.Popover()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_margin_top(10)
+        box.set_margin_bottom(10)
+        box.set_margin_start(10)
+        box.set_margin_end(10)
+        pop.set_child(box)
+        return pop, box
+
+    @staticmethod
+    def _format_sun_time(hour: float) -> str:
+        """Format fractional 24-hour clock value as ``HH:MM``."""
+        whole_h = int(hour)
+        mins = int(round((hour - whole_h) * 60.0))
+        if mins >= 60:
+            whole_h += 1
+            mins = 0
+        return f"{whole_h:02d}:{mins:02d}"
+
     def _build_hud_bar(self) -> None:
         hud = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         hud.set_halign(Gtk.Align.CENTER)
@@ -203,19 +225,22 @@ class Viewport3DWidget(Gtk.Overlay):
         hud.set_margin_end(8)
         hud.add_css_class("toolbar")
 
+        mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        mode_box.add_css_class("linked")
+
         self._select_btn = Gtk.ToggleButton(label="Select")
         self._select_btn.set_active(True)
         self._select_btn.set_tooltip_text(
             "Select & Edit 3D objects (V) — Right-drag orbits camera"
         )
         self._select_btn.connect("toggled", self._on_mode_toggled)
-        hud.append(self._select_btn)
+        mode_box.append(self._select_btn)
 
         self._orbit_btn = Gtk.ToggleButton(label="Orbit")
         self._orbit_btn.set_group(self._select_btn)
         self._orbit_btn.set_tooltip_text("Orbit / Dollhouse navigation (O)")
         self._orbit_btn.connect("toggled", self._on_mode_toggled)
-        hud.append(self._orbit_btn)
+        mode_box.append(self._orbit_btn)
 
         self._paint_btn = Gtk.ToggleButton(label="Paint")
         self._paint_btn.set_group(self._select_btn)
@@ -223,80 +248,151 @@ class Viewport3DWidget(Gtk.Overlay):
             "Paint Material Brush (B) — Shift+Click: Room walls | Alt+Click: Eyedropper"
         )
         self._paint_btn.connect("toggled", self._on_mode_toggled)
-        hud.append(self._paint_btn)
-
-        self._brush_btn = Gtk.MenuButton(label="Brush")
-        self._brush_btn.set_tooltip_text("Configure active 3D Paint Brush finishes & colors")
-        self._brush_btn.set_popover(self._build_brush_popover())
-        hud.append(self._brush_btn)
+        mode_box.append(self._paint_btn)
 
         self._walk_btn = Gtk.ToggleButton(label="Walk")
         self._walk_btn.set_group(self._select_btn)
         self._walk_btn.set_tooltip_text("First-person Walkthrough (WASD + Drag look)")
         self._walk_btn.connect("toggled", self._on_mode_toggled)
-        hud.append(self._walk_btn)
+        mode_box.append(self._walk_btn)
+        hud.append(mode_box)
 
-        views = ["Iso", "Top", "Front", "Back", "Left", "Right"]
-        self._view_combo = Gtk.DropDown(model=Gtk.StringList.new(views))
-        self._view_combo.set_tooltip_text("Camera Preset")
-        self._view_combo.connect("notify::selected", self._on_view_preset_changed)
-        hud.append(self._view_combo)
+        self._brush_btn = Gtk.MenuButton(label="Brush")
+        self._brush_btn.set_tooltip_text(
+            "Configure active 3D Paint Brush finishes & colors"
+        )
+        self._brush_btn.set_popover(self._build_brush_popover())
+        hud.append(self._brush_btn)
 
-        fit_btn = Gtk.Button(label="Fit")
-        fit_btn.set_tooltip_text("Frame entire building")
-        fit_btn.connect("clicked", self._on_fit_clicked)
-        hud.append(fit_btn)
+        hud.append(Gtk.Separator.new(Gtk.Orientation.VERTICAL))
 
-        self._room_combo = Gtk.DropDown(model=Gtk.StringList.new(["Jump to Room..."]))
-        self._room_combo.set_tooltip_text("Enter room in Walkthrough mode")
-        self._room_combo.connect("notify::selected", self._on_room_jump_changed)
-        hud.append(self._room_combo)
+        cam_btn = Gtk.MenuButton(label="Camera")
+        cam_btn.set_tooltip_text("Camera presets, fit to view, and room jump")
+        cam_btn.set_popover(self._build_camera_popover())
+        hud.append(cam_btn)
 
-        self._level_combo = Gtk.DropDown(model=Gtk.StringList.new(["All Levels"]))
-        self._level_combo.set_tooltip_text("Dollhouse level slicer")
-        self._level_combo.connect("notify::selected", self._on_level_changed)
-        hud.append(self._level_combo)
+        floors_btn = Gtk.MenuButton(label="Floors")
+        floors_btn.set_tooltip_text("Level slicer and roof auto-hide options")
+        floors_btn.set_popover(self._build_floors_popover())
+        hud.append(floors_btn)
 
-        self._auto_hide_btn = Gtk.ToggleButton(label="Hide Roofs")
-        self._auto_hide_btn.set_active(True)
-        self._auto_hide_btn.set_tooltip_text("Auto-hide roofs & ceilings when looking down")
-        self._auto_hide_btn.connect("toggled", self._on_auto_hide_toggled)
-        hud.append(self._auto_hide_btn)
+        display_btn = Gtk.MenuButton(label="Display")
+        display_btn.set_tooltip_text("Visual style, SSAO, and sun time of day")
+        display_btn.set_popover(self._build_display_popover())
+        hud.append(display_btn)
 
-        styles = ["Textured", "Clay", "Sketch", "X-Ray"]
-        self._style_combo = Gtk.DropDown(model=Gtk.StringList.new(styles))
-        self._style_combo.set_tooltip_text("3D Visual Style")
-        self._style_combo.connect("notify::selected", self._on_style_changed)
-        hud.append(self._style_combo)
-
-        self._ssao_btn = Gtk.ToggleButton(label="SSAO")
-        self._ssao_btn.set_active(True)
-        self._ssao_btn.set_tooltip_text("Toggle Screen-Space Ambient Occlusion (SSAO)")
-        self._ssao_btn.connect("toggled", self._on_ssao_toggled)
-        hud.append(self._ssao_btn)
-
-        hud.append(Gtk.Label(label="Sun:"))
-        self._sun_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 6.0, 20.0, 0.25)
-        self._sun_scale.set_value(13.5)
-        self._sun_scale.set_size_request(90, -1)
-        self._sun_scale.set_draw_value(False)
-        self._sun_scale.set_tooltip_text("Time of day (06:00 - 20:00)")
-        self._sun_scale.connect("value-changed", self._on_sun_changed)
-        hud.append(self._sun_scale)
-
-        export_btn = Gtk.Button(label="Export .glb")
-        export_btn.set_tooltip_text("Export current 3D scene to glTF 2.0 Binary (.glb)")
-        export_btn.connect("clicked", lambda _btn: self._trigger_export_glb())
-        hud.append(export_btn)
-
-        if self._on_export_image is not None:
-            snap_btn = Gtk.Button(label="Snapshot")
-            snap_btn.set_tooltip_text("Export 3D viewport image (PNG / JPG)")
-            snap_btn.connect("clicked", lambda _btn: self._trigger_export_image())
-            hud.append(snap_btn)
+        export_menu_btn = Gtk.MenuButton(label="Export")
+        export_menu_btn.set_tooltip_text("Export 3D model (.glb) or viewport snapshot")
+        export_menu_btn.set_popover(self._build_export_popover())
+        hud.append(export_menu_btn)
 
         self._hud_bar = hud
         self.add_overlay(hud)
+
+    def _build_camera_popover(self) -> Gtk.Popover:
+        pop, box = self._make_popover_box()
+        views = ["Iso", "Top", "Front", "Back", "Left", "Right"]
+        self._view_combo = Gtk.DropDown(model=Gtk.StringList.new(views))
+        self._view_combo.set_hexpand(True)
+        self._view_combo.set_tooltip_text("Camera Preset")
+        self._view_combo.connect("notify::selected", self._on_view_preset_changed)
+        box.append(self._labeled_row("View Preset:", self._view_combo))
+
+        self._room_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(["Jump to Room..."])
+        )
+        self._room_combo.set_hexpand(True)
+        self._room_combo.set_tooltip_text("Enter room in Walkthrough mode")
+        self._room_combo.connect("notify::selected", self._on_room_jump_changed)
+        box.append(self._labeled_row("Walk Room:", self._room_combo))
+
+        fit_btn = Gtk.Button(label="Fit Entire Building")
+        fit_btn.set_tooltip_text("Frame entire building in the 3D viewport")
+        fit_btn.connect(
+            "clicked", lambda b: (pop.popdown(), self._on_fit_clicked(b))[1]
+        )
+        box.append(fit_btn)
+        return pop
+
+    def _build_floors_popover(self) -> Gtk.Popover:
+        pop, box = self._make_popover_box()
+        self._level_combo = Gtk.DropDown(model=Gtk.StringList.new(["All Levels"]))
+        self._level_combo.set_hexpand(True)
+        self._level_combo.set_tooltip_text("Dollhouse level slicer")
+        self._level_combo.connect("notify::selected", self._on_level_changed)
+        box.append(self._labeled_row("Level Slice:", self._level_combo))
+
+        self._auto_hide_btn = Gtk.CheckButton(label="Auto-Hide Roofs Looking Down")
+        self._auto_hide_btn.set_active(True)
+        self._auto_hide_btn.set_tooltip_text(
+            "Auto-hide roofs & ceilings when looking down"
+        )
+        self._auto_hide_btn.connect("toggled", self._on_auto_hide_toggled)
+        box.append(self._auto_hide_btn)
+        return pop
+
+    def _build_display_popover(self) -> Gtk.Popover:
+        pop, box = self._make_popover_box()
+        styles = ["Textured", "Clay", "Sketch", "X-Ray"]
+        self._style_combo = Gtk.DropDown(model=Gtk.StringList.new(styles))
+        self._style_combo.set_hexpand(True)
+        self._style_combo.set_tooltip_text("3D Visual Style")
+        self._style_combo.connect("notify::selected", self._on_style_changed)
+        box.append(self._labeled_row("Visual Style:", self._style_combo))
+
+        self._ssao_btn = Gtk.CheckButton(label="Ambient Occlusion (SSAO)")
+        self._ssao_btn.set_active(True)
+        self._ssao_btn.set_tooltip_text(
+            "Toggle Screen-Space Ambient Occlusion (SSAO)"
+        )
+        self._ssao_btn.connect("toggled", self._on_ssao_toggled)
+        box.append(self._ssao_btn)
+
+        sun_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sun_lbl = Gtk.Label(label="Sun Time:")
+        sun_lbl.set_xalign(0.0)
+        sun_lbl.set_size_request(100, -1)
+        sun_row.append(sun_lbl)
+
+        self._sun_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 6.0, 20.0, 0.25
+        )
+        self._sun_scale.set_value(13.5)
+        self._sun_scale.set_size_request(150, -1)
+        self._sun_scale.set_hexpand(True)
+        self._sun_scale.set_draw_value(False)
+        self._sun_scale.set_tooltip_text("Time of day (06:00 - 20:00)")
+        self._sun_scale.connect("value-changed", self._on_sun_changed)
+        sun_row.append(self._sun_scale)
+
+        self._sun_time_label = Gtk.Label(label=self._format_sun_time(13.5))
+        self._sun_time_label.add_css_class("monospace")
+        sun_row.append(self._sun_time_label)
+        box.append(sun_row)
+        return pop
+
+    def _build_export_popover(self) -> Gtk.Popover:
+        pop, box = self._make_popover_box()
+        export_btn = Gtk.Button(label="Export 3D Model (.glb)...")
+        export_btn.add_css_class("flat")
+        export_btn.set_tooltip_text(
+            "Export current 3D scene to glTF 2.0 Binary (.glb)"
+        )
+        export_btn.connect(
+            "clicked", lambda _btn: (pop.popdown(), self._trigger_export_glb())[1]
+        )
+        box.append(export_btn)
+
+        if self._on_export_image is not None:
+            snap_btn = Gtk.Button(label="Save 3D Snapshot (PNG / JPG)...")
+            snap_btn.add_css_class("flat")
+            snap_btn.set_tooltip_text("Export 3D viewport image (PNG / JPG)")
+            snap_btn.connect(
+                "clicked",
+                lambda _btn: (pop.popdown(), self._trigger_export_image())[1],
+            )
+            box.append(snap_btn)
+        return pop
 
     def _build_brush_popover(self) -> Gtk.Popover:
         pop = Gtk.Popover()
@@ -989,7 +1085,7 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session.set_dollhouse_level(lvl_id)
             self._gl_area.queue_render()
 
-    def _on_auto_hide_toggled(self, btn: Gtk.ToggleButton) -> None:
+    def _on_auto_hide_toggled(self, btn: Gtk.ToggleButton | Gtk.CheckButton) -> None:
         if self._session is not None:
             self._session.set_auto_hide_roofs(btn.get_active())
             self._gl_area.queue_render()
@@ -1005,14 +1101,17 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session.set_render_style(styles[idx])
             self._gl_area.queue_render()
 
-    def _on_ssao_toggled(self, btn: Gtk.ToggleButton) -> None:
+    def _on_ssao_toggled(self, btn: Gtk.ToggleButton | Gtk.CheckButton) -> None:
         if self._session is not None:
             self._session.set_ssao_enabled(btn.get_active())
             self._gl_area.queue_render()
 
     def _on_sun_changed(self, scale: Gtk.Scale) -> None:
+        val = float(scale.get_value())
+        if hasattr(self, "_sun_time_label"):
+            self._sun_time_label.set_text(self._format_sun_time(val))
         if self._session is not None:
-            self._session.set_time_of_day(float(scale.get_value()))
+            self._session.set_time_of_day(val)
             self._gl_area.queue_render()
 
     def is_ready_for_camera(self) -> bool:

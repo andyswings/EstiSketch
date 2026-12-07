@@ -1438,6 +1438,7 @@ class CanvasDrawMixin:
         if math.hypot(dx, dy) < 1:
             return
         cr.save()
+        cr.new_path()
         scale = self.zoom * pixels_per_inch
         cr.set_line_width(1.0 / scale)
         dash = 4.0 / scale
@@ -1697,6 +1698,7 @@ class CanvasDrawMixin:
                 base_x, base_y = snap_x, snap_y
 
         cr.save()
+        cr.new_path()
         scale = self.zoom * pixels_per_inch
         cr.set_line_width(2.0 / scale)
         cr.set_font_size(12 / scale)
@@ -1734,6 +1736,7 @@ class CanvasDrawMixin:
             else:
                 cr.set_source_rgb(0.0, 0.7, 0.8)
                 label = "Faces flush"
+            cr.new_path()
             cr.arc(snap_x, snap_y, 5 / scale, 0, 2 * math.pi)
             cr.fill()
             cr.move_to(snap_x + 15 / scale, snap_y)
@@ -1790,6 +1793,7 @@ class CanvasDrawMixin:
                 cr.stroke()
                 cr.restore()
             cr.set_source_rgb(0, 1, 1)
+            cr.new_path()
             cr.arc(snap_x, snap_y, 7 / scale, 0, 2 * math.pi)
             cr.fill()
             cr.move_to(snap_x + 15 / scale, snap_y)
@@ -1801,6 +1805,7 @@ class CanvasDrawMixin:
             cr.stroke()
             cr.move_to(snap_x + 15 / scale, snap_y)
             cr.show_text("Aligned")
+        cr.new_path()
         cr.restore()
 
     def draw_rulers(self, cr, width, height, pixels_per_inch):

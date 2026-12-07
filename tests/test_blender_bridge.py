@@ -448,6 +448,7 @@ def _parsed_wall(
     height: float = 96.0,
     height_at_end: float | None = None,
     level_id: str = "l1",
+    width: float = 6.0,
 ) -> bridge.ParsedWall:
     return bridge.ParsedWall(
         identifier=ident,
@@ -455,7 +456,7 @@ def _parsed_wall(
         wall_index=wall_index,
         start=start,
         end=end,
-        width=6.0,
+        width=width,
         height=height,
         height_at_end=height if height_at_end is None else height_at_end,
         exterior_wall=True,
@@ -550,6 +551,24 @@ def test_resolve_opening_chain_reversed_neighbor_and_exclusions():
     assert list(cuts_end.keys()) == ["w2"]
     assert cuts_end["w2"].x_start_m == pytest.approx(0.0)
     assert cuts_end["w2"].x_end_m == pytest.approx(48.0 * bridge.INCH_TO_M)
+
+
+def test_resolve_opening_chain_cuts_parallel_overlapping_and_skips_distant():
+    host = _parsed_wall("host", 0, (200.0, 0.0), (0.0, 0.0), width=6.0)
+    furring_rev = _parsed_wall("furring", 1, (0.0, 1.0), (200.0, 1.0), width=3.5)
+    distant = _parsed_wall("distant", 2, (0.0, 24.0), (200.0, 24.0), width=3.5)
+
+    res = bridge.resolve_opening_chain_placement(
+        host, 0.5, 36.0, [host, furring_rev, distant]
+    )
+    cuts_by_id = {c.wall.identifier: c for c in res.cuts}
+    assert set(cuts_by_id.keys()) == {"host", "furring"}
+    fur_cut = cuts_by_id["furring"]
+    assert fur_cut.is_parallel_offset is True
+    assert fur_cut.same_direction is False
+    # Host opening centered on [0, 200] with width 36" -> [82", 118"] along both walls.
+    assert fur_cut.x_start_m == pytest.approx(82.0 * bridge.INCH_TO_M)
+    assert fur_cut.x_end_m == pytest.approx(118.0 * bridge.INCH_TO_M)
 
 
 def test_compute_mitered_strip_polygons_rect_l_t_and_reversed():

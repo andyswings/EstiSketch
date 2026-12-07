@@ -775,6 +775,10 @@ class EstimatorApp(Gtk.Application):
                 if self.plugin_context is not None
                 else ()
             ),
+            reopen_callbacks={
+                "add_fixture": open_fixture_browser,
+                "add_kitchen_layout": open_kitchen_layout_dialog,
+            },
         )
         vbox.append(toolbar_box)
 
@@ -794,9 +798,9 @@ class EstimatorApp(Gtk.Application):
         self._open_fixture_browser = open_fixture_browser
         self._open_kitchen_layout_dialog = open_kitchen_layout_dialog
 
-        self.toolset_info["dropdown"].connect(
-            "notify::selected", self.on_toolset_changed
-        )
+        dropdown = self.toolset_info.get("dropdown")
+        if dropdown is not None:
+            dropdown.connect("notify::selected", self.on_toolset_changed)
 
         self.workspace_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         self.workspace_paned.set_hexpand(True)

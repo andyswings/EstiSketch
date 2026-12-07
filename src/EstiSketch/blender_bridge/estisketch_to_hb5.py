@@ -2707,7 +2707,11 @@ def build_in_blender(
                 continue
             nb_hb_wall, nb_len_m, _, _ = cut_segs[0]
             nb_thick_m = nb_hb_wall.get_input("Thickness")
-            same_or_thinner = cut.same_direction and nb_thick_m <= host_thick_m + 1e-4
+            same_or_thinner = bool(
+                not cut.is_parallel_offset
+                and cut.same_direction
+                and nb_thick_m <= host_thick_m + 1e-4
+            )
             if same_or_thinner and primary_cutter is not None:
                 _add_boolean_cut(nb_hb_wall.obj, primary_cutter)
             else:

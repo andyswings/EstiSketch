@@ -855,6 +855,7 @@ def draw_room_tags(
                 cr.show_text(text)
                 cursor_y += font_sz + (gap if idx < len(extents) - 1 else 0.0)
         finally:
+            cr.new_path()
             cr.restore()
 
 

@@ -104,6 +104,7 @@ class WallOpeningCut:
     x_end_m: float
     same_direction: bool
     min_height_m: float
+    is_parallel_offset: bool = False
 
 
 @dataclass
@@ -165,6 +166,91 @@ def collinear_parsed_wall_chain(
                 candidates.remove(cand)
                 grew = True
     return chain
+
+
+def find_parallel_overlapping_wall_cuts(
+    host_pw: ParsedWall,
+    open_start_in: float,
+    open_end_in: float,
+    all_walls: list[ParsedWall],
+    exclude_wall_ids: set[int] | None = None,
+    lateral_tol_in: float = 1.0,
+    cos_tol: float = 0.99,
+) -> list[WallOpeningCut]:
+    """Return cuts for parallel same-level walls whose thickness strips touch/overlap the host."""
+    hx = host_pw.end[0] - host_pw.start[0]
+    hy = host_pw.end[1] - host_pw.start[1]
+    host_len_in = math.hypot(hx, hy)
+    if host_len_in <= 1e-6 or host_pw.is_curved or host_pw.symbolic:
+        return []
+
+    ux, uy = hx / host_len_in, hy / host_len_in
+    # 2D Y-down counterpart to 3D Y-up left normal n = (-d.y, d.x): wall occupies [0, width].
+    anx, any_ = uy, -ux
+    ox, oy = host_pw.start
+    host_w = max(0.0, float(host_pw.width))
+    excluded = exclude_wall_ids or set()
+
+    cuts: list[WallOpeningCut] = []
+    for w in all_walls:
+        if id(w) in excluded or w is host_pw or w.symbolic or w.is_curved:
+            continue
+        if w.level_id != host_pw.level_id:
+            continue
+        bx = w.end[0] - w.start[0]
+        by = w.end[1] - w.start[1]
+        w_len_in = math.hypot(bx, by)
+        if w_len_in <= 1e-6:
+            continue
+        bux, buy = bx / w_len_in, by / w_len_in
+        if abs(ux * bux + uy * buy) < cos_tol:
+            continue
+
+        ps = (w.start[0] - ox) * ux + (w.start[1] - oy) * uy
+        pe = (w.end[0] - ox) * ux + (w.end[1] - oy) * uy
+        ov_lo = max(open_start_in, min(ps, pe))
+        ov_hi = min(open_end_in, max(ps, pe))
+        if ov_hi - ov_lo <= 1e-3:
+            continue
+
+        bnx, bny = buy, -bux
+        n_start = (w.start[0] - ox) * anx + (w.start[1] - oy) * any_
+        n_end = (w.end[0] - ox) * anx + (w.end[1] - oy) * any_
+        n_mid = 0.5 * (n_start + n_end)
+        n_other = n_mid + (bnx * anx + bny * any_) * max(0.0, float(w.width))
+        nb_lo = min(n_mid, n_other)
+        nb_hi = max(n_mid, n_other)
+        gap = max(nb_lo - host_w, -nb_hi, 0.0)
+        if gap > lateral_tol_in:
+            continue
+
+        same_dir = pe >= ps
+        if same_dir:
+            wx0_in = ov_lo - ps
+            wx1_in = ov_hi - ps
+        else:
+            wx0_in = ps - ov_hi
+            wx1_in = ps - ov_lo
+        wx0_in = max(0.0, min(w_len_in, wx0_in))
+        wx1_in = max(0.0, min(w_len_in, wx1_in))
+        if wx1_in - wx0_in <= 1e-3:
+            continue
+
+        t0 = wx0_in / w_len_in
+        t1 = wx1_in / w_len_in
+        h0 = w.height + (w.height_at_end - w.height) * t0
+        h1 = w.height + (w.height_at_end - w.height) * t1
+        cuts.append(
+            WallOpeningCut(
+                wall=w,
+                x_start_m=wx0_in * INCH_TO_M,
+                x_end_m=wx1_in * INCH_TO_M,
+                same_direction=same_dir,
+                min_height_m=min(h0, h1) * INCH_TO_M,
+                is_parallel_offset=True,
+            )
+        )
+    return cuts
 
 
 def resolve_opening_chain_placement(
@@ -245,6 +331,15 @@ def resolve_opening_chain_placement(
         min(c.min_height_m for c in cuts)
         if cuts
         else min(host_pw.height, host_pw.height_at_end) * INCH_TO_M
+    )
+    cuts.extend(
+        find_parallel_overlapping_wall_cuts(
+            host_pw,
+            open_start_in,
+            open_end_in,
+            all_walls,
+            exclude_wall_ids={id(w) for w in chain},
+        )
     )
     return OpeningChainPlacement(
         x_local_m=open_start_in * INCH_TO_M,

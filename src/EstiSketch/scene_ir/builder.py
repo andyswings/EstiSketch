@@ -37,7 +37,6 @@ from .schema import (
     SunIR,
     WallIR,
     WallSegmentIR,
-    FixtureIR,
 )
 from .solvers import (
     StripSegment,
@@ -178,6 +177,21 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
         elevation_deg=48.0,
     )
 
+    # Assign unique SceneIR IDs per (set_index, wall_index) in case legacy files duplicate IDs.
+    used_wall_ids: set[str] = set()
+    wall_id_by_ref: dict[tuple[int, int], str] = {}
+    for pw in work.walls:
+        ref = (pw.set_index, pw.wall_index)
+        base_id = pw.identifier or f"wall_{pw.set_index}_{pw.wall_index}"
+        wid = base_id
+        if wid in used_wall_ids:
+            dup_idx = 1
+            while f"{base_id}__dup_{dup_idx}" in used_wall_ids:
+                dup_idx += 1
+            wid = f"{base_id}__dup_{dup_idx}"
+        used_wall_ids.add(wid)
+        wall_id_by_ref[ref] = wid
+
     # Precompute per-level wall miter angles for straight non-symbolic walls.
     straight_wall_entries_by_level: dict[
         str, list[tuple[str, Point2D, Point2D, float, bool]]
@@ -188,8 +202,9 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
         p0_m = inches_to_blender_xy(pw.start[0], pw.start[1], cx, cy)
         p1_m = inches_to_blender_xy(pw.end[0], pw.end[1], cx, cy)
         thick_m = max(0.02, pw.width * INCH_TO_M)
+        wid = wall_id_by_ref[(pw.set_index, pw.wall_index)]
         straight_wall_entries_by_level.setdefault(pw.level_id, []).append(
-            (pw.identifier, p0_m, p1_m, thick_m, pw.exterior_wall)
+            (wid, p0_m, p1_m, thick_m, pw.exterior_wall)
         )
 
     wall_miters: dict[str, tuple[float, float]] = {}
@@ -199,13 +214,15 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
     # Build WallIR entries (non-symbolic walls) and lookup indices for openings.
     wall_ir_list: list[WallIR] = []
     wall_by_ref: dict[tuple[int, int], ParsedWall] = {}
-    wall_ir_by_id: dict[str, WallIR] = {}
-    seg_lengths_by_wall_id: dict[str, list[float]] = {}
+    wall_ir_by_ref: dict[tuple[int, int], WallIR] = {}
+    seg_lengths_by_ref: dict[tuple[int, int], list[float]] = {}
 
     for pw in work.walls:
         if pw.symbolic:
             continue
-        wall_by_ref[(pw.set_index, pw.wall_index)] = pw
+        ref = (pw.set_index, pw.wall_index)
+        wid = wall_id_by_ref[ref]
+        wall_by_ref[ref] = pw
 
         if pw.is_curved and pw.arc_center is not None and pw.arc_radius is not None:
             pts_in = tessellate_curved_wall_points(
@@ -219,7 +236,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
         h0_m = pw.height * INCH_TO_M
         h1_m = pw.height_at_end * INCH_TO_M
         num_segs = max(1, len(pts_m) - 1)
-        miter_l, miter_r = wall_miters.get(pw.identifier, (0.0, 0.0))
+        miter_l, miter_r = wall_miters.get(wid, (0.0, 0.0))
 
         seg_irs: list[WallSegmentIR] = []
         seg_lens: list[float] = []
@@ -254,7 +271,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             )
 
         wall_ir = WallIR(
-            id=pw.identifier,
+            id=wid,
             level_id=pw.level_id,
             layer_id=pw.layer_id,
             visible=True,
@@ -263,8 +280,8 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             custom_3d_override=None,
         )
         wall_ir_list.append(wall_ir)
-        wall_ir_by_id[pw.identifier] = wall_ir
-        seg_lengths_by_wall_id[pw.identifier] = seg_lens
+        wall_ir_by_ref[ref] = wall_ir
+        seg_lengths_by_ref[ref] = seg_lens
 
     non_symbolic_walls = [w for w in work.walls if not w.symbolic]
     openings_ir: list[OpeningIR] = []
@@ -280,8 +297,9 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
         swing: str,
         orientation: str,
     ) -> None:
-        host_wir = wall_ir_by_id.get(host_pw.identifier)
-        seg_lens = seg_lengths_by_wall_id.get(host_pw.identifier, [])
+        host_ref = (host_pw.set_index, host_pw.wall_index)
+        host_wir = wall_ir_by_ref.get(host_ref)
+        seg_lens = seg_lengths_by_ref.get(host_ref, [])
         if host_wir is None or not host_wir.segments:
             return
 
@@ -309,7 +327,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             z1_cut = z_local_m + height_m
 
             for cut in placement.cuts:
-                cut_wir = wall_ir_by_id.get(cut.wall.identifier)
+                cut_wir = wall_ir_by_ref.get((cut.wall.set_index, cut.wall.wall_index))
                 if cut_wir and cut_wir.segments:
                     cut_wir.segments[0].opening_cuts.append(
                         OpeningCutIR(
@@ -347,7 +365,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             OpeningIR(
                 id=op_id,
                 kind=kind,
-                host_wall_id=host_pw.identifier,
+                host_wall_id=host_wir.id,
                 host_seg_index=host_seg_index,
                 x_local_m=x_local_m,
                 z_local_m=z_local_m,
@@ -570,10 +588,11 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
         polys = compute_mitered_strip_polygons(segs)
         for pw, s_idx, e_idx in seg_ranges:
             seg_polys = [poly for poly in polys[s_idx:e_idx] if len(poly) >= 3]
+            wid = wall_id_by_ref.get((pw.set_index, pw.wall_index), pw.identifier)
             for p_idx, poly in enumerate(seg_polys):
                 footers_ir.append(
                     FooterIR(
-                        id=_seg_id(f"footer:{pw.identifier}", p_idx, len(seg_polys)),
+                        id=_seg_id(f"footer:{wid}", p_idx, len(seg_polys)),
                         level_id=lvl.id,
                         footprint_m=poly,
                         z_top_m=lvl.elevation * INCH_TO_M,
@@ -622,10 +641,11 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 ext_siding or "Drywall",
             )
             seg_polys = [poly for poly in polys[s_idx:e_idx] if len(poly) >= 3]
+            wid = wall_id_by_ref.get((pw.set_index, pw.wall_index), pw.identifier)
             for p_idx, poly in enumerate(seg_polys):
                 rim_bands_ir.append(
                     RimBandIR(
-                        id=_seg_id(f"rim:{pw.identifier}", p_idx, len(seg_polys)),
+                        id=_seg_id(f"rim:{wid}", p_idx, len(seg_polys)),
                         level_id=lvl.id,
                         footprint_m=poly,
                         z_bottom_m=z_bot_m,

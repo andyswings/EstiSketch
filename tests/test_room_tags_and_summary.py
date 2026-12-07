@@ -242,3 +242,42 @@ def test_properties_dock_embeds_live_summary_panel() -> None:
 
     dock.room_page.set_room([rm])
     assert dock.room_page.metrics_label.get_text() == "Net Area: 100.0 sq ft | Perim: 40.0 ft"
+
+
+def test_room_tags_and_snap_indicator_leave_no_stray_cursor_line() -> None:
+    """Room tags and snap indicators clear Cairo's current point so no stray line connects."""
+    canvas = _make_canvas()
+    room = Room(
+        [(20.0, 20.0), (100.0, 20.0), (100.0, 100.0), (20.0, 100.0)],
+        layer_id=canvas.active_layer_id,
+    )
+    room.name = "Living"
+    room.room_number = "101"
+    canvas.rooms.append(room)
+
+    surface = cairo.ImageSurface(cairo.Format.ARGB32, 400, 300)
+    cr = cairo.Context(surface)
+    cr.set_source_rgb(1.0, 1.0, 1.0)
+    cr.paint()
+
+    draw_room_tags(canvas, cr, 1.0, printing=False)
+    assert cr.has_current_point() is False
+
+    canvas.tool_mode = "draw_rooms"
+    canvas.zoom = 1.0
+    for snap_kind in ("endpoint", "midpoint", "alignment"):
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.paint()
+        cr.move_to(50.0, 50.0)
+        cr.show_text("Living")
+        canvas.snap_type = snap_kind
+        canvas.snap_pos = (160.0, 110.0)
+        canvas.draw_snap_indicator(cr, 2.0)
+        surface.flush()
+
+        stride = surface.get_stride()
+        data = surface.get_data()
+        # Midpoint between (50, 50) and snap_pos * 2.0 = (320, 220) is (185, 135)
+        mid_off = 135 * stride + 185 * 4
+        b, g, r = data[mid_off], data[mid_off + 1], data[mid_off + 2]
+        assert (r, g, b) == (255, 255, 255)
