@@ -155,6 +155,10 @@
 
 ## Done ✅ (latest first)
 
+### CI Fix: Track Example Projects, Fixture Paths, Plan 13 Clearances & Headless EGL Guard (2026-12-06)
+
+- [x] **Fixed GitHub Actions pytest failures**: Replaced `examples/` in `.gitignore` with `examples/bathroom_remodel/Remodel_Option_7.esk` so bundled demo houses and bathroom remodel samples are tracked in git, regenerated missing `examples/demo_houses/house1_gable_2bed_1_5bath_1200sqft.xml`, updated `tests/test_blender_bridge.py`, `tests/test_scene_ir.py`, `tests/test_view_3d.py`, and `tests/test_cutout_railings_and_dialogs.py` to reference tracked `tests/fixtures/simple_house.xml`, relocated the colliding `end_table` and `bookshelf` in `qa_test_plans/13_simple_two_story_colonial.esk` (and synced `examples/demo_houses/simple_two_story_colonial.esk`), and added a headless EGL unavailability skip guard in `tests/test_snapshot_live_glarea.py`.
+
 ### Bug Fix: Symlink-Safe Add-on Uninstallation in Add-on Manager (2026-12-06)
 
 - [x] **Fixed `Uninstall` failing on symlinked user add-ons**: Updated `uninstall_addon()` (`src/EstiSketch/plugins/installer.py`) to detect symlinks inside `plugins_dir` before `.resolve()` and call `.unlink()` directly (removing only the symlink without deleting linked development repositories), and clarified the symlink prompt in `AddonManagerDialog._confirm_uninstall()` (`src/EstiSketch/Dialogs/addon_manager_dialog.py`) (`tests/test_addon_manager.py`).

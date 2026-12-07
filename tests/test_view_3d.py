@@ -17,7 +17,7 @@ from EstiSketch.View3D import Viewport3DWidget  # noqa: E402
 from EstiSketch.project_io import open_project  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SIMPLE_HOUSE_XML = REPO_ROOT / "simple_house.xml"
+SIMPLE_HOUSE_XML = REPO_ROOT / "tests" / "fixtures" / "simple_house.xml"
 
 
 def _require_gtk_display() -> None:

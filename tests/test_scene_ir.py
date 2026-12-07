@@ -28,7 +28,7 @@ from EstiSketch.scene_ir import (
 from EstiSketch.scene_ir.solvers import solve_project_roofs_3d
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SIMPLE_HOUSE_XML = REPO_ROOT / "simple_house.xml"
+SIMPLE_HOUSE_XML = REPO_ROOT / "tests" / "fixtures" / "simple_house.xml"
 DEMO_HOUSES_DIR = REPO_ROOT / "examples" / "demo_houses"
 
 

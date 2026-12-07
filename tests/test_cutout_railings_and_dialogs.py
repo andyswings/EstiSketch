@@ -327,7 +327,9 @@ def test_viewport_reset_for_new_project_preserves_roofs_across_multilevel_load()
     canvas = _make_canvas()
     plan_two_story = REPO_ROOT / "qa_test_plans" / "13_simple_two_story_colonial.esk"
     plan_with_roof = (
-        plan_two_story if plan_two_story.is_file() else REPO_ROOT / "simple_house.xml"
+        plan_two_story
+        if plan_two_story.is_file()
+        else REPO_ROOT / "tests" / "fixtures" / "simple_house.xml"
     )
     open_project(canvas, str(plan_with_roof))
 
@@ -345,7 +347,7 @@ def test_viewport_reset_for_new_project_preserves_roofs_across_multilevel_load()
             viewport._level_combo.set_selected(1)  # noqa: SLF001
 
     # Load a second project with a roof and reset viewport for the new project.
-    open_project(canvas, str(REPO_ROOT / "simple_house.xml"))
+    open_project(canvas, str(REPO_ROOT / "tests" / "fixtures" / "simple_house.xml"))
     if not canvas.roofs:
         canvas.roofs.append(
             Roof(

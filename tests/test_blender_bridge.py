@@ -15,7 +15,7 @@ from EstiSketch.project_io import open_project, save_project
 
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-SIMPLE_HOUSE_XML = os.path.join(PROJECT_ROOT, "simple_house.xml")
+SIMPLE_HOUSE_XML = os.path.join(PROJECT_ROOT, "tests", "fixtures", "simple_house.xml")
 
 
 def test_parse_simple_house_xml():

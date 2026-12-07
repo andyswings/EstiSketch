@@ -56,7 +56,16 @@ def test_first_snapshot_after_glarea_realize_is_not_blank() -> None:
         _pump(2.0)
         if widget._gl_error is not None:  # noqa: SLF001
             pytest.skip(f"GL unavailable: {widget._gl_error}")
-        first = widget.render_snapshot_rgba(320, 240)
+        try:
+            first = widget.render_snapshot_rgba(320, 240)
+        except RuntimeError as exc:
+            msg = str(exc)
+            if any(
+                tok in msg
+                for tok in ("EGL", "libEGL", "surfaceless", "config", "context")
+            ):
+                pytest.skip(f"Headless EGL driver unavailable in environment: {msg}")
+            raise
         assert _distinct_pixels(first) > 50
         _pump(0.5)
         second = widget.render_snapshot_rgba(320, 240)
