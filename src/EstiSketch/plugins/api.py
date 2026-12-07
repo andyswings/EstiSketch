@@ -71,6 +71,7 @@ class BrandingSpec:
     app_icon_path: str | None = None
     app_icon_name: str | None = None
     priority: int = 0
+    welcome_banner_path: str | None = None
 
 
 @dataclass(frozen=True)

@@ -31,6 +31,7 @@ from EstiSketch.welcome_content import (  # noqa: E402
     load_release_info,
     resolve_branding,
     resolve_splash_image_path,
+    resolve_welcome_banner_path,
 )
 
 
@@ -74,10 +75,12 @@ def test_branding_and_splash_resolution(tmp_path: Path) -> None:
     assert missing_fallback == default_splash
 
     custom_splash = _write_sample_png(tmp_path / "pro_splash.png")
+    custom_welcome = _write_sample_png(tmp_path / "welcome_pro.png")
     custom_icon = _write_sample_png(tmp_path / "pro_icon.png")
     pro_spec = BrandingSpec(
         app_title="EstiSketch Pro",
         splash_image_path=str(custom_splash),
+        welcome_banner_path=str(custom_welcome),
         app_icon_path=str(custom_icon),
         app_icon_name="estisketch_pro",
         priority=100,
@@ -85,12 +88,20 @@ def test_branding_and_splash_resolution(tmp_path: Path) -> None:
     resolved_pro = resolve_branding(pro_spec)
     assert resolved_pro.app_title == "EstiSketch Pro"
     assert resolved_pro.splash_image_path == custom_splash
+    assert resolved_pro.welcome_banner_path == custom_welcome
     assert resolved_pro.app_icon_path == custom_icon
     assert resolved_pro.app_icon_name == "estisketch_pro"
+
+    fallback_banner = resolve_welcome_banner_path(
+        welcome_override=tmp_path / "missing_welcome.png",
+        splash_override=custom_splash,
+    )
+    assert fallback_banner == custom_splash
 
     resolved_free = resolve_branding(None)
     assert resolved_free.app_title == "EstiSketch"
     assert resolved_free.splash_image_path == default_splash
+    assert resolved_free.welcome_banner_path == default_splash
     assert resolved_free.app_icon_name == "estisketch"
 
 
@@ -192,6 +203,7 @@ def test_welcome_panel_branding_actions_and_startup_toggle(tmp_path: Path) -> No
     _require_gtk_display()
 
     custom_splash = _write_sample_png(tmp_path / "splash_pro.png")
+    custom_welcome = _write_sample_png(tmp_path / "welcome_pro.png")
     custom_icon = _write_sample_png(tmp_path / "estisketch_pro.png")
     recent_file = tmp_path / "cabin.esk"
     recent_file.write_text("esk", encoding="utf-8")
@@ -212,6 +224,7 @@ def test_welcome_panel_branding_actions_and_startup_toggle(tmp_path: Path) -> No
         branding=BrandingSpec(
             app_title="EstiSketch Pro",
             splash_image_path=str(custom_splash),
+            welcome_banner_path=str(custom_welcome),
             app_icon_path=str(custom_icon),
             app_icon_name="estisketch_pro",
             priority=100,
@@ -233,6 +246,7 @@ def test_welcome_panel_branding_actions_and_startup_toggle(tmp_path: Path) -> No
     try:
         assert pro_panel.app_title == "EstiSketch Pro"
         assert pro_panel.splash_image_path == custom_splash
+        assert pro_panel.welcome_banner_path == custom_welcome
         assert pro_panel.get_icon_name() == "estisketch_pro"
         assert pro_panel.show_on_startup is True
         assert pro_panel.release_info.version == __version__
@@ -296,31 +310,31 @@ def test_compute_welcome_panel_geometry_scales_for_screen_sizes() -> None:
     """compute_welcome_panel_geometry clamps dimensions and switches layout cleanly."""
     desktop = compute_welcome_panel_geometry(1920, 1080)
     assert desktop.width == 860
-    assert desktop.height == 780
-    assert desktop.hero_height == 230
-    assert desktop.template_max_height == 240
+    assert desktop.height == 820
+    assert desktop.hero_height == 290
+    assert desktop.template_max_height == 220
     assert desktop.stacked is False
     assert desktop.left_column_width == 340
 
     laptop_768 = compute_welcome_panel_geometry(1366, 768)
     assert laptop_768.width == 860
-    assert laptop_768.height == 675
-    assert laptop_768.hero_height == 190
-    assert laptop_768.template_max_height == 200
+    assert laptop_768.height == 691
+    assert laptop_768.hero_height == 235
+    assert laptop_768.template_max_height == 190
     assert laptop_768.stacked is False
 
     laptop_720 = compute_welcome_panel_geometry(1280, 720)
     assert laptop_720.width == 860
-    assert laptop_720.height == 633
-    assert laptop_720.hero_height == 165
-    assert laptop_720.template_max_height == 200
+    assert laptop_720.height == 648
+    assert laptop_720.hero_height == 185
+    assert laptop_720.template_max_height == 190
     assert laptop_720.stacked is False
 
     compact = compute_welcome_panel_geometry(600, 500)
     assert compact.width == 540
-    assert compact.height == 440
-    assert compact.hero_height == 130
-    assert compact.template_max_height == 160
+    assert compact.height == 444
+    assert compact.hero_height == 140
+    assert compact.template_max_height == 155
     assert compact.stacked is True
     assert compact.left_column_width == -1
 
@@ -366,7 +380,7 @@ def test_welcome_panel_hero_does_not_crush_body_allocation() -> None:
         assert desktop_panel._hero_overlay.get_height() <= (
             desktop_panel.panel_geometry.hero_height + 24
         )
-        assert desktop_panel._body_scroll.get_height() >= 420
+        assert desktop_panel._body_scroll.get_height() >= 380
     finally:
         desktop_panel.destroy()
 
@@ -379,6 +393,6 @@ def test_welcome_panel_hero_does_not_crush_body_allocation() -> None:
         assert compact_panel._hero_overlay.get_height() <= (
             compact_panel.panel_geometry.hero_height + 24
         )
-        assert compact_panel._body_scroll.get_height() >= 220
+        assert compact_panel._body_scroll.get_height() >= 200
     finally:
         compact_panel.destroy()

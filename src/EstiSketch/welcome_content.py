@@ -34,6 +34,7 @@ class ResolvedBranding:
 
     app_title: str
     splash_image_path: Path
+    welcome_banner_path: Path
     app_icon_path: Path | None
     app_icon_name: str
 
@@ -102,23 +103,23 @@ def compute_welcome_panel_geometry(
     )
 
     width = max(320, min(860, int(avail_w * 0.90), max(320, avail_w - 24)))
-    height = max(320, min(780, int(avail_h * 0.88), max(320, avail_h - 60)))
+    height = max(320, min(820, int(avail_h * 0.90), max(320, avail_h - 56)))
 
-    if height >= 720:
-        hero_height = 230
-    elif height >= 640:
-        hero_height = 190
+    if height >= 760:
+        hero_height = 290
+    elif height >= 660:
+        hero_height = 235
     elif height >= 560:
-        hero_height = 165
+        hero_height = 185
     else:
-        hero_height = 130
+        hero_height = 140
 
     if height >= 700:
-        template_max_height = 240
+        template_max_height = 220
     elif height >= 600:
-        template_max_height = 200
+        template_max_height = 190
     else:
-        template_max_height = 160
+        template_max_height = 155
 
     stacked = width < 640
     left_column_width = -1 if stacked else min(340, max(240, width // 2 - 42))
@@ -142,6 +143,18 @@ def resolve_splash_image_path(override_path: Path | str | None = None) -> Path:
     return Path(__file__).resolve().parent / "Resources" / "splash.jpeg"
 
 
+def resolve_welcome_banner_path(
+    welcome_override: Path | str | None = None,
+    splash_override: Path | str | None = None,
+) -> Path:
+    """Return the banner image path for the Welcome Panel with splash fallback."""
+    if welcome_override:
+        candidate = Path(welcome_override)
+        if candidate.is_file():
+            return candidate
+    return resolve_splash_image_path(splash_override)
+
+
 def resolve_branding(
     branding: BrandingSpec | None,
     default_title: str = "EstiSketch",
@@ -155,6 +168,10 @@ def resolve_branding(
 
     splash_path = resolve_splash_image_path(
         branding.splash_image_path if branding is not None else None
+    )
+    welcome_path = resolve_welcome_banner_path(
+        branding.welcome_banner_path if branding is not None else None,
+        branding.splash_image_path if branding is not None else None,
     )
 
     icon_path: Path | None = None
@@ -178,6 +195,7 @@ def resolve_branding(
     return ResolvedBranding(
         app_title=app_title,
         splash_image_path=splash_path,
+        welcome_banner_path=welcome_path,
         app_icon_path=icon_path,
         app_icon_name=icon_name,
     )

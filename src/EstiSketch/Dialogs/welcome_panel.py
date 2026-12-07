@@ -9,7 +9,7 @@ import weakref
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, Gio, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from ..plugins.api import BrandingSpec, WelcomeTemplateSpec  # noqa: E402
 from ..version import __version__  # noqa: E402
@@ -44,22 +44,29 @@ _WELCOME_CSS = b"""
     min-height: 1px;
 }
 .welcome-hero-overlay {
+    background-color: #0c1a30;
     border-top-left-radius: 12px;
     border-top-right-radius: 12px;
-}
-.welcome-hero-scrim {
-    background-image: linear-gradient(
-        to bottom,
-        rgba(18, 22, 28, 0.05),
-        rgba(18, 22, 28, 0.72) 45%,
-        rgba(30, 36, 43, 0.96)
-    );
-    padding: 28px 22px 14px 22px;
 }
 .welcome-hero-fallback {
     background-color: #171c22;
     background-image: none;
     padding: 18px 22px 14px 22px;
+}
+.welcome-release-bar {
+    background-color: #161c24;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+    padding: 8px 20px;
+}
+.welcome-release-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: #ffffff;
+}
+.welcome-release-desc {
+    font-size: 12px;
+    color: #aeb9c7;
 }
 .welcome-title {
     font-size: 23px;
@@ -393,6 +400,7 @@ class WelcomePanel(Gtk.Window):
         self.set_child(root)
 
         root.append(self._build_hero_banner())
+        root.append(self._build_release_bar())
         self._body_scroll = Gtk.ScrolledWindow()
         self._body_scroll.add_css_class("welcome-body-scroll")
         self._body_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -427,8 +435,13 @@ class WelcomePanel(Gtk.Window):
 
     @property
     def splash_image_path(self) -> Path:
-        """Resolved banner image path displayed in the hero section."""
+        """Resolved startup splash image path for the active branding."""
         return self._resolved_branding.splash_image_path
+
+    @property
+    def welcome_banner_path(self) -> Path:
+        """Resolved hero banner image path displayed in the Welcome Panel."""
+        return self._resolved_branding.welcome_banner_path
 
     @property
     def show_on_startup(self) -> bool:
@@ -474,13 +487,13 @@ class WelcomePanel(Gtk.Window):
             callback()
 
     def _build_hero_banner(self) -> Gtk.Widget:
-        """Build the splash-matched top banner with title, version, and close button."""
+        """Build the unobstructed top hero artwork with a subtle close button."""
         overlay = Gtk.Overlay()
         overlay.add_css_class("welcome-hero-overlay")
         overlay.set_overflow(Gtk.Overflow.HIDDEN)
         self._hero_overlay = overlay
 
-        banner_path = self._resolved_branding.splash_image_path
+        banner_path = self._resolved_branding.welcome_banner_path
         has_picture = banner_path.is_file()
         if has_picture:
             # Keep a plain box as the overlay's sizing child so Gtk.Picture's
@@ -490,54 +503,38 @@ class WelcomePanel(Gtk.Window):
             spacer.set_size_request(-1, self._geometry.hero_height)
             overlay.set_child(spacer)
 
-            picture = Gtk.Picture.new_for_file(Gio.File.new_for_path(str(banner_path)))
+            picture: Gtk.Picture
+            content_fit = Gtk.ContentFit.COVER if hasattr(Gtk, "ContentFit") else None
+            try:
+                texture = Gdk.Texture.new_from_file(
+                    Gio.File.new_for_path(str(banner_path))
+                )
+                picture = Gtk.Picture.new_for_paintable(texture)
+                tex_w = texture.get_width()
+                tex_h = max(1, texture.get_height())
+                if content_fit is not None and (tex_w / tex_h) < 1.8:
+                    content_fit = Gtk.ContentFit.CONTAIN
+            except (GLib.Error, OSError):
+                picture = Gtk.Picture.new_for_file(
+                    Gio.File.new_for_path(str(banner_path))
+                )
+
             picture.set_can_shrink(True)
-            if hasattr(picture, "set_content_fit") and hasattr(Gtk, "ContentFit"):
-                picture.set_content_fit(Gtk.ContentFit.COVER)
+            if content_fit is not None and hasattr(picture, "set_content_fit"):
+                picture.set_content_fit(content_fit)
             picture.set_hexpand(True)
             picture.set_vexpand(True)
             overlay.add_overlay(picture)
             overlay.set_clip_overlay(picture, True)
-
-        header_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        header_box.add_css_class(
-            "welcome-hero-scrim" if has_picture else "welcome-hero-fallback"
-        )
-        header_box.set_hexpand(True)
-
-        title_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        title_row.set_valign(Gtk.Align.CENTER)
-
-        title_lbl = Gtk.Label(label=self._resolved_branding.app_title)
-        title_lbl.set_xalign(0.0)
-        title_lbl.set_hexpand(True)
-        title_lbl.add_css_class("welcome-title")
-        title_row.append(title_lbl)
-
-        ver_lbl = Gtk.Label(label=f"v{self._release_info.version}")
-        ver_lbl.add_css_class("welcome-version")
-        title_row.append(ver_lbl)
-
-        if self._release_info.release_date:
-            date_lbl = Gtk.Label(label=self._release_info.release_date)
-            date_lbl.add_css_class("welcome-date-pill")
-            title_row.append(date_lbl)
-
-        header_box.append(title_row)
-
-        desc_lbl = Gtk.Label(label=self._release_info.description)
-        desc_lbl.set_xalign(0.0)
-        desc_lbl.set_wrap(True)
-        desc_lbl.set_max_width_chars(80)
-        desc_lbl.add_css_class("welcome-subtitle")
-        header_box.append(desc_lbl)
-
-        if has_picture:
-            header_box.set_valign(Gtk.Align.END)
-            header_box.set_halign(Gtk.Align.FILL)
-            overlay.add_overlay(header_box)
         else:
-            overlay.set_child(header_box)
+            fallback_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            fallback_box.add_css_class("welcome-hero-fallback")
+            fallback_box.set_hexpand(True)
+            title_lbl = Gtk.Label(label=self._resolved_branding.app_title)
+            title_lbl.set_xalign(0.0)
+            title_lbl.add_css_class("welcome-title")
+            fallback_box.append(title_lbl)
+            overlay.set_child(fallback_box)
 
         close_btn = Gtk.Button()
         close_btn.set_icon_name("window-close-symbolic")
@@ -550,6 +547,40 @@ class WelcomePanel(Gtk.Window):
         self._hero_close_btn = close_btn
 
         return overlay
+
+    def _build_release_bar(self) -> Gtk.Widget:
+        """Build the slim release info strip directly below the hero banner."""
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        bar.add_css_class("welcome-release-bar")
+        bar.set_valign(Gtk.Align.CENTER)
+        self._release_bar = bar
+
+        title_lbl = Gtk.Label(label=self._resolved_branding.app_title)
+        title_lbl.add_css_class("welcome-release-title")
+        bar.append(title_lbl)
+
+        sep_lbl = Gtk.Label(label="·")
+        sep_lbl.add_css_class("welcome-muted")
+        bar.append(sep_lbl)
+
+        desc_lbl = Gtk.Label(label=self._release_info.description)
+        desc_lbl.set_xalign(0.0)
+        desc_lbl.set_hexpand(True)
+        desc_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        desc_lbl.set_tooltip_text(self._release_info.description)
+        desc_lbl.add_css_class("welcome-release-desc")
+        bar.append(desc_lbl)
+
+        ver_lbl = Gtk.Label(label=f"v{self._release_info.version}")
+        ver_lbl.add_css_class("welcome-version")
+        bar.append(ver_lbl)
+
+        if self._release_info.release_date:
+            date_lbl = Gtk.Label(label=self._release_info.release_date)
+            date_lbl.add_css_class("welcome-date-pill")
+            bar.append(date_lbl)
+
+        return bar
 
     def _make_action_button(
         self,
@@ -591,8 +622,6 @@ class WelcomePanel(Gtk.Window):
 
     @staticmethod
     def _escape(text: str) -> str:
-        from gi.repository import GLib  # local import keeps top imports clean
-
         return GLib.markup_escape_text(text or "")
 
     def _build_body(
