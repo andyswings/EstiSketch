@@ -26,6 +26,7 @@ from EstiSketch.version import __version__  # noqa: E402
 from EstiSketch.welcome_content import (  # noqa: E402
     WelcomeTemplateItem,
     collect_welcome_templates,
+    compute_welcome_panel_geometry,
     filter_existing_recent_files,
     load_release_info,
     resolve_branding,
@@ -289,3 +290,55 @@ def test_help_dialog_supports_initial_tutorials_and_welcome_callback() -> None:
         assert __version__ in (win.get_title() or "")
     finally:
         win.destroy()
+
+
+def test_compute_welcome_panel_geometry_scales_for_screen_sizes() -> None:
+    """compute_welcome_panel_geometry clamps dimensions and switches layout cleanly."""
+    desktop = compute_welcome_panel_geometry(1920, 1080)
+    assert desktop.width == 740
+    assert desktop.height == 680
+    assert desktop.hero_height == 190
+    assert desktop.template_max_height == 210
+    assert desktop.stacked is False
+    assert desktop.left_column_width == 300
+
+    laptop_768 = compute_welcome_panel_geometry(1366, 768)
+    assert laptop_768.width == 740
+    assert laptop_768.height == 675
+    assert laptop_768.hero_height == 190
+    assert laptop_768.stacked is False
+
+    laptop_720 = compute_welcome_panel_geometry(1280, 720)
+    assert laptop_720.width == 740
+    assert laptop_720.height == 633
+    assert laptop_720.hero_height == 155
+    assert laptop_720.stacked is False
+
+    compact = compute_welcome_panel_geometry(600, 500)
+    assert compact.width == 540
+    assert compact.height == 440
+    assert compact.hero_height == 120
+    assert compact.template_max_height == 160
+    assert compact.stacked is True
+    assert compact.left_column_width == -1
+
+
+def test_welcome_panel_responsive_scrollable_on_small_screen() -> None:
+    """WelcomePanel wraps body in a scrollable viewport and clamps size on small screens."""
+    _require_gtk_display()
+
+    panel = WelcomePanel(branding=None, available_size=(600, 500))
+    try:
+        default_w, default_h = panel.get_default_size()
+        assert 320 <= default_w <= 600
+        assert 320 <= default_h <= 500
+        assert panel.get_resizable() is True
+        assert panel.panel_geometry.stacked is True
+        assert panel._body_box.get_orientation() == Gtk.Orientation.VERTICAL
+        assert isinstance(panel._body_scroll, Gtk.ScrolledWindow)
+        h_pol, v_pol = panel._body_scroll.get_policy()
+        assert h_pol == Gtk.PolicyType.NEVER
+        assert v_pol == Gtk.PolicyType.AUTOMATIC
+        assert panel._body_scroll.get_propagate_natural_height() is False
+    finally:
+        panel.destroy()

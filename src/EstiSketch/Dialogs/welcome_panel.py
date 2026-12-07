@@ -17,8 +17,10 @@ from ..welcome_content import (  # noqa: E402
     RecentProjectItem,
     ReleaseInfo,
     ResolvedBranding,
+    WelcomePanelGeometry,
     WelcomeTemplateItem,
     collect_welcome_templates,
+    compute_welcome_panel_geometry,
     filter_existing_recent_files,
     load_release_info,
     resolve_branding,
@@ -147,6 +149,20 @@ _WELCOME_CSS = b"""
 .welcome-template-scroll viewport {
     background-color: transparent;
 }
+.welcome-body-scroll {
+    background-color: transparent;
+}
+.welcome-body-scroll viewport {
+    background-color: transparent;
+}
+.welcome-body-scroll scrollbar slider {
+    background-color: rgba(255, 255, 255, 0.22);
+    border-radius: 999px;
+    min-width: 6px;
+}
+.welcome-body-scroll scrollbar slider:hover {
+    background-color: rgba(255, 255, 255, 0.36);
+}
 .welcome-template-btn {
     background-color: rgba(255, 255, 255, 0.04);
     background-image: none;
@@ -243,6 +259,34 @@ def _apply_window_icon(window: Gtk.Window, resolved: ResolvedBranding) -> None:
         window.set_icon_name(resolved.app_icon_name)
 
 
+def _detect_available_bounds(
+    parent: Gtk.Window | None,
+) -> tuple[int | None, int | None]:
+    """Detect logical display bounds for sizing the Welcome Panel within screen limits."""
+    display = Gdk.Display.get_default()
+    if display is not None:
+        monitor = None
+        if parent is not None:
+            surface = parent.get_surface()
+            if surface is not None:
+                monitor = display.get_monitor_at_surface(surface)
+        if monitor is None:
+            monitors = display.get_monitors()
+            if monitors is not None and monitors.get_n_items() > 0:
+                monitor = monitors.get_item(0)
+        if monitor is not None:
+            geom = monitor.get_geometry()
+            if geom.width > 0 and geom.height > 0:
+                return int(geom.width), int(geom.height)
+
+    if parent is not None:
+        pw = int(parent.get_width() or 0)
+        ph = int(parent.get_height() or 0)
+        if pw > 0 and ph > 0:
+            return pw, ph
+    return None, None
+
+
 def _make_section_heading(text: str) -> Gtk.Label:
     """Create a compact uppercase section heading label."""
     label = Gtk.Label(label=text)
@@ -265,6 +309,7 @@ class WelcomePanel(Gtk.Window):
         examples_root: Path | str | None = None,
         release_notes_path: Path | str | None = None,
         show_on_startup: bool = True,
+        available_size: tuple[int, int] | None = None,
         on_new_plan: Callable[[], None] | None = None,
         on_open_plan: Callable[[], None] | None = None,
         on_open_recent: Callable[[str], None] | None = None,
@@ -287,6 +332,7 @@ class WelcomePanel(Gtk.Window):
             examples_root: Optional override directory for bundled sample projects.
             release_notes_path: Optional override path for ``RELEASE_NOTES.md``.
             show_on_startup: Initial state of the startup visibility checkbox.
+            available_size: Optional ``(width, height)`` bounds override for sizing.
             on_new_plan: Callback invoked after closing when starting a new plan.
             on_open_plan: Callback invoked after closing when opening an existing plan.
             on_open_recent: Callback receiving the chosen recent file path.
@@ -321,10 +367,19 @@ class WelcomePanel(Gtk.Window):
         self._on_open_recent = on_open_recent
         self._on_select_template = on_select_template
 
+        if available_size is not None:
+            avail_w, avail_h = available_size
+        else:
+            avail_w, avail_h = _detect_available_bounds(parent)
+        self._geometry: WelcomePanelGeometry = compute_welcome_panel_geometry(
+            avail_w,
+            avail_h,
+        )
+
         self.set_title(f"Welcome — {self._resolved_branding.app_title}")
         self.set_decorated(False)
-        self.set_resizable(False)
-        self.set_default_size(740, -1)
+        self.set_resizable(True)
+        self.set_default_size(self._geometry.width, self._geometry.height)
         self.add_css_class("welcome-window")
 
         _ensure_welcome_css(Gdk.Display.get_default())
@@ -334,7 +389,13 @@ class WelcomePanel(Gtk.Window):
         self.set_child(root)
 
         root.append(self._build_hero_banner())
-        root.append(
+        self._body_scroll = Gtk.ScrolledWindow()
+        self._body_scroll.add_css_class("welcome-body-scroll")
+        self._body_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self._body_scroll.set_hexpand(True)
+        self._body_scroll.set_vexpand(True)
+        self._body_scroll.set_propagate_natural_height(False)
+        self._body_scroll.set_child(
             self._build_body(
                 on_new_plan=on_new_plan,
                 on_open_plan=on_open_plan,
@@ -345,6 +406,7 @@ class WelcomePanel(Gtk.Window):
                 on_about=on_about,
             )
         )
+        root.append(self._body_scroll)
         root.append(self._build_footer())
 
         key_ctrl = Gtk.EventControllerKey.new()
@@ -381,6 +443,11 @@ class WelcomePanel(Gtk.Window):
         """Filtered existing recent project entries displayed in the panel."""
         return list(self._recent_items)
 
+    @property
+    def panel_geometry(self) -> WelcomePanelGeometry:
+        """Responsive window and section dimensions computed for this panel."""
+        return self._geometry
+
     def _on_key_pressed(
         self,
         _ctrl: Gtk.EventControllerKey,
@@ -410,7 +477,8 @@ class WelcomePanel(Gtk.Window):
             picture.set_can_shrink(True)
             if hasattr(picture, "set_content_fit") and hasattr(Gtk, "ContentFit"):
                 picture.set_content_fit(Gtk.ContentFit.COVER)
-            picture.set_size_request(740, 210)
+            picture.set_hexpand(True)
+            picture.set_size_request(-1, self._geometry.hero_height)
             overlay.set_child(picture)
 
         header_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -520,12 +588,21 @@ class WelcomePanel(Gtk.Window):
         on_help_center: Callable[[], None] | None,
         on_about: Callable[[], None] | None,
     ) -> Gtk.Widget:
-        """Build the two-column body (actions/recent/resources left, templates/notes right)."""
-        body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+        """Build the responsive body (two-column or stacked on narrow viewports)."""
+        body_orientation = (
+            Gtk.Orientation.VERTICAL
+            if self._geometry.stacked
+            else Gtk.Orientation.HORIZONTAL
+        )
+        body = Gtk.Box(orientation=body_orientation, spacing=18)
         body.add_css_class("welcome-body")
+        self._body_box = body
 
         left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        left.set_size_request(310, -1)
+        if self._geometry.stacked:
+            left.set_hexpand(True)
+        else:
+            left.set_size_request(self._geometry.left_column_width, -1)
 
         left.append(_make_section_heading("GET STARTED"))
         self._new_plan_btn = self._make_action_button(
@@ -638,8 +715,8 @@ class WelcomePanel(Gtk.Window):
         scrolled = Gtk.ScrolledWindow()
         scrolled.add_css_class("welcome-template-scroll")
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scrolled.set_min_content_height(190)
-        scrolled.set_max_content_height(225)
+        scrolled.set_min_content_height(min(150, self._geometry.template_max_height))
+        scrolled.set_max_content_height(self._geometry.template_max_height)
         scrolled.set_propagate_natural_height(True)
 
         tpl_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)

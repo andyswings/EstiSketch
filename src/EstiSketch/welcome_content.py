@@ -73,6 +73,58 @@ class WelcomeTemplateItem:
     callback: Callable[[], None] | None = None
 
 
+@dataclass(frozen=True)
+class WelcomePanelGeometry:
+    """Responsive window and section dimensions for ``WelcomePanel``."""
+
+    width: int
+    height: int
+    hero_height: int
+    template_max_height: int
+    left_column_width: int
+    stacked: bool
+
+
+def compute_welcome_panel_geometry(
+    available_width: int | None = None,
+    available_height: int | None = None,
+) -> WelcomePanelGeometry:
+    """Compute clamped Welcome Panel dimensions and layout mode for a screen size."""
+    avail_w = (
+        int(available_width)
+        if available_width is not None and available_width > 0
+        else 1280
+    )
+    avail_h = (
+        int(available_height)
+        if available_height is not None and available_height > 0
+        else 800
+    )
+
+    width = max(320, min(740, int(avail_w * 0.90), max(320, avail_w - 24)))
+    height = max(320, min(680, int(avail_h * 0.88), max(320, avail_h - 48)))
+
+    if height >= 640:
+        hero_height = 190
+    elif height >= 540:
+        hero_height = 155
+    else:
+        hero_height = 120
+
+    template_max_height = 210 if height >= 600 else 160
+    stacked = width < 640
+    left_column_width = -1 if stacked else min(300, max(230, width // 2 - 42))
+
+    return WelcomePanelGeometry(
+        width=width,
+        height=height,
+        hero_height=hero_height,
+        template_max_height=template_max_height,
+        left_column_width=left_column_width,
+        stacked=stacked,
+    )
+
+
 def resolve_splash_image_path(override_path: Path | str | None = None) -> Path:
     """Return the filesystem path to the active startup splash/welcome banner image."""
     if override_path:
