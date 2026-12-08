@@ -8,6 +8,7 @@ without a display server.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import re
 import sys
@@ -225,6 +226,9 @@ def find_release_notes_path(explicit_path: Path | str | None = None) -> Path | N
         candidates.append(Path(meipass) / "RELEASE_NOTES.md")
 
     candidates.append(Path(sys.prefix) / "share" / "estisketch" / "RELEASE_NOTES.md")
+    snap_root = os.environ.get("SNAP")
+    if snap_root:
+        candidates.append(Path(snap_root) / "share" / "estisketch" / "RELEASE_NOTES.md")
     candidates.append(Path("/app/share/estisketch/RELEASE_NOTES.md"))
     candidates.append(Path("/usr/share/estisketch/RELEASE_NOTES.md"))
 

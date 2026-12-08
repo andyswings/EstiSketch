@@ -7,6 +7,7 @@ locations for `.esk` / `.xml` example projects without importing GTK or Cairo.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import sys
 from typing import Sequence
@@ -101,6 +102,9 @@ def find_examples_root(explicit_root: str | Path | None = None) -> Path | None:
     if meipass:
         candidates.append(Path(meipass) / "examples")
     candidates.append(Path(sys.prefix) / "share" / "estisketch" / "examples")
+    snap_root = os.environ.get("SNAP")
+    if snap_root:
+        candidates.append(Path(snap_root) / "share" / "estisketch" / "examples")
     candidates.append(Path("/app/share/estisketch/examples"))
     candidates.append(Path("/usr/share/estisketch/examples"))
 

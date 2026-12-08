@@ -137,6 +137,34 @@ def test_flatpak_app_share_fallbacks(
     assert welcome_content.find_release_notes_path() == app_notes
 
 
+def test_snap_share_fallbacks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify Snap $SNAP/share/estisketch fallbacks resolve when repo & sys.prefix lack them."""
+    fake_prefix = tmp_path / "empty_prefix"
+    monkeypatch.setattr(sys, "prefix", str(fake_prefix))
+
+    snap_root = tmp_path / "snap_root"
+    snap_examples = snap_root / "share" / "estisketch" / "examples"
+    snap_notes = snap_root / "share" / "estisketch" / "RELEASE_NOTES.md"
+    monkeypatch.setenv("SNAP", str(snap_root))
+
+    monkeypatch.setattr(
+        Path,
+        "is_dir",
+        lambda self: self == snap_examples,
+    )
+    assert sample_projects.find_examples_root() == snap_examples
+
+    monkeypatch.setattr(
+        Path,
+        "is_file",
+        lambda self: self == snap_notes,
+    )
+    assert welcome_content.find_release_notes_path() == snap_notes
+
+
 def test_verify_flatpak_artifact_mocked(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

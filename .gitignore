@@ -39,6 +39,7 @@ pixi.zip
 *.msi
 *.exe
 *.flatpak
+*.snap
 *.conda
 
 # Conda recipe build artifacts

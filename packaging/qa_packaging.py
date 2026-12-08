@@ -162,6 +162,8 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
         "conda-recipe/meta.yaml",
         "conda-recipe/bld.bat",
         "construct.yaml",
+        "snap/snapcraft.yaml",
+        "snap/gui/icon.png",
         "src/EstiSketch/assets_3d/manifest.json",
     ]
     for rel in required_files:
@@ -237,6 +239,24 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
                 "appstreamcli validate failed for Flatpak metainfo: "
                 f"{val_proc.stderr.strip() or val_proc.stdout.strip()}"
             )
+
+    snap_manifest = repo_root / "snap" / "snapcraft.yaml"
+    if snap_manifest.is_file():
+        snap_text = snap_manifest.read_text(encoding="utf-8")
+        for token in (
+            "base: core24",
+            "extensions: [gnome]",
+            "opengl",
+            "home",
+            "removable-media",
+            "rustup",
+            "build_native_3d.py",
+            "RELEASE_NOTES.md",
+            "estisketch.desktop",
+            "${SNAP}/meta/gui/icon.png",
+        ):
+            if token not in snap_text:
+                errors.append(f"snap/snapcraft.yaml is missing '{token}'")
 
     return errors
 

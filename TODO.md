@@ -155,6 +155,10 @@
 
 ## Done ✅ (latest first)
 
+### Feature: Snapcraft Packaging (`core24` + `gnome` Extension) (2026-12-07)
+
+- [x] **Added Snap packaging configuration and `$SNAP` asset fallbacks**: Created `snap/snapcraft.yaml` targeting `base: core24` with the `gnome` extension (`GTK 4`, `gi`, `pycairo`, `mesa-2404`), strict confinement plugs (`opengl`, `home`, `removable-media`, `network`), `rustup/latest/stable` + `packaging/build_native_3d.py` to compile `estisketch_3d_core`/`estisketch_3d_gl`/`estisketch_3d_py`, a portable Python 3.12 virtualenv for `numpy` + `EstiSketch`, `RELEASE_NOTES.md` and `examples/` bundling, and `packaging/estisketch.desktop` icon rewriting to `${SNAP}/meta/gui/icon.png` paired with `snap/gui/icon.png`; added `$SNAP/share/estisketch/...` discovery in `src/EstiSketch/sample_projects.py` and `src/EstiSketch/welcome_content.py`, ignored `*.snap` in `.gitignore`, and extended `packaging/qa_packaging.py` (`check_packaging_manifests`) and `tests/test_packaging_qa.py` (`test_snap_share_fallbacks`).
+
 ### Feature: Flatpak Packaging, AppStream Metadata & GitHub Actions Release Job (2026-12-07)
 
 - [x] **Added single-file Flatpak packaging & CI release workflow**: Assigned canonical reverse-DNS app ID `io.github.andyswings.EstiSketch` across `src/EstiSketch/main.py` (`APP_ID`), `packaging/estisketch.desktop`, and `src/EstiSketch/Dialogs/about_dialog.py` (`FLATPAK_ID` fallback icon), added `/app/share/estisketch/...` runtime fallback discovery in `src/EstiSketch/welcome_content.py` and `src/EstiSketch/sample_projects.py`, created `packaging/flatpak/io.github.andyswings.EstiSketch.{yml,desktop,metainfo.xml}` targeting `org.gnome.Platform//50` + `org.freedesktop.Sdk.Extension.rust-stable//25.08` with offline vendored `numpy` + Cargo crate builds, added `packaging/build_flatpak.py` and `build_flatpak/` in `.gitignore`, extended `packaging/qa_packaging.py` (`verify_flatpak_artifact`, `--flatpak`, `--verify-flatpak`, AppStream metainfo validation) and `tests/test_packaging_qa.py`, wired `build-flatpak` and `*.flatpak` release assets into `.github/workflows/release.yml`, and documented Flatpak install/build commands in `README.md`.
