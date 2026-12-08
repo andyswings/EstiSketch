@@ -63,19 +63,27 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Install build dependencies
+      - name: Install build and verification dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-dev libgl1
+          sudo apt-get install -y --no-install-recommends \
+            python3-gi \
+            python3-gi-cairo \
+            gir1.2-gtk-4.0 \
+            python3-cairo \
+            python3-numpy \
+            python3-reportlab \
+            python3-dev \
+            libgl1
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
       - name: Build .deb package
-        run: python3 packaging/build_deb.py
+        run: /usr/bin/python3 packaging/build_deb.py
 
       - name: Verify .deb package
-        run: python3 packaging/qa_packaging.py --deb --skip-build
+        run: /usr/bin/python3 packaging/qa_packaging.py --deb --skip-build
 
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v7

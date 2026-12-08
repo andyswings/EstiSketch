@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import subprocess
 import sys
 from types import ModuleType
 
@@ -63,3 +64,48 @@ def test_find_examples_root_honors_sys_prefix(
     monkeypatch.setattr(Path, "is_dir", _fake_is_dir)
     found = sample_projects.find_examples_root()
     assert found == fake_prefix / "share" / "estisketch" / "examples"
+
+
+def test_verify_appimage_resolves_relative_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify relative AppImage paths resolve to absolute paths before cwd changes."""
+    qa = _load_qa_module()
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir(parents=True)
+    fake_appimage = dist_dir / "EstiSketch-0.7.0-beta-x86_64.AppImage"
+    fake_appimage.write_bytes(b"fake-appimage")
+    expected_abs = str(fake_appimage.resolve())
+
+    monkeypatch.chdir(tmp_path)
+    recorded_cmds: list[list[str]] = []
+
+    def _fake_run_cmd(
+        cmd: list[str],
+        *,
+        cwd: Path = qa.REPO_ROOT,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        recorded_cmds.append(cmd)
+        if "--version" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="EstiSketch 0.7.0-beta\n", stderr="")
+        if "--appimage-extract" in cmd:
+            sq = cwd / "squashfs-root"
+            (sq / "assets_3d").mkdir(parents=True)
+            (sq / "Resources").mkdir(parents=True)
+            (sq / "_native_3d.abi3.so").write_bytes(b"so")
+            (sq / "assets_3d" / "manifest.json").write_text("{}", encoding="utf-8")
+            (sq / "RELEASE_NOTES.md").write_text("# Notes", encoding="utf-8")
+            (sq / "Resources" / "welcome_banner.jpeg").write_bytes(b"jpg")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"Unexpected command: {cmd}")
+
+    monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
+    errors = qa.verify_appimage_artifact(
+        Path("dist/EstiSketch-0.7.0-beta-x86_64.AppImage"),
+        "0.7.0-beta",
+    )
+    assert errors == []
+    assert any(expected_abs in cmd and "--version" in cmd for cmd in recorded_cmds)
+    assert any(expected_abs in cmd and "--appimage-extract" in cmd for cmd in recorded_cmds)

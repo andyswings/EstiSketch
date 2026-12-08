@@ -194,6 +194,7 @@ def _run_cmd(
 def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
     """Inspect a built ``.deb`` archive, extract it cleanly, and smoke-test imports."""
     errors: list[str] = []
+    deb_path = deb_path.resolve()
     if not deb_path.is_file():
         return [f"Debian archive not found: {deb_path}"]
     if shutil.which("dpkg-deb") is None:
@@ -292,6 +293,7 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
 def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list[str]:
     """Validate a built Linux AppImage bundle (`--version` and internal payload)."""
     errors: list[str] = []
+    appimage_path = appimage_path.resolve()
     if not appimage_path.is_file():
         return [f"AppImage not found: {appimage_path}"]
 
@@ -345,6 +347,7 @@ def verify_windows_installer(
 ) -> list[str]:
     """Validate a built Windows Constructor ``.exe`` installer."""
     errors: list[str] = []
+    exe_path = exe_path.resolve()
     if not exe_path.is_file():
         return [f"Windows installer not found: {exe_path}"]
     if exe_path.suffix.lower() != ".exe":

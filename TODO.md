@@ -155,6 +155,10 @@
 
 ## Done ✅ (latest first)
 
+### CI Fix: `.deb` Smoke Dependencies & Relative AppImage QA Path Resolution (2026-12-07)
+
+- [x] **Fixed GitHub Actions `build-deb` and `build-appimage` QA failures**: Resolved `deb_path`, `appimage_path`, and `exe_path` to absolute paths in `packaging/qa_packaging.py` (`verify_deb_artifact`, `verify_appimage_artifact`, `verify_windows_installer`) so `--appimage-extract` works with relative paths when `cwd=tmp_path`, added `python3-gi`, `python3-gi-cairo`, `gir1.2-gtk-4.0`, `python3-cairo`, `python3-numpy`, and `python3-reportlab` plus `/usr/bin/python3` to `.github/workflows/release.yml` (`build-deb`), and added `test_verify_appimage_resolves_relative_path` in `tests/test_packaging_qa.py`.
+
 ### CI Fix: Track Example Projects, Fixture Paths, Plan 13 Clearances & Headless EGL Guard (2026-12-06)
 
 - [x] **Fixed GitHub Actions pytest failures**: Replaced `examples/` in `.gitignore` with `examples/bathroom_remodel/Remodel_Option_7.esk` so bundled demo houses and bathroom remodel samples are tracked in git, regenerated missing `examples/demo_houses/house1_gable_2bed_1_5bath_1200sqft.xml`, updated `tests/test_blender_bridge.py`, `tests/test_scene_ir.py`, `tests/test_view_3d.py`, and `tests/test_cutout_railings_and_dialogs.py` to reference tracked `tests/fixtures/simple_house.xml`, relocated the colliding `end_table` and `bookshelf` in `qa_test_plans/13_simple_two_story_colonial.esk` (and synced `examples/demo_houses/simple_two_story_colonial.esk`), and added a headless EGL unavailability skip guard in `tests/test_snapshot_live_glarea.py`.
