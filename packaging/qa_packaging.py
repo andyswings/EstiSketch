@@ -140,6 +140,21 @@ def check_version_consistency(repo_root: Path = REPO_ROOT) -> list[str]:
         except ET.ParseError as exc:
             errors.append(f"Invalid Flatpak metainfo XML ({metainfo_xml}): {exc}")
 
+    snapcraft_yaml = repo_root / "snap" / "snapcraft.yaml"
+    if snapcraft_yaml.is_file():
+        snap_text = snapcraft_yaml.read_text(encoding="utf-8")
+        m_snap = re.search(
+            r'^version:\s*["\']?([^"\'\s]+)["\']?',
+            snap_text,
+            re.MULTILINE,
+        )
+        if not m_snap:
+            errors.append("snap/snapcraft.yaml is missing top-level 'version:'")
+        elif m_snap.group(1).strip() != raw_ver:
+            errors.append(
+                f"snap/snapcraft.yaml version '{m_snap.group(1).strip()}' != '{raw_ver}'"
+            )
+
     return errors
 
 

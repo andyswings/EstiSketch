@@ -1,7 +1,7 @@
 name: estisketch
 title: EstiSketch
 base: core24
-adopt-info: estisketch
+version: "0.7.0-beta"
 summary: 2D/3D architectural drafting and floor-plan design tool
 description: |
   EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation
@@ -53,35 +53,33 @@ parts:
       - PYO3_PYTHON: /usr/bin/python3
       - PYO3_USE_ABI3_FORWARD_COMPATIBILITY: "1"
       - PIP_DISABLE_PIP_VERSION_CHECK: "1"
-    override-pull: |
-      craftctl default
-      VERSION="$(/usr/bin/python3 -c 'import ast, pathlib, re; t = pathlib.Path("src/EstiSketch/version.py").read_text(encoding="utf-8"); m = re.search(r"^__version__\s*=\s*(.+)$", t, re.M); print(ast.literal_eval(m.group(1).strip()))')"
-      craftctl set version="${VERSION}"
     override-build: |
       set -euo pipefail
+      # Clear gnome-46-2404-sdk build env overrides that conflict with core24/rustup libc & Python 3.12
+      unset LD_LIBRARY_PATH PYTHONPATH
       cd "${CRAFT_PART_SRC}"
 
       # 1. Configure Rust stable toolchain via rustup (PyO3 0.29 requires rustc >= 1.83)
       export RUSTUP_HOME="${CRAFT_PART_BUILD}/.rustup"
       export CARGO_HOME="${CRAFT_PART_BUILD}/.cargo"
       export CARGO_TARGET_DIR="${CRAFT_PART_BUILD}/cargo-target"
-      export PATH="${CARGO_HOME}/bin:/snap/bin:${PATH}"
+      export PATH="${CARGO_HOME}/bin:/snap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
       rustup set profile minimal
       rustup default stable
 
       # 2. Compile EstiSketch Rust crates (estisketch_3d_core, estisketch_3d_gl, estisketch_3d_py)
       rm -f src/EstiSketch/_native_3d*.so src/EstiSketch/_native_3d*.pyd src/EstiSketch/_native_3d*.dylib
-      env -u PYTHONPATH /usr/bin/python3 packaging/build_native_3d.py
+      /usr/bin/python3 packaging/build_native_3d.py
 
       # 3. Install binary numpy and EstiSketch into a Python 3.12 venv at CRAFT_PART_INSTALL.
       #    PyGObject (gi) and pycairo (cairo) are supplied by gnome-46-2404 via PYTHONPATH,
       #    so --no-deps avoids building/shadowing duplicate GTK4 bindings.
-      env -u PYTHONPATH /usr/bin/python3 -m venv "${CRAFT_PART_INSTALL}"
-      env -u PYTHONPATH "${CRAFT_PART_INSTALL}/bin/pip" install \
+      /usr/bin/python3 -m venv "${CRAFT_PART_INSTALL}"
+      "${CRAFT_PART_INSTALL}/bin/pip" install \
         --no-cache-dir --only-binary=:all: "numpy>=1.26,<3"
-      env -u PYTHONPATH "${CRAFT_PART_INSTALL}/bin/pip" install \
+      "${CRAFT_PART_INSTALL}/bin/pip" install \
         --no-cache-dir --no-deps .
-      env -u PYTHONPATH "${CRAFT_PART_INSTALL}/bin/pip" uninstall -y pip
+      "${CRAFT_PART_INSTALL}/bin/pip" uninstall -y pip
 
       # 4. Make the venv symlinks and launcher portable inside the snap runtime
       sed -i '/^command = /d' "${CRAFT_PART_INSTALL}/pyvenv.cfg"
