@@ -101,6 +101,7 @@ def find_examples_root(explicit_root: str | Path | None = None) -> Path | None:
     if meipass:
         candidates.append(Path(meipass) / "examples")
     candidates.append(Path(sys.prefix) / "share" / "estisketch" / "examples")
+    candidates.append(Path("/app/share/estisketch/examples"))
     candidates.append(Path("/usr/share/estisketch/examples"))
 
     for candidate in candidates:

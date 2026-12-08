@@ -57,6 +57,7 @@ from .View3D import Viewport3DWidget
 from types import SimpleNamespace
 
 DEFAULT_DEMO_REPLAY_PATH = "examples/demo_houses/simple_two_story_colonial.esk"
+APP_ID = "io.github.andyswings.EstiSketch"
 
 
 def parse_cli_args(argv: list[str]) -> SimpleNamespace:
@@ -162,7 +163,7 @@ class EstimatorApp(Gtk.Application):
             demo_speed: Playback speed multiplier for demo replay mode.
             demo_exit_on_finish: Whether to exit automatically once demo playback finishes.
         """
-        super().__init__(application_id="com.example.estimator")
+        super().__init__(application_id=APP_ID)
         self.config = config_constants
         self._demo_replay_path: Optional[str] = demo_replay_path
         self._demo_speed: float = float(demo_speed)

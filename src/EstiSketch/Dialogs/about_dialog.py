@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import platform
 import sys
 
@@ -67,6 +68,7 @@ def create_about_dialog(parent: Gtk.Window | None) -> Gtk.AboutDialog:
         system_information=build_system_information(),
     )
 
+    fallback_icon = os.environ.get("FLATPAK_ID") or "estisketch"
     icon_path = Path(__file__).resolve().parent.parent / "Icons" / "estisketch.png"
     if icon_path.is_file():
         try:
@@ -75,8 +77,8 @@ def create_about_dialog(parent: Gtk.Window | None) -> Gtk.AboutDialog:
             )
             dialog.set_logo(texture)
         except (GLib.Error, OSError):
-            dialog.set_logo_icon_name("estisketch")
+            dialog.set_logo_icon_name(fallback_icon)
     else:
-        dialog.set_logo_icon_name("estisketch")
+        dialog.set_logo_icon_name(fallback_icon)
 
     return dialog

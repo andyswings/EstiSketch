@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 from types import ModuleType
 
 import pytest
 
-from EstiSketch import sample_projects
+from EstiSketch import sample_projects, welcome_content
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -109,3 +110,135 @@ def test_verify_appimage_resolves_relative_path(
     assert errors == []
     assert any(expected_abs in cmd and "--version" in cmd for cmd in recorded_cmds)
     assert any(expected_abs in cmd and "--appimage-extract" in cmd for cmd in recorded_cmds)
+
+
+def test_flatpak_app_share_fallbacks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify Flatpak /app/share/estisketch fallbacks resolve when repo & sys.prefix lack them."""
+    fake_prefix = tmp_path / "flatpak_usr"
+    monkeypatch.setattr(sys, "prefix", str(fake_prefix))
+
+    app_examples = Path("/app/share/estisketch/examples")
+    monkeypatch.setattr(
+        Path,
+        "is_dir",
+        lambda self: self == app_examples,
+    )
+    assert sample_projects.find_examples_root() == app_examples
+
+    app_notes = Path("/app/share/estisketch/RELEASE_NOTES.md")
+    monkeypatch.setattr(
+        Path,
+        "is_file",
+        lambda self: self == app_notes,
+    )
+    assert welcome_content.find_release_notes_path() == app_notes
+
+
+def test_verify_flatpak_artifact_mocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify verify_flatpak_artifact inspects OSTree contents and runs sandbox smoke checks."""
+    qa = _load_qa_module()
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir(parents=True)
+    fake_bundle = dist_dir / "EstiSketch-0.7.0-beta-x86_64.flatpak"
+    fake_bundle.write_bytes(b"0" * 600_000)
+    expected_abs = str(fake_bundle.resolve())
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda name: f"/usr/bin/{name}" if name in ("ostree", "flatpak") else None,
+    )
+
+    recorded_cmds: list[list[str]] = []
+    ostree_listing = "\n".join(
+        [
+            "-00755 0 0 100 /files/bin/estisketch",
+            "-00644 0 0 100 /files/lib/python3.13/site-packages/EstiSketch/main.py",
+            "-00755 0 0 100 /files/lib/python3.13/site-packages/EstiSketch/_native_3d.abi3.so",
+            (
+                "-00644 0 0 100 "
+                "/files/lib/python3.13/site-packages/EstiSketch/assets_3d/manifest.json"
+            ),
+            "-00644 0 0 100 /files/lib/python3.13/site-packages/EstiSketch/assets_3d/bed/bed.glb",
+            (
+                "-00644 0 0 100 "
+                "/files/lib/python3.13/site-packages/EstiSketch/Resources/welcome_banner.jpeg"
+            ),
+            "-00644 0 0 100 /files/lib/python3.13/site-packages/numpy/__init__.py",
+            "-00644 0 0 100 /files/share/estisketch/RELEASE_NOTES.md",
+            "-00644 0 0 100 /files/share/estisketch/examples/demo_houses/plan.esk",
+            (
+                "-00644 0 0 100 "
+                "/files/share/applications/io.github.andyswings.EstiSketch.desktop"
+            ),
+            (
+                "-00644 0 0 100 "
+                "/files/share/metainfo/io.github.andyswings.EstiSketch.metainfo.xml"
+            ),
+            (
+                "-00644 0 0 100 "
+                "/files/share/icons/hicolor/128x128/apps/io.github.andyswings.EstiSketch.png"
+            ),
+            (
+                "-00644 0 0 100 "
+                "/files/share/icons/hicolor/256x256/apps/io.github.andyswings.EstiSketch.png"
+            ),
+            (
+                "-00644 0 0 100 "
+                "/files/share/icons/hicolor/512x512/apps/io.github.andyswings.EstiSketch.png"
+            ),
+        ]
+    )
+
+    def _fake_run_cmd(
+        cmd: list[str],
+        *,
+        cwd: Path = qa.REPO_ROOT,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        recorded_cmds.append(cmd)
+        if cmd[0] == "ostree" and "init" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["flatpak", "build-import-bundle"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[0] == "ostree" and cmd[2] == "refs":
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout="app/io.github.andyswings.EstiSketch/x86_64/master\n",
+                stderr="",
+            )
+        if cmd[0] == "ostree" and cmd[2] == "ls":
+            return subprocess.CompletedProcess(cmd, 0, stdout=ostree_listing, stderr="")
+        if cmd[:3] == ["flatpak", "info", "--user"] and "org.gnome.Platform//50" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="GNOME 50\n", stderr="")
+        if cmd[:3] == ["flatpak", "info", "--user"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not installed")
+        if cmd[:2] == ["flatpak", "install"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["flatpak", "run"] and "--version" in cmd:
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout="EstiSketch 0.7.0-beta\n", stderr=""
+            )
+        if cmd[:2] == ["flatpak", "run"] and "--command=python3" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="FLATPAK_SMOKE_OK\n", stderr="")
+        if cmd[:2] == ["flatpak", "uninstall"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"Unexpected command: {cmd}")
+
+    monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
+    errors = qa.verify_flatpak_artifact(
+        Path("dist/EstiSketch-0.7.0-beta-x86_64.flatpak"),
+        "0.7.0-beta",
+    )
+    assert errors == []
+    assert any(expected_abs in cmd and "build-import-bundle" in cmd for cmd in recorded_cmds)
+    assert any(expected_abs in cmd and "install" in cmd for cmd in recorded_cmds)
+    assert any("uninstall" in cmd for cmd in recorded_cmds)

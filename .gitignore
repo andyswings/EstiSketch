@@ -22,6 +22,7 @@ pixi.exe
 # Windows & Linux build/packaging artifacts
 build/
 build_deb/
+build_flatpak/
 build_pyinstaller/
 dist/
 .flatpak-builder/

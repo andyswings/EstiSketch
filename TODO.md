@@ -155,6 +155,10 @@
 
 ## Done ✅ (latest first)
 
+### Feature: Flatpak Packaging, AppStream Metadata & GitHub Actions Release Job (2026-12-07)
+
+- [x] **Added single-file Flatpak packaging & CI release workflow**: Assigned canonical reverse-DNS app ID `io.github.andyswings.EstiSketch` across `src/EstiSketch/main.py` (`APP_ID`), `packaging/estisketch.desktop`, and `src/EstiSketch/Dialogs/about_dialog.py` (`FLATPAK_ID` fallback icon), added `/app/share/estisketch/...` runtime fallback discovery in `src/EstiSketch/welcome_content.py` and `src/EstiSketch/sample_projects.py`, created `packaging/flatpak/io.github.andyswings.EstiSketch.{yml,desktop,metainfo.xml}` targeting `org.gnome.Platform//50` + `org.freedesktop.Sdk.Extension.rust-stable//25.08` with offline vendored `numpy` + Cargo crate builds, added `packaging/build_flatpak.py` and `build_flatpak/` in `.gitignore`, extended `packaging/qa_packaging.py` (`verify_flatpak_artifact`, `--flatpak`, `--verify-flatpak`, AppStream metainfo validation) and `tests/test_packaging_qa.py`, wired `build-flatpak` and `*.flatpak` release assets into `.github/workflows/release.yml`, and documented Flatpak install/build commands in `README.md`.
+
 ### CI Fix: Stage `RELEASE_NOTES.md` in Windows Conda Installer Build (2026-12-07)
 
 - [x] **Fixed GitHub Actions `build-windows` conda build failure**: Added `RELEASE_NOTES.md` to the staged root files in `packaging/build_windows_installer.ps1` so `conda-recipe/bld.bat` can copy it into `%PREFIX%\share\estisketch\RELEASE_NOTES.md`, and updated `check_packaging_manifests()` in `packaging/qa_packaging.py` to assert `RELEASE_NOTES.md` in both `build_windows_installer.ps1` and `conda-recipe/bld.bat`.

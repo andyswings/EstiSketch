@@ -151,6 +151,45 @@ jobs:
           path: dist/*.AppImage
           if-no-files-found: error
 
+  build-flatpak:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Flatpak build and verification tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            flatpak \
+            flatpak-builder \
+            appstream \
+            ostree \
+            xvfb
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Flatpak bundle
+        run: /usr/bin/python3 packaging/build_flatpak.py
+
+      - name: Smoke-test Flatpak bundle
+        env:
+          GDK_BACKEND: x11
+          GSK_RENDERER: cairo
+          GTK_A11Y: none
+        run: |
+          BUNDLE="$(ls dist/*.flatpak | head -n 1)"
+          /usr/bin/python3 packaging/qa_packaging.py --verify-flatpak "$BUNDLE"
+
+      - name: Upload Flatpak artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: flatpak-package
+          path: dist/*.flatpak
+          if-no-files-found: error
+
   build-windows:
     runs-on: windows-latest
     needs: test
@@ -192,7 +231,7 @@ jobs:
 
   release:
     runs-on: ubuntu-latest
-    needs: [build-deb, build-appimage, build-windows]
+    needs: [build-deb, build-appimage, build-flatpak, build-windows]
     if: startsWith(github.ref, 'refs/tags/')
     steps:
       - name: Checkout repository
@@ -228,5 +267,6 @@ jobs:
           files: |
             release-assets/*.deb
             release-assets/*.AppImage
+            release-assets/*.flatpak
             release-assets/*.exe
             release-assets/SHA256SUMS.txt

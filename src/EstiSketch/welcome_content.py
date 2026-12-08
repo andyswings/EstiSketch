@@ -225,6 +225,7 @@ def find_release_notes_path(explicit_path: Path | str | None = None) -> Path | N
         candidates.append(Path(meipass) / "RELEASE_NOTES.md")
 
     candidates.append(Path(sys.prefix) / "share" / "estisketch" / "RELEASE_NOTES.md")
+    candidates.append(Path("/app/share/estisketch/RELEASE_NOTES.md"))
     candidates.append(Path("/usr/share/estisketch/RELEASE_NOTES.md"))
 
     for candidate in candidates:

@@ -41,7 +41,7 @@ EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation 
 
 ## Installation and Usage
 
-### Prebuilt Packages (`.deb`, `AppImage`, Windows `.exe`)
+### Prebuilt Packages (`.deb`, `AppImage`, `Flatpak`, Windows `.exe`)
 - **Debian / Ubuntu (`.deb`):**
   ```bash
   sudo apt install ./dist/estisketch_0.7.0~beta_amd64.deb
@@ -51,6 +51,11 @@ EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation 
   ```bash
   chmod +x dist/EstiSketch-0.7.0-beta-x86_64.AppImage
   ./dist/EstiSketch-0.7.0-beta-x86_64.AppImage
+  ```
+- **Linux (`Flatpak`):**
+  ```bash
+  flatpak install --user dist/EstiSketch-0.7.0-beta-x86_64.flatpak
+  flatpak run io.github.andyswings.EstiSketch
   ```
 - **Windows (`.exe`):** Run the Conda `constructor` installer (`EstiSketch-0.7.0-beta-Windows-x86_64.exe`).
 
@@ -81,8 +86,9 @@ EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation 
    ```
 
 ### Building Release Packages Locally
-- **Debian `.deb`:** `python3 packaging/build_deb.py` -> `dist/estisketch_0.6.0~beta_amd64.deb`
-- **Linux AppImage:** `bash packaging/build_pyinstaller_appimage.sh` -> `dist/EstiSketch-0.6.0-beta-x86_64.AppImage`
+- **Debian `.deb`:** `python3 packaging/build_deb.py` -> `dist/estisketch_0.7.0~beta_amd64.deb`
+- **Linux AppImage:** `bash packaging/build_pyinstaller_appimage.sh` -> `dist/EstiSketch-0.7.0-beta-x86_64.AppImage`
+- **Linux Flatpak:** `python3 packaging/build_flatpak.py` -> `dist/EstiSketch-0.7.0-beta-x86_64.flatpak`
 - **Windows `.exe` (on Windows with Conda + `conda-build` + `constructor`):** `powershell -ExecutionPolicy Bypass -File packaging/build_windows_installer.ps1`
 
 ## Contributing
