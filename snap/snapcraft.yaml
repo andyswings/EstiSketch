@@ -21,6 +21,12 @@ icon: snap/gui/icon.png
 grade: stable
 confinement: strict
 
+slots:
+  dbus-estisketch:
+    interface: dbus
+    bus: session
+    name: io.github.andyswings.EstiSketch
+
 apps:
   estisketch:
     command: bin/estisketch
@@ -35,6 +41,8 @@ apps:
       - home
       - removable-media
       - network
+    slots:
+      - dbus-estisketch
 
 parts:
   estisketch:

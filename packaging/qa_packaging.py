@@ -261,6 +261,8 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
         for token in (
             "base: core24",
             "extensions: [gnome]",
+            "interface: dbus",
+            "io.github.andyswings.EstiSketch",
             "opengl",
             "home",
             "removable-media",
