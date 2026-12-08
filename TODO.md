@@ -155,6 +155,10 @@
 
 ## Done ✅ (latest first)
 
+### CI Fix: Stage `RELEASE_NOTES.md` in Windows Conda Installer Build (2026-12-07)
+
+- [x] **Fixed GitHub Actions `build-windows` conda build failure**: Added `RELEASE_NOTES.md` to the staged root files in `packaging/build_windows_installer.ps1` so `conda-recipe/bld.bat` can copy it into `%PREFIX%\share\estisketch\RELEASE_NOTES.md`, and updated `check_packaging_manifests()` in `packaging/qa_packaging.py` to assert `RELEASE_NOTES.md` in both `build_windows_installer.ps1` and `conda-recipe/bld.bat`.
+
 ### CI Fix: `.deb` Smoke Dependencies & Relative AppImage QA Path Resolution (2026-12-07)
 
 - [x] **Fixed GitHub Actions `build-deb` and `build-appimage` QA failures**: Resolved `deb_path`, `appimage_path`, and `exe_path` to absolute paths in `packaging/qa_packaging.py` (`verify_deb_artifact`, `verify_appimage_artifact`, `verify_windows_installer`) so `--appimage-extract` works with relative paths when `cwd=tmp_path`, added `python3-gi`, `python3-gi-cairo`, `gir1.2-gtk-4.0`, `python3-cairo`, `python3-numpy`, and `python3-reportlab` plus `/usr/bin/python3` to `.github/workflows/release.yml` (`build-deb`), and added `test_verify_appimage_resolves_relative_path` in `tests/test_packaging_qa.py`.

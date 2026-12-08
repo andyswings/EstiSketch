@@ -159,12 +159,12 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
     ps1_text = (repo_root / "packaging" / "build_windows_installer.ps1").read_text(
         encoding="utf-8"
     )
-    for token in ("rust", "crates", "conda-recipe"):
+    for token in ("rust", "crates", "conda-recipe", "RELEASE_NOTES.md"):
         if token not in ps1_text:
             errors.append(f"packaging/build_windows_installer.ps1 is missing '{token}' staging")
 
     bld_bat = (repo_root / "conda-recipe" / "bld.bat").read_text(encoding="utf-8")
-    for token in ("build_native_3d.py",):
+    for token in ("build_native_3d.py", "RELEASE_NOTES.md"):
         if token not in bld_bat:
             errors.append(f"conda-recipe/bld.bat is missing '{token}'")
 
