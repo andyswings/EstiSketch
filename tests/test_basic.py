@@ -13,7 +13,15 @@ def test_version_import():
     except ImportError:
         pytest.fail("version module not found")
     assert hasattr(version, "__version__"), "__version__ attribute missing"
-    assert version.__version__ == "0.7.0-beta", "Version string mismatch"
+    assert version.__version__ == "1.0.0", "Version string mismatch"
+
+
+def test_is_pro_licensed_stub():
+    import EstiSketch
+    from EstiSketch import licensing
+
+    assert EstiSketch.is_pro_licensed() is True
+    assert licensing.is_pro_licensed("TEST-KEY") is True
 
 
 def test_main_import():

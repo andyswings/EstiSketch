@@ -1,7 +1,7 @@
 name: estisketch
 title: EstiSketch
 base: core24
-version: "0.7.0-beta"
+version: "1.0.0"
 summary: 2D/3D architectural drafting and floor-plan design tool
 description: |
   EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation

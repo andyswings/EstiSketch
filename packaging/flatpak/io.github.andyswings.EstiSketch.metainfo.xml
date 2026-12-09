@@ -60,6 +60,16 @@
   </requires>
 
   <releases>
+    <release version="1.0.0" date="2026-12-08">
+      <description>
+        <p>
+          EstiSketch 1.0.0 public release featuring complete 2D architectural drafting,
+          real-time native Rust/OpenGL 3.3 3D viewport with non-modal HUD controls, Blender
+          live sync, Sweet Home 3D (.sh3d) interop, material takeoffs, fit-to-page PDF
+          printing, and open-core add-on support.
+        </p>
+      </description>
+    </release>
     <release version="0.7.0-beta" date="2026-12-06">
       <description>
         <p>

@@ -13,7 +13,12 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .. import native_3d  # noqa: E402
-from ..version import APP_DESCRIPTION, __version__  # noqa: E402
+from ..version import (  # noqa: E402
+    APP_AUTHORS,
+    APP_COPYRIGHT,
+    APP_DESCRIPTION,
+    __version__,
+)
 
 _REPO_URL = "https://github.com/andyswings/EstiSketch"
 
@@ -63,7 +68,8 @@ def create_about_dialog(parent: Gtk.Window | None) -> Gtk.AboutDialog:
         comments=APP_DESCRIPTION,
         website=_REPO_URL,
         website_label="GitHub Repository",
-        authors=["Andrew Sharon"],
+        authors=list(APP_AUTHORS),
+        copyright=APP_COPYRIGHT,
         license_type=Gtk.License.MIT_X11,
         system_information=build_system_information(),
     )

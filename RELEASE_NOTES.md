@@ -1,5 +1,26 @@
 # EstiSketch Release Notes
 
+## Version 1.0.0
+**Date:** 2026-12-08
+
+### Highlights
+- **EstiSketch v1.0.0 Public Release:** Graduates from beta with full 2D architectural drafting, real-time native Rust/OpenGL 3.3 3D viewport, Blender live sync, material takeoffs, and fit-to-page PDF printing.
+- **Non-Modal 3D Viewport HUD Panels:** Replaced modal `GtkPopover` menu dropdowns in the 3D HUD bar (`Brush`, `Camera`, `Floors`, `Display`, `Export`) with non-modal overlay panels so outside clicks and `Escape` dismiss cleanly without input lockups.
+- **Add-on Licensing Hook & Version/Credits Polish:** Added `EstiSketch.is_pro_licensed()` stub helper and synchronized `v1.0.0` version and author/copyright credits across the About dialog, Help Center, status bar, Welcome Panel, and installers.
+- **Cross-Platform Packaging:** Updated Debian (`.deb`), Linux `AppImage`, `Flatpak`, `Snap`, and Windows Conda (`constructor`) manifests to `1.0.0`.
+
+### New Features
+- Added `EstiSketch.licensing.is_pro_licensed()` (re-exported on `EstiSketch`) as the central entitlement helper stub ahead of HTTPS key verification.
+- Added unified `APP_AUTHORS` and `APP_COPYRIGHT` metadata in `EstiSketch.version` wired into `Gtk.AboutDialog`.
+
+### Bug Fixes
+- Fixed 3D viewport HUD menu buttons/dropdowns remaining highlighted and freezing input until `Escape` when clicking outside on GTK4/Wayland.
+
+### Packaging & Infrastructure
+- Bumped release version to `1.0.0` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, Flatpak AppStream metainfo, `README.md`, and tests.
+
+---
+
 ## Version 0.7.0-beta
 **Date:** 2026-12-06
 
@@ -200,14 +221,18 @@
 ## Installation
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./dist/estisketch_0.7.0~beta_amd64.deb
+  sudo apt install ./dist/estisketch_1.0.0_amd64.deb
   ```
 - **Linux Portable (`AppImage`):**
   ```bash
-  chmod +x dist/EstiSketch-0.7.0-beta-x86_64.AppImage
-  ./dist/EstiSketch-0.7.0-beta-x86_64.AppImage
+  chmod +x dist/EstiSketch-1.0.0-x86_64.AppImage
+  ./dist/EstiSketch-1.0.0-x86_64.AppImage
   ```
-- **Windows (`.exe` Installer):** Download and run `EstiSketch-0.7.0-beta-Windows-x86_64.exe` from the Releases page.
+- **Linux (`Flatpak`):**
+  ```bash
+  flatpak install --user dist/EstiSketch-1.0.0-x86_64.flatpak
+  ```
+- **Windows (`.exe` Installer):** Download and run `EstiSketch-1.0.0-Windows-x86_64.exe` from the Releases page.
 - **From Source (pip):**
   ```bash
   pip install .

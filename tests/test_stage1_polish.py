@@ -28,7 +28,12 @@ from EstiSketch.components import (  # noqa: E402
 from EstiSketch.file_menu import create_header_menus  # noqa: E402
 from EstiSketch.main import EstimatorApp, format_window_title  # noqa: E402
 from EstiSketch.scene_ir import build_scene_ir_from_canvas  # noqa: E402
-from EstiSketch.version import APP_DESCRIPTION, __version__  # noqa: E402
+from EstiSketch.version import (  # noqa: E402
+    APP_AUTHORS,
+    APP_COPYRIGHT,
+    APP_DESCRIPTION,
+    __version__,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -196,8 +201,11 @@ def test_version_exposed_in_about_help_and_menu() -> None:
     try:
         assert isinstance(dlg, Gtk.AboutDialog)
         assert dlg.get_program_name() == "EstiSketch"
+        assert dlg.get_version() == "1.0.0"
         assert dlg.get_version() == __version__
         assert dlg.get_comments() == APP_DESCRIPTION
+        assert dlg.get_authors() == list(APP_AUTHORS)
+        assert dlg.get_copyright() == APP_COPYRIGHT
         assert __version__ in (dlg.get_system_information() or "")
     finally:
         dlg.destroy()

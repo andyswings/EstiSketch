@@ -75,7 +75,7 @@ def test_verify_appimage_resolves_relative_path(
     qa = _load_qa_module()
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir(parents=True)
-    fake_appimage = dist_dir / "EstiSketch-0.7.0-beta-x86_64.AppImage"
+    fake_appimage = dist_dir / "EstiSketch-1.0.0-x86_64.AppImage"
     fake_appimage.write_bytes(b"fake-appimage")
     expected_abs = str(fake_appimage.resolve())
 
@@ -90,7 +90,7 @@ def test_verify_appimage_resolves_relative_path(
     ) -> subprocess.CompletedProcess[str]:
         recorded_cmds.append(cmd)
         if "--version" in cmd:
-            return subprocess.CompletedProcess(cmd, 0, stdout="EstiSketch 0.7.0-beta\n", stderr="")
+            return subprocess.CompletedProcess(cmd, 0, stdout="EstiSketch 1.0.0\n", stderr="")
         if "--appimage-extract" in cmd:
             sq = cwd / "squashfs-root"
             (sq / "assets_3d").mkdir(parents=True)
@@ -104,8 +104,8 @@ def test_verify_appimage_resolves_relative_path(
 
     monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
     errors = qa.verify_appimage_artifact(
-        Path("dist/EstiSketch-0.7.0-beta-x86_64.AppImage"),
-        "0.7.0-beta",
+        Path("dist/EstiSketch-1.0.0-x86_64.AppImage"),
+        "1.0.0",
     )
     assert errors == []
     assert any(expected_abs in cmd and "--version" in cmd for cmd in recorded_cmds)
@@ -173,7 +173,7 @@ def test_verify_flatpak_artifact_mocked(
     qa = _load_qa_module()
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir(parents=True)
-    fake_bundle = dist_dir / "EstiSketch-0.7.0-beta-x86_64.flatpak"
+    fake_bundle = dist_dir / "EstiSketch-1.0.0-x86_64.flatpak"
     fake_bundle.write_bytes(b"0" * 600_000)
     expected_abs = str(fake_bundle.resolve())
 
@@ -253,7 +253,7 @@ def test_verify_flatpak_artifact_mocked(
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         if cmd[:2] == ["flatpak", "run"] and "--version" in cmd:
             return subprocess.CompletedProcess(
-                cmd, 0, stdout="EstiSketch 0.7.0-beta\n", stderr=""
+                cmd, 0, stdout="EstiSketch 1.0.0\n", stderr=""
             )
         if cmd[:2] == ["flatpak", "run"] and "--command=python3" in cmd:
             return subprocess.CompletedProcess(cmd, 0, stdout="FLATPAK_SMOKE_OK\n", stderr="")
@@ -263,8 +263,8 @@ def test_verify_flatpak_artifact_mocked(
 
     monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
     errors = qa.verify_flatpak_artifact(
-        Path("dist/EstiSketch-0.7.0-beta-x86_64.flatpak"),
-        "0.7.0-beta",
+        Path("dist/EstiSketch-1.0.0-x86_64.flatpak"),
+        "1.0.0",
     )
     assert errors == []
     assert any(expected_abs in cmd and "build-import-bundle" in cmd for cmd in recorded_cmds)
