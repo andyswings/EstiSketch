@@ -37,9 +37,8 @@ def _make_canvas() -> CanvasArea:
 
 
 def test_demo_houses_present_and_generator_removed() -> None:
-    """Ensure demo houses exist and the destructive generator script stays removed."""
-    assert DEMO_DIR.is_dir()
-    assert len(DEMO_PATHS) >= 1
+    """Ensure bundled examples exist and the destructive generator script stays removed."""
+    assert len(discover_sample_projects(PROJECT_ROOT / "examples")) >= 1
     assert not (DEMO_DIR / "generate_demo_houses.py").exists()
 
 

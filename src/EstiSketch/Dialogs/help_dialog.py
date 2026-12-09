@@ -20,6 +20,7 @@ from ..help_content import (  # noqa: E402
     resolve_topic_for_tool,
     search_help,
 )
+from ..sample_projects import find_sample_by_id  # noqa: E402
 from ..version import __version__  # noqa: E402
 
 
@@ -339,16 +340,17 @@ def _build_tutorials_page(
         tut_title.set_hexpand(True)
         header_row.append(tut_title)
 
-        if tutorial.recommended_sample_id and on_open_sample is not None:
-            sample_btn = Gtk.Button(label="Load Sample Project")
-            sample_btn.set_tooltip_text(
-                "Open the matching built-in sample project in the editor."
-            )
-            sample_id = tutorial.recommended_sample_id
-            sample_btn.connect(
-                "clicked", lambda _b, sid=sample_id: on_open_sample(sid)
-            )
-            header_row.append(sample_btn)
+        sample_id = tutorial.recommended_sample_id
+        if sample_id and on_open_sample is not None:
+            if find_sample_by_id(sample_id) is not None:
+                sample_btn = Gtk.Button(label="Load Sample Project")
+                sample_btn.set_tooltip_text(
+                    "Open the matching built-in sample project in the editor."
+                )
+                sample_btn.connect(
+                    "clicked", lambda _b, sid=sample_id: on_open_sample(sid)
+                )
+                header_row.append(sample_btn)
 
         tut_box.append(header_row)
 

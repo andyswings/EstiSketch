@@ -155,6 +155,10 @@
 
 ## Done ✅ (latest first)
 
+### Maintenance: Filename-Agnostic Sample Discovery Tests & Help Center Guard (2026-12-08)
+
+- [x] **Decoupled tests & Help Center sample buttons from fixed `examples/` filenames**: Guarded `Load Sample Project` buttons in `src/EstiSketch/Dialogs/help_dialog.py` with `find_sample_by_id()` so tutorials skip missing sample buttons gracefully, removed hardcoded sample filenames, counts, and category-order assertions from `tests/test_help_and_samples.py`, and updated `tests/test_demo_houses.py` and `tests/test_bathroom_remodel.py` so individual example folders can be updated, renamed, or emptied without breaking tests.
+
 ### Feature: `estisketch.com` Website Links Across App UI (2026-12-08)
 
 - [x] **Added `https://estisketch.com` links for add-on and EstiSketch Pro discovery**: Added `WEBSITE_URL` (`src/EstiSketch/version.py`) and shared `open_external_url()` helper (`src/EstiSketch/Dialogs/url_launcher.py` using `Gtk.UriLauncher` with `Gio.AppInfo`/`webbrowser` fallback), updated `create_about_dialog()` (`src/EstiSketch/Dialogs/about_dialog.py`) to point `website` to `estisketch.com` while preserving the GitHub link under `Source Code` credits, added a `Visit estisketch.com` button to `AddonManagerDialog` (`src/EstiSketch/Dialogs/addon_manager_dialog.py`), added an `EstiSketch Website (estisketch.com)` button under `LEARN & RESOURCES` in `WelcomePanel` (`src/EstiSketch/Dialogs/welcome_panel.py`), and added `Help -> Visit estisketch.com` (`app.open_website`) in `src/EstiSketch/file_menu.py` and `src/EstiSketch/main.py` (`tests/test_stage1_polish.py`, `tests/test_welcome_panel.py`, `tests/test_addon_manager.py`).

@@ -37,9 +37,8 @@ def _make_canvas() -> CanvasArea:
 
 
 def test_bathroom_remodel_present_and_generator_removed() -> None:
-    """Ensure bathroom remodel samples exist and the generator script stays removed."""
-    assert BATH_DIR.is_dir()
-    assert len(BATH_PATHS) >= 1
+    """Ensure bundled examples exist and the generator script stays removed."""
+    assert len(discover_sample_projects(PROJECT_ROOT / "examples")) >= 1
     assert not (BATH_DIR / "generate_bathroom_remodel.py").exists()
 
 
