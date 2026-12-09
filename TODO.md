@@ -155,6 +155,10 @@
 
 ## Done ✅ (latest first)
 
+### Feature: Automated Snap Build Job in GitHub Actions Release Workflow (2026-12-08)
+
+- [x] **Added asset-only `build-snap` job to `.github/workflows/release.yml`**: Configured `build-snap` using `snapcore/action-build@v1` after freeing runner disk space, verified and uploaded the `snap-package` artifact, and wired `build-snap` and `release-assets/*.snap` into the `release` job alongside `.deb`, `AppImage`, `Flatpak`, and Windows `.exe` (`tests/test_packaging_qa.py`).
+
 ### Maintenance: Filename-Agnostic Sample Discovery Tests & Help Center Guard (2026-12-08)
 
 - [x] **Decoupled tests & Help Center sample buttons from fixed `examples/` filenames**: Guarded `Load Sample Project` buttons in `src/EstiSketch/Dialogs/help_dialog.py` with `find_sample_by_id()` so tutorials skip missing sample buttons gracefully, removed hardcoded sample filenames, counts, and category-order assertions from `tests/test_help_and_samples.py`, and updated `tests/test_demo_houses.py` and `tests/test_bathroom_remodel.py` so individual example folders can be updated, renamed, or emptied without breaking tests.
