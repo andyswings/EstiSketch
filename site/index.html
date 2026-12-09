@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EstiSketch — 2D/3D Architectural Drafting, Live Visuals &amp; Material Takeoffs</title>
+  <meta name="description" content="Open-core GTK4 and Rust/OpenGL 2D/3D architectural floor-plan drafting, live Blender sync, scaled PDF/SVG construction prints, and automated residential material takeoffs." />
+  <link rel="canonical" href="https://estisketch.com/" />
+
+  <!-- OpenGraph & Social Preview -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://estisketch.com/" />
+  <meta property="og:title" content="EstiSketch — Built for Residential Builders" />
+  <meta property="og:description" content="Draft multi-story 2D/3D floor plans, inspect real-time Rust/OpenGL 3D models, sync live with Blender, and generate automated material takeoffs." />
+  <meta property="og:image" content="https://estisketch.com/assets/og-banner.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="EstiSketch — 2D/3D Floor Plan Drafting &amp; Material Takeoffs" />
+  <meta name="twitter:description" content="Open-core 2D/3D architectural drafting and estimation software for Linux and Windows." />
+  <meta name="twitter:image" content="https://estisketch.com/assets/og-banner.jpg" />
+
+  <link rel="icon" type="image/png" href="assets/favicon.png" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Header -->
+  <header class="site-header">
+    <div class="container nav-bar">
+      <a class="brand" href="#top">
+        <img src="assets/logo-mark.svg" alt="EstiSketch logo" />
+        <span>Esti<span class="brand-accent">Sketch</span></span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#features">Features</a>
+        <a href="#capabilities">Capabilities</a>
+        <a href="#editions">Free vs. Pro</a>
+        <a href="#download">Download</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="btn btn-secondary btn-sm" href="https://github.com/andyswings/EstiSketch" target="_blank" rel="noopener">GitHub</a>
+        <a class="btn btn-primary btn-sm" href="#download">Download Free</a>
+      </div>
+
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-expanded="false" aria-controls="mobile-menu">Menu</button>
+    </div>
+
+    <div id="mobile-menu" class="mobile-menu">
+      <a href="#features">Features</a>
+      <a href="#capabilities">Capabilities</a>
+      <a href="#editions">Free vs. Pro</a>
+      <a href="#download">Download</a>
+      <a href="https://github.com/andyswings/EstiSketch" target="_blank" rel="noopener">GitHub Repository</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero Section -->
+    <section class="hero">
+      <div class="hero-bg-wrap">
+        <img class="hero-bg-img" src="assets/hero-banner-bg.jpg" alt="EstiSketch 2D floor plan transitioning into a 3D two-story colonial house cutaway" />
+        <div class="hero-scrim" aria-hidden="true"></div>
+        <div class="container">
+          <div class="hero-content">
+            <div class="hero-badge">
+              <span class="badge-dot" aria-hidden="true"></span>
+              <span>v1.0 · Open-Core · Linux &amp; Windows</span>
+            </div>
+            <h1>2D/3D Floor Plan Drafting, Live Visuals &amp; Material Takeoffs</h1>
+            <p class="hero-sub">
+              Built for residential contractors, builders, and designers. Draft multi-story floor plans in GTK4, inspect real-time Rust/OpenGL 3D models, and sync live with Blender&mdash;with automated material estimating coming soon via the EstiSketch Pro add-on.
+            </p>
+            <div class="hero-cta-row">
+              <a class="btn btn-primary" href="#download">Download Free</a>
+              <a class="btn btn-secondary" href="https://github.com/andyswings/EstiSketch" target="_blank" rel="noopener">View on GitHub</a>
+              <a class="btn btn-secondary" href="#features">See Features</a>
+            </div>
+            <div class="hero-meta">
+              <span>MIT-Licensed Core</span>
+              <span>No Ads or Watermarks</span>
+              <span>.deb · AppImage · Flatpak · Snap · Windows .exe</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quick Highlights Strip -->
+    <section class="highlights-strip" aria-label="Core architecture highlights">
+      <div class="container highlights-grid">
+        <div class="highlight-item">
+          <strong>Native GTK4 + Rust 3D</strong>
+          <span>PyCairo 2D precision paired with an embedded Rust/OpenGL 3.3 viewport.</span>
+        </div>
+        <div class="highlight-item">
+          <strong>30+ Fixtures &amp; 15 Patterns</strong>
+          <span>Procedural cabinetry, appliances, Kitchen Wizard, and 2D/3D flooring shaders.</span>
+        </div>
+        <div class="highlight-item">
+          <strong>Open Formats &amp; Blender Sync</strong>
+          <span>Portable .esk archives, .sh3d interop, .glb export, and live Blender Ctrl+S sync.</span>
+        </div>
+        <div class="highlight-item">
+          <strong>Live Add-on Architecture</strong>
+          <span>Hot-reload plugins with zero restart &mdash; Pro Material Estimator add-on coming soon.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Alternating Feature Showcase -->
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-eyebrow">Built for Real Job-Site Workflows</span>
+          <h2>From Rough Layout to 3D Walkthrough and Material List</h2>
+          <p>Every view stays in sync: draw walls, roofs, stairs, and foundations in 2D while inspecting the live 3D structure and room totals in real time.</p>
+        </div>
+
+        <div class="feature-stack">
+          <!-- Feature 1 -->
+          <article class="feature-row">
+            <div class="feature-media" data-lightbox-src="assets/feature-split-2d-3d.jpg" data-lightbox-caption="Live Split 2D / 3D Drafting with Synchronized Cutaways">
+              <img src="assets/feature-split-2d-3d.jpg" alt="EstiSketch Split View showing 2D floor plan synchronized with a 3D cutaway house model" />
+              <span class="zoom-hint">Click to enlarge</span>
+            </div>
+            <div class="feature-copy">
+              <span class="feature-tag">2D / Split / 3D Drafting</span>
+              <h3>Synchronized 2D Floor Plans &amp; Real-Time Rust 3D</h3>
+              <p>Switch seamlessly between 2D, Split, and 3D views with bidirectional selection sync, mitered corners, curved arc walls, and GPU-accelerated 3D rendering.</p>
+              <ul class="check-list">
+                <li>Unified 2D toolbar with 0.25&quot;, face-flush, and endpoint snapping</li>
+                <li>Multi-level drafting with onion-skinning ghosting and dollhouse slicing</li>
+                <li>Rust/OpenGL 3.3 viewport with SSAO, shadows, Orbit &amp; WASD Walkthrough</li>
+                <li>Textured, Clay, Sketch, and X-Ray 3D display modes</li>
+              </ul>
+            </div>
+          </article>
+
+          <!-- Feature 2 -->
+          <article class="feature-row reverse">
+            <div class="feature-media" data-lightbox-src="assets/feature-properties-summary.jpg" data-lightbox-caption="Wall &amp; Foundation Properties Paired with Live Project Summary">
+              <img src="assets/feature-properties-summary.jpg" alt="EstiSketch Wall and Foundation Properties panel alongside live Project Summary and Rooms Breakdown" />
+              <span class="zoom-hint">Click to enlarge</span>
+            </div>
+            <div class="feature-copy">
+              <span class="feature-tag">Framing &amp; Measurements</span>
+              <h3>Contractor-Grade Properties &amp; Live Project Summary</h3>
+              <p>Configure real-world wall framing, foundation footers, concrete slabs, and finishes while EstiSketch continuously tracks net/gross square footage and linear wall totals.</p>
+              <ul class="check-list">
+                <li>2x4 / 2x6 wall assemblies, sloped-top walls, and per-side finishes</li>
+                <li>Ground-floor wall footers, symbolic footer-only walls, and hatched slabs</li>
+                <li>Live Project Summary with Net/Gross sq ft, Ext/Int wall LF, and openings</li>
+                <li>Architectural Layout Checker auditing clearances, stairs, and egress</li>
+              </ul>
+            </div>
+          </article>
+
+          <!-- Feature 3 -->
+          <article class="feature-row">
+            <div class="feature-media" data-lightbox-src="assets/feature-addons-pro.jpg" data-lightbox-caption="Open-Core Add-on Manager &amp; EstiSketch Pro Material Estimator">
+              <img src="assets/feature-addons-pro.jpg" alt="EstiSketch Add-on Manager dialog with EstiSketch Pro Material Estimator enabled" />
+              <span class="zoom-hint">Click to enlarge</span>
+            </div>
+            <div class="feature-copy">
+              <span class="feature-tag pro">Open-Core · Pro Coming Soon</span>
+              <h3>Live Add-on Manager &amp; Upcoming Pro Material Estimator</h3>
+              <p>Install, toggle, or reload plugins on the fly without restarting. The core drafting engine ships free and open source in v1.0, while the upcoming commercial EstiSketch Pro add-on (proprietary, currently in development) will plug right in when ready.</p>
+              <ul class="check-list amber">
+                <li>Included in v1.0: Hot-reloadable Python Plugin Host API &amp; live Add-on Manager</li>
+                <li>Coming soon: Automated framing, sheathing, drywall, flooring, roof, and fixture takeoffs</li>
+                <li>Coming soon: Configurable material pricing database and waste-aware calculations</li>
+                <li>Coming soon: Parametric multi-style Floor Plan Generator &amp; TXT/CSV/PDF supplier quotes</li>
+              </ul>
+            </div>
+          </article>
+
+          <!-- Feature 4 -->
+          <article class="feature-row reverse">
+            <div class="feature-media" data-lightbox-src="assets/feature-blender-glb.jpg" data-lightbox-caption="One-Click .glb Export &amp; Live Blender Studio Workflow">
+              <img src="assets/feature-blender-glb.jpg" alt="EstiSketch exporting a .glb 3D model directly into a Blender 3D studio viewport" />
+              <span class="zoom-hint">Click to enlarge</span>
+            </div>
+            <div class="feature-copy">
+              <span class="feature-tag">3D Interop &amp; Rendering</span>
+              <h3>One-Click Blender Live Sync &amp; Textured .glb Export</h3>
+              <p>Take your floor plans straight into Blender for client presentations or photorealistic renders—with automatic live delta sync back to EstiSketch on save.</p>
+              <ul class="check-list">
+                <li>Launch &ldquo;Open 3D in Blender...&rdquo; with automatic Ctrl+S delta sync back</li>
+                <li>Export sRGB-linear textured .glb 3D models and PNG/JPG snapshots</li>
+                <li>Import custom .glb, .gltf, and .obj 3D assets with 2D plan projections</li>
+                <li>Full Sweet Home 3D (.sh3d) import/export and calibrated blueprint tracing</li>
+              </ul>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive Capability Explorer -->
+    <section id="capabilities" class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-eyebrow">Full Feature Breakdown</span>
+          <h2>Everything Included in EstiSketch</h2>
+          <p>Explore the tools, engines, and keyboard shortcuts available today in EstiSketch.</p>
+        </div>
+
+        <div class="tab-bar" role="tablist" aria-label="Capability categories">
+          <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-cap-tab="cap-drafting">Drafting &amp; Walls</button>
+          <button class="tab-btn" type="button" role="tab" aria-selected="false" data-cap-tab="cap-roofs">Roofs &amp; Stairs</button>
+          <button class="tab-btn" type="button" role="tab" aria-selected="false" data-cap-tab="cap-3d">3D &amp; Fixtures</button>
+          <button class="tab-btn" type="button" role="tab" aria-selected="false" data-cap-tab="cap-interop">Printing &amp; Interop</button>
+        </div>
+
+        <!-- Tab 1: Drafting & Walls -->
+        <div id="cap-drafting" class="tab-panel cap-panel active" role="tabpanel">
+          <div class="cap-grid">
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Precision Wall Drawing</h4>
+                <span class="kbd">W</span>
+              </div>
+              <p>Mitered wall corners across all loops, live endpoint &amp; face-flush snapping, 0.25&quot; and near-foot length snapping, and sloped-top walls.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>3-Point Curved Arc Walls</h4>
+                <span class="kbd">Shift+C</span>
+              </div>
+              <p>Create curved walls with live radius readouts, midpoint bulge dragging, tangent door/window cuts, and straight-to-arc conversion.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Rooms, Slabs &amp; Openings</h4>
+                <span class="kbd">R / O</span>
+              </div>
+              <p>Double-click inside any closed wall loop to auto-generate rooms, switch to hatched concrete slab mode, or cut manual floor openings.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Dimension Chains &amp; Leaders</h4>
+                <span class="kbd">M</span>
+              </div>
+              <p>Continuous aligned dimension strings with exact segment length editing, baseline snapping, leader callout arrows, and rotatable text labels.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Multi-Level &amp; Layers</h4>
+                <span class="kbd">Ctrl+G</span>
+              </div>
+              <p>Multi-story levels with onion-skinning ghosting (Below/Above), layer visibility/locking, object grouping, and searchable All Objects explorer.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Architectural Layout Checks</h4>
+                <span class="kbd">Ctrl+Shift+L</span>
+              </div>
+              <p>Non-modal audit checking door ingress/egress, bathroom enclosure, stair headroom/clearances across levels, window obstructions, and roof drainage.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Roofs & Stairs -->
+        <div id="cap-roofs" class="tab-panel cap-panel" role="tabpanel">
+          <div class="cap-grid">
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Unified 3D Roof Solver</h4>
+                <span class="kbd">Shift+L</span>
+              </div>
+              <p>Generate gable, hip, half-hip, asymmetric dual-pitch, L/T/U-shaped, and multisided roofs with variable eave overhangs and manual roof-line sketching.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Shed &amp; Porch Roofs</h4>
+                <span class="kbd">Right-Click</span>
+              </div>
+              <p>Generate single-pitch porch roofs directly off any floor with automatic house-wall tie-in detection, eave height, slope rotation/flip, and open porch ceilings.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Conical &amp; Cathedral Roofs</h4>
+                <span class="kbd">3D Auto</span>
+              </div>
+              <p>Radial conical roofs over curved walls with tie-in extensions to adjacent roofs, plus cathedral pitched ceilings following overlying roof facets.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>5 Stair Geometries</h4>
+                <span class="kbd">Auto-Rise</span>
+              </div>
+              <p>Straight, L-shaped, U-shaped switchback, winder, and spiral stairs with automatic floor-to-floor rise calculations and upper-level linking.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Railings &amp; Stairwell Cutouts</h4>
+                <span class="kbd">2D + 3D</span>
+              </div>
+              <p>Automatic room hole cutouts above stairs paired with configurable 2D/3D guardrails and adjustable railing height with live sync.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Doors &amp; Windows</h4>
+                <span class="kbd">D / A</span>
+              </div>
+              <p>Placement ghosts along straight and curved walls, swing/orientation controls, double bi-fold doors, and pocket door cavity/framing calculations.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: 3D & Fixtures -->
+        <div id="cap-3d" class="tab-panel cap-panel" role="tabpanel">
+          <div class="cap-grid">
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Rust + OpenGL 3.3 Engine</h4>
+                <span class="kbd">Native GPU</span>
+              </div>
+              <p>Embedded Rust 3D viewport with triangle BVH raycast picking, MRT Screen-Space Ambient Occlusion (SSAO), directional shadows, and pinch zoom.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Direct 3D Editing &amp; Paint</h4>
+                <span class="kbd">Shift / Alt</span>
+              </div>
+              <p>Slide openings along walls, drag wall heights and roof pitches directly in 3D, or use the 3D Material Brush with room fill and eyedropper.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>WASD Walkthrough &amp; Presets</h4>
+                <span class="kbd">Walk Mode</span>
+              </div>
+              <p>Explore interiors at eye level with WASD movement and drag-look, switch 6 standard camera presets, or toggle Auto-Hide Roofs and Dollhouse slicing.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>30-Symbol Fixture Catalog</h4>
+                <span class="kbd">AIA 2D + 3D</span>
+              </div>
+              <p>Procedural kitchen/bath cabinetry, parametric sink cutouts, countertops, plumbing, appliances, HVAC, and native lighting symbols.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Kitchen Layout Wizard</h4>
+                <span class="kbd">9 Presets</span>
+              </div>
+              <p>Live scaled top-down preview and canvas ghost while switching kitchen presets, plus a dedicated cabinet-run drawing tool.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>15 Procedural Floor Patterns</h4>
+                <span class="kbd">GLSL + Cairo</span>
+              </div>
+              <p>Herringbone, chevron, 1/2 &amp; 1/3 offset tile, hexagon, basketweave, carpet, and wide LVP plank rendered identically across 2D and 3D.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 4: Printing & Interop -->
+        <div id="cap-interop" class="tab-panel cap-panel" role="tabpanel">
+          <div class="cap-grid">
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Scaled PDF &amp; Vector SVG</h4>
+                <span class="kbd">Ctrl+P / E</span>
+              </div>
+              <p>Live print preview with drag-to-reposition, architectural/metric scales, multi-level pagination, compass rose, and customizable title block.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Portable .esk Archives</h4>
+                <span class="kbd">ZIP Bundle</span>
+              </div>
+              <p>Self-contained project files bundling XML geometry, views, 3D material overrides, blueprint underlays, and custom .glb assets.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Blueprint Underlay Tracing</h4>
+                <span class="kbd">PNG / JPG</span>
+              </div>
+              <p>Import scanned plans or site photos with two-click scale calibration and perspective homography / curvature straightening.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Sweet Home 3D Interop</h4>
+                <span class="kbd">.sh3d</span>
+              </div>
+              <p>Import and export multi-level Sweet Home 3D projects preserving walls, rooms, openings, fixtures, stairs, dimensions, and labels.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Sample Plans &amp; Help Center</h4>
+                <span class="kbd">Quick Start</span>
+              </div>
+              <p>Start immediately from built-in sample house templates, import existing plans, and browse the searchable in-app Help Center.</p>
+            </div>
+            <div class="cap-card">
+              <div class="cap-card-head">
+                <h4>Auto-Save &amp; Bug Reporter</h4>
+                <span class="kbd">Crash Safe</span>
+              </div>
+              <p>Periodic auto-save with rolling backups, startup crash recovery, 5-category preferences, and one-click diagnostic zip bug reporting.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Free vs. Pro Editions -->
+    <section id="editions" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-eyebrow">Open-Core Licensing</span>
+          <h2>Free to Draft Forever. Upgrade When You Estimate.</h2>
+          <p>EstiSketch v1.0&rsquo;s core 2D/3D CAD engine is MIT-licensed open source with zero ads or watermarks. EstiSketch Pro is a separate commercial, closed-source add-on currently in development and coming soon.</p>
+        </div>
+
+        <div class="editions-grid">
+          <div class="edition-card">
+            <div class="edition-header">
+              <h3>EstiSketch Free</h3>
+              <span class="feature-tag">MIT Open Source</span>
+            </div>
+            <div class="edition-price">$0 Forever · No Ads · No Watermarks</div>
+            <p class="edition-desc">Complete 2D/3D residential drafting, native Rust/OpenGL visualization, Blender live sync, and scaled PDF/SVG construction prints.</p>
+            <ul class="check-list">
+              <li>Full 2D drafting, curved walls, multi-level layers &amp; ghosting</li>
+              <li>Unified 3D roof solver, shed/porch roofs &amp; 5 stair geometries</li>
+              <li>Real-time Rust/OpenGL 3D viewport, cutaways &amp; WASD walkthrough</li>
+              <li>30-symbol fixture catalog, Kitchen Wizard &amp; 15 floor patterns</li>
+              <li>Scaled PDF/SVG printing, .esk, .sh3d, .glb export &amp; Blender Live Sync</li>
+              <li>Open Plugin Host API &amp; live Add-on Manager</li>
+            </ul>
+            <div class="edition-footer">
+              <a class="btn btn-primary" href="#download">Download EstiSketch Free</a>
+            </div>
+          </div>
+
+          <div class="edition-card pro-card">
+            <div class="edition-header">
+              <h3>EstiSketch Pro</h3>
+              <span class="feature-tag pro">Commercial · Coming Soon</span>
+            </div>
+            <div class="edition-price">In Development · Proprietary One-Time License per Major Version</div>
+            <p class="edition-desc">Not yet available for download at v1.0 launch. Once released, it will install directly via the Add-on Manager to turn drafted plans into lumber, finish, and supplier takeoffs.</p>
+            <ul class="check-list amber">
+              <li>Builds on everything in EstiSketch Free v1.0</li>
+              <li>Will add automated framing, lumber, foundation &amp; concrete takeoffs</li>
+              <li>Will calculate sheathing, housewrap, siding, drywall, flooring &amp; roofing</li>
+              <li>Will roll up door, window, stair, cabinetry &amp; fixture schedules</li>
+              <li>Will include customizable material pricing &amp; waste-minimization settings</li>
+              <li>Will include the Parametric Floor Plan Generator (1&ndash;5 bed, 1&ndash;2 story, 6 styles)</li>
+              <li>Will export TXT, CSV, and PDF supplier quotes</li>
+            </ul>
+            <div class="edition-footer">
+              <a class="btn btn-amber" href="#download">Start with EstiSketch Free v1.0</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Download & Install -->
+    <section id="download" class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-eyebrow">Get Started</span>
+          <h2>Download EstiSketch</h2>
+          <p>Prebuilt native installers for Linux and Windows, or run directly from source on Python 3.10+.</p>
+        </div>
+
+        <div class="install-box">
+          <div class="tab-bar" role="tablist" aria-label="Installation methods">
+            <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-os-tab="os-deb">Debian / Ubuntu (.deb)</button>
+            <button class="tab-btn" type="button" role="tab" aria-selected="false" data-os-tab="os-appimage">Linux AppImage</button>
+            <button class="tab-btn" type="button" role="tab" aria-selected="false" data-os-tab="os-flatpak">Flatpak</button>
+            <button class="tab-btn" type="button" role="tab" aria-selected="false" data-os-tab="os-snap">Snap</button>
+            <button class="tab-btn" type="button" role="tab" aria-selected="false" data-os-tab="os-windows">Windows (.exe)</button>
+            <button class="tab-btn" type="button" role="tab" aria-selected="false" data-os-tab="os-source">Build from Source</button>
+          </div>
+
+          <div id="os-deb" class="install-panel active" role="tabpanel">
+            <p>Download the latest <code>.deb</code> package from GitHub Releases and install with <code>apt</code>:</p>
+            <div class="code-block">
+              <pre id="cmd-deb">sudo apt install ./estisketch_1.0_amd64.deb
+estisketch</pre>
+              <button class="copy-btn" type="button" data-copy-target="cmd-deb">Copy</button>
+            </div>
+            <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases" target="_blank" rel="noopener">Download Latest .deb Release</a>
+          </div>
+
+          <div id="os-appimage" class="install-panel" role="tabpanel">
+            <p>Portable single-file Linux bundle with native GTK4 and Rust 3D libraries included:</p>
+            <div class="code-block">
+              <pre id="cmd-appimage">chmod +x EstiSketch-1.0-x86_64.AppImage
+./EstiSketch-1.0-x86_64.AppImage</pre>
+              <button class="copy-btn" type="button" data-copy-target="cmd-appimage">Copy</button>
+            </div>
+            <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases" target="_blank" rel="noopener">Download Latest AppImage</a>
+          </div>
+
+          <div id="os-flatpak" class="install-panel" role="tabpanel">
+            <p>Sandboxed Linux Flatpak bundle with GTK4 and native Rust 3D runtime dependencies included:</p>
+            <div class="code-block">
+              <pre id="cmd-flatpak">flatpak install ./EstiSketch-1.0.flatpak
+flatpak run io.github.andyswings.EstiSketch</pre>
+              <button class="copy-btn" type="button" data-copy-target="cmd-flatpak">Copy</button>
+            </div>
+            <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases" target="_blank" rel="noopener">Download Flatpak Release</a>
+          </div>
+
+          <div id="os-snap" class="install-panel" role="tabpanel">
+            <p>Install the Linux Snap package directly from the Snap release bundle:</p>
+            <div class="code-block">
+              <pre id="cmd-snap">sudo snap install --dangerous ./estisketch_1.0_amd64.snap
+estisketch</pre>
+              <button class="copy-btn" type="button" data-copy-target="cmd-snap">Copy</button>
+            </div>
+            <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases" target="_blank" rel="noopener">Download Snap Release</a>
+          </div>
+
+          <div id="os-windows" class="install-panel" role="tabpanel">
+            <p>Standalone 64-bit Windows installer built with Conda Constructor and bundled OpenGL 3.3 native 3D support (verified on Windows 11):</p>
+            <div class="code-block">
+              <pre id="cmd-win">EstiSketch-1.0-Windows-x86_64.exe</pre>
+              <button class="copy-btn" type="button" data-copy-target="cmd-win">Copy</button>
+            </div>
+            <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases" target="_blank" rel="noopener">Download Windows Installer</a>
+          </div>
+
+          <div id="os-source" class="install-panel" role="tabpanel">
+            <p>Clone from GitHub and run locally on Debian/Ubuntu with GTK4 and <code>uv</code>:</p>
+            <div class="code-block">
+              <pre id="cmd-source">git clone https://github.com/andyswings/EstiSketch.git
+cd EstiSketch
+sudo apt install libgirepository-2.0-dev gcc libcairo2-dev pkg-config python3-dev gir1.2-gtk-4.0
+uv venv .venv && source .venv/bin/activate
+uv pip install pycairo PyGObject numpy reportlab
+python run_dev.py</pre>
+              <button class="copy-btn" type="button" data-copy-target="cmd-source">Copy</button>
+            </div>
+            <a class="btn btn-secondary" href="https://github.com/andyswings/EstiSketch" target="_blank" rel="noopener">Open Repository on GitHub</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container footer-row">
+      <div>
+        <strong>EstiSketch</strong> &copy; 2025&ndash;2026 Andrew Sharon (<a href="https://github.com/andyswings" target="_blank" rel="noopener">andyswings</a>) · Core application licensed under the MIT License.
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/andyswings/EstiSketch" target="_blank" rel="noopener">Source Code</a>
+        <a href="https://github.com/andyswings/EstiSketch/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/andyswings/EstiSketch/blob/main/RELEASE_NOTES.md" target="_blank" rel="noopener">Release Notes</a>
+        <a href="https://github.com/andyswings/EstiSketch/issues" target="_blank" rel="noopener">Report a Bug</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Lightbox Modal -->
+  <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Feature screenshot preview">
+    <div class="lightbox-inner">
+      <img id="lightbox-img" src="" alt="" />
+      <div class="lightbox-bar">
+        <span id="lightbox-caption" class="lightbox-caption"></span>
+        <button id="lightbox-close" class="lightbox-close" type="button">Close (Esc)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="script.js"></script>
+</body>
+</html>

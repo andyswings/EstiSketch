@@ -155,6 +155,10 @@
 
 ## Done ✅ (latest first)
 
+### Feature: Static Website & GitHub Pages Deployment (`site/`) (2026-12-08)
+
+- [x] **Added EstiSketch static website and GitHub Actions Pages workflow**: Extracted the static HTML/CSS/JS website and web-optimized assets into `site/` with `site/CNAME` (`estisketch.com`), `site/.nojekyll`, canonical link, and absolute `https://estisketch.com/assets/og-banner.jpg` OpenGraph/Twitter metadata in `site/index.html`, and added `.github/workflows/pages.yml` to deploy `site/` to GitHub Pages on pushes to `main` or manual `workflow_dispatch`.
+
 ### CI Fix: Install `elfutils` (`eu-strip`) for Flatpak Build Job (2026-12-08)
 
 - [x] **Fixed GitHub Actions `build-flatpak` `eu-strip` missing binary error**: Added `elfutils` (providing `eu-strip` and `eu-elfcompress`, which `flatpak-builder` lists under `Recommends` and `--no-install-recommends` skipped) to the `build-flatpak` `apt-get install` step in `.github/workflows/release.yml`.
