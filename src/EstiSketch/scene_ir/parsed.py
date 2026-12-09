@@ -167,6 +167,12 @@ class SolvedGableInfill:
     z_peak: float  # inches
     thickness: float  # inches
     level_id: str
+    wall_id: str = ""
+    left_finish: str = ""
+    right_finish: str = ""
+    left_color: RgbColor | None = None
+    right_color: RgbColor | None = None
+    exterior_finish: str = ""
 
 
 @dataclass

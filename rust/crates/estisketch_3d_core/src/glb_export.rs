@@ -11,7 +11,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::assets::LoadedGlbAsset;
-use crate::mesh::{BuiltSceneMesh, MaterialKey, MeshPart};
+use crate::mesh::{srgb_to_linear, BuiltSceneMesh, MaterialDef, MaterialKey, MeshPart};
 use crate::scene_ir::SunIR;
 
 const GLB_MAGIC: u32 = 0x4654_6C67; // "glTF"
@@ -21,6 +21,36 @@ const CHUNK_BIN: u32 = 0x004E_4942; // "BIN\0"
 
 fn to_gltf_vec3(v: [f32; 3]) -> [f32; 3] {
     [v[0], v[2], -v[1]]
+}
+
+/// Build the glTF material JSON for `mat`.
+///
+/// `baseColorFactor` is converted from EstiSketch's display-referred sRGB to the linear light
+/// glTF requires (otherwise Blender renders every surface washed out). The procedural pattern
+/// family, pattern scale/rotation (**degrees**), and original sRGB color travel in `extras` so
+/// importers can rebuild procedural shaders; UVs (`TEXCOORD_0`) are in **meters**.
+fn material_to_gltf(mat: &MaterialDef) -> Value {
+    let [r, g, b, a] = mat.base_color;
+    let linear = [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a];
+    let mut m = json!({
+        "name": mat.name,
+        "pbrMetallicRoughness": {
+            "baseColorFactor": linear,
+            "metallicFactor": mat.metallic,
+            "roughnessFactor": mat.roughness
+        },
+        "doubleSided": mat.transparent,
+        "extras": {
+            "estisketch_style": mat.style.as_str(),
+            "estisketch_pattern_scale": mat.pattern_scale,
+            "estisketch_pattern_rotation_deg": mat.pattern_rotation_deg,
+            "estisketch_base_color_srgb": [r, g, b, a]
+        }
+    });
+    if mat.transparent {
+        m["alphaMode"] = json!("BLEND");
+    }
+    m
 }
 
 /// Export a compiled [`BuiltSceneMesh`] and sun metadata into a glTF 2.0 `.glb` byte buffer.
@@ -45,19 +75,7 @@ pub fn export_scene_mesh_to_glb(mesh: &BuiltSceneMesh, sun: &SunIR) -> Result<Ve
         } else {
             let idx = materials_json.len();
             mat_map.insert(mat_key, idx);
-            let mut m = json!({
-                "name": part.material.name,
-                "pbrMetallicRoughness": {
-                    "baseColorFactor": part.material.base_color,
-                    "metallicFactor": part.material.metallic,
-                    "roughnessFactor": part.material.roughness
-                },
-                "doubleSided": part.material.transparent
-            });
-            if part.material.transparent {
-                m["alphaMode"] = json!("BLEND");
-            }
-            materials_json.push(m);
+            materials_json.push(material_to_gltf(&part.material));
             idx
         };
 
@@ -280,7 +298,7 @@ pub fn export_loaded_asset_to_glb(asset: &LoadedGlbAsset, name: &str) -> Result<
 mod tests {
     use super::*;
     use crate::materials::wall_finish_material;
-    use crate::mesh::{MaterialStyle, MeshBuilder, PartFlags};
+    use crate::mesh::{linear_to_srgb, MaterialStyle, MeshBuilder, PartFlags};
     use glam::Vec3;
 
     #[test]
@@ -322,5 +340,33 @@ mod tests {
         let v: serde_json::Value = serde_json::from_slice(json_slice).expect("valid json");
         assert_eq!(v["asset"]["version"], "2.0");
         assert_eq!(v["nodes"][0]["extras"]["estisketch_id"], "wall_1");
+    }
+
+    #[test]
+    fn material_export_linearizes_color_and_writes_style_extras() {
+        let mat = wall_finish_material("Brick", Some([0.5, 0.25, 1.0]));
+        let m = material_to_gltf(&mat);
+        let factor = m["pbrMetallicRoughness"]["baseColorFactor"]
+            .as_array()
+            .expect("factor");
+        let r = factor[0].as_f64().unwrap();
+        let b = factor[2].as_f64().unwrap();
+        // sRGB 0.5 is ~0.214 linear; 1.0 stays 1.0.
+        assert!((r - 0.214).abs() < 0.002, "r = {r}");
+        assert!((b - 1.0).abs() < 1e-6);
+        assert_eq!(factor[3].as_f64().unwrap(), 1.0);
+        assert_eq!(m["extras"]["estisketch_style"], "brick");
+        let srgb = m["extras"]["estisketch_base_color_srgb"]
+            .as_array()
+            .expect("srgb");
+        assert!((srgb[0].as_f64().unwrap() - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn srgb_linear_round_trip() {
+        for i in 0..=20 {
+            let c = i as f32 / 20.0;
+            assert!((linear_to_srgb(srgb_to_linear(c)) - c).abs() < 1e-5);
+        }
     }
 }

@@ -46,6 +46,39 @@ _SWATCH_PALETTE: tuple[str, ...] = (
 _FLOOR_PATTERN_IDS: tuple[str, ...] = tuple(pid for pid, _label in FLOOR_PATTERNS)
 _FLOOR_PATTERN_LABELS: list[str] = [label for _pid, label in FLOOR_PATTERNS]
 
+_HUD_CSS = """
+.viewport-hud-panel {
+    background-color: @popover_bg_color;
+    color: @popover_fg_color;
+    border: 1px solid @borders;
+    border-radius: 10px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
+}
+"""
+_INSTALLED_HUD_CSS_DISPLAYS: set[Gdk.Display] = set()
+
+
+def _ensure_hud_css(display: Gdk.Display | None) -> None:
+    """Register floating HUD panel CSS once per GDK display."""
+    if display is None or display in _INSTALLED_HUD_CSS_DISPLAYS:
+        return
+    provider = Gtk.CssProvider()
+    if hasattr(provider, "load_from_string"):
+        provider.load_from_string(_HUD_CSS)
+    else:
+        provider.load_from_data(_HUD_CSS.encode("utf-8"))
+    Gtk.StyleContext.add_provider_for_display(
+        display,
+        provider,
+        Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+    )
+    _INSTALLED_HUD_CSS_DISPLAYS.add(display)
+
+
+def _is_widget_inside(widget: Gtk.Widget | None, container: Gtk.Widget) -> bool:
+    """Return True when ``widget`` is ``container`` or one of its descendants."""
+    return widget is not None and (widget is container or widget.is_ancestor(container))
+
 
 class Viewport3DWidget(Gtk.Overlay):
     """Embedded live OpenGL 3.3 3D viewport with camera, editing tools, and Paint Brush."""
@@ -86,6 +119,12 @@ class Viewport3DWidget(Gtk.Overlay):
         self._pinch_last_scale: float | None = None
 
         self._updating_dropdowns: bool = False
+        self._hud_panel_buttons: dict[str, Gtk.ToggleButton] = {}
+        self._active_hud_panel: str | None = None
+        self._updating_hud_panels: bool = False
+        self._root_widget: Gtk.Widget | None = None
+        self._root_click_ctrl: Gtk.GestureClick | None = None
+        self._root_key_ctrl: Gtk.EventControllerKey | None = None
         self._level_ids: list[str] = []
         self._room_centers: list[tuple[float, float, float]] = []
         self._pending_view_state: dict[str, object] = {}
@@ -113,6 +152,8 @@ class Viewport3DWidget(Gtk.Overlay):
         self._build_fallback_banner()
         self._build_hud_bar()
         self._build_status_pill()
+        self.connect("notify::root", self._on_root_changed)
+        self.connect("unmap", self._on_unmap)
 
         if not native_3d.is_native_3d_available():
             detail = native_3d.native_3d_load_error() or "module not compiled"
@@ -194,6 +235,157 @@ class Viewport3DWidget(Gtk.Overlay):
         self._status_label.set_text(text)
         self._status_pill.set_visible(True)
 
+    @staticmethod
+    def _make_panel_box() -> Gtk.Box:
+        """Create a padded vertical ``Gtk.Box`` container for an in-overlay HUD panel."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_margin_top(10)
+        box.set_margin_bottom(10)
+        box.set_margin_start(10)
+        box.set_margin_end(10)
+        return box
+
+    def _make_hud_menu_button(
+        self,
+        label: str,
+        tooltip: str,
+        panel_name: str,
+    ) -> Gtk.ToggleButton:
+        """Create a non-modal HUD toggle button that reveals an in-overlay panel."""
+        btn = Gtk.ToggleButton()
+        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        btn_box.append(Gtk.Label(label=label))
+        btn_box.append(Gtk.Image.new_from_icon_name("pan-down-symbolic"))
+        btn.set_child(btn_box)
+        btn.set_tooltip_text(tooltip)
+        btn.connect(
+            "toggled",
+            lambda b, name=panel_name: self._on_hud_panel_toggled(name, b),
+        )
+        self._hud_panel_buttons[panel_name] = btn
+        return btn
+
+    def _is_hud_panel_open(self) -> bool:
+        """Return True when an in-overlay HUD dropdown panel is currently visible."""
+        return bool(self._hud_panel_frame.get_visible())
+
+    def _close_hud_panel(self) -> None:
+        """Hide the active in-overlay HUD panel and clear its button highlight."""
+        if self._updating_hud_panels:
+            return
+        self._updating_hud_panels = True
+        try:
+            self._active_hud_panel = None
+            self._hud_panel_frame.set_visible(False)
+            for btn in self._hud_panel_buttons.values():
+                if btn.get_active():
+                    btn.set_active(False)
+        finally:
+            self._updating_hud_panels = False
+
+    def _on_hud_panel_toggled(self, panel_name: str, btn: Gtk.ToggleButton) -> None:
+        if self._updating_hud_panels:
+            return
+        if btn.get_active():
+            self._updating_hud_panels = True
+            try:
+                for other_name, other_btn in self._hud_panel_buttons.items():
+                    if other_name != panel_name and other_btn.get_active():
+                        other_btn.set_active(False)
+                self._hud_panel_stack.set_visible_child_name(panel_name)
+                self._hud_panel_frame.set_visible(True)
+                self._active_hud_panel = panel_name
+            finally:
+                self._updating_hud_panels = False
+        elif self._active_hud_panel == panel_name:
+            self._close_hud_panel()
+
+    def _on_unmap(self, _widget: Gtk.Widget) -> None:
+        self._close_hud_panel()
+
+    def _detach_root_controllers(self) -> None:
+        if self._root_widget is not None:
+            if self._root_click_ctrl is not None:
+                self._root_widget.remove_controller(self._root_click_ctrl)
+            if self._root_key_ctrl is not None:
+                self._root_widget.remove_controller(self._root_key_ctrl)
+        self._root_widget = None
+        self._root_click_ctrl = None
+        self._root_key_ctrl = None
+
+    def _on_root_changed(self, _widget: Gtk.Widget, _pspec: object) -> None:
+        self._detach_root_controllers()
+        self._close_hud_panel()
+        root = self.get_root()
+        if not isinstance(root, Gtk.Widget):
+            return
+        _ensure_hud_css(root.get_display())
+
+        click_ctrl = Gtk.GestureClick()
+        click_ctrl.set_button(0)
+        click_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        click_ctrl.connect("pressed", self._on_root_click_pressed)
+        root.add_controller(click_ctrl)
+
+        key_ctrl = Gtk.EventControllerKey.new()
+        key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        key_ctrl.connect("key-pressed", self._on_root_key_pressed)
+        root.add_controller(key_ctrl)
+
+        self._root_widget = root
+        self._root_click_ctrl = click_ctrl
+        self._root_key_ctrl = key_ctrl
+
+    def _dismiss_hud_panel_if_outside(self, picked: Gtk.Widget | None) -> bool:
+        """Close the active HUD panel when ``picked`` lies outside the panel and buttons."""
+        if not self._hud_panel_frame.get_visible():
+            return False
+        if _is_widget_inside(picked, self._hud_panel_frame):
+            return False
+        if any(_is_widget_inside(picked, btn) for btn in self._hud_panel_buttons.values()):
+            return False
+        self._close_hud_panel()
+        return True
+
+    def _on_root_click_pressed(
+        self,
+        _gesture: Gtk.GestureClick,
+        _n_press: int,
+        x: float,
+        y: float,
+    ) -> None:
+        if not self._hud_panel_frame.get_visible():
+            return
+        root = self._root_widget
+        if root is None:
+            return
+        picked = root.pick(x, y, Gtk.PickFlags.DEFAULT)
+        self._dismiss_hud_panel_if_outside(picked)
+
+    def _on_root_key_pressed(
+        self,
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        _state: Gdk.ModifierType,
+    ) -> bool:
+        if keyval != Gdk.KEY_Escape:
+            return False
+        if self.get_visible() and self._hud_panel_frame.get_visible():
+            self._close_hud_panel()
+            return True
+        return False
+
+    @staticmethod
+    def _format_sun_time(hour: float) -> str:
+        """Format fractional 24-hour clock value as ``HH:MM``."""
+        whole_h = int(hour)
+        mins = int(round((hour - whole_h) * 60.0))
+        if mins >= 60:
+            whole_h += 1
+            mins = 0
+        return f"{whole_h:02d}:{mins:02d}"
+
     def _build_hud_bar(self) -> None:
         hud = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         hud.set_halign(Gtk.Align.CENTER)
@@ -203,19 +395,22 @@ class Viewport3DWidget(Gtk.Overlay):
         hud.set_margin_end(8)
         hud.add_css_class("toolbar")
 
+        mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        mode_box.add_css_class("linked")
+
         self._select_btn = Gtk.ToggleButton(label="Select")
         self._select_btn.set_active(True)
         self._select_btn.set_tooltip_text(
             "Select & Edit 3D objects (V) — Right-drag orbits camera"
         )
         self._select_btn.connect("toggled", self._on_mode_toggled)
-        hud.append(self._select_btn)
+        mode_box.append(self._select_btn)
 
         self._orbit_btn = Gtk.ToggleButton(label="Orbit")
         self._orbit_btn.set_group(self._select_btn)
         self._orbit_btn.set_tooltip_text("Orbit / Dollhouse navigation (O)")
         self._orbit_btn.connect("toggled", self._on_mode_toggled)
-        hud.append(self._orbit_btn)
+        mode_box.append(self._orbit_btn)
 
         self._paint_btn = Gtk.ToggleButton(label="Paint")
         self._paint_btn.set_group(self._select_btn)
@@ -223,88 +418,184 @@ class Viewport3DWidget(Gtk.Overlay):
             "Paint Material Brush (B) — Shift+Click: Room walls | Alt+Click: Eyedropper"
         )
         self._paint_btn.connect("toggled", self._on_mode_toggled)
-        hud.append(self._paint_btn)
-
-        self._brush_btn = Gtk.MenuButton(label="Brush")
-        self._brush_btn.set_tooltip_text("Configure active 3D Paint Brush finishes & colors")
-        self._brush_btn.set_popover(self._build_brush_popover())
-        hud.append(self._brush_btn)
+        mode_box.append(self._paint_btn)
 
         self._walk_btn = Gtk.ToggleButton(label="Walk")
         self._walk_btn.set_group(self._select_btn)
         self._walk_btn.set_tooltip_text("First-person Walkthrough (WASD + Drag look)")
         self._walk_btn.connect("toggled", self._on_mode_toggled)
-        hud.append(self._walk_btn)
+        mode_box.append(self._walk_btn)
+        hud.append(mode_box)
 
-        views = ["Iso", "Top", "Front", "Back", "Left", "Right"]
-        self._view_combo = Gtk.DropDown(model=Gtk.StringList.new(views))
-        self._view_combo.set_tooltip_text("Camera Preset")
-        self._view_combo.connect("notify::selected", self._on_view_preset_changed)
-        hud.append(self._view_combo)
+        self._brush_btn = self._make_hud_menu_button(
+            "Brush",
+            "Configure active 3D Paint Brush finishes & colors",
+            "brush",
+        )
+        hud.append(self._brush_btn)
 
-        fit_btn = Gtk.Button(label="Fit")
-        fit_btn.set_tooltip_text("Frame entire building")
-        fit_btn.connect("clicked", self._on_fit_clicked)
-        hud.append(fit_btn)
+        hud.append(Gtk.Separator.new(Gtk.Orientation.VERTICAL))
 
-        self._room_combo = Gtk.DropDown(model=Gtk.StringList.new(["Jump to Room..."]))
-        self._room_combo.set_tooltip_text("Enter room in Walkthrough mode")
-        self._room_combo.connect("notify::selected", self._on_room_jump_changed)
-        hud.append(self._room_combo)
+        self._camera_btn = self._make_hud_menu_button(
+            "Camera",
+            "Camera presets, fit to view, and room jump",
+            "camera",
+        )
+        hud.append(self._camera_btn)
 
-        self._level_combo = Gtk.DropDown(model=Gtk.StringList.new(["All Levels"]))
-        self._level_combo.set_tooltip_text("Dollhouse level slicer")
-        self._level_combo.connect("notify::selected", self._on_level_changed)
-        hud.append(self._level_combo)
+        self._floors_btn = self._make_hud_menu_button(
+            "Floors",
+            "Level slicer and roof auto-hide options",
+            "floors",
+        )
+        hud.append(self._floors_btn)
 
-        self._auto_hide_btn = Gtk.ToggleButton(label="Hide Roofs")
-        self._auto_hide_btn.set_active(True)
-        self._auto_hide_btn.set_tooltip_text("Auto-hide roofs & ceilings when looking down")
-        self._auto_hide_btn.connect("toggled", self._on_auto_hide_toggled)
-        hud.append(self._auto_hide_btn)
+        self._display_btn = self._make_hud_menu_button(
+            "Display",
+            "Visual style, SSAO, and sun time of day",
+            "display",
+        )
+        hud.append(self._display_btn)
 
-        styles = ["Textured", "Clay", "Sketch", "X-Ray"]
-        self._style_combo = Gtk.DropDown(model=Gtk.StringList.new(styles))
-        self._style_combo.set_tooltip_text("3D Visual Style")
-        self._style_combo.connect("notify::selected", self._on_style_changed)
-        hud.append(self._style_combo)
-
-        self._ssao_btn = Gtk.ToggleButton(label="SSAO")
-        self._ssao_btn.set_active(True)
-        self._ssao_btn.set_tooltip_text("Toggle Screen-Space Ambient Occlusion (SSAO)")
-        self._ssao_btn.connect("toggled", self._on_ssao_toggled)
-        hud.append(self._ssao_btn)
-
-        hud.append(Gtk.Label(label="Sun:"))
-        self._sun_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 6.0, 20.0, 0.25)
-        self._sun_scale.set_value(13.5)
-        self._sun_scale.set_size_request(90, -1)
-        self._sun_scale.set_draw_value(False)
-        self._sun_scale.set_tooltip_text("Time of day (06:00 - 20:00)")
-        self._sun_scale.connect("value-changed", self._on_sun_changed)
-        hud.append(self._sun_scale)
-
-        export_btn = Gtk.Button(label="Export .glb")
-        export_btn.set_tooltip_text("Export current 3D scene to glTF 2.0 Binary (.glb)")
-        export_btn.connect("clicked", lambda _btn: self._trigger_export_glb())
-        hud.append(export_btn)
-
-        if self._on_export_image is not None:
-            snap_btn = Gtk.Button(label="Snapshot")
-            snap_btn.set_tooltip_text("Export 3D viewport image (PNG / JPG)")
-            snap_btn.connect("clicked", lambda _btn: self._trigger_export_image())
-            hud.append(snap_btn)
+        self._export_btn = self._make_hud_menu_button(
+            "Export",
+            "Export 3D model (.glb) or viewport snapshot",
+            "export",
+        )
+        hud.append(self._export_btn)
 
         self._hud_bar = hud
         self.add_overlay(hud)
 
-    def _build_brush_popover(self) -> Gtk.Popover:
-        pop = Gtk.Popover()
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        box.set_margin_top(10)
-        box.set_margin_bottom(10)
-        box.set_margin_start(10)
-        box.set_margin_end(10)
+        self._hud_panel_stack = Gtk.Stack()
+        self._hud_panel_stack.set_hhomogeneous(False)
+        self._hud_panel_stack.set_vhomogeneous(False)
+        self._hud_panel_stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self._hud_panel_stack.add_named(self._build_brush_panel(), "brush")
+        self._hud_panel_stack.add_named(self._build_camera_panel(), "camera")
+        self._hud_panel_stack.add_named(self._build_floors_panel(), "floors")
+        self._hud_panel_stack.add_named(self._build_display_panel(), "display")
+        self._hud_panel_stack.add_named(self._build_export_panel(), "export")
+
+        self._hud_panel_frame = Gtk.Frame()
+        self._hud_panel_frame.add_css_class("background")
+        self._hud_panel_frame.add_css_class("viewport-hud-panel")
+        self._hud_panel_frame.set_halign(Gtk.Align.CENTER)
+        self._hud_panel_frame.set_valign(Gtk.Align.START)
+        self._hud_panel_frame.set_margin_top(52)
+        self._hud_panel_frame.set_visible(False)
+        self._hud_panel_frame.set_child(self._hud_panel_stack)
+        self.add_overlay(self._hud_panel_frame)
+        _ensure_hud_css(self.get_display() or Gdk.Display.get_default())
+
+    def _build_camera_panel(self) -> Gtk.Box:
+        box = self._make_panel_box()
+        views = ["Iso", "Top", "Front", "Back", "Left", "Right"]
+        self._view_combo = Gtk.DropDown(model=Gtk.StringList.new(views))
+        self._view_combo.set_hexpand(True)
+        self._view_combo.set_tooltip_text("Camera Preset")
+        self._view_combo.connect("notify::selected", self._on_view_preset_changed)
+        box.append(self._labeled_row("View Preset:", self._view_combo))
+
+        self._room_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(["Jump to Room..."])
+        )
+        self._room_combo.set_hexpand(True)
+        self._room_combo.set_tooltip_text("Enter room in Walkthrough mode")
+        self._room_combo.connect("notify::selected", self._on_room_jump_changed)
+        box.append(self._labeled_row("Walk Room:", self._room_combo))
+
+        fit_btn = Gtk.Button(label="Fit Entire Building")
+        fit_btn.set_tooltip_text("Frame entire building in the 3D viewport")
+        fit_btn.connect(
+            "clicked", lambda b: (self._close_hud_panel(), self._on_fit_clicked(b))[1]
+        )
+        box.append(fit_btn)
+        return box
+
+    def _build_floors_panel(self) -> Gtk.Box:
+        box = self._make_panel_box()
+        self._level_combo = Gtk.DropDown(model=Gtk.StringList.new(["All Levels"]))
+        self._level_combo.set_hexpand(True)
+        self._level_combo.set_tooltip_text("Dollhouse level slicer")
+        self._level_combo.connect("notify::selected", self._on_level_changed)
+        box.append(self._labeled_row("Level Slice:", self._level_combo))
+
+        self._auto_hide_btn = Gtk.CheckButton(label="Auto-Hide Roofs Looking Down")
+        self._auto_hide_btn.set_active(True)
+        self._auto_hide_btn.set_tooltip_text(
+            "Auto-hide roofs & ceilings when looking down"
+        )
+        self._auto_hide_btn.connect("toggled", self._on_auto_hide_toggled)
+        box.append(self._auto_hide_btn)
+        return box
+
+    def _build_display_panel(self) -> Gtk.Box:
+        box = self._make_panel_box()
+        styles = ["Textured", "Clay", "Sketch", "X-Ray"]
+        self._style_combo = Gtk.DropDown(model=Gtk.StringList.new(styles))
+        self._style_combo.set_hexpand(True)
+        self._style_combo.set_tooltip_text("3D Visual Style")
+        self._style_combo.connect("notify::selected", self._on_style_changed)
+        box.append(self._labeled_row("Visual Style:", self._style_combo))
+
+        self._ssao_btn = Gtk.CheckButton(label="Ambient Occlusion (SSAO)")
+        self._ssao_btn.set_active(True)
+        self._ssao_btn.set_tooltip_text(
+            "Toggle Screen-Space Ambient Occlusion (SSAO)"
+        )
+        self._ssao_btn.connect("toggled", self._on_ssao_toggled)
+        box.append(self._ssao_btn)
+
+        sun_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sun_lbl = Gtk.Label(label="Sun Time:")
+        sun_lbl.set_xalign(0.0)
+        sun_lbl.set_size_request(100, -1)
+        sun_row.append(sun_lbl)
+
+        self._sun_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 6.0, 20.0, 0.25
+        )
+        self._sun_scale.set_value(13.5)
+        self._sun_scale.set_size_request(150, -1)
+        self._sun_scale.set_hexpand(True)
+        self._sun_scale.set_draw_value(False)
+        self._sun_scale.set_tooltip_text("Time of day (06:00 - 20:00)")
+        self._sun_scale.connect("value-changed", self._on_sun_changed)
+        sun_row.append(self._sun_scale)
+
+        self._sun_time_label = Gtk.Label(label=self._format_sun_time(13.5))
+        self._sun_time_label.add_css_class("monospace")
+        sun_row.append(self._sun_time_label)
+        box.append(sun_row)
+        return box
+
+    def _build_export_panel(self) -> Gtk.Box:
+        box = self._make_panel_box()
+        export_btn = Gtk.Button(label="Export 3D Model (.glb)...")
+        export_btn.add_css_class("flat")
+        export_btn.set_tooltip_text(
+            "Export current 3D scene to glTF 2.0 Binary (.glb)"
+        )
+        export_btn.connect(
+            "clicked",
+            lambda _btn: (self._close_hud_panel(), self._trigger_export_glb())[1],
+        )
+        box.append(export_btn)
+
+        if self._on_export_image is not None:
+            snap_btn = Gtk.Button(label="Save 3D Snapshot (PNG / JPG)...")
+            snap_btn.add_css_class("flat")
+            snap_btn.set_tooltip_text("Export 3D viewport image (PNG / JPG)")
+            snap_btn.connect(
+                "clicked",
+                lambda _btn: (self._close_hud_panel(), self._trigger_export_image())[1],
+            )
+            box.append(snap_btn)
+        return box
+
+    def _build_brush_panel(self) -> Gtk.Box:
+        box = self._make_panel_box()
 
         box.append(self._labeled_row("Wall Finish:", self._make_wall_finish_combo()))
 
@@ -343,9 +634,8 @@ class Viewport3DWidget(Gtk.Overlay):
         )
         hint.add_css_class("dim-label")
         box.append(hint)
-        pop.set_child(box)
         self._sync_brush_widgets()
-        return pop
+        return box
 
     def _labeled_row(self, text: str, widget: Gtk.Widget) -> Gtk.Box:
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -696,6 +986,7 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._gl_area.queue_render()
 
     def _on_drag_begin(self, gesture: Gtk.GestureDrag, x: float, y: float) -> None:
+        self._close_hud_panel()
         self._gl_area.grab_focus()
         self._drag_last_x = 0.0
         self._drag_last_y = 0.0
@@ -850,6 +1141,9 @@ class Viewport3DWidget(Gtk.Overlay):
         _keycode: int,
         state: Gdk.ModifierType,
     ) -> bool:
+        if keyval == Gdk.KEY_Escape and self._hud_panel_frame.get_visible():
+            self._close_hud_panel()
+            return True
         session = self._session
         if session is None:
             return False
@@ -989,7 +1283,7 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session.set_dollhouse_level(lvl_id)
             self._gl_area.queue_render()
 
-    def _on_auto_hide_toggled(self, btn: Gtk.ToggleButton) -> None:
+    def _on_auto_hide_toggled(self, btn: Gtk.ToggleButton | Gtk.CheckButton) -> None:
         if self._session is not None:
             self._session.set_auto_hide_roofs(btn.get_active())
             self._gl_area.queue_render()
@@ -1005,15 +1299,116 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session.set_render_style(styles[idx])
             self._gl_area.queue_render()
 
-    def _on_ssao_toggled(self, btn: Gtk.ToggleButton) -> None:
+    def _on_ssao_toggled(self, btn: Gtk.ToggleButton | Gtk.CheckButton) -> None:
         if self._session is not None:
             self._session.set_ssao_enabled(btn.get_active())
             self._gl_area.queue_render()
 
     def _on_sun_changed(self, scale: Gtk.Scale) -> None:
+        val = float(scale.get_value())
+        if hasattr(self, "_sun_time_label"):
+            self._sun_time_label.set_text(self._format_sun_time(val))
         if self._session is not None:
-            self._session.set_time_of_day(float(scale.get_value()))
+            self._session.set_time_of_day(val)
             self._gl_area.queue_render()
+
+    def is_ready_for_camera(self) -> bool:
+        """Return True when the native 3D session is initialized without GL errors."""
+        return self._session is not None and self._gl_error is None
+
+    def demo_reset_camera_preset(self, preset: str = "iso") -> bool:
+        """Reset camera to Orbit mode and apply a named preset for automated playback."""
+        session = self._session
+        if session is None or self._gl_error is not None:
+            return False
+        if self._walk_btn.get_active():
+            self._select_btn.set_active(True)
+        session.set_camera_mode("orbit")
+        session.set_camera_preset(preset)
+        self._gl_area.queue_render()
+        return True
+
+    def demo_step_camera(
+        self,
+        *,
+        orbit_dx: float = 0.0,
+        orbit_dy: float = 0.0,
+        pan_dx: float = 0.0,
+        pan_dy: float = 0.0,
+        zoom_delta: float = 0.0,
+    ) -> bool:
+        """Apply incremental orbit, pan, and zoom deltas (pixels / wheel steps) to 3D camera."""
+        session = self._session
+        if session is None or self._gl_error is not None:
+            return False
+        if orbit_dx != 0.0 or orbit_dy != 0.0:
+            session.orbit_drag(float(orbit_dx), float(orbit_dy))
+        if pan_dx != 0.0 or pan_dy != 0.0:
+            session.pan_drag(float(pan_dx), float(pan_dy))
+        if zoom_delta != 0.0:
+            session.zoom_scroll(float(zoom_delta))
+        self._gl_area.queue_render()
+        return True
+
+    def demo_set_auto_hide_roofs(self, enabled: bool) -> None:
+        """Toggle auto-hide roofs button and native renderer state."""
+        flag = bool(enabled)
+        if self._auto_hide_btn.get_active() != flag:
+            self._auto_hide_btn.set_active(flag)
+        if self._session is not None:
+            self._session.set_auto_hide_roofs(flag)
+            if self._gl_error is None:
+                self._gl_area.queue_render()
+
+    def demo_set_dollhouse_level(self, level_id: str | None) -> None:
+        """Select a dollhouse level filter (or ``None`` for all levels) in 3D view."""
+        self._updating_dropdowns = True
+        try:
+            if level_id and level_id in self._level_ids:
+                self._level_combo.set_selected(self._level_ids.index(level_id))
+            elif self._level_ids:
+                self._level_combo.set_selected(0)
+        finally:
+            self._updating_dropdowns = False
+        if self._session is not None:
+            self._session.set_dollhouse_level(level_id or None)
+            if self._gl_error is None:
+                self._gl_area.queue_render()
+
+    def demo_set_render_style(self, style: str = "textured") -> None:
+        """Select visual render style (``textured``, ``clay``, ``sketch``, ``xray``)."""
+        styles = ["textured", "clay", "sketch", "xray"]
+        norm = style.lower()
+        if norm in styles:
+            self._updating_dropdowns = True
+            try:
+                self._style_combo.set_selected(styles.index(norm))
+            finally:
+                self._updating_dropdowns = False
+            if self._session is not None:
+                self._session.set_render_style(norm)
+                if self._gl_error is None:
+                    self._gl_area.queue_render()
+
+    def demo_set_time_of_day(self, hour: float) -> None:
+        """Set sun daylight hour (`6.0` to `20.0`) on the 3D HUD slider."""
+        clamped = max(6.0, min(20.0, float(hour)))
+        self._sun_scale.set_value(clamped)
+
+    def demo_set_roofs_visible(self, visible: bool) -> None:
+        """Toggle visibility on all canvas roofs and immediately resync the 3D scene."""
+        flag = bool(visible)
+        for roof in getattr(self._canvas, "roofs", []) or []:
+            roof.visible = flag
+        if hasattr(self._canvas, "emit"):
+            self._canvas.emit("content-changed")
+        if hasattr(self._canvas, "queue_draw"):
+            self._canvas.queue_draw()
+        self.sync_from_canvas()
+
+    def demo_set_hud_message(self, message: str) -> None:
+        """Display a concise status pill message in the 3D viewport."""
+        self._set_hud_message(message)
 
     def get_view_state(self) -> dict[str, object]:
         """Return serialized 3D viewport camera/style settings for `views.json`."""

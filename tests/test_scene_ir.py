@@ -28,8 +28,8 @@ from EstiSketch.scene_ir import (
 from EstiSketch.scene_ir.solvers import solve_project_roofs_3d
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SIMPLE_HOUSE_XML = REPO_ROOT / "simple_house.xml"
-DEMO_HOUSES_DIR = REPO_ROOT / "examples" / "demo_houses"
+SIMPLE_HOUSE_XML = REPO_ROOT / "tests" / "fixtures" / "simple_house.xml"
+DEMO_HOUSES_DIR = REPO_ROOT / "tests" / "fixtures"
 
 
 @dataclass
@@ -138,7 +138,9 @@ class _StubCanvas:
 def _sample_xml_paths() -> list[Path]:
     paths: list[Path] = [SIMPLE_HOUSE_XML]
     if DEMO_HOUSES_DIR.is_dir():
-        paths.extend(sorted(DEMO_HOUSES_DIR.glob("*.xml")))
+        for xml_path in sorted(DEMO_HOUSES_DIR.glob("*.xml")):
+            if xml_path not in paths:
+                paths.append(xml_path)
     return paths
 
 
@@ -286,7 +288,7 @@ def test_all_46_fixture_symbols_and_asset_manifest() -> None:
     if not native_3d.is_native_3d_available():
         pytest.skip(f"_native_3d not built: {native_3d.native_3d_load_error()}")
 
-    assert len(fixtures_catalog.FIXTURE_CATALOG) == 46
+    assert len(fixtures_catalog.FIXTURE_CATALOG) == 51
     for idx, (sym, spec) in enumerate(fixtures_catalog.FIXTURE_CATALOG.items()):
         fx = FixtureIR(
             id=f"fx_{idx}",

@@ -2,8 +2,10 @@
 
 import math
 import os
+from pathlib import Path
 import sys
 from types import SimpleNamespace
+import xml.etree.ElementTree as ET
 
 import cairo
 import gi
@@ -36,7 +38,7 @@ from EstiSketch.Canvas.render_fixtures import draw_fixture_preview_icon, draw_fi
 from EstiSketch.Dialogs.fixture_browser import FixtureBrowserDialog, KitchenLayoutDialog
 from EstiSketch.Dialogs.layers_panel import LayersPanel
 from EstiSketch.Dialogs.properties_dock import PropertiesDock
-from EstiSketch.Printing.print_renderer import PrintSettings, export_svg
+from EstiSketch.basic_print import export_basic_pdf
 from EstiSketch.project_io import open_project, save_project
 
 
@@ -71,12 +73,18 @@ def _to_device(canvas, mx: float, my: float):
 
 
 def test_catalog_and_fixture_dataclass_properties():
-    assert len(FIXTURE_CATALOG) == 46
-    assert len(FIXTURE_CATEGORIES) >= 9
-    for cat_key in ("living_furniture", "bedroom_furniture", "dining_furniture", "office_furniture"):
+    assert len(FIXTURE_CATALOG) == 51
+    assert len(FIXTURE_CATEGORIES) >= 10
+    for cat_key in (
+        "lighting_ventilation",
+        "living_furniture",
+        "bedroom_furniture",
+        "dining_furniture",
+        "office_furniture",
+    ):
         assert any(k == cat_key for k, _ in FIXTURE_CATEGORIES)
     assert "quartz" in COUNTERTOP_MATERIALS
-    assert "floor" in MOUNT_SURFACES and "slab" in MOUNT_SURFACES
+    assert "floor" in MOUNT_SURFACES and "slab" in MOUNT_SURFACES and "ceiling" in MOUNT_SURFACES
 
     base = Fixture(symbol_type="base_cabinet", x=100.0, y=50.0)
     assert base.identifier.startswith("fixture-")
@@ -293,10 +301,12 @@ def test_cairo_three_pass_masking_and_svg_export(tmp_path):
     icon_surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 40, 40)
     draw_fixture_preview_icon(cairo.Context(icon_surf), "toilet", 40, 40)
 
-    # SVG export succeeds cleanly with fixtures present
-    svg_path = tmp_path / "fixtures_export.svg"
-    export_svg(canvas, PrintSettings(), str(svg_path))
-    assert svg_path.exists() and svg_path.stat().st_size > 100
+    # Basic PDF export succeeds cleanly with fixtures present
+    pdf_path = tmp_path / "fixtures_export.pdf"
+    export_basic_pdf(canvas, pdf_path)
+    assert pdf_path.exists()
+    assert pdf_path.read_bytes().startswith(b"%PDF-")
+    assert pdf_path.stat().st_size > 100
 
 
 def test_dialogs_properties_dock_layers_and_xml_roundtrip(tmp_path):
@@ -816,3 +826,242 @@ def test_fixture_drag_single_and_multi_snaps_to_neighbor_fixtures():
     )
     assert drag_cab1.x == pytest.approx(74.0)
     assert drag_cab1.y == pytest.approx(60.0)
+
+
+def test_lighting_and_exhaust_fan_surface_snapping_and_cairo() -> None:
+    """Verify lighting & exhaust fan properties, ceiling resolution, preview snap, and 2D render."""
+    from EstiSketch.Canvas.render_fixtures import draw_fixture_list, draw_fixture_preview_icon
+
+    light_syms = (
+        "recessed_light",
+        "recessed_light_wet",
+        "ceiling_light",
+        "wall_sconce",
+        "exhaust_fan",
+    )
+    for sym in light_syms:
+        fx = Fixture(symbol_type=sym, x=40.0, y=40.0)
+        assert fx.is_upper is True
+        assert fx.has_countertop is False
+
+    # Ceiling mount resolves elevation to room.height - fx.height across room heights.
+    room_8 = _make_room(
+        [(0.0, 0.0), (120.0, 0.0), (120.0, 120.0), (0.0, 120.0)],
+        name="Bath",
+        is_slab=True,
+        slab_thickness=4.0,
+    )
+    room_8.height = 96.0
+    room_9 = _make_room(
+        [(200.0, 0.0), (320.0, 0.0), (320.0, 120.0), (200.0, 120.0)],
+        name="Living",
+        is_slab=False,
+    )
+    room_9.height = 108.0
+
+    rec_8 = Fixture(symbol_type="recessed_light", x=60.0, y=60.0)
+    surf_8, base_8 = resolve_fixture_surface(rec_8, [room_8, room_9])
+    assert surf_8 == "ceiling"
+    assert base_8 == pytest.approx(4.0)
+    assert rec_8.elevation == pytest.approx(94.0)
+
+    fan_9 = Fixture(symbol_type="exhaust_fan", x=250.0, y=60.0)
+    surf_9, base_9 = resolve_fixture_surface(fan_9, [room_8, room_9])
+    assert surf_9 == "ceiling"
+    assert base_9 == pytest.approx(0.0)
+    assert fan_9.elevation == pytest.approx(105.5)
+
+    # Ceiling fixtures skip wall snapping in preview, whereas wall_sconce snaps flush to wall.
+    canvas = _make_canvas()
+    north_wall = Wall(start=(0.0, 0.0), end=(120.0, 0.0), width=6.0, height=96.0)
+    canvas.wall_sets.append([north_wall])
+    canvas.rooms.append(room_8)
+
+    canvas.active_fixture_type = "recessed_light"
+    preview_ceil = canvas._build_fixture_preview(40.0, 12.0)
+    assert preview_ceil.x == pytest.approx(40.0)
+    assert preview_ceil.y == pytest.approx(12.0)
+
+    canvas.active_fixture_type = "wall_sconce"
+    preview_wall = canvas._build_fixture_preview(40.0, 10.0)
+    assert preview_wall.y == pytest.approx(6.0)
+    assert preview_wall.rotation == pytest.approx(0.0)
+
+    # Headless Cairo list + preview-icon rendering succeeds for all 5 symbols.
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 240, 240)
+    cr = cairo.Context(surf)
+    placed = [
+        Fixture(symbol_type=sym, x=30.0 + idx * 40.0, y=60.0)
+        for idx, sym in enumerate(light_syms)
+    ]
+    draw_fixture_list(cr, placed, zoom_transform=2.0)
+    for sym in light_syms:
+        draw_fixture_preview_icon(cr, sym, 44.0, 44.0)
+
+
+def test_fixture_corner_snap_requires_cursor_near_corner_position():
+    """Cabinets near (but not touching) a corner stay where placed instead of jumping in."""
+    walls = [
+        Wall(start=(0.0, 0.0), end=(160.0, 0.0), width=4.0, height=96.0),
+        Wall(start=(0.0, 140.0), end=(0.0, 0.0), width=4.0, height=96.0),
+    ]
+    # Cursor ~14" from the corner-flush position (center x=14): stays on the wall at x=28.
+    far_x, far_y, _rot, hit = snap_fixture_to_walls(
+        28.0, 16.0, 24.0, 24.0, walls, snap_dist=24.0, symbol_type="base_cabinet"
+    )
+    assert hit is not None
+    assert pytest.approx(far_x, abs=0.5) == 28.0
+    assert pytest.approx(far_y, abs=0.5) == 14.0
+
+    # Cursor within a few inches of the corner-flush position: snaps into the corner.
+    near_x, near_y, _rot, _hit = snap_fixture_to_walls(
+        20.0, 16.0, 24.0, 24.0, walls, snap_dist=24.0, symbol_type="base_cabinet"
+    )
+    assert pytest.approx(near_x, abs=0.5) == 14.0
+    assert pytest.approx(near_y, abs=0.5) == 14.0
+
+    # Corner cabinets likewise only snap when close to the corner.
+    cx, _cy, _crot, _chit = snap_fixture_to_walls(
+        60.0, 20.0, 36.0, 36.0, walls, snap_dist=24.0, symbol_type="corner_base_cabinet"
+    )
+    assert cx > 40.0
+
+
+def test_open_project_repairs_off_level_active_layer_for_fixture_placement(
+    tmp_path: Path,
+) -> None:
+    """Loading a plan whose active_layer_id is on another level repairs it so objects appear."""
+    root = ET.Element(
+        "Project",
+        {
+            "window_width": "1200",
+            "window_height": "800",
+            "active_level_id": "level-1",
+            "active_layer_id": "layer-lvl2",
+        },
+    )
+    levels_el = ET.SubElement(root, "Levels")
+    ET.SubElement(
+        levels_el,
+        "Level",
+        {"id": "level-1", "name": "Level 1", "elevation": "0.0", "height": "96.0"},
+    )
+    ET.SubElement(
+        levels_el,
+        "Level",
+        {"id": "level-2", "name": "Level 2", "elevation": "106.0", "height": "96.0"},
+    )
+    layers_el = ET.SubElement(root, "Layers")
+    ET.SubElement(
+        layers_el,
+        "Layer",
+        {
+            "id": "layer-lvl1",
+            "name": "Level 1 Plan",
+            "visible": "True",
+            "locked": "False",
+            "opacity": "1.0",
+            "level_id": "level-1",
+        },
+    )
+    ET.SubElement(
+        layers_el,
+        "Layer",
+        {
+            "id": "layer-lvl2",
+            "name": "Level 2 Plan",
+            "visible": "True",
+            "locked": "False",
+            "opacity": "1.0",
+            "level_id": "level-2",
+        },
+    )
+    xml_path = tmp_path / "off_level_layer.xml"
+    ET.ElementTree(root).write(xml_path, encoding="utf-8", xml_declaration=True)
+
+    canvas = _make_canvas()
+    canvas.show_all_levels = True
+    open_project(canvas, str(xml_path))
+
+    assert canvas.active_level_id == "level-1"
+    assert canvas.active_layer_id == "layer-lvl1"
+    assert canvas.show_all_levels is False
+
+    canvas.set_tool_mode("add_fixture")
+    canvas.active_fixture_type = "sofa_3seat"
+    dev_x, dev_y = _to_device(canvas, 120.0, 120.0)
+    canvas.on_motion(None, dev_x, dev_y)
+    assert canvas.fixture_ghost is not None
+
+    canvas.on_click(None, 1, dev_x, dev_y)
+    assert len(canvas.fixtures) == 1
+    placed = canvas.fixtures[0]
+    assert placed.layer_id == "layer-lvl1"
+    assert canvas.is_object_on_visible_layer(placed) is True
+
+
+def test_fixture_click_repairs_off_level_layer_and_blocks_hidden_layer() -> None:
+    """Fixture placement repairs off-level active layers and refuses hidden layers."""
+    canvas = _make_canvas()
+    lvl1_id = canvas.levels[0].id
+    lvl1_layer_id = canvas.active_layer_id
+    lvl2_id = canvas.add_level("Level 2")
+    lvl2_layer_id = canvas.add_layer("Level 2 Plan", level_id=lvl2_id)
+    assert canvas.active_level_id == lvl1_id
+
+    # Simulate stale off-level active_layer_id while viewing Level 1
+    canvas.active_layer_id = lvl2_layer_id
+    canvas.show_all_levels = False
+    canvas.set_tool_mode("add_fixture")
+    canvas.active_fixture_type = "base_cabinet"
+
+    dev_x, dev_y = _to_device(canvas, 80.0, 80.0)
+    canvas.on_click(None, 1, dev_x, dev_y)
+    assert canvas.active_layer_id == lvl1_layer_id
+    assert len(canvas.fixtures) == 1
+    assert canvas.fixtures[0].layer_id == lvl1_layer_id
+    assert canvas.is_object_on_visible_layer(canvas.fixtures[0]) is True
+
+    # If the only layer on Level 1 is hidden, clicking must not silently add an invisible object
+    hints: list[str] = []
+    canvas.update_hint = lambda msg: hints.append(msg)  # type: ignore[method-assign]
+    lvl1_layer = canvas.get_layer_by_id(lvl1_layer_id)
+    assert lvl1_layer is not None
+    lvl1_layer.visible = False
+
+    canvas.on_click(None, 1, dev_x + 40.0, dev_y)
+    assert len(canvas.fixtures) == 1
+    assert any("hidden" in h.lower() for h in hints)
+
+
+def test_stale_compass_click_consumed_does_not_swallow_fixture_click() -> None:
+    """An aborted compass drag must not eat the user's subsequent placement click."""
+    canvas = _make_canvas()
+    canvas._compass_click_consumed = True
+    canvas.set_tool_mode("add_fixture")
+    canvas.active_fixture_type = "base_cabinet"
+
+    dev_x, dev_y = _to_device(canvas, 100.0, 100.0)
+    canvas.on_click_pressed(None, 1, dev_x, dev_y)
+    canvas.on_click(None, 1, dev_x, dev_y)
+    assert len(canvas.fixtures) == 1
+
+
+def test_layers_panel_hiding_active_layer_switches_to_visible_layer() -> None:
+    """Hiding the active layer in LayersPanel switches to a remaining visible layer."""
+    canvas = _make_canvas()
+    first_layer_id = canvas.active_layer_id
+    second_layer_id = canvas.add_layer("Furniture", level_id=canvas.active_level_id)
+    assert second_layer_id is not None
+    canvas.set_active_layer(second_layer_id)
+
+    panel = LayersPanel(canvas)
+    second_layer = canvas.get_layer_by_id(second_layer_id)
+    assert second_layer is not None
+
+    fake_btn = Gtk.ToggleButton()
+    fake_btn.set_active(False)
+    panel.on_visibility_toggled(fake_btn, second_layer)
+
+    assert second_layer.visible is False
+    assert canvas.active_layer_id == first_layer_id

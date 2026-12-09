@@ -3,6 +3,7 @@ from typing import Optional, Tuple
 
 from gi.repository import Gdk, Gtk
 
+from ..geometry.wall_hover_measure import compute_wall_hover_measurements
 from .utils import scroll_delta_to_zoom_factor
 
 
@@ -64,11 +65,29 @@ class CanvasEventsMixin:
         ]
         
         if self.tool_mode in creating_tools:
-             active_layer = self.get_layer_by_id(self.active_layer_id)
-             if active_layer and active_layer.locked:
-                 print("Active layer is locked")
-                 self.update_hint("Cannot place objects on a locked layer.")
-                 return
+            active_layer = self.get_layer_by_id(self.active_layer_id)
+            show_all = bool(getattr(self, "show_all_levels", False))
+            layer_level = getattr(active_layer, "level_id", "") if active_layer else ""
+            off_level = all((
+                active_layer is not None,
+                not show_all,
+                bool(layer_level),
+                layer_level != getattr(self, "active_level_id", ""),
+            ))
+            if (active_layer is None or off_level) and hasattr(
+                self, "_ensure_valid_active_layer"
+            ):
+                self._ensure_valid_active_layer()
+                active_layer = self.get_layer_by_id(self.active_layer_id)
+            if active_layer and active_layer.locked:
+                self.update_hint("Cannot place objects on a locked layer.")
+                return
+            if active_layer and not active_layer.visible:
+                self.update_hint(
+                    "Cannot place objects on a hidden layer — "
+                    "unhide or select a visible layer."
+                )
+                return
 
         if self.tool_mode == "draw_walls":
             self._handle_wall_click(n_press, x, y)
@@ -178,6 +197,7 @@ class CanvasEventsMixin:
             return
         self._last_handled_press_token = press_token
 
+        self._compass_click_consumed = False
         if self._hit_test_compass(x, y):
             self._compass_click_consumed = True
             if n_press == 2:
@@ -219,7 +239,7 @@ class CanvasEventsMixin:
             self._handle_pointer_click(gesture, n_press, x, y)
             return
 
-        # Check for selected ObjectGroup rotation handle before individual handles
+        # Check for selected ObjectGroup rotation and scale handles before individual handles
         if hasattr(self, "get_selected_groups"):
             sel_groups = self.get_selected_groups()
             if len(sel_groups) == 1 and not sel_groups[0].locked:
@@ -243,10 +263,38 @@ class CanvasEventsMixin:
                             pass
                         return
 
+                scale_handles = (
+                    self.get_group_scale_handles_device(grp)
+                    if hasattr(self, "get_group_scale_handles_device")
+                    else None
+                )
+                if scale_handles:
+                    hit_r = max(self.handle_radius, 12)
+                    for corner_name, sh_dev in scale_handles.items():
+                        if math.hypot(x - sh_dev[0], y - sh_dev[1]) < hit_r:
+                            pivot = self.get_group_scale_anchor_model(grp, corner_name)
+                            if pivot is not None:
+                                m_pt = self.device_to_model(x, y, pixels_per_inch)
+                                start_dist = math.hypot(m_pt[0] - pivot[0], m_pt[1] - pivot[1])
+                                if start_dist > 1e-3:
+                                    self.scaling_group = grp
+                                    self._scaling_group_pivot = pivot
+                                    self._scaling_group_handle = corner_name
+                                    self._scaling_group_start_dist = start_dist
+                                    self._scaling_group_last_factor = 1.0
+                                    self._scaling_group_current_factor = 1.0
+                                    try:
+                                        self.save_state()
+                                    except Exception:
+                                        pass
+                                    return
+
+        in_group_fn = getattr(self, "is_object_in_group", lambda _obj: False)
+
         for item in self.selected_items:
             if item.get("type") == "wall":
                 wall = item.get("object")
-                if self.is_object_on_locked_layer(wall):
+                if self.is_object_on_locked_layer(wall) or in_group_fn(wall):
                     continue
                 for handle_name, pt in [
                         ("start", wall.start), ("end", wall.end)]:
@@ -316,6 +364,9 @@ class CanvasEventsMixin:
 
             if item.get("type") == "roof_line":
                 rline = item.get("object")
+                roof_obj = item.get("roof")
+                if roof_obj is not None and in_group_fn(roof_obj):
+                    continue
                 for handle_name, pt in [("start", rline.start), ("end", rline.end)]:
                     pt_widget = (
                         (pt[0] * T) + self.offset_x,
@@ -335,7 +386,7 @@ class CanvasEventsMixin:
 
             if item.get("type") == "dimension_chain":
                 chain = item.get("object")
-                if not self.is_object_on_locked_layer(chain):
+                if not self.is_object_on_locked_layer(chain) and not in_group_fn(chain):
                     pts = getattr(chain, "points", [])
                     # Check point handles
                     for idx, pt in enumerate(pts):
@@ -372,7 +423,7 @@ class CanvasEventsMixin:
 
             if item.get("type") == "leader_callout":
                 callout = item.get("object")
-                if not self.is_object_on_locked_layer(callout):
+                if not self.is_object_on_locked_layer(callout) and not in_group_fn(callout):
                     for h_name, h_pos in [("tip", callout.tip), ("elbow", callout.elbow), ("shoulder", callout.shoulder)]:
                         h_widget = ((h_pos[0] * T) + self.offset_x, (h_pos[1] * T) + self.offset_y)
                         if math.hypot(x - h_widget[0], y - h_widget[1]) < self.handle_radius:
@@ -387,7 +438,12 @@ class CanvasEventsMixin:
 
         if len(self.selected_items) == 1 and self.selected_items[0].get("type") == "fixture":
             fix = self.selected_items[0]["object"]
-            if not self.is_object_on_locked_layer(fix) and hasattr(self, "get_fixture_rotation_handle_device"):
+            can_rotate = all((
+                not self.is_object_on_locked_layer(fix),
+                not in_group_fn(fix),
+                hasattr(self, "get_fixture_rotation_handle_device"),
+            ))
+            if can_rotate:
                 h_dev = self.get_fixture_rotation_handle_device(fix)
                 if h_dev and math.hypot(x - h_dev[0], y - h_dev[1]) < max(self.handle_radius, 12):
                     self.rotating_fixture = fix
@@ -407,6 +463,8 @@ class CanvasEventsMixin:
             for item in self.selected_items:
                 if item["type"] == "text":
                     text = item["object"]
+                    if in_group_fn(text):
+                        continue
                     # Check if click was on rotation handle (small circle at top-right)
                     # First calculate handle position in device coordinates
                     from gi.repository import Pango, PangoCairo
@@ -508,6 +566,10 @@ class CanvasEventsMixin:
             self.snap_type = "none"
             self.current_room_preview = None
             self.current_opening_preview = None
+            self.wall_hover_measurements = None
+            self.queue_draw()
+        elif getattr(self, "wall_hover_measurements", None) is not None:
+            self.wall_hover_measurements = None
             self.queue_draw()
         if getattr(self, "_compass_hover", False):
             self._compass_hover = False
@@ -574,6 +636,7 @@ class CanvasEventsMixin:
             self.queue_draw()
 
         if self.tool_mode == "draw_walls" and self.drawing_wall and self.current_wall:
+            self.wall_hover_measurements = None
             (snapped_x, snapped_y), self.snap_type, candidate, _ = (
                 self._compute_wall_draw_snap(canvas_x, canvas_y, apply_near_foot_auto=True)
             )
@@ -593,11 +656,19 @@ class CanvasEventsMixin:
             (hx, hy), self.snap_type, _, _ = self._compute_wall_draw_snap(
                 canvas_x, canvas_y, apply_near_foot_auto=False)
             self.snap_pos = (hx, hy)
+            new_wall_width = float(getattr(self.config, "DEFAULT_WALL_WIDTH", 4.5))
+            self.wall_hover_measurements = compute_wall_hover_measurements(
+                (hx, hy), new_wall_width, self._get_snap_walls()
+            )
             self.queue_draw()
-        elif self.tool_mode not in ("draw_walls", "draw_rooms", "add_floor_opening"):
-            if getattr(self, "_hover_snap_shown", False):
-                self.snap_pos = None
-                self.snap_type = "none"
+        else:
+            if getattr(self, "wall_hover_measurements", None) is not None:
+                self.wall_hover_measurements = None
+                self.queue_draw()
+            if self.tool_mode not in ("draw_walls", "draw_rooms", "add_floor_opening"):
+                if getattr(self, "_hover_snap_shown", False):
+                    self.snap_pos = None
+                    self.snap_type = "none"
         self._hover_snap_shown = self.tool_mode in ("draw_walls", "draw_rooms", "add_floor_opening")
 
         # Live preview for polylines

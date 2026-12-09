@@ -302,8 +302,9 @@ class CanvasWallMixin:
                 self.queue_draw()
                 
             elif not self.drawing_wall:
-                # First click: start wall
+                # First click: start wall and clear pre-click hover hints
                 self.drawing_wall = True
+                self.wall_hover_measurements = None
                 self.current_wall = self.Wall(
                     (snapped_x, snapped_y), (snapped_x, snapped_y),
                     self.config.DEFAULT_WALL_WIDTH, self.config.DEFAULT_WALL_HEIGHT,

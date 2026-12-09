@@ -5,30 +5,38 @@ from pathlib import Path
 import sys
 from typing import Callable, Optional
 import warnings
+import webbrowser
 import xml.etree.ElementTree as ET
 import zipfile
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, GObject
-from .version import __version__
+from .version import VIDEO_TUTORIALS_URL, WEBSITE_URL, __version__  # noqa: E402
 from .autosave import AutoSaveManager, RecoveryEntry  # noqa: E402
 from .project_io import save_project, open_project
 from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
 from .sh3d_exporter import export_sh3d  # noqa: E402
 from .sh3d_importer import apply_sh3d_import_to_canvas, import_sh3d  # noqa: E402
-from .file_menu import create_file_menu
+from .file_menu import (  # noqa: E402
+    HeaderMenus,
+    create_header_menus,
+    refresh_header_menus,
+)
 from .Dialogs.properties_dock import PropertiesDock
 from .Dialogs import about_dialog
 from .Dialogs import help_dialog
 from .Dialogs import settings_ui
+from .Dialogs.addon_manager_dialog import AddonManagerDialog  # noqa: E402
+from .Dialogs.url_launcher import open_external_url  # noqa: E402
+from .Dialogs.splash_screen import SplashScreen  # noqa: E402
+from .Dialogs.welcome_panel import WelcomePanel  # noqa: E402
+from .welcome_content import WelcomeTemplateItem  # noqa: E402
 from .Dialogs import recovery_dialog  # noqa: E402
 from .Dialogs import bug_report_dialog  # noqa: E402
 from .Dialogs import image_export_dialog  # noqa: E402
 from .Dialogs import summary_panel  # noqa: E402
 from .Dialogs import layout_checks_dialog
-from .Dialogs import floor_plan_generator_dialog
 from .Dialogs.file_dialogs import open_file_dialog  # noqa: E402
-from .floor_plan_generator import GeneratedFloorPlan, populate_canvas_from_plan
-from .Printing import print_dialog
+from . import basic_print  # noqa: E402
 from .Canvas import canvas_area
 from .Canvas.project_reset import reset_canvas_content
 from .components import CustomAsset
@@ -38,9 +46,67 @@ from . import blender_bridge
 from .blender_bridge.live_delta import DeltaWatcher, apply_live_delta
 from . import esk_archive
 from . import native_3d
-from .plugins import PluginContext, PluginManager, set_active_plugin_manager
+from .plugins import (  # noqa: E402
+    BrandingSpec,
+    PluginContext,
+    PluginManager,
+    PluginMetadata,
+    discover_startup_branding,
+    set_active_plugin_manager,
+)
 from .View3D import Viewport3DWidget
 from types import SimpleNamespace
+
+DEFAULT_DEMO_REPLAY_PATH = "examples/demo_houses/simple_two_story_colonial.esk"
+APP_ID = "io.github.andyswings.EstiSketch"
+
+
+def parse_cli_args(argv: list[str]) -> SimpleNamespace:
+    """Parse EstiSketch CLI flags (``--version``, ``--demo-replay``, ``--demo-speed``)."""
+    show_version = False
+    demo_replay_path: str | None = None
+    demo_speed = 1.0
+    demo_exit_on_finish = False
+
+    idx = 0
+    n = len(argv)
+    while idx < n:
+        arg = argv[idx]
+        if arg in ("--version", "-V"):
+            show_version = True
+        elif arg == "--demo-replay":
+            if idx + 1 < n and not argv[idx + 1].startswith("-"):
+                demo_replay_path = argv[idx + 1]
+                idx += 1
+            else:
+                demo_replay_path = DEFAULT_DEMO_REPLAY_PATH
+        elif arg.startswith("--demo-replay="):
+            raw_val = arg.split("=", 1)[1].strip()
+            demo_replay_path = raw_val or DEFAULT_DEMO_REPLAY_PATH
+        elif arg == "--demo-speed":
+            if idx + 1 < n:
+                try:
+                    demo_speed = float(argv[idx + 1])
+                except ValueError:
+                    demo_speed = 1.0
+                idx += 1
+        elif arg.startswith("--demo-speed="):
+            try:
+                demo_speed = float(arg.split("=", 1)[1].strip())
+            except ValueError:
+                demo_speed = 1.0
+        elif arg == "--demo-exit-on-finish":
+            demo_exit_on_finish = True
+        idx += 1
+
+    demo_speed = max(0.25, min(8.0, float(demo_speed)))
+    return SimpleNamespace(
+        show_version=show_version,
+        demo_replay_path=demo_replay_path,
+        demo_speed=demo_speed,
+        demo_exit_on_finish=demo_exit_on_finish,
+    )
+
 
 def format_window_title(
     app_name: str,
@@ -81,15 +147,31 @@ class EstimatorApp(Gtk.Application):
     including startup, activation, and shutdown phases. It handles file
     operations, UI construction, and application state management.
     """
-    def __init__(self, config_constants: SimpleNamespace) -> None:
+    def __init__(
+        self,
+        config_constants: SimpleNamespace,
+        *,
+        demo_replay_path: Optional[str] = None,
+        demo_speed: float = 1.0,
+        demo_exit_on_finish: bool = False,
+    ) -> None:
         """
         Initialize the application.
 
         Args:
             config_constants: Configuration constants loaded from the config file.
+            demo_replay_path: Optional project path for automated promo demo replay mode.
+            demo_speed: Playback speed multiplier for demo replay mode.
+            demo_exit_on_finish: Whether to exit automatically once demo playback finishes.
         """
-        super().__init__(application_id="com.example.estimator")
+        super().__init__(application_id=APP_ID)
         self.config = config_constants
+        self._demo_replay_path: Optional[str] = demo_replay_path
+        self._demo_speed: float = float(demo_speed)
+        self._demo_exit_on_finish: bool = bool(demo_exit_on_finish)
+        self._demo_mode_active: bool = False
+        self._demo_controller: object | None = None
+        self._suppress_tool_popups: bool = False
         # Remember where the current project is saved
         self.current_filepath = None
         self._project_display_name: Optional[str] = None
@@ -105,8 +187,10 @@ class EstimatorApp(Gtk.Application):
         self._last_autosaved_revision: int = 0
         self._help_window: Optional[Gtk.Window] = None
         self._summary_window: Optional[Gtk.Window] = None
+        self._welcome_panel: Optional[WelcomePanel] = None
         self.plugin_manager: Optional[PluginManager] = None
         self.plugin_context: Optional[PluginContext] = None
+        self._plugin_action_names: list[str] = []
 
     def do_startup(self) -> None:
         """
@@ -125,11 +209,6 @@ class EstimatorApp(Gtk.Application):
         new_action = Gio.SimpleAction.new("new")
         new_action.connect("activate", self.on_new)
         self.add_action(new_action)
-
-        # Auto-populate multi-option / multi-style floor plan generator
-        gen_plan_action = Gio.SimpleAction.new("generate_floor_plan", None)
-        gen_plan_action.connect("activate", self.on_generate_floor_plan)
-        self.add_action(gen_plan_action)
 
         # Print / export PDF
         print_action = Gio.SimpleAction.new("print", None)
@@ -166,6 +245,21 @@ class EstimatorApp(Gtk.Application):
         settings_action.connect("activate", self.on_settings_clicked)
         self.add_action(settings_action)
 
+        # Open Add-on Manager dialog
+        addon_mgr_action = Gio.SimpleAction.new("addon_manager", None)
+        addon_mgr_action.connect("activate", self.on_addon_manager_clicked)
+        self.add_action(addon_mgr_action)
+
+        # Help Center window
+        help_action = Gio.SimpleAction.new("help", None)
+        help_action.connect("activate", lambda _a, _p: self.on_help_clicked(None))
+        self.add_action(help_action)
+
+        # Startup Welcome Panel
+        welcome_action = Gio.SimpleAction.new("welcome_panel", None)
+        welcome_action.connect("activate", self.on_welcome_panel_clicked)
+        self.add_action(welcome_action)
+
         # In-app bug reporter
         report_bug_action = Gio.SimpleAction.new("report_bug", None)
         report_bug_action.connect("activate", self.on_report_bug)
@@ -175,6 +269,11 @@ class EstimatorApp(Gtk.Application):
         about_action = Gio.SimpleAction.new("about", None)
         about_action.connect("activate", self.on_about_clicked)
         self.add_action(about_action)
+
+        # Open EstiSketch website
+        website_action = Gio.SimpleAction.new("open_website", None)
+        website_action.connect("activate", self.on_open_website)
+        self.add_action(website_action)
 
         # Architectural layout checks
         layout_checks_action = Gio.SimpleAction.new("layout_checks", None)
@@ -272,69 +371,240 @@ class EstimatorApp(Gtk.Application):
         )
 
     def do_activate(self) -> None:
-        """
-        Create and present the main application window.
+        """Create and present the main application window with optional splash progress."""
+        show_splash = bool(getattr(self.config, "SHOW_SPLASH_SCREEN", True)) and (
+            self._demo_replay_path is None
+        )
+        self._splash: Optional[SplashScreen] = None
+        disabled_startup = set(getattr(self.config, "DISABLED_PLUGINS", []) or [])
+        startup_branding: BrandingSpec | None = None
+        if show_splash:
+            startup_branding = discover_startup_branding(disabled_plugins=disabled_startup)
+            self._splash = SplashScreen(application=self, branding=startup_branding)
+            splash_title = self._splash.app_title
+            self._splash.set_progress(0.05, f"Starting {splash_title}...")
+            self._splash.present()
 
-        This method overrides Gtk.Application.do_activate() to build the primary UI:
-        - Create/configure the main Gtk.ApplicationWindow (size, optional maximize, app icon)
-        - Construct the layout containers and top-level widgets (file menu, toolbar, canvas)
-        - Wire tool toggle callbacks to switch the canvas tool mode
-        - Optionally attach the properties sidebar (Gtk.Paned) when enabled in config
-        - Connect UI signals (keyboard shortcuts, selection/status updates, dirty-state tracking)
-        - Present the window to the user
-        """
+        state: dict[str, object] = {}
+
+        def step_workspace() -> None:
+            self._init_main_window_and_canvas(state)
+
+        def step_plugins() -> None:
+            self._init_plugins()
+
+        def step_viewport() -> None:
+            self._init_menu_and_viewport(state)
+
+        def step_toolbars() -> None:
+            self._init_toolbars_and_panels(state)
+
+        def step_finalize() -> None:
+            self._finalize_workspace(state)
+
+        def step_present() -> None:
+            self.window.present()
+            if self._splash is not None:
+                self._splash.close()
+                self._splash = None
+            if self._demo_replay_path is not None:
+                GLib.timeout_add(350, self._start_demo_replay)
+            else:
+                GLib.idle_add(self._run_startup_dialogs)
+
+        steps: list[tuple[float, str, Callable[[], None]]] = [
+            (0.18, "Creating drafting workspace...", step_workspace),
+            (0.38, "Loading add-ons and plugins...", step_plugins),
+            (0.58, "Building menus and 3D viewport...", step_viewport),
+            (0.78, "Initializing toolbars and property panels...", step_toolbars),
+            (0.95, "Finalizing workspace...", step_finalize),
+            (1.00, "Ready", step_present),
+        ]
+
+        if not show_splash:
+            for _fraction, _label, fn in steps:
+                fn()
+            return
+
+        def run_step(idx: int) -> bool:
+            if idx >= len(steps):
+                return False
+            fraction, label, fn = steps[idx]
+            if self._splash is not None:
+                self._splash.set_progress(fraction, label)
+            try:
+                fn()
+            except Exception:
+                if self._splash is not None:
+                    self._splash.close()
+                    self._splash = None
+                raise
+            if idx + 1 < len(steps):
+                GLib.idle_add(run_step, idx + 1)
+            return False
+
+        GLib.idle_add(run_step, 0)
+
+    def _init_main_window_and_canvas(self, state: dict[str, object]) -> None:
+        """Create the main application window, root container, and 2D canvas."""
         self.window = Gtk.ApplicationWindow(
             application=self,
-            title=self.config.WINDOW_TITLE
+            title=self.config.WINDOW_TITLE,
         )
         self._update_window_title()
         self.window.set_default_size(
             self.config.WINDOW_WIDTH,
-            self.config.WINDOW_HEIGHT)
-            
-        if getattr(self.config, 'WINDOW_MAXIMIZED', False):
+            self.config.WINDOW_HEIGHT,
+        )
+
+        if getattr(self.config, "WINDOW_MAXIMIZED", False):
             self.window.maximize()
 
-        # Set application icon
-        icon_path = os.path.join(os.path.dirname(__file__), 'Icons', 'estisketch.png')
+        icon_path = os.path.join(os.path.dirname(__file__), "Icons", "estisketch.png")
         if os.path.exists(icon_path):
-            self.window.set_icon_name(None)  # Clear any theme icon
-            # Load the icon as a paintable and set it
+            self.window.set_icon_name(None)
             icon_file = Gio.File.new_for_path(icon_path)
-            icon_texture = Gdk.Texture.new_from_file(icon_file)
-            # GTK4 uses the icon theme; we need to add our icon to the search path
-            icon_theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
-            icon_theme.add_search_path(os.path.join(os.path.dirname(__file__), 'Icons'))
-            self.window.set_icon_name('estisketch')
+            _icon_texture = Gdk.Texture.new_from_file(icon_file)
+            display = Gdk.Display.get_default()
+            if display is not None:
+                icon_theme = Gtk.IconTheme.get_for_display(display)
+                icon_theme.add_search_path(os.path.join(os.path.dirname(__file__), "Icons"))
+            self.window.set_icon_name("estisketch")
+            Gtk.Window.set_default_icon_name("estisketch")
+        self._base_app_title: str = str(
+            getattr(self.config, "WINDOW_TITLE", "EstiSketch") or "EstiSketch"
+        )
 
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.window.set_child(vbox)
+        state["vbox"] = vbox
 
         self.canvas = canvas_area.create_canvas_area(self.config)
+
+    def _sync_plugin_actions(self) -> None:
+        """Replace active plugin ``Gio.SimpleAction`` entries on the application."""
+        for action_name in self._plugin_action_names:
+            self.remove_action(action_name)
+        self._plugin_action_names.clear()
+        if self.plugin_context is None:
+            return
+        for menu_spec in self.plugin_context.menu_items:
+            plugin_action = Gio.SimpleAction.new(menu_spec.action_name, None)
+            plugin_action.connect("activate", menu_spec.callback)
+            self.add_action(plugin_action)
+            self._plugin_action_names.append(menu_spec.action_name)
+
+    def _init_plugins(self) -> None:
+        """Instantiate the plugin manager and load enabled user/package add-ons."""
         self.plugin_context = PluginContext(
             app=self,
             window=self.window,
             canvas=self.canvas,
             config=self.config,
         )
+        disabled = set(getattr(self.config, "DISABLED_PLUGINS", []) or [])
         self.plugin_manager = PluginManager()
-        self.plugin_manager.load_all(self.plugin_context)
+        self.plugin_manager.load_all(self.plugin_context, disabled_plugins=disabled)
         set_active_plugin_manager(self.plugin_manager)
-        for menu_spec in self.plugin_context.menu_items:
-            plugin_action = Gio.SimpleAction.new(menu_spec.action_name, None)
-            plugin_action.connect("activate", menu_spec.callback)
-            self.add_action(plugin_action)
+        self._sync_plugin_actions()
+        self._apply_app_branding()
 
-        # Create the file menu button and add it at the top
-        file_menu_button = create_file_menu(
+    def _apply_app_branding(self) -> None:
+        """Apply active plugin branding (title and icon) or revert to Free defaults."""
+        branding = (
+            self.plugin_context.active_branding()
+            if getattr(self, "plugin_context", None) is not None
+            else None
+        )
+        default_title = str(
+            getattr(self.config, "WINDOW_TITLE", "EstiSketch") or "EstiSketch"
+        )
+        if branding is not None and branding.app_title and branding.app_title.strip():
+            self._base_app_title = branding.app_title.strip()
+        else:
+            self._base_app_title = default_title
+        self._update_window_title()
+
+        win = getattr(self, "window", None)
+        if win is None:
+            return
+        display = Gdk.Display.get_default()
+        icon_name = "estisketch"
+        if branding is not None and branding.app_icon_path:
+            icon_file = Path(branding.app_icon_path)
+            if icon_file.is_file():
+                if display is not None:
+                    icon_theme = Gtk.IconTheme.get_for_display(display)
+                    search_paths = set(icon_theme.get_search_path() or ())
+                    icon_dir = str(icon_file.parent)
+                    if icon_dir not in search_paths:
+                        icon_theme.add_search_path(icon_dir)
+                icon_name = (branding.app_icon_name or icon_file.stem).strip() or "estisketch"
+        elif branding is not None and branding.app_icon_name:
+            icon_name = branding.app_icon_name.strip() or "estisketch"
+
+        if icon_name == "estisketch" and display is not None:
+            free_icons_dir = os.path.join(os.path.dirname(__file__), "Icons")
+            icon_theme = Gtk.IconTheme.get_for_display(display)
+            if free_icons_dir not in set(icon_theme.get_search_path() or ()):
+                icon_theme.add_search_path(free_icons_dir)
+        win.set_icon_name(icon_name)
+        Gtk.Window.set_default_icon_name(icon_name)
+
+        if self._welcome_panel is not None and self._welcome_panel.get_visible():
+            self._welcome_panel.close()
+            self._welcome_panel = None
+            self.show_welcome_panel()
+
+    def reload_plugins(self) -> list[PluginMetadata]:
+        """Unload active plugins and reload enabled add-ons live without restart."""
+        for action_name in self._plugin_action_names:
+            self.remove_action(action_name)
+        self._plugin_action_names.clear()
+
+        self.plugin_context = PluginContext(
+            app=self,
+            window=self.window,
+            canvas=self.canvas,
+            config=self.config,
+        )
+        disabled = set(getattr(self.config, "DISABLED_PLUGINS", []) or [])
+        if self.plugin_manager is None:
+            self.plugin_manager = PluginManager()
+        loaded = self.plugin_manager.reload_all(
+            self.plugin_context,
+            disabled_plugins=disabled,
+        )
+        set_active_plugin_manager(self.plugin_manager)
+        self._sync_plugin_actions()
+
+        if getattr(self, "header_menus", None) is not None:
+            refresh_header_menus(
+                self.header_menus,
+                plugin_items=self.plugin_context.menu_items,
+            )
+        toolset_info = getattr(self, "toolset_info", None)
+        if isinstance(toolset_info, dict) and callable(
+            toolset_info.get("refresh_plugin_buttons")
+        ):
+            toolset_info["refresh_plugin_buttons"](self.plugin_context.toolbar_buttons)
+        self._apply_app_branding()
+        return loaded
+
+    def _init_menu_and_viewport(self, state: dict[str, object]) -> None:
+        """Build the header bar menus, view mode switcher, and 3D viewport."""
+        vbox = state["vbox"]
+        assert isinstance(vbox, Gtk.Box)
+
+        self.header_menus: HeaderMenus = create_header_menus(
             self,
             plugin_items=self.plugin_context.menu_items,
         )
-        # save a reference so we can anchor the recent‑files popover
-        self.file_menu_button = file_menu_button
-        # Top header bar with file menu on the left and 2D | Split | 3D switcher centered.
+        self.file_menu_button = self.header_menus.file_button
+
         header_box = Gtk.CenterBox()
-        header_box.set_start_widget(file_menu_button)
+        header_box.set_start_widget(self.header_menus.start_box)
+        header_box.set_end_widget(self.header_menus.app_button)
 
         view_switcher = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         view_switcher.add_css_class("linked")
@@ -363,48 +633,54 @@ class EstimatorApp(Gtk.Application):
         )
         self.view_mode: str = "2d"
         self.canvas.connect("content-changed", self._on_canvas_content_changed)
-
         self.canvas.connect("selection-changed", self._on_canvas_selection_changed)
 
-        # Define toggle callbacks.
+    def _init_toolbars_and_panels(self, state: dict[str, object]) -> None:
+        """Create toolbars, paned workspace container, properties dock, and status bar."""
+        vbox = state["vbox"]
+        assert isinstance(vbox, Gtk.Box)
 
-        TOGGLE_BTNS = ["pointer", "draw_walls", "draw_rooms", "add_floor_opening", "add_doors", "add_windows", 
-        "add_polyline", "add_dimension", "add_text", "add_stair", "add_fixture", "add_kitchen_layout", "draw_cabinet_run", "panning", "add_dimension_chain", 
-        "add_leader", "design_roof", "add_roof_line", "add_arc", "add_circle"]
+        TOGGLE_BTNS = [
+            "pointer", "draw_walls", "draw_rooms", "add_floor_opening",
+            "add_doors", "add_windows", "add_polyline", "add_dimension",
+            "add_text", "add_stair", "add_fixture", "add_kitchen_layout",
+            "draw_cabinet_run", "panning", "add_dimension_chain",
+            "add_leader", "design_roof", "add_roof_line", "add_arc", "add_circle",
+        ]
 
+        self._updating_tool_buttons = False
 
-        def on_btn_toggled(btn_to_toggle: str, toggle_button: Gtk.Button, toggle_btn_list: list):
-            """
-            Handle toolbar button toggling.
-
-            This method is called when a toolbar button is clicked, selecting the clicked button 
-            and deselecting all the others. Sets tool mode which tells the canvas which tool to draw or select with.
-
-            Args:
-                btn_to_toggle (str): name of button we want to select.
-                toggle_button (Gtk.button): Gtk button
-                toggle_btn_list (list): List of all the names of the toggle buttons available.
-            
-            Returns:
-                None
-            """
+        def on_btn_toggled(
+            btn_to_toggle: str,
+            toggle_button: Gtk.Button,
+            toggle_btn_list: list[str],
+        ) -> None:
+            if self._updating_tool_buttons:
+                return
             if toggle_button.get_active():
-                for btn in toggle_btn_list:
-                    if btn == btn_to_toggle:
-                        self.tool_buttons[btn].set_active(True)
-                        self.canvas.set_tool_mode(btn)
-                    else:
-                        self.tool_buttons[btn].set_active(False)
-                    if btn == "panning":
+                self._updating_tool_buttons = True
+                try:
+                    for btn in toggle_btn_list:
+                        if btn == btn_to_toggle:
+                            if not self.tool_buttons[btn].get_active():
+                                self.tool_buttons[btn].set_active(True)
+                        elif self.tool_buttons[btn].get_active():
+                            self.tool_buttons[btn].set_active(False)
+                    self.canvas.set_tool_mode(btn_to_toggle)
+                    if btn_to_toggle == "panning":
                         cursor = Gdk.Cursor.new_from_name("grab", None)
                         self.canvas.set_cursor(cursor)
                     else:
                         self.canvas.set_cursor(None)
                     if self.config.DEBUG:
-                        print(f"{btn} mode activated")
-            else:
+                        print(f"{btn_to_toggle} mode activated")
+                finally:
+                    self._updating_tool_buttons = False
+            elif not any(
+                self.tool_buttons[btn].get_active() for btn in toggle_btn_list
+            ):
                 self.canvas.set_tool_mode(None)
-        
+                self.canvas.set_cursor(None)
 
         def on_pointer_toggled(toggle_button):
             on_btn_toggled("pointer", toggle_button, TOGGLE_BTNS)
@@ -470,12 +746,12 @@ class EstimatorApp(Gtk.Application):
 
         def on_add_fixture_toggled(toggle_button):
             on_btn_toggled("add_fixture", toggle_button, TOGGLE_BTNS)
-            if toggle_button.get_active():
+            if toggle_button.get_active() and not self._suppress_tool_popups:
                 open_fixture_browser()
 
         def on_add_kitchen_layout_toggled(toggle_button):
             on_btn_toggled("add_kitchen_layout", toggle_button, TOGGLE_BTNS)
-            if toggle_button.get_active():
+            if toggle_button.get_active() and not self._suppress_tool_popups:
                 open_kitchen_layout_dialog()
 
         def on_draw_cabinet_run_toggled(toggle_button):
@@ -510,7 +786,7 @@ class EstimatorApp(Gtk.Application):
             "add_fixture": on_add_fixture_toggled,
             "add_kitchen_layout": on_add_kitchen_layout_toggled,
             "draw_cabinet_run": on_draw_cabinet_run_toggled,
-            "add_roof_line": on_add_roof_line_toggled
+            "add_roof_line": on_add_roof_line_toggled,
         }
 
         toolbar_box, self.tool_buttons, extra_buttons, self.toolset_info = toolbar.create_toolbar(
@@ -522,10 +798,13 @@ class EstimatorApp(Gtk.Application):
                 if self.plugin_context is not None
                 else ()
             ),
+            reopen_callbacks={
+                "add_fixture": open_fixture_browser,
+                "add_kitchen_layout": open_kitchen_layout_dialog,
+            },
         )
         vbox.append(toolbar_box)
 
-        # Clicking an already-active fixture or layout button re-presents its palette/dialog
         for btn_key, opener in (
             ("add_fixture", open_fixture_browser),
             ("add_kitchen_layout", open_kitchen_layout_dialog),
@@ -542,9 +821,9 @@ class EstimatorApp(Gtk.Application):
         self._open_fixture_browser = open_fixture_browser
         self._open_kitchen_layout_dialog = open_kitchen_layout_dialog
 
-        # Connect toolset dropdown to switch handler
-        self.toolset_info["dropdown"].connect(
-            "notify::selected", self.on_toolset_changed)
+        dropdown = self.toolset_info.get("dropdown")
+        if dropdown is not None:
+            dropdown.connect("notify::selected", self.on_toolset_changed)
 
         self.workspace_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
         self.workspace_paned.set_hexpand(True)
@@ -560,88 +839,81 @@ class EstimatorApp(Gtk.Application):
         main_paned.set_start_child(self.workspace_paned)
         self.main_paned = main_paned
 
-        # Only show properties panel if enabled in config
-        if getattr(self.config, 'SHOW_PROPERTIES_PANEL', False):
-            # Add Properties Dock
+        show_props = bool(getattr(self.config, "SHOW_PROPERTIES_PANEL", False)) or (
+            self._demo_replay_path is not None
+        )
+        if show_props:
             self.properties_dock = PropertiesDock(self.canvas, self.config)
-            # Give canvas a reference to properties dock so it can update
-            # sidebar values
             self.canvas.properties_dock = self.properties_dock
 
-            # Use Paned for resizing
             main_paned.set_end_child(self.properties_dock)
             main_paned.set_resize_end_child(False)
             main_paned.set_shrink_end_child(False)
             main_paned.set_shrink_start_child(True)
 
-            # Set initial position based on config
-
-            # Defer position setting until window is mapped (realized)
-            # This ensures we get the correct window dimensions
-            def set_initial_position(*args):
+            def set_initial_position(*_args):
                 width = self.window.get_width()
                 if width > 0:
                     main_paned.set_position(width - 320)
-                return False  # Disconnect the handler
-            
-            self.window.connect('map', set_initial_position)
+                return False
 
-            # Update toggle behavior to use paned
+            self.window.connect("map", set_initial_position)
             self.properties_dock.connect(
-                'sidebar-toggled', self.on_sidebar_toggled)
+                "sidebar-toggled", self.on_sidebar_toggled
+            )
 
         vbox.append(main_paned)
 
-        # Connect non-toggle button actions.
         self.tool_buttons["save"].connect(
-            "clicked", lambda btn: self.show_save_dialog())
+            "clicked", lambda btn: self.show_save_dialog()
+        )
         self.tool_buttons["open"].connect(
-            "clicked", lambda btn: self.show_open_dialog())
+            "clicked", lambda btn: self.show_open_dialog()
+        )
         self.tool_buttons["export"].connect(
-            "clicked", lambda btn: self.on_print())
+            "clicked", lambda btn: self.on_print()
+        )
         self.tool_buttons["undo"].connect(
-            "clicked", lambda btn: self.canvas.undo())
+            "clicked", lambda btn: self.canvas.undo()
+        )
         self.tool_buttons["redo"].connect(
-            "clicked", lambda btn: self.canvas.redo())
+            "clicked", lambda btn: self.canvas.redo()
+        )
         self.tool_buttons["zoom_in"].connect(
-            "clicked", self.on_zoom_in_clicked)
+            "clicked", self.on_zoom_in_clicked
+        )
         self.tool_buttons["zoom_out"].connect(
-            "clicked", self.on_zoom_out_clicked)
+            "clicked", self.on_zoom_out_clicked
+        )
         self.tool_buttons["zoom_reset"].connect(
-            "clicked", self.on_zoom_reset_clicked)
+            "clicked", self.on_zoom_reset_clicked
+        )
 
-        # Connect extra buttons.
         extra_buttons["settings"].connect("clicked", self.on_settings_clicked)
         extra_buttons["help"].connect("clicked", self.on_help_clicked)
 
-        # Status Bar Area
-        # Status Bar Area (CenterBox to center the hint)
         status_box = Gtk.CenterBox()
         status_box.set_margin_start(10)
         status_box.set_margin_end(10)
         status_box.set_margin_bottom(4)
         vbox.append(status_box)
 
-        # Dirty Indicator (Circle icon) - Left widget
         self.dirty_indicator = Gtk.Image.new_from_icon_name("media-record-symbolic")
         self.dirty_indicator.set_pixel_size(16)
         status_box.set_start_widget(self.dirty_indicator)
-        
-        # Tool Hints Label - Center widget
+
         self.status_label = Gtk.Label(label="Ready")
-        # Ensure label doesn't expand to push others if text is long, use ellipsization if needed?
-        # Actually Gtk.CenterBox handles it well.
         status_box.set_center_widget(self.status_label)
 
-        # Version Label - Right widget
         self.version_label = Gtk.Label(label=f"v{__version__}")
         self.version_label.add_css_class("dim-label")
         self.version_label.set_tooltip_text(f"EstiSketch {__version__}")
         status_box.set_end_widget(self.version_label)
-        
-        # Connect to canvas status updates
-        self.canvas.connect('status-update', self.on_status_update)
 
+        self.canvas.connect("status-update", self.on_status_update)
+
+    def _finalize_workspace(self, _state: dict[str, object]) -> None:
+        """Connect shortcuts, dirty state tracking, close handler, and autosave."""
         self.tool_buttons["pointer"].set_active(True)
 
         key_controller = Gtk.EventControllerKey.new()
@@ -651,26 +923,17 @@ class EstimatorApp(Gtk.Application):
         if hasattr(self, "properties_dock") and self.properties_dock:
             self.properties_dock.refresh_tabs(self.canvas.selected_items)
 
-        self.window.present()
-
-        # ---- Dirty State Handling ----
-        # Connect the "changed" signal of the canvas to set the dirty state.
         orig_save_state = self.canvas.save_state
 
         def save_state_mark_dirty(*args, **kwargs):
             orig_save_state(*args, **kwargs)
             self.update_dirty_state(True)
+
         self.canvas.save_state = save_state_mark_dirty
-
-        # Initialize as clean
         self.update_dirty_state(False)
-
-        # Connect the "destroy" signal to check for unsaved changes.
         self.window.connect("close-request", self.on_close_request)
 
-        # Start periodic auto-save and check for crash-recovery snapshots.
         self._configure_autosave_timer()
-        GLib.idle_add(self._check_crash_recovery)
 
     def on_status_update(self, canvas: canvas_area.CanvasArea, message: str) -> None:
         """Update the status bar text."""
@@ -743,7 +1006,11 @@ class EstimatorApp(Gtk.Application):
         win = getattr(self, "window", None)
         if win is None:
             return
-        app_name = str(getattr(self.config, "WINDOW_TITLE", "EstiSketch") or "EstiSketch")
+        app_name = str(
+            getattr(self, "_base_app_title", None)
+            or getattr(self.config, "WINDOW_TITLE", "EstiSketch")
+            or "EstiSketch"
+        )
         win.set_title(
             format_window_title(
                 app_name,
@@ -759,9 +1026,16 @@ class EstimatorApp(Gtk.Application):
             GLib.source_remove(self._autosave_timer_id)
             self._autosave_timer_id = None
 
+    def _is_demo_active(self) -> bool:
+        """Return True when CLI or GUI-triggered demo replay is active."""
+        return self._demo_replay_path is not None or self._demo_mode_active
+
     def _configure_autosave_timer(self) -> None:
         """Start or reschedule the periodic auto-save timer from settings."""
         self._stop_autosave_timer()
+        is_demo_fn = getattr(self, "_is_demo_active", None)
+        if callable(is_demo_fn) and is_demo_fn():
+            return
         if not getattr(self.config, "ENABLE_AUTO_SAVE", True):
             return
         try:
@@ -798,8 +1072,22 @@ class EstimatorApp(Gtk.Application):
             warnings.warn(f"Auto-save failed: {exc}", UserWarning)
         return True
 
+    def _run_startup_dialogs(self) -> bool:
+        """Present crash recovery if needed, otherwise show the startup Welcome Panel."""
+        is_demo_fn = getattr(self, "_is_demo_active", None)
+        if callable(is_demo_fn) and is_demo_fn():
+            return False
+        if self._check_crash_recovery():
+            return False
+        if bool(getattr(self.config, "SHOW_WELCOME_PANEL", True)):
+            self.show_welcome_panel()
+        return False
+
     def _check_crash_recovery(self) -> bool:
         """Check at startup for orphaned auto-save snapshots and prompt recovery."""
+        is_demo_fn = getattr(self, "_is_demo_active", None)
+        if callable(is_demo_fn) and is_demo_fn():
+            return False
         entries = self.autosave_manager.find_recoverable_sessions()
         if not entries or not self.window:
             return False
@@ -809,7 +1097,7 @@ class EstimatorApp(Gtk.Application):
             on_recover=self._recover_autosave_entry,
             on_discard_all=self.autosave_manager.discard_all_recovery_entries,
         )
-        return False
+        return True
 
     def _recover_autosave_entry(self, entry: RecoveryEntry) -> None:
         """Load a crash-recovery snapshot into the editor as unsaved work."""
@@ -1159,9 +1447,6 @@ class EstimatorApp(Gtk.Application):
             elif keyname == "l":
                 self.on_layout_checks(None, None)
                 return True
-            elif keyname == "n":
-                self.on_generate_floor_plan(None, None)
-                return True
 
         if self.plugin_context is not None:
             for shortcut in self.plugin_context.shortcuts:
@@ -1207,15 +1492,27 @@ class EstimatorApp(Gtk.Application):
         self.canvas.reset_zoom()
 
     def on_print(self) -> None:
-        """Open the print / PDF export dialog with live preview."""
+        """Open the active plugin print dialog or Free basic print / PDF dialog."""
         name = ""
         if self.current_filepath:
             name = os.path.splitext(os.path.basename(self.current_filepath))[0]
-        print_dialog.show_print_dialog(
+        handler = (
+            self.plugin_context.active_print_handler()
+            if getattr(self, "plugin_context", None) is not None
+            else None
+        )
+        if callable(handler):
+            handler(
+                self.window,
+                self.canvas,
+                name,
+                on_settings_changed=lambda: self.update_dirty_state(True),
+            )
+            return
+        basic_print.show_basic_print_dialog(
             self.window,
             self.canvas,
-            name,
-            on_settings_changed=lambda: self.update_dirty_state(True),
+            default_name=name or "plan",
         )
 
     def on_export_image(self, action: Gio.SimpleAction, parameter: object) -> None:
@@ -1285,14 +1582,23 @@ class EstimatorApp(Gtk.Application):
         """Handle File -> Export 3D Model (.glb) action."""
         self.show_export_glb_dialog()
 
-    def show_export_glb_dialog(self) -> None:
+    def show_export_glb_dialog(
+        self,
+        *,
+        cancellable: Gio.Cancellable | None = None,
+        initial_name: str | None = None,
+    ) -> Gtk.FileDialog:
         """Prompt user for a destination path and export the 3D scene as a `.glb` file."""
         dlg = Gtk.FileDialog.new()
         dlg.set_title("Export 3D Model (.glb)")
         dlg.set_modal(True)
-        if self.current_filepath:
+        if initial_name:
+            dlg.set_initial_name(initial_name)
+        elif self.current_filepath:
             stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
             dlg.set_initial_name(f"{stem}.glb")
+        elif self._project_display_name:
+            dlg.set_initial_name(f"{self._project_display_name}.glb")
         else:
             dlg.set_initial_name("house.glb")
 
@@ -1304,7 +1610,56 @@ class EstimatorApp(Gtk.Application):
         dlg.set_filters(filter_store)
         dlg.set_default_filter(glb_filter)
 
-        dlg.save(self.window, None, self._on_export_glb_done, None)
+        dlg.save(self.window, cancellable, self._on_export_glb_done, None)
+        return dlg
+
+    def select_tool_for_demo(self, tool_name: str) -> None:
+        """Activate a toolbar drafting tool cleanly without opening modal popups."""
+        self._suppress_tool_popups = True
+        try:
+            btn = getattr(self, "tool_buttons", {}).get(tool_name)
+            if btn is not None:
+                if not btn.get_active():
+                    btn.set_active(True)
+                else:
+                    self.canvas.set_tool_mode(tool_name)
+            else:
+                self.canvas.set_tool_mode(tool_name)
+        finally:
+            self._suppress_tool_popups = False
+
+    def _start_demo_replay(self) -> bool:
+        """Launch automated promo demo playback via the ``estisketch-demo-studio`` plugin."""
+        if self._demo_replay_path is None:
+            return False
+        launcher = getattr(self, "_demo_studio_launcher", None)
+        if callable(launcher):
+            self._demo_controller = launcher(
+                self._demo_replay_path,
+                speed=self._demo_speed,
+                exit_on_finish=self._demo_exit_on_finish,
+            )
+            return False
+        try:
+            from estisketch_demo_studio.replay import DemoReplayConfig, DemoReplayController
+        except ImportError:
+            warnings.warn(
+                "estisketch-demo-studio plugin is not installed or enabled; "
+                "cannot run --demo-replay.",
+                UserWarning,
+            )
+            return False
+
+        controller = DemoReplayController(
+            self,
+            self._demo_replay_path,
+            speed=self._demo_speed,
+            exit_on_finish=self._demo_exit_on_finish,
+            config=DemoReplayConfig(show_canvas_status_pill=True),
+        )
+        self._demo_controller = controller
+        controller.start()
+        return False
 
     def _on_export_glb_done(
         self, obj: Gtk.FileDialog, result: Gio.AsyncResult, _user_data: object
@@ -1486,31 +1841,28 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("response", lambda d, _r: d.destroy())
         dlg.present()
 
-    def on_generate_floor_plan(self, action: object, parameter: object) -> None:
-        """Open the Multi-Style / Multi-Option Floor Plan Generator dialog."""
-        floor_plan_generator_dialog.show_floor_plan_generator_dialog(
-            self.window,
-            on_apply_plan=self._apply_generated_floor_plan,
-        )
-
-    def _apply_generated_floor_plan(
-        self, plan: GeneratedFloorPlan, save_as: bool
+    def apply_external_plan(
+        self,
+        populate_fn: Callable[[object], None],
+        display_name: str,
+        *,
+        save_as: bool = False,
+        hint: str = "",
     ) -> None:
-        """Load a generated floor plan into the editor (confirming if unsaved)."""
+        """Load a plugin-generated or template plan into the editor safely."""
+
         def _do_load() -> None:
             self._stop_blender_watcher()
-            populate_canvas_from_plan(plan, self.canvas)
+            populate_fn(self.canvas)
             self.canvas.save_state()
             self.current_filepath = None
-            self._project_display_name = f"{plan.style_name} ({plan.variant_name})"
+            self._project_display_name = display_name
             self.update_dirty_state(True)
             self._refresh_sidebar_layers()
             self.viewport_3d.reset_for_new_project(None)
             self.canvas.queue_draw()
-            if hasattr(self.canvas, "update_hint"):
-                self.canvas.update_hint(
-                    f"Loaded {plan.style_name} ({plan.variant_name}, {plan.living_sqft:,.0f} sq ft)"
-                )
+            if hint and hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(hint)
             if save_as:
                 self.show_save_as_dialog()
 
@@ -1524,7 +1876,7 @@ class EstimatorApp(Gtk.Application):
             message_type=Gtk.MessageType.WARNING,
             buttons=Gtk.ButtonsType.NONE,
             text="Unsaved Changes",
-            secondary_text="Replace your current unsaved drawing with the generated floor plan?",
+            secondary_text="Replace your current unsaved drawing with the new floor plan?",
         )
         dlg.add_buttons(
             "Cancel", Gtk.ResponseType.CANCEL,
@@ -1591,12 +1943,153 @@ class EstimatorApp(Gtk.Application):
             self._configure_autosave_timer()
         dialog.destroy()
 
+    def on_addon_manager_clicked(self, *_args: object) -> None:
+        """Open the modal Add-on Manager dialog."""
+        dlg = AddonManagerDialog(
+            parent=self.window,
+            plugin_manager=self.plugin_manager,
+            config_ns=self.config,
+            on_plugins_changed=self.reload_plugins,
+            on_open_website=self.on_open_website,
+        )
+        dlg.present()
+
+    def on_open_website(self, *_args: object) -> None:
+        """Open the EstiSketch website in the user's default browser."""
+        open_external_url(WEBSITE_URL, getattr(self, "window", None))
+
     def on_about_clicked(self, *_args: object) -> None:
         """Open the modal About EstiSketch dialog displaying version info."""
         dlg = about_dialog.create_about_dialog(self.window)
         dlg.present()
 
-    def on_help_clicked(self, button: Gtk.Button | None, *args) -> None:
+    def _get_active_branding(self) -> BrandingSpec | None:
+        """Return the highest-priority plugin branding spec, if any."""
+        if getattr(self, "plugin_context", None) is None:
+            return None
+        return self.plugin_context.active_branding()
+
+    def on_welcome_panel_clicked(self, *_args: object) -> None:
+        """Handle Help -> Welcome Panel action."""
+        self.show_welcome_panel()
+
+    def show_welcome_panel(self) -> Optional[WelcomePanel]:
+        """Show or focus the startup Welcome Panel styled with active branding."""
+        if self._welcome_panel is not None:
+            self._welcome_panel.present()
+            return self._welcome_panel
+
+        plugin_templates = (
+            self.plugin_context.welcome_templates
+            if getattr(self, "plugin_context", None) is not None
+            else ()
+        )
+        panel = WelcomePanel(
+            parent=self.window,
+            branding=self._get_active_branding(),
+            recent_files=self.recent_files,
+            plugin_templates=plugin_templates,
+            show_on_startup=bool(getattr(self.config, "SHOW_WELCOME_PANEL", True)),
+            on_new_plan=lambda: self.on_new(None, None),
+            on_open_plan=self.show_open_dialog,
+            on_open_recent=self.open_recent_project_path,
+            on_import_blueprint=lambda: self.on_import_blueprint(None, None),
+            on_import_sh3d=lambda: self.on_import_sh3d(None, None),
+            on_select_template=self._on_welcome_template_selected,
+            on_video_tutorials=self.on_video_tutorials_clicked,
+            on_help_center=lambda: self.on_help_clicked(None),
+            on_about=self.on_about_clicked,
+            on_visit_website=self.on_open_website,
+            on_toggle_show_on_startup=self._set_show_welcome_on_startup,
+        )
+
+        def _clear_welcome_ref(*_args: object) -> bool:
+            if self._welcome_panel is panel:
+                self._welcome_panel = None
+            return False
+
+        panel.connect("close-request", _clear_welcome_ref)
+        panel.connect("destroy", lambda *_a: _clear_welcome_ref())
+        self._welcome_panel = panel
+        panel.present()
+        return panel
+
+    def _set_show_welcome_on_startup(self, enabled: bool) -> None:
+        """Persist the Welcome Panel startup visibility preference."""
+        self.config.SHOW_WELCOME_PANEL = bool(enabled)
+        try:
+            config.save_config(self.config.__dict__)
+        except OSError as exc:
+            warnings.warn(f"Unable to save Welcome Panel setting: {exc}", UserWarning)
+
+    def _on_welcome_template_selected(self, item: WelcomeTemplateItem) -> None:
+        """Launch a plugin starter template or bundled sample project from Welcome Panel."""
+        if callable(item.callback):
+            item.callback()
+        elif item.sample_id:
+            self.open_sample_project(item.sample_id)
+
+    def open_recent_project_path(self, path: str) -> None:
+        """Open a recent project path from the Welcome Panel, confirming unsaved edits."""
+        if not path or not os.path.isfile(path):
+            self._show_message_dialog(
+                "Project File Not Found",
+                f"Could not find '{path}'.",
+                Gtk.MessageType.ERROR,
+            )
+            return
+
+        if not self.is_dirty:
+            self.add_to_recent(path)
+            self._load_project_from_path(path)
+            return
+
+        dlg = Gtk.MessageDialog(
+            transient_for=self.window,
+            modal=True,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.NONE,
+            text="Unsaved Changes",
+            secondary_text=(
+                f"Discard your current unsaved changes and open '{os.path.basename(path)}'?"
+            ),
+        )
+        dlg.add_buttons(
+            "Cancel",
+            Gtk.ResponseType.CANCEL,
+            "Discard & Open",
+            Gtk.ResponseType.ACCEPT,
+        )
+
+        def _on_resp(d: Gtk.MessageDialog, response: Gtk.ResponseType) -> None:
+            d.destroy()
+            if response == Gtk.ResponseType.ACCEPT:
+                self.add_to_recent(path)
+                self._load_project_from_path(path)
+
+        dlg.connect("response", _on_resp)
+        dlg.present()
+
+    def on_video_tutorials_clicked(self) -> None:
+        """Open online video tutorials or fall back to in-app Starter Tutorials."""
+        url = str(
+            getattr(self.config, "VIDEO_TUTORIALS_URL", "") or VIDEO_TUTORIALS_URL
+        ).strip()
+        if url:
+            try:
+                Gio.AppInfo.launch_default_for_uri(url, None)
+                return
+            except (GLib.Error, OSError):
+                if webbrowser.open(url):
+                    return
+        self.on_help_clicked(None, initial_page="tutorials")
+
+    def on_help_clicked(
+        self,
+        button: Gtk.Button | None,
+        *args,
+        initial_page: str | None = None,
+    ) -> None:
         """Open the searchable, contextual EstiSketch Help Center window."""
         if self._help_window is not None:
             self._help_window.close()
@@ -1605,9 +2098,11 @@ class EstimatorApp(Gtk.Application):
         win = help_dialog.create_help_dialog(
             self.window,
             active_tool=active_tool,
+            initial_page=initial_page,
             on_open_sample=self.open_sample_project,
             on_report_bug=self.on_report_bug,
             on_about=self.on_about_clicked,
+            on_welcome_panel=self.show_welcome_panel,
         )
         win.connect(
             "close-request",
@@ -1988,17 +2483,36 @@ class EstimatorApp(Gtk.Application):
         self.canvas.queue_draw()
         self.update_dirty_state(False)
 
+    def _save_current_filepath(self) -> str:
+        """Save the active project, auto-converting legacy ``.xml`` paths to ``.esk``."""
+        assert self.current_filepath
+        target_path, converted = esk_archive.resolve_auto_upgrade_save_path(
+            self.current_filepath,
+            default_format=getattr(self.config, "DEFAULT_FILE_FORMAT", "esk"),
+        )
+        self._save_project_to_path(target_path)
+        if converted:
+            self.current_filepath = target_path
+            self._project_display_name = None
+            self.add_to_recent(target_path)
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(
+                    f"Converted legacy XML project and saved as {os.path.basename(target_path)}"
+                )
+        self.update_dirty_state(False)
+        return target_path
+
     def show_save_dialog(self, callback: Optional[Callable[[], None]] = None) -> None:
         """
         Save the current project or prompt for a save location.
 
-        If a file path already exists, saves immediately. Otherwise, presents
-        a file save dialog for project (`.esk` or `.xml`) files. An optional
-        callback is invoked after a successful save.
+        If a file path already exists, saves immediately (auto-converting
+        legacy ``.xml`` projects to ``.esk``). Otherwise, presents a file save
+        dialog for project (`.esk` or `.xml`) files. An optional callback is
+        invoked after a successful save.
         """
         if self.current_filepath:
-            self._save_project_to_path(self.current_filepath)
-            self.update_dirty_state(False)
+            self._save_current_filepath()
             if callback:
                 callback()
             return
@@ -2165,9 +2679,13 @@ class EstimatorApp(Gtk.Application):
         self.config.RECENT_FILES = self.recent_files
         config.save_config(self.config.__dict__)
 
-    def on_exit(self, action: Gio.SimpleAction, parameter) -> None:
-        """Handle exit action."""
-        self.window.emit("close-request")
+    def on_exit(self, action: Gio.SimpleAction | None, parameter: object = None) -> None:
+        """Handle exit action by requesting a clean GTK4 window close."""
+        win = getattr(self, "window", None)
+        if win is not None:
+            win.close()
+        else:
+            self.quit()
 
     def on_close_request(self, window: Gtk.Window) -> bool:
         """
@@ -2178,6 +2696,12 @@ class EstimatorApp(Gtk.Application):
         Returns True to block the default close behavior while awaiting
         user input, or False to allow the window to close immediately.
         """
+        if self._is_demo_active():
+            ctrl = getattr(self, "_demo_controller", None)
+            if ctrl is not None and hasattr(ctrl, "abort"):
+                ctrl.abort()
+            return False
+
         try:
             self.on_window_destroy(self)
         except Exception as e:
@@ -2270,6 +2794,9 @@ class EstimatorApp(Gtk.Application):
         Merges window and sidebar layout state into the loaded user settings
         and persists them via ``config.save_config``.
         """
+        is_demo_fn = getattr(self, "_is_demo_active", None)
+        if callable(is_demo_fn) and is_demo_fn():
+            return
         # Collect values to save
         layout_data = {
             "WINDOW_WIDTH": self.config.WINDOW_WIDTH,
@@ -2289,7 +2816,12 @@ class EstimatorApp(Gtk.Application):
             "SHOW_PROPERTIES_PANEL": getattr(
                 self.config,
                 "SHOW_PROPERTIES_PANEL",
-                True)}
+                True),
+            "SHOW_WELCOME_PANEL": bool(
+                getattr(
+                    self.config,
+                    "SHOW_WELCOME_PANEL",
+                    True))}
 
         try:
             data = config.load_config()
@@ -2306,6 +2838,13 @@ class EstimatorApp(Gtk.Application):
         the canvas is dirty. Returns True to block the default close behavior,
         or False to allow the window to close immediately.
         """
+        if self._is_demo_active():
+            ctrl = getattr(self, "_demo_controller", None)
+            if ctrl is not None and hasattr(ctrl, "abort"):
+                ctrl.abort()
+            self.window.destroy()
+            return True
+
         try:
             self.on_window_destroy(self)
         except Exception as e:
@@ -2341,8 +2880,7 @@ class EstimatorApp(Gtk.Application):
         dialog.destroy()
         if response == Gtk.ResponseType.ACCEPT:  # Save
             if self.current_filepath:
-                self._save_project_to_path(self.current_filepath)
-                self.update_dirty_state(False)
+                self._save_current_filepath()
                 self.window.destroy()
             else:
                 def after_save(*args):
@@ -2368,8 +2906,9 @@ class EstimatorApp(Gtk.Application):
         self._stop_autosave_timer()
         self._stop_blender_watcher()
         self.autosave_manager.clear_session_autosave()
-        self.config.RECENT_FILES = self.recent_files
-        config.save_config(self.config.__dict__)
+        if not self._is_demo_active():
+            self.config.RECENT_FILES = self.recent_files
+            config.save_config(self.config.__dict__)
         Gtk.Application.do_shutdown(self)
 
 
@@ -2377,17 +2916,23 @@ def main(argv: Optional[list[str]] = None) -> None:
     """
     Entry point for the application.
 
-    Handles CLI flags like ``--version`` and otherwise loads configuration,
-    creates the application instance, and runs it.
+    Handles CLI flags like ``--version`` and ``--demo-replay`` and otherwise
+    loads configuration, creates the application instance, and runs it.
     """
     args = sys.argv[1:] if argv is None else argv
-    if "--version" in args or "-V" in args:
+    parsed = parse_cli_args(args)
+    if parsed.show_version:
         print(f"EstiSketch {__version__}")
         return
 
     config_dict = config.load_config()
     settings = SimpleNamespace(**config_dict)
-    app = EstimatorApp(settings)
+    app = EstimatorApp(
+        settings,
+        demo_replay_path=parsed.demo_replay_path,
+        demo_speed=parsed.demo_speed,
+        demo_exit_on_finish=parsed.demo_exit_on_finish,
+    )
     app.run(None)
 
 

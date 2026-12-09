@@ -13,11 +13,10 @@ import cairo  # noqa: E402
 
 from EstiSketch import config  # noqa: E402
 from EstiSketch.Canvas import canvas_area  # noqa: E402
+from EstiSketch.Canvas.export_bounds import _print_state  # noqa: E402
 from EstiSketch.Canvas.floor_patterns import FLOOR_PATTERNS  # noqa: E402
 from EstiSketch.Canvas.wall_room_renderer import draw_rooms  # noqa: E402
 from EstiSketch.Dialogs.properties_dock import RoomPropertiesWidget  # noqa: E402
-from EstiSketch.Printing.print_settings import PrintSettings  # noqa: E402
-from EstiSketch.Printing import print_renderer as pr  # noqa: E402
 from EstiSketch.components import Room, Hole  # noqa: E402
 from EstiSketch.project_io import save_project, open_project  # noqa: E402
 
@@ -129,9 +128,14 @@ def test_floor_pattern_svg_export(tmp_path):
     rm.pattern_scale = 1.25
     c.rooms = [rm]
 
-    s = PrintSettings(paper="Letter (8.5 x 11 in)", print_all_levels=False, level_ids=[c.levels[0].id])
     out = tmp_path / "pattern.svg"
-    pr.export_svg(c, s, str(out))
+    surf = cairo.SVGSurface(str(out), 612.0, 792.0)
+    try:
+        cr = cairo.Context(surf)
+        with _print_state(c, c.levels[0].id, (), 1.0) as ppi:
+            c.draw_scene(cr, 1.0, ppi, printing=True)
+    finally:
+        surf.finish()
     raw = out.read_bytes()
     root = ET.fromstring(raw)
     assert root.tag.endswith("svg")

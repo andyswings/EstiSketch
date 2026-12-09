@@ -19,7 +19,7 @@ try {
     New-Item -ItemType Directory -Force -Path $StageSrc, $env:CONDA_BLD_PATH, $ConstructorDir, $DistDir | Out-Null
 
     Write-Host "Staging clean source tree into $StageSrc..."
-    foreach ($File in @("pyproject.toml", "setup.py", "LICENSE.txt", "README.md")) {
+    foreach ($File in @("pyproject.toml", "setup.py", "LICENSE.txt", "README.md", "RELEASE_NOTES.md")) {
         $SrcFile = Join-Path $ProjectRoot $File
         if (Test-Path $SrcFile) {
             Copy-Item -Path $SrcFile -Destination (Join-Path $StageSrc $File)

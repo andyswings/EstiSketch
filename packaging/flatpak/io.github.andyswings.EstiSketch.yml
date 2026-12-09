@@ -1,0 +1,78 @@
+id: io.github.andyswings.EstiSketch
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: estisketch
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --share=network
+  - --filesystem=home
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/estisketch/.cargo
+    PYO3_PYTHON: /usr/bin/python3
+    PYO3_USE_ABI3_FORWARD_COMPATIBILITY: '1'
+
+modules:
+  - name: python3-numpy
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --exists-action=i --no-index --find-links="file://${PWD}/vendor_wheels" --prefix=${FLATPAK_DEST} --no-build-isolation numpy
+    sources:
+      - type: dir
+        path: ../../build_flatpak/vendor_wheels
+        dest: vendor_wheels
+
+  - name: estisketch
+    buildsystem: simple
+    build-commands:
+      - mkdir -p rust/.cargo
+      - printf '[source.crates-io]\nreplace-with = "vendored-sources"\n\n[source.vendored-sources]\ndirectory = "%s/rust/vendor"\n' "$PWD" > rust/.cargo/config.toml
+      - cargo build --release --offline --frozen --config rust/.cargo/config.toml --manifest-path rust/Cargo.toml -p estisketch_3d_py
+      - cp rust/target/release/lib_native_3d.so src/EstiSketch/_native_3d.abi3.so
+      - pip3 install --verbose --exists-action=i --no-index --no-deps --no-build-isolation --prefix=${FLATPAK_DEST} .
+      - install -Dm644 RELEASE_NOTES.md ${FLATPAK_DEST}/share/estisketch/RELEASE_NOTES.md
+      - install -d ${FLATPAK_DEST}/share/estisketch/examples/demo_houses ${FLATPAK_DEST}/share/estisketch/examples/bathroom_remodel
+      - for f in examples/demo_houses/*.esk examples/demo_houses/*.xml; do if [ -f "$f" ]; then install -Dm644 "$f" ${FLATPAK_DEST}/share/estisketch/examples/demo_houses/; fi; done
+      - for f in examples/bathroom_remodel/*.esk examples/bathroom_remodel/*.xml; do if [ -f "$f" ]; then install -Dm644 "$f" ${FLATPAK_DEST}/share/estisketch/examples/bathroom_remodel/; fi; done
+      - install -Dm644 packaging/flatpak/io.github.andyswings.EstiSketch.desktop ${FLATPAK_DEST}/share/applications/io.github.andyswings.EstiSketch.desktop
+      - install -Dm644 packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml ${FLATPAK_DEST}/share/metainfo/io.github.andyswings.EstiSketch.metainfo.xml
+      - |
+        for size in 128 256 512; do
+          mkdir -p ${FLATPAK_DEST}/share/icons/hicolor/${size}x${size}/apps
+          python3 packaging/resize_icon.py src/EstiSketch/Icons/estisketch.png ${FLATPAK_DEST}/share/icons/hicolor/${size}x${size}/apps/io.github.andyswings.EstiSketch.png ${size}
+        done
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - .venv
+          - .build_venv
+          - .pixi
+          - .flatpak-builder
+          - .pytest_cache
+          - build
+          - build_deb
+          - build_pyinstaller
+          - build_flatpak
+          - dist
+          - rust/target
+          - conda-bld
+          - __pycache__
+          - '*.egg-info'
+          - src/EstiSketch/_native_3d*.so
+          - src/EstiSketch/_native_3d*.pyd
+          - src/EstiSketch/_native_3d*.dylib
+          - examples/bathroom_remodel/Remodel_Option_7.esk
+      - type: dir
+        path: ../../build_flatpak/cargo-vendor
+        dest: rust/vendor

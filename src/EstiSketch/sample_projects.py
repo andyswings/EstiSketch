@@ -7,6 +7,7 @@ locations for `.esk` / `.xml` example projects without importing GTK or Cairo.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import sys
 from typing import Sequence
@@ -101,6 +102,10 @@ def find_examples_root(explicit_root: str | Path | None = None) -> Path | None:
     if meipass:
         candidates.append(Path(meipass) / "examples")
     candidates.append(Path(sys.prefix) / "share" / "estisketch" / "examples")
+    snap_root = os.environ.get("SNAP")
+    if snap_root:
+        candidates.append(Path(snap_root) / "share" / "estisketch" / "examples")
+    candidates.append(Path("/app/share/estisketch/examples"))
     candidates.append(Path("/usr/share/estisketch/examples"))
 
     for candidate in candidates:
@@ -117,7 +122,7 @@ def discover_sample_projects(
     if root is None:
         return []
 
-    samples: list[SampleProject] = []
+    by_id: dict[str, SampleProject] = {}
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
@@ -128,6 +133,10 @@ def discover_sample_projects(
 
         rel = path.relative_to(root)
         sample_id = rel.with_suffix("").as_posix()
+        existing = by_id.get(sample_id)
+        if existing is not None and existing.path.suffix.lower() == ".esk":
+            continue
+
         curated = _CURATED_SAMPLES.get(sample_id)
         if curated is not None:
             title, category, description = curated
@@ -137,16 +146,15 @@ def discover_sample_projects(
             title = _prettify_name(path.stem)
             description = f"Bundled sample project ({rel.as_posix()})."
 
-        samples.append(
-            SampleProject(
-                sample_id=sample_id,
-                title=title,
-                category=category,
-                description=description,
-                path=path,
-            )
+        by_id[sample_id] = SampleProject(
+            sample_id=sample_id,
+            title=title,
+            category=category,
+            description=description,
+            path=path,
         )
 
+    samples = list(by_id.values())
     samples.sort(
         key=lambda s: (_CATEGORY_ORDER.get(s.category, 100), s.category, s.sample_id)
     )

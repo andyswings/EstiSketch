@@ -1,7 +1,10 @@
 import os
 import sys
 
+from .licensing import is_pro_licensed
 from .version import __version__
+
+__all__ = ["__version__", "is_pro_licensed"]
 
 _WINDOWS_DLL_DIR_HANDLES = []
 

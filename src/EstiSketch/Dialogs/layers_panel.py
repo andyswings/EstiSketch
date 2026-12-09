@@ -23,6 +23,8 @@ class LayersPanel(Gtk.Box):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.canvas = canvas
         self._updating_ui = False
+        self._object_select_checks: dict[int, tuple[object, Gtk.CheckButton]] = {}
+        self._group_select_checks: dict[int, tuple[object, Gtk.CheckButton]] = {}
         self.canvas.connect("config-changed", lambda w: self.refresh_layers())
         self.canvas.connect("content-changed", lambda w: self.refresh_layer_contents())
         self.canvas.connect("selection-changed", self._on_canvas_selection_changed)
@@ -117,7 +119,29 @@ class LayersPanel(Gtk.Box):
         """Keep checkboxes in Layers & Objects views synced with canvas selection."""
         if self._updating_ui:
             return
-        self.refresh_layer_contents()
+        self.sync_selection_checkboxes()
+
+    def sync_selection_checkboxes(self) -> None:
+        """Update selection checkboxes in place without rebuilding the objects list."""
+        if self._updating_ui or not hasattr(self, "all_objects_box"):
+            return
+        self._updating_ui = True
+        try:
+            for obj, chk in list(getattr(self, "_object_select_checks", {}).values()):
+                desired = self._is_object_selected(obj)
+                if chk.get_active() != desired:
+                    chk.set_active(desired)
+
+            get_members = getattr(self.canvas, "get_group_members", None)
+            for grp, chk in list(getattr(self, "_group_select_checks", {}).values()):
+                members = get_members(grp) if callable(get_members) else []
+                desired = bool(members) and all(
+                    self._is_object_selected(m_obj) for _, m_obj in members
+                )
+                if chk.get_active() != desired:
+                    chk.set_active(desired)
+        finally:
+            self._updating_ui = False
 
     def _build_objects_view(self):
         """Build the unified All Objects & Groups explorer page."""
@@ -198,14 +222,14 @@ class LayersPanel(Gtk.Box):
         self.objects_view.append(action_row)
 
         # Scrolled list of groups + all objects
-        obj_scroll = Gtk.ScrolledWindow()
-        obj_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        obj_scroll.set_vexpand(True)
-        obj_scroll.set_min_content_height(120)
+        self.obj_scroll = Gtk.ScrolledWindow()
+        self.obj_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.obj_scroll.set_vexpand(True)
+        self.obj_scroll.set_min_content_height(120)
 
         self.all_objects_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        obj_scroll.set_child(self.all_objects_box)
-        self.objects_view.append(obj_scroll)
+        self.obj_scroll.set_child(self.all_objects_box)
+        self.objects_view.append(self.obj_scroll)
 
     def _on_delete_selected_clicked(self, button):
         if self.canvas.selected_items:
@@ -819,13 +843,46 @@ class LayersPanel(Gtk.Box):
             return type_name in ("circle", "arc")
         return type_name == filter_key
 
+    def _restore_obj_scroll(self, saved_vscroll: float) -> None:
+        """Restore the Objects list vertical scroll offset safely."""
+        if not hasattr(self, "obj_scroll") or saved_vscroll <= 0.0:
+            return
+        adj = self.obj_scroll.get_vadjustment()
+        if adj is None:
+            return
+        upper = adj.get_upper()
+        page_size = adj.get_page_size()
+        if upper > page_size:
+            adj.set_value(min(saved_vscroll, max(0.0, upper - page_size)))
+        else:
+            adj.set_value(saved_vscroll)
+
     def _populate_all_objects_view(self):
         """Populate ``self.all_objects_box`` with groups and all matching drawing objects."""
+        saved_vscroll = 0.0
+        if hasattr(self, "obj_scroll"):
+            adj = self.obj_scroll.get_vadjustment()
+            if adj is not None:
+                saved_vscroll = adj.get_value()
+
+        self._object_select_checks = {}
+        self._group_select_checks = {}
+
         while True:
             child = self.all_objects_box.get_first_child()
             if not child:
                 break
             self.all_objects_box.remove(child)
+
+        try:
+            self._build_all_objects_rows()
+        finally:
+            if saved_vscroll > 0.0:
+                self._restore_obj_scroll(saved_vscroll)
+                GLib.idle_add(lambda: (self._restore_obj_scroll(saved_vscroll), False)[1])
+
+    def _build_all_objects_rows(self) -> None:
+        """Build filtered group and object rows inside ``self.all_objects_box``."""
 
         query = self.obj_search_entry.get_text().strip().lower() if hasattr(self, "obj_search_entry") else ""
         sel_idx = self.obj_type_dropdown.get_selected() if hasattr(self, "obj_type_dropdown") else 0
@@ -1031,7 +1088,7 @@ class LayersPanel(Gtk.Box):
         
         self.canvas.emit('selection-changed', self.canvas.selected_items)
         self.canvas.queue_draw()
-        self.refresh_layer_contents()
+        self.sync_selection_checkboxes()
         # Reset flag AFTER signal is processed
         self.canvas._selection_from_layers_panel = False
     
@@ -1046,7 +1103,7 @@ class LayersPanel(Gtk.Box):
         
         self.canvas.emit('selection-changed', self.canvas.selected_items)
         self.canvas.queue_draw()
-        self.refresh_layer_contents()
+        self.sync_selection_checkboxes()
     
     def _add_to_selection(self, type_name, obj):
         """Add an object to the canvas selection if not already selected."""
@@ -1124,6 +1181,7 @@ class LayersPanel(Gtk.Box):
         select_check.set_tooltip_text("Toggle selection")
         select_check.add_css_class("object-control")
         select_check.connect("toggled", self.on_obj_selection_toggled, obj, type_name)
+        self._object_select_checks[id(obj)] = (obj, select_check)
         row.append(select_check)
 
         # Visibility Toggle
@@ -1156,6 +1214,13 @@ class LayersPanel(Gtk.Box):
         display_name = self._get_object_display_name(type_name, obj, room_counter)
         comment = getattr(obj, 'comment', '') or ''
         grp = self.canvas.get_group_for_object(obj) if hasattr(self.canvas, 'get_group_for_object') else None
+        if grp is not None:
+            grp_name = getattr(grp, "custom_name", "") or getattr(grp, "name", "") or "Group"
+            locked_tip = f"Member of group '{grp_name}' — ungroup to edit individually"
+            vis_btn.set_sensitive(False)
+            vis_btn.set_tooltip_text(locked_tip)
+            lock_btn.set_sensitive(False)
+            lock_btn.set_tooltip_text(locked_tip)
 
         label_text = display_name
         if grp is not None:
@@ -1195,7 +1260,11 @@ class LayersPanel(Gtk.Box):
         more_btn = Gtk.Button(label="⋯")
         more_btn.set_has_frame(False)
         more_btn.add_css_class("object-control")
-        more_btn.set_tooltip_text("Rename, comment, move layer/level, or delete")
+        if grp is not None:
+            grp_name = getattr(grp, "custom_name", "") or getattr(grp, "name", "") or "Group"
+            more_btn.set_tooltip_text(f"Group '{grp_name}' options / Ungroup")
+        else:
+            more_btn.set_tooltip_text("Rename, comment, move layer/level, or delete")
         more_btn.connect("clicked", lambda b, o=obj, t=type_name: self.show_object_popover(o, t, b))
         row.append(more_btn)
 
@@ -1203,7 +1272,14 @@ class LayersPanel(Gtk.Box):
         del_btn = Gtk.Button(label="✕")
         del_btn.set_has_frame(False)
         del_btn.add_css_class("object-control")
-        del_btn.set_tooltip_text("Delete object")
+        if grp is not None:
+            grp_name = getattr(grp, "custom_name", "") or getattr(grp, "name", "") or "Group"
+            del_btn.set_sensitive(False)
+            del_btn.set_tooltip_text(
+                f"Member of group '{grp_name}' — ungroup to delete individually"
+            )
+        else:
+            del_btn.set_tooltip_text("Delete object")
         del_btn.connect("clicked", lambda b, o=obj, t=type_name: self._delete_single_object(t, o))
         row.append(del_btn)
 
@@ -1233,6 +1309,7 @@ class LayersPanel(Gtk.Box):
         select_check.set_tooltip_text("Select / deselect entire group")
         select_check.add_css_class("object-control")
         select_check.connect("toggled", self.on_group_selection_toggled, group)
+        self._group_select_checks[id(group)] = (group, select_check)
         row.append(select_check)
 
         vis_btn = Gtk.ToggleButton()
@@ -1324,6 +1401,8 @@ class LayersPanel(Gtk.Box):
         self.canvas.set_group_locked(group, locked)
 
     def _delete_single_object(self, type_name, obj):
+        if hasattr(self.canvas, "is_object_in_group") and self.canvas.is_object_in_group(obj):
+            return
         if hasattr(self.canvas, "delete_object"):
             self.canvas.delete_object(type_name, obj)
 
@@ -1432,6 +1511,11 @@ class LayersPanel(Gtk.Box):
 
     def show_object_popover(self, obj, type_name, anchor_widget):
         """Show popover to rename, edit comments, move layer/level, manage group, or delete."""
+        grp = (
+            self.canvas.get_group_for_object(obj)
+            if hasattr(self.canvas, "get_group_for_object")
+            else None
+        )
         popover = Gtk.Popover()
         popover.set_parent(anchor_widget)
 
@@ -1440,6 +1524,40 @@ class LayersPanel(Gtk.Box):
             setter(8)
         vbox.set_size_request(240, -1)
         popover.set_child(vbox)
+
+        if grp is not None:
+            g_name = getattr(grp, "custom_name", "") or getattr(grp, "name", "") or "Group"
+            hdr = Gtk.Label(label=f"Grouped Member ({g_name})", xalign=0)
+            hdr.add_css_class("heading")
+            vbox.append(hdr)
+
+            notice = Gtk.Label(
+                label=f"Member of group '{g_name}'.\nUngroup to edit or delete individually.",
+                xalign=0,
+            )
+            notice.set_wrap(True)
+            notice.add_css_class("dim-label")
+            vbox.append(notice)
+
+            sel_grp_btn = Gtk.Button(label="Select Group")
+            sel_grp_btn.connect(
+                "clicked", lambda _b: (self.canvas.select_group(grp), popover.popdown())
+            )
+            vbox.append(sel_grp_btn)
+
+            grp_opts_btn = Gtk.Button(label="Group Options...")
+            grp_opts_btn.connect(
+                "clicked",
+                lambda _b: (popover.popdown(), self.show_group_popover(grp, anchor_widget)),
+            )
+            vbox.append(grp_opts_btn)
+
+            ungrp_btn = Gtk.Button(label="Ungroup")
+            ungrp_btn.connect("clicked", lambda _b: (self.canvas.ungroup(grp), popover.popdown()))
+            vbox.append(ungrp_btn)
+
+            popover.popup()
+            return
 
         # ── Name Section ──
         name_hdr = Gtk.Label(label="Object Name", xalign=0)
@@ -1662,6 +1780,25 @@ class LayersPanel(Gtk.Box):
         rot_row.append(custom_rb)
         vbox.append(rot_row)
 
+        # Scale Group
+        scale_hdr = Gtk.Label(label="Scale Group", xalign=0)
+        scale_hdr.add_css_class("heading")
+        vbox.append(scale_hdr)
+
+        scale_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        for lbl, factor in [("50%", 0.5), ("150%", 1.5), ("200%", 2.0)]:
+            sb = Gtk.Button(label=lbl)
+            sb.set_hexpand(True)
+            sb.connect("clicked", lambda _b, f=factor: (self.canvas.scale_group(group, f), popover.popdown()))
+            scale_row.append(sb)
+        custom_sb = Gtk.Button(label="Scale...")
+        custom_sb.connect(
+            "clicked",
+            lambda _b: (popover.popdown(), self.canvas.show_scale_group_dialog(group)),
+        )
+        scale_row.append(custom_sb)
+        vbox.append(scale_row)
+
         vbox.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
         # Move Group to Layer
@@ -1752,6 +1889,17 @@ class LayersPanel(Gtk.Box):
             return
         self.canvas._selection_from_layers_panel = True
         try:
+            grp = (
+                self.canvas.get_group_for_object(obj)
+                if hasattr(self.canvas, "get_group_for_object")
+                else None
+            )
+            if grp is not None:
+                if check_button.get_active():
+                    self.canvas.select_group(grp, extend=True)
+                else:
+                    self.canvas.deselect_group(grp)
+                return
             if check_button.get_active():
                 self._add_to_selection(type_name, obj)
             else:
@@ -1797,6 +1945,10 @@ class LayersPanel(Gtk.Box):
         button.set_label("👁" if layer.visible else "○")
         if not layer.visible:
             self.canvas.deselect_items_on_layer(layer.id)
+            is_active = getattr(self.canvas, "active_layer_id", None) == layer.id
+            if is_active and hasattr(self.canvas, "_ensure_valid_active_layer"):
+                self.canvas._ensure_valid_active_layer()
+                self.refresh_layers()
         self.canvas.queue_draw()
         self.emit('layer-changed')
 

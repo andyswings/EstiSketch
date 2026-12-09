@@ -304,3 +304,70 @@ def test_import_obj_and_glb_asset_produces_hull_and_scene_ir(tmp_path: Path) -> 
     assert canvas.custom_assets == []
     canvas.redo()
     assert len(canvas.custom_assets) == 1
+
+
+def test_resolve_auto_upgrade_save_path(tmp_path: Path) -> None:
+    """Legacy ``.xml`` save paths upgrade to ``.esk`` unless XML is preferred."""
+    xml_path = tmp_path / "legacy_plan.xml"
+    assert esk_archive.resolve_auto_upgrade_save_path(xml_path) == (
+        str(tmp_path / "legacy_plan.esk"),
+        True,
+    )
+    upper_xml = tmp_path / "LEGACY.XML"
+    assert esk_archive.resolve_auto_upgrade_save_path(upper_xml) == (
+        str(tmp_path / "LEGACY.esk"),
+        True,
+    )
+    esk_path = tmp_path / "modern_plan.esk"
+    assert esk_archive.resolve_auto_upgrade_save_path(esk_path) == (str(esk_path), False)
+    assert esk_archive.resolve_auto_upgrade_save_path(xml_path, default_format="xml") == (
+        str(xml_path),
+        False,
+    )
+
+
+def test_save_legacy_xml_auto_converts_to_esk(tmp_path: Path) -> None:
+    """Saving an opened legacy ``.xml`` project auto-converts the target to ``.esk``."""
+    from EstiSketch.main import EstimatorApp
+
+    canvas = _FakeCanvas()
+    canvas.wall_sets.append(
+        [Wall((0.0, 0.0), (144.0, 0.0), width=5.5, height=96.0, identifier="w_legacy")]
+    )
+    legacy_xml = tmp_path / "old_floorplan.xml"
+    save_project(canvas, 1280, 800, str(legacy_xml))
+    assert not esk_archive.is_esk_archive(legacy_xml)
+
+    hints: list[str] = []
+    canvas.update_hint = hints.append  # type: ignore[attr-defined]
+    recent: list[str] = []
+    dirty_calls: list[bool] = []
+
+    stub_app = SimpleNamespace(
+        current_filepath=str(legacy_xml),
+        _project_display_name="old_floorplan",
+        config=SimpleNamespace(DEFAULT_FILE_FORMAT="esk"),
+        canvas=canvas,
+        recent_files=recent,
+        add_to_recent=recent.append,
+        update_dirty_state=dirty_calls.append,
+        _save_project_to_path=lambda path: save_project(canvas, 1280, 800, path),
+    )
+
+    saved_path = EstimatorApp._save_current_filepath(stub_app)  # type: ignore[arg-type]
+    expected_esk = str(tmp_path / "old_floorplan.esk")
+    assert saved_path == expected_esk
+    assert stub_app.current_filepath == expected_esk
+    assert stub_app._project_display_name is None
+    assert esk_archive.is_esk_archive(expected_esk)
+    assert legacy_xml.is_file()
+    assert not esk_archive.is_esk_archive(legacy_xml)
+    assert recent == [expected_esk]
+    assert dirty_calls == [False]
+    assert hints and "old_floorplan.esk" in hints[0]
+
+    reloaded = _FakeCanvas()
+    w, h = open_project(reloaded, expected_esk)
+    assert (w, h) == (1280, 800)
+    assert len(reloaded.wall_sets) == 1
+    assert reloaded.wall_sets[0][0].identifier == "w_legacy"

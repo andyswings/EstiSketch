@@ -15,7 +15,7 @@ from gi.repository import GdkPixbuf, GLib  # noqa: E402
 
 from . import native_3d  # noqa: E402
 from .Canvas.compass import draw_north_arrow  # noqa: E402
-from .Printing.print_renderer import _print_state, content_bounds  # noqa: E402
+from .Canvas.export_bounds import _print_state, content_bounds  # noqa: E402
 
 
 class Snapshot3DSource(Protocol):

@@ -9,4 +9,4 @@ Terminal=false
 Categories=Graphics;2DGraphics;3DGraphics;Engineering;
 Keywords=floorplan;architecture;drafting;3d;cad;estimator;
 StartupNotify=true
-StartupWMClass=com.example.estimator
+StartupWMClass=io.github.andyswings.EstiSketch

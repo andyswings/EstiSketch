@@ -11,6 +11,7 @@ class CanvasToolMixin:
         self.opening_ghost = None  # clear door/window ghost on tool change
         self.current_wall = None
         self.drawing_wall = False
+        self.wall_hover_measurements = None
         self.snap_type = "none"
         self.alignment_candidate = None
         self.raw_current_end = None

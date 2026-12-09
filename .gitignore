@@ -12,7 +12,7 @@ testfile.py
 /simple_house_reference.json
 /long_narrow.xml
 /docs/EstiSketch_Execution_Plan_&_Monetization_Roadmap.docx
-examples/
+examples/bathroom_remodel/Remodel_Option_7.esk
 
 # Pixi environments and executable
 .pixi/*
@@ -22,6 +22,7 @@ pixi.exe
 # Windows & Linux build/packaging artifacts
 build/
 build_deb/
+build_flatpak/
 build_pyinstaller/
 dist/
 .flatpak-builder/
@@ -38,6 +39,7 @@ pixi.zip
 *.msi
 *.exe
 *.flatpak
+*.snap
 *.conda
 
 # Conda recipe build artifacts

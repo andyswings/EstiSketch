@@ -5,7 +5,7 @@ from typing import Optional, Tuple
 import cairo
 
 from ..fixtures_catalog import get_fixture_spec, pack_cabinet_run
-from ..Printing.print_settings import resolve_stroke_width
+from .stroke_utils import resolve_stroke_width
 
 COUNTERTOP_RGB = {
     "quartz": (0.94, 0.94, 0.93),
@@ -466,6 +466,14 @@ def _draw_pass_countertop(
     cr.restore()
 
 
+def _lighting_stroke_rgb(fixture, default_rgb: Tuple[float, float, float]) -> Tuple[float, float, float]:
+    """Return custom fixture tint when provided, else ``default_rgb``."""
+    if getattr(fixture, "fill_color", None):
+        c = fixture.fill_color
+        return (float(c[0]), float(c[1]), float(c[2]))
+    return default_rgb
+
+
 def _draw_pass_upper(
     cr: cairo.Context,
     fixture,
@@ -481,29 +489,108 @@ def _draw_pass_upper(
     lw = (base_lw * (1.1 / 1.2)) if base_lw is not None else 1.1 / zoom_transform
 
     cr.save()
-    cr.translate(fixture.x, fixture.y)
-    cr.rotate(math.radians(fixture.rotation))
-    cr.set_line_width(lw)
-    cr.set_source_rgba(0.18, 0.24, 0.34, opacity * 0.9)
-    cr.set_dash([5.0 / zoom_transform, 3.0 / zoom_transform])
+    try:
+        cr.translate(fixture.x, fixture.y)
+        cr.rotate(math.radians(fixture.rotation))
+        cr.set_line_width(lw)
 
-    if sym == "corner_upper_cabinet":
-        pts = _corner_poly(w, d, 12.0)
-        _poly_path(cr, pts)
-        cr.stroke()
-    else:
-        cr.rectangle(-hw, -hd, w, d)
-        cr.stroke()
-        if sym == "range_hood":
+        if sym in ("recessed_light", "recessed_light_wet"):
+            sr, sg, sb = _lighting_stroke_rgb(fixture, (0.85, 0.52, 0.0))
+            r = min(hw, hd)
             cr.set_dash([])
-            cr.set_line_width(lw * (0.8 / 1.1))
-            cr.arc(0.0, -hd + d * 0.35, min(w, d) * 0.16, 0.0, 2.0 * math.pi)
+            cr.set_source_rgba(1.0, 0.96, 0.84, opacity * 0.55)
+            cr.arc(0.0, 0.0, r, 0.0, 2.0 * math.pi)
+            cr.fill_preserve()
+            cr.set_source_rgba(sr, sg, sb, opacity)
             cr.stroke()
-            _draw_tag(cr, "HOOD", w, cy=2.5, size=3.8, opacity=opacity, rotation_deg=fixture.rotation)
-        elif sym == "microwave":
-            _draw_tag(cr, "MW", w, cy=0.0, size=3.8, opacity=opacity, rotation_deg=fixture.rotation)
-
-    cr.restore()
+            arm = r * 1.25
+            cr.move_to(-arm, 0.0)
+            cr.line_to(arm, 0.0)
+            cr.move_to(0.0, -arm)
+            cr.line_to(0.0, arm)
+            cr.stroke()
+            if sym == "recessed_light_wet":
+                cr.set_dash([2.5 / zoom_transform, 2.0 / zoom_transform])
+                cr.arc(0.0, 0.0, r * 0.52, 0.0, 2.0 * math.pi)
+                cr.stroke()
+        elif sym == "ceiling_light":
+            sr, sg, sb = _lighting_stroke_rgb(fixture, (0.85, 0.52, 0.0))
+            r_outer = min(hw, hd) * 0.82
+            r_ray = min(hw, hd)
+            cr.set_dash([])
+            cr.set_source_rgba(1.0, 0.96, 0.84, opacity * 0.55)
+            cr.arc(0.0, 0.0, r_outer, 0.0, 2.0 * math.pi)
+            cr.fill_preserve()
+            cr.set_source_rgba(sr, sg, sb, opacity)
+            cr.stroke()
+            cr.arc(0.0, 0.0, r_outer * 0.35, 0.0, 2.0 * math.pi)
+            cr.stroke()
+            for deg in (45.0, 135.0, 225.0, 315.0):
+                ang = math.radians(deg)
+                ca, sa = math.cos(ang), math.sin(ang)
+                cr.move_to(r_outer * ca, r_outer * sa)
+                cr.line_to(r_ray * ca, r_ray * sa)
+            cr.stroke()
+        elif sym == "wall_sconce":
+            sr, sg, sb = _lighting_stroke_rgb(fixture, (0.85, 0.52, 0.0))
+            cr.set_dash([])
+            cr.set_source_rgba(sr, sg, sb, opacity)
+            back_y = -hd + 0.8
+            cr.set_line_width(lw * 1.35)
+            cr.move_to(-hw, back_y)
+            cr.line_to(hw, back_y)
+            cr.stroke()
+            cr.set_line_width(lw)
+            cr.move_to(0.0, back_y)
+            cr.line_to(0.0, 0.0)
+            cr.stroke()
+            globe_r = min(hw * 0.42, hd * 0.65)
+            globe_cy = 0.2 * hd
+            cr.set_source_rgba(1.0, 0.96, 0.84, opacity * 0.55)
+            cr.arc(0.0, globe_cy, globe_r, 0.0, 2.0 * math.pi)
+            cr.fill_preserve()
+            cr.set_source_rgba(sr, sg, sb, opacity)
+            cr.stroke()
+        elif sym == "exhaust_fan":
+            sr, sg, sb = _lighting_stroke_rgb(fixture, (0.0, 0.52, 0.52))
+            cr.set_dash([])
+            cr.set_source_rgba(0.92, 0.98, 0.98, opacity * 0.55)
+            cr.rectangle(-hw, -hd, w, d)
+            cr.fill_preserve()
+            cr.set_source_rgba(sr, sg, sb, opacity)
+            cr.stroke()
+            inset = min(1.5, hw * 0.3, hd * 0.3)
+            cr.save()
+            cr.set_dash([3.0 / zoom_transform, 2.5 / zoom_transform])
+            cr.move_to(-hw + inset, -hd + inset)
+            cr.line_to(hw - inset, hd - inset)
+            cr.move_to(hw - inset, -hd + inset)
+            cr.line_to(-hw + inset, hd - inset)
+            cr.stroke()
+            cr.restore()
+            cr.arc(0.0, 0.0, min(hw, hd) * 0.72, 0.0, 2.0 * math.pi)
+            cr.stroke()
+        elif sym == "corner_upper_cabinet":
+            cr.set_source_rgba(0.18, 0.24, 0.34, opacity * 0.9)
+            cr.set_dash([5.0 / zoom_transform, 3.0 / zoom_transform])
+            pts = _corner_poly(w, d, 12.0)
+            _poly_path(cr, pts)
+            cr.stroke()
+        else:
+            cr.set_source_rgba(0.18, 0.24, 0.34, opacity * 0.9)
+            cr.set_dash([5.0 / zoom_transform, 3.0 / zoom_transform])
+            cr.rectangle(-hw, -hd, w, d)
+            cr.stroke()
+            if sym == "range_hood":
+                cr.set_dash([])
+                cr.set_line_width(lw * (0.8 / 1.1))
+                cr.arc(0.0, -hd + d * 0.35, min(w, d) * 0.16, 0.0, 2.0 * math.pi)
+                cr.stroke()
+                _draw_tag(cr, "HOOD", w, cy=2.5, size=3.8, opacity=opacity, rotation_deg=fixture.rotation)
+            elif sym == "microwave":
+                _draw_tag(cr, "MW", w, cy=0.0, size=3.8, opacity=opacity, rotation_deg=fixture.rotation)
+    finally:
+        cr.restore()
 
 
 def draw_fixture_list(

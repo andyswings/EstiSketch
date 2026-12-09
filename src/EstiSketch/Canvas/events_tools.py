@@ -653,6 +653,8 @@ class CanvasToolsMixin:
         for chain in getattr(self, "dimension_chains", []):
             if self.is_object_on_locked_layer(chain) or not self.is_object_on_visible_layer(chain):
                 continue
+            if hasattr(self, "is_object_in_group") and self.is_object_in_group(chain):
+                continue
             seg = self._chain_segments(chain)
             if seg is None:
                 continue

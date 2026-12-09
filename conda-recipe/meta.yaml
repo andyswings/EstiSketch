@@ -1,5 +1,5 @@
 {% set name = "EstiSketch" %}
-{% set version = "0.6.0b0" %}
+{% set version = "1.0.0" %}
 
 package:
   name: {{ name|lower }}

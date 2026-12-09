@@ -11,7 +11,7 @@ import gi
 import pytest
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, Gtk  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from EstiSketch import config  # noqa: E402
 from EstiSketch.Canvas import canvas_area  # noqa: E402
@@ -25,11 +25,16 @@ from EstiSketch.components import (  # noqa: E402
     is_ground_floor_level,
     is_layer_on_ground_floor,
 )
-from EstiSketch.file_menu import create_file_menu  # noqa: E402
-from EstiSketch.floor_plan_generator import FloorPlanRequest, generate_floor_plans  # noqa: E402
-from EstiSketch.main import format_window_title  # noqa: E402
+from EstiSketch.file_menu import create_header_menus  # noqa: E402
+from EstiSketch.main import EstimatorApp, format_window_title  # noqa: E402
 from EstiSketch.scene_ir import build_scene_ir_from_canvas  # noqa: E402
-from EstiSketch.version import APP_DESCRIPTION, __version__  # noqa: E402
+from EstiSketch.version import (  # noqa: E402
+    APP_AUTHORS,
+    APP_COPYRIGHT,
+    APP_DESCRIPTION,
+    WEBSITE_URL,
+    __version__,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -165,31 +170,6 @@ def test_draw_footers_and_scene_ir_restrict_footers_to_ground_floor() -> None:
     assert dock.wall_page.footer_left_combo.get_sensitive() is False
 
 
-def test_two_story_generated_plans_only_have_ground_footers() -> None:
-    """Generated 2-story plans must place wall footers on Level 1 only."""
-    req = FloorPlanRequest(
-        levels=2,
-        bedrooms=3,
-        bathrooms=2.5,
-        garage_cars=2,
-        styles=("craftsman",),
-        options_per_style=2,
-    )
-    plans = generate_floor_plans(req)
-    assert plans
-    for plan in plans:
-        c = plan.canvas
-        all_walls = [w for ws in c.wall_sets for w in ws]  # type: ignore[attr-defined]
-        footer_walls = [w for w in all_walls if getattr(w, "footer", False)]
-        assert footer_walls
-        for w in footer_walls:
-            assert is_layer_on_ground_floor(
-                w.layer_id,
-                c.layers,  # type: ignore[attr-defined]
-                c.levels,  # type: ignore[attr-defined]
-            )
-
-
 def test_format_window_title_variants() -> None:
     """Window title includes active project name, dirty marker, and app name."""
     assert format_window_title("EstiSketch") == "Untitled — EstiSketch"
@@ -222,8 +202,13 @@ def test_version_exposed_in_about_help_and_menu() -> None:
     try:
         assert isinstance(dlg, Gtk.AboutDialog)
         assert dlg.get_program_name() == "EstiSketch"
+        assert dlg.get_version() == "1.0.0"
         assert dlg.get_version() == __version__
         assert dlg.get_comments() == APP_DESCRIPTION
+        assert dlg.get_authors() == list(APP_AUTHORS)
+        assert dlg.get_copyright() == APP_COPYRIGHT
+        assert dlg.get_website() == WEBSITE_URL
+        assert dlg.get_website_label() == "estisketch.com"
         assert __version__ in (dlg.get_system_information() or "")
     finally:
         dlg.destroy()
@@ -238,8 +223,48 @@ def test_version_exposed_in_about_help_and_menu() -> None:
     finally:
         help_win.destroy()
 
-    menu_btn = create_file_menu(Gtk.Application())
-    popover = menu_btn.get_popover()
+    menus = create_header_menus(Gtk.Application())
+    popover = menus.app_button.get_popover()
     assert isinstance(popover, Gtk.PopoverMenu)
     actions = _extract_menu_actions(popover.get_menu_model())
     assert "app.about" in actions
+    assert "app.help" in actions
+    assert "app.open_website" in actions
+    assert "app.exit" in actions
+
+
+def test_app_menu_exit_calls_window_close() -> None:
+    """Hamburger Exit calls Gtk.Window.close() (not emit('close-request')) or quit()."""
+    _require_gtk_display()
+
+    menus = create_header_menus(Gtk.Application())
+    popover = menus.app_button.get_popover()
+    assert isinstance(popover, Gtk.PopoverMenu)
+    assert "app.exit" in _extract_menu_actions(popover.get_menu_model())
+
+    win = Gtk.Window()
+    close_requests: list[bool] = []
+    win.connect("close-request", lambda _w: (close_requests.append(True), False)[1])
+    win.present()
+    assert win in Gtk.Window.get_toplevels()
+    assert win.get_visible() is True
+
+    quit_calls: list[bool] = []
+    fake_app = SimpleNamespace(window=win, quit=lambda: quit_calls.append(True))
+    try:
+        EstimatorApp.on_exit(fake_app, None, None)  # type: ignore[arg-type]
+
+        ctx = GLib.MainContext.default()
+        while ctx.pending():
+            ctx.iteration(False)
+
+        assert close_requests == [True]
+        assert win not in Gtk.Window.get_toplevels()
+        assert win.get_visible() is False
+        assert quit_calls == []
+    finally:
+        win.destroy()
+
+    fake_no_win = SimpleNamespace(window=None, quit=lambda: quit_calls.append(True))
+    EstimatorApp.on_exit(fake_no_win, None, None)  # type: ignore[arg-type]
+    assert quit_calls == [True]

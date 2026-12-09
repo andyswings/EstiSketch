@@ -126,6 +126,7 @@ class CanvasArea(Gtk.DrawingArea,
         self.walls = []
         self.current_wall = None
         self.drawing_wall = False
+        self.wall_hover_measurements = None
         self.wall_sets = []
 
         # Curved wall state (for 3-point arc walls)
@@ -270,6 +271,7 @@ class CanvasArea(Gtk.DrawingArea,
         self.ObjectGroup = ObjectGroup
         self.dragging_group = None
         self.rotating_group = None
+        self.scaling_group = None
 
         # Blueprint underlay state
         self._init_blueprint_state()
@@ -386,6 +388,7 @@ class CanvasArea(Gtk.DrawingArea,
         self.groups = []
         self.dragging_group = None
         self.rotating_group = None
+        self.scaling_group = None
         self.reset_blueprints()
 
         # Clear selection
@@ -394,6 +397,7 @@ class CanvasArea(Gtk.DrawingArea,
         # Reset drawing states
         self.current_wall = None
         self.drawing_wall = False
+        self.wall_hover_measurements = None
         self.current_room_points = []
         self.current_room_preview = None
         self.current_opening_points = []
@@ -813,26 +817,36 @@ class CanvasArea(Gtk.DrawingArea,
         # For now, it's an empty placeholder.
         pass
 
-    def _ensure_valid_active_layer(self):
-        """Ensure the active layer belongs to the active level or is global."""
+    def _ensure_valid_active_layer(self) -> None:
+        """Ensure the active layer belongs to the active level (or global) and prefer visible."""
         active_layer = self.get_layer_by_id(self.active_layer_id)
+        show_all = bool(getattr(self, "show_all_levels", False))
+        on_level_ok = active_layer is not None and (
+            show_all or not active_layer.level_id or active_layer.level_id == self.active_level_id
+        )
 
-        # If active layer is global or on current level, we're good
-        if active_layer and (
-                not active_layer.level_id or active_layer.level_id == self.active_level_id):
+        # Preserve explicitly selected visible layers on the active level (even if locked)
+        # so locked-layer placement warnings continue to work as expected.
+        if on_level_ok and active_layer is not None and getattr(active_layer, "visible", True):
             return
 
-        # Otherwise try to find a layer on this level
-        for layer in self.layers:
-            if layer.level_id == self.active_level_id:
-                self.active_layer_id = layer.id
-                return
+        layers = list(getattr(self, "layers", []))
+        on_level = [ly for ly in layers if ly.level_id == self.active_level_id]
+        global_layers = [ly for ly in layers if not ly.level_id]
 
-        # Or a global layer
-        for layer in self.layers:
-            if not layer.level_id:
-                self.active_layer_id = layer.id
-                return
+        candidates = [
+            next((ly for ly in on_level if ly.visible and not ly.locked), None),
+            next((ly for ly in global_layers if ly.visible and not ly.locked), None),
+            next((ly for ly in on_level if ly.visible), None),
+            next((ly for ly in global_layers if ly.visible), None),
+            active_layer if on_level_ok else None,
+            on_level[0] if on_level else None,
+            global_layers[0] if global_layers else None,
+        ]
+        chosen = next((ly for ly in candidates if ly is not None), None)
+        if chosen is not None:
+            self.active_layer_id = chosen.id
+            return
 
         # If all else fails, create a default layer for this level
         new_id = self.add_layer(f"Layer {len(self.layers)}", level_id=self.active_level_id)
@@ -852,13 +866,46 @@ class CanvasArea(Gtk.DrawingArea,
         room_vertices_to_delete = {}  # room_identifier -> list of indices
         opening_vertices_to_delete = {}  # opening_identifier -> list of indices
 
+        sub_types = {
+            "vertex", "opening_vertex", "roof_line", "roof_line_handle",
+            "wall_handle", "curved_wall_handle", "polyline_handle",
+            "dimension_handle", "dimension_chain_handle", "leader_handle",
+            "circle_handle", "arc_handle", "stair_handle",
+        }
+        whole_selected_ids = set()
+        if hasattr(self, "extract_selection_object"):
+            for it in self.selected_items:
+                if it.get("type") in sub_types:
+                    continue
+                ext = self.extract_selection_object(it)
+                if ext and getattr(ext[1], "identifier", ""):
+                    whole_selected_ids.add(ext[1].identifier)
+
+        kept_items = []
         for item in list(self.selected_items):
             item_type = item.get("type") # Get type once for cleaner checks
 
             # Skip locked objects/groups
             extracted = self.extract_selection_object(item) if hasattr(self, "extract_selection_object") else None
             if extracted and self.is_object_on_locked_layer(extracted[1]):
+                kept_items.append(item)
                 continue
+
+            # Grouped members cannot be deleted individually or via sub-handles/vertices
+            if hasattr(self, "get_group_for_selection_item"):
+                grp = self.get_group_for_selection_item(item)
+                if grp is not None:
+                    if item_type in sub_types:
+                        kept_items.append(item)
+                        continue
+                    live_member_ids = {
+                        getattr(o, "identifier", "")
+                        for _, o in self.get_group_members(grp)
+                        if getattr(o, "identifier", "")
+                    }
+                    if not live_member_ids.issubset(whole_selected_ids):
+                        kept_items.append(item)
+                        continue
 
             # Walls
             if item_type == "wall":
@@ -1046,7 +1093,7 @@ class CanvasArea(Gtk.DrawingArea,
         if hasattr(self, "prune_groups"):
             self.prune_groups()
 
-        self.selected_items.clear()
+        self.selected_items = kept_items
         self.queue_draw()
 
         self.emit('selection-changed', self.selected_items)

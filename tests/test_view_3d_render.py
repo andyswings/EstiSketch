@@ -11,7 +11,7 @@ from EstiSketch import native_3d
 from EstiSketch.scene_ir import SceneIR, build_scene_ir_from_xml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-DEMO_DIR = REPO_ROOT / "examples" / "demo_houses"
+DEMO_DIR = REPO_ROOT / "tests" / "fixtures"
 DEMO_HOUSES = (
     DEMO_DIR / "house1_gable_2bed_1_5bath_1200sqft.xml",
     DEMO_DIR / "house2_two_story_3bed_2bath_garage_1800sqft.xml",

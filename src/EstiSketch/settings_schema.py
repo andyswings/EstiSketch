@@ -103,6 +103,24 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         ),
                     ),
                     SettingField(
+                        key="SHOW_SPLASH_SCREEN",
+                        label="Show splash screen on startup",
+                        kind="bool",
+                        tooltip=(
+                            "Display the startup splash screen with loading progress "
+                            "when launching EstiSketch."
+                        ),
+                    ),
+                    SettingField(
+                        key="SHOW_WELCOME_PANEL",
+                        label="Show Welcome Panel on startup",
+                        kind="bool",
+                        tooltip=(
+                            "Display the Welcome Panel with quick actions, templates, "
+                            "and release info when launching EstiSketch."
+                        ),
+                    ),
+                    SettingField(
                         key="LAYER_FOCUS_MODE",
                         label="Layer focus mode",
                         kind="bool",
@@ -506,6 +524,21 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                             ("auto", "Auto (Home Builder 5 if Installed)"),
                             ("hb5", "Home Builder 5 Add-on (Optional)"),
                         ),
+                    ),
+                ),
+            ),
+            SettingGroup(
+                title="Add-ons & Plugins",
+                fields=(
+                    SettingField(
+                        key="ADDON_REGISTRY_URL",
+                        label="Add-on registry URL",
+                        kind="string",
+                        tooltip=(
+                            "JSON catalog URL used by the Add-on Manager to browse "
+                            "downloadable add-ons."
+                        ),
+                        placeholder="https://.../registry.json",
                     ),
                 ),
             ),

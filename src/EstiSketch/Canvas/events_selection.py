@@ -268,10 +268,11 @@ class CanvasSelectionMixin:
 
         # Check for wall handle clicks (for editing)
         T = self.zoom * pixels_per_inch
+        in_group_fn = getattr(self, "is_object_in_group", lambda _obj: False)
         for item in self.selected_items:
             if item["type"] == "wall":
                 wall = item["object"]
-                if self.is_object_on_locked_layer(wall):
+                if self.is_object_on_locked_layer(wall) or in_group_fn(wall):
                     continue
                 for handle_name, pt in [
                         ("start", wall.start), ("end", wall.end)]:
@@ -337,7 +338,7 @@ class CanvasSelectionMixin:
             for item in self.selected_items:
                 if item["type"] == "dimension":
                     dim = item["object"]
-                    if self.is_object_on_locked_layer(dim):
+                    if self.is_object_on_locked_layer(dim) or in_group_fn(dim):
                         continue
                     offset = dim.offset
 
@@ -386,7 +387,7 @@ class CanvasSelectionMixin:
             for item in self.selected_items:
                 if item["type"] == "dimension_chain":
                     chain = item["object"]
-                    if self.is_object_on_locked_layer(chain):
+                    if self.is_object_on_locked_layer(chain) or in_group_fn(chain):
                         continue
                     # Check point handles
                     for idx, pt in enumerate(getattr(chain, "points", [])):
@@ -424,7 +425,7 @@ class CanvasSelectionMixin:
             for item in self.selected_items:
                 if item["type"] == "leader_callout":
                     callout = item["object"]
-                    if self.is_object_on_locked_layer(callout):
+                    if self.is_object_on_locked_layer(callout) or in_group_fn(callout):
                         continue
                     for h_name, h_pos in [("tip", callout.tip), ("elbow", callout.elbow), ("shoulder", callout.shoulder)]:
                         h_widget = ((h_pos[0] * T) + self.offset_x, (h_pos[1] * T) + self.offset_y)
@@ -441,7 +442,7 @@ class CanvasSelectionMixin:
             for item in self.selected_items:
                 if item["type"] == "polyline":
                     poly = item["object"]
-                    if self.is_object_on_locked_layer(poly):
+                    if self.is_object_on_locked_layer(poly) or in_group_fn(poly):
                         continue
 
                     for handle_name, pt in [
@@ -469,7 +470,7 @@ class CanvasSelectionMixin:
             for item in self.selected_items:
                 if item["type"] == "circle":
                     circle = item["object"]
-                    if self.is_object_on_locked_layer(circle):
+                    if self.is_object_on_locked_layer(circle) or in_group_fn(circle):
                         continue
                         
                     # Radius handle
@@ -491,7 +492,7 @@ class CanvasSelectionMixin:
                         
                 elif item["type"] == "arc":
                     arc = item["object"]
-                    if self.is_object_on_locked_layer(arc):
+                    if self.is_object_on_locked_layer(arc) or in_group_fn(arc):
                          continue
                          
                     # Check start/end/mid handles
@@ -524,7 +525,7 @@ class CanvasSelectionMixin:
                 
                 elif item["type"] == "stair":
                     stair = item["object"]
-                    if self.is_object_on_locked_layer(stair):
+                    if self.is_object_on_locked_layer(stair) or in_group_fn(stair):
                         continue
                     
                     # Calculate handle positions in model space
@@ -602,6 +603,9 @@ class CanvasSelectionMixin:
 
                 elif item["type"] == "roof_line":
                     rline = item["object"]
+                    roof_obj = item.get("roof")
+                    if roof_obj is not None and in_group_fn(roof_obj):
+                        continue
                     for handle_name, pt in [("start", rline.start), ("end", rline.end)]:
                         pt_widget = (
                             (pt[0] * T) + self.offset_x,
@@ -640,7 +644,12 @@ class CanvasSelectionMixin:
 
             best_handle_dist = float("inf")
             for opening in selected_openings:
-                if self.is_object_on_locked_layer(opening) or not self.is_object_on_visible_layer(opening):
+                blocked = any((
+                    self.is_object_on_locked_layer(opening),
+                    not self.is_object_on_visible_layer(opening),
+                    in_group_fn(opening),
+                ))
+                if blocked:
                     continue
                 for idx, pt in enumerate(getattr(opening, "points", [])):
                     pt_widget = ((pt[0] * T) + self.offset_x, (pt[1] * T) + self.offset_y)
@@ -652,7 +661,12 @@ class CanvasSelectionMixin:
             if selected_item is None:
                 best_handle_dist = float("inf")
                 for room in selected_rooms:
-                    if self.is_object_on_locked_layer(room) or not self.is_object_on_visible_layer(room):
+                    blocked = any((
+                        self.is_object_on_locked_layer(room),
+                        not self.is_object_on_visible_layer(room),
+                        in_group_fn(room),
+                    ))
+                    if blocked:
                         continue
                     for idx, pt in enumerate(getattr(room, "points", [])):
                         pt_widget = ((pt[0] * T) + self.offset_x, (pt[1] * T) + self.offset_y)
@@ -757,7 +771,12 @@ class CanvasSelectionMixin:
         edge_threshold = 10  # device pixels for edge detection
         if n_press == 2 and selected_item is None:  # Only on double-click, and if not clicking on a vertex
             for opening in getattr(self, "floor_openings", []):
-                if self.is_object_on_locked_layer(opening) or not self.is_object_on_visible_layer(opening):
+                blocked = any((
+                    self.is_object_on_locked_layer(opening),
+                    not self.is_object_on_visible_layer(opening),
+                    in_group_fn(opening),
+                ))
+                if blocked:
                     continue
                 num_pts = len(opening.points)
                 for i in range(num_pts):
@@ -778,8 +797,12 @@ class CanvasSelectionMixin:
 
         if n_press == 2 and selected_item is None:  # Only on double-click, and if not clicking on a vertex
             for room in self.rooms:
-                if self.is_object_on_locked_layer(
-                        room) or not self.is_object_on_visible_layer(room):
+                blocked = any((
+                    self.is_object_on_locked_layer(room),
+                    not self.is_object_on_visible_layer(room),
+                    in_group_fn(room),
+                ))
+                if blocked:
                     continue
                 num_pts = len(room.points)
                 for i in range(num_pts):
@@ -1378,6 +1401,7 @@ class CanvasSelectionMixin:
         # If we already entered handle-editing or group-rotating on press, don't overwrite
         # box_select_start.
         if getattr(self, "rotating_group", None) or \
+           getattr(self, "scaling_group", None) or \
            getattr(self, "rotating_fixture", None) or \
            (getattr(self, "editing_wall", None) and getattr(self, "editing_handle", None)) or \
            (getattr(self, "editing_curved_wall", None) and getattr(self, "editing_curved_wall_handle", None)) or \
@@ -1441,17 +1465,23 @@ class CanvasSelectionMixin:
                 # Handle single selection drag for doors/windows
                 item = self._last_pressed_item if isinstance(getattr(self, "_last_pressed_item", None), dict) and self._last_pressed_item in self.selected_items else self.selected_items[0]
 
-                # If the pressed item belongs to a selected, unlocked ObjectGroup (and no extra
-                # non-group items are selected), drag the whole group as a unit
+                # If the pressed item belongs to a selected ObjectGroup, drag the whole group
+                # (or abort individual drag if the group is locked).
                 pressed_group = (
                     self.get_group_for_selection_item(item)
                     if hasattr(self, "get_group_for_selection_item")
                     else None
                 )
-                if pressed_group is not None and not pressed_group.locked:
+                if pressed_group is not None:
+                    if pressed_group.locked:
+                        self.box_selecting = False
+                        return
                     group_member_objs = {id(m_obj) for _, m_obj in self.get_group_members(pressed_group)}
+                    extract_fn = getattr(self, "extract_selection_object", None)
                     extra_selected = any(
-                        id(it.get("object")) not in group_member_objs
+                        (
+                            id(ext[1]) if (ext := extract_fn(it)) else id(it.get("object"))
+                        ) not in group_member_objs
                         for it in self.selected_items
                     )
                     if not extra_selected:
@@ -1498,7 +1528,11 @@ class CanvasSelectionMixin:
                         self.box_selecting = False
                         return
 
-                if item["type"] in ["door", "window"]:
+                has_item_group_fn = hasattr(self, "is_selection_item_in_group")
+                item_in_group = has_item_group_fn and self.is_selection_item_in_group(item)
+                if item_in_group:
+                    self.box_selecting = False
+                elif item["type"] in ["door", "window"]:
                     wall, obj, ratio = item["object"]
                     if wall is not None and not self.is_object_on_locked_layer(obj):  # Only drag if on a wall and not locked
                         self.dragging_door_window = item
@@ -1917,6 +1951,15 @@ class CanvasSelectionMixin:
         if getattr(self, "rotating_group", None):
             self.rotating_group = None
             self._rotating_group_current_deg = 0.0
+            self.save_state()
+            self.emit('content-changed')
+            self.queue_draw()
+            return
+
+        # Finalize ObjectGroup scaling
+        if getattr(self, "scaling_group", None):
+            self.scaling_group = None
+            self._scaling_group_current_factor = 1.0
             self.save_state()
             self.emit('content-changed')
             self.queue_draw()
@@ -2630,6 +2673,30 @@ class CanvasSelectionMixin:
                          new_selection.append({"type": "stair", "object": stair})
                          break
 
+            if hasattr(self, "get_group_for_selection_item") and hasattr(self, "make_selection_item"):
+                expanded = []
+                seen_keys = set()
+                seen_groups = set()
+                for item in new_selection:
+                    grp = self.get_group_for_selection_item(item)
+                    if grp is not None:
+                        if grp.identifier not in seen_groups:
+                            seen_groups.add(grp.identifier)
+                            for m_type, m_obj in self.get_group_members(grp):
+                                sel_item = self.make_selection_item(m_type, m_obj)
+                                if sel_item is not None:
+                                    key = (m_type, id(m_obj))
+                                    if key not in seen_keys:
+                                        seen_keys.add(key)
+                                        expanded.append(sel_item)
+                    else:
+                        ext = self.extract_selection_object(item)
+                        key = (item.get("type"), id(ext[1]) if ext else id(item.get("object")))
+                        if key not in seen_keys:
+                            seen_keys.add(key)
+                            expanded.append(item)
+                new_selection = expanded
+
             if hasattr(self, "box_select_extend") and self.box_select_extend:
                 for item in new_selection:
                     if not any(
@@ -2711,6 +2778,56 @@ class CanvasSelectionMixin:
 
         apply_btn.connect("clicked", do_rotate)
         spin.connect("activate", do_rotate)
+        btn_row.append(apply_btn)
+        vbox.append(btn_row)
+
+        dialog.present()
+
+    def show_scale_group_dialog(self, group) -> None:
+        """Open a small modal dialog to scale ``group`` uniformly by a percentage."""
+        dialog = Gtk.Window(title="Scale Group")
+        root = self.get_root() if hasattr(self, "get_root") else None
+        if root:
+            dialog.set_transient_for(root)
+        dialog.set_modal(True)
+        dialog.set_default_size(240, 110)
+
+        vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        for setter in (
+            vbox.set_margin_top,
+            vbox.set_margin_bottom,
+            vbox.set_margin_start,
+            vbox.set_margin_end,
+        ):
+            setter(12)
+        dialog.set_child(vbox)
+
+        lbl = Gtk.Label(label="Scale factor (%):")
+        lbl.set_xalign(0)
+        vbox.append(lbl)
+
+        adj = Gtk.Adjustment(
+            value=100.0, lower=10.0, upper=1000.0, step_increment=10.0, page_increment=25.0
+        )
+        spin = Gtk.SpinButton(adjustment=adj, digits=1)
+        vbox.append(spin)
+
+        btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        btn_row.set_halign(Gtk.Align.END)
+
+        cancel_btn = Gtk.Button(label="Cancel")
+        cancel_btn.connect("clicked", lambda b: dialog.close())
+        btn_row.append(cancel_btn)
+
+        apply_btn = Gtk.Button(label="Scale")
+        apply_btn.add_css_class("suggested-action")
+
+        def do_scale(*_args):
+            self.scale_group(group, spin.get_value() / 100.0)
+            dialog.close()
+
+        apply_btn.connect("clicked", do_scale)
+        spin.connect("activate", do_scale)
         btn_row.append(apply_btn)
         vbox.append(btn_row)
 
@@ -2830,31 +2947,44 @@ class CanvasSelectionMixin:
             if not (self.tool_mode == "design_roof" and has_roof_markings):
                 return
 
-        # Filter selected items
+        # Filter selected items (exclude grouped objects from per-member edit actions)
+        is_sel_grouped = getattr(self, "is_selection_item_in_group", lambda _it: False)
         selected_walls = [
-            item for item in self.selected_items if item.get("type") == "wall"]
+            item for item in self.selected_items
+            if item.get("type") == "wall" and not is_sel_grouped(item)]
         selected_doors = [
-            item for item in self.selected_items if item.get("type") == "door"]
+            item for item in self.selected_items
+            if item.get("type") == "door" and not is_sel_grouped(item)]
         selected_windows = [
-            item for item in self.selected_items if item.get("type") == "window"]
+            item for item in self.selected_items
+            if item.get("type") == "window" and not is_sel_grouped(item)]
         selected_polylines = [
-            item for item in self.selected_items if item.get("type") == "polyline"]
+            item for item in self.selected_items
+            if item.get("type") == "polyline" and not is_sel_grouped(item)]
         selected_texts = [
-            item for item in self.selected_items if item.get("type") == "text"]
+            item for item in self.selected_items
+            if item.get("type") == "text" and not is_sel_grouped(item)]
         selected_dimensions = [
-            item for item in self.selected_items if item.get("type") == "dimension"]
+            item for item in self.selected_items
+            if item.get("type") == "dimension" and not is_sel_grouped(item)]
         selected_roof_lines = [
-            item for item in self.selected_items if item.get("type") == "roof_line"]
+            item for item in self.selected_items
+            if item.get("type") == "roof_line" and not is_sel_grouped(item)]
         selected_roofs = [
-            item for item in self.selected_items if item.get("type") == "roof"]
+            item for item in self.selected_items
+            if item.get("type") == "roof" and not is_sel_grouped(item)]
         selected_rooms = [
-            item for item in self.selected_items if item.get("type") == "room"]
+            item for item in self.selected_items
+            if item.get("type") == "room" and not is_sel_grouped(item)]
         selected_fixtures = [
-            item for item in self.selected_items if item.get("type") == "fixture"]
+            item for item in self.selected_items
+            if item.get("type") == "fixture" and not is_sel_grouped(item)]
         selected_stairs = [
-            item for item in self.selected_items if item.get("type") == "stair"]
+            item for item in self.selected_items
+            if item.get("type") == "stair" and not is_sel_grouped(item)]
         selected_floor_openings = [
-            item for item in self.selected_items if item.get("type") == "floor_opening"]
+            item for item in self.selected_items
+            if item.get("type") == "floor_opening" and not is_sel_grouped(item)]
 
         # Create a popover to serve as the context menu
         parent_popover = Gtk.Popover()
@@ -3092,6 +3222,24 @@ class CanvasSelectionMixin:
                     )
                     rot_row.append(rot_custom)
                     box.append(rot_row)
+
+                    scale_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+                    for lbl, factor in [("50%", 0.5), ("150%", 1.5), ("200%", 2.0)]:
+                        sb = Gtk.Button(label=lbl)
+                        sb.set_tooltip_text(f"Scale group to {lbl}")
+                        sb.connect(
+                            "clicked",
+                            lambda b, g=grp, f=factor: (self.scale_group(g, f), parent_popover.popdown()),
+                        )
+                        scale_row.append(sb)
+                    scale_custom = Gtk.Button(label="Scale...")
+                    scale_custom.set_tooltip_text("Scale group by custom percentage")
+                    scale_custom.connect(
+                        "clicked",
+                        lambda b, g=grp: (parent_popover.popdown(), self.show_scale_group_dialog(g)),
+                    )
+                    scale_row.append(scale_custom)
+                    box.append(scale_row)
 
                     lock_lbl = "Unlock Group" if grp.locked else "Lock Group"
                     lock_grp_btn = Gtk.Button(label=lock_lbl)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import os
 import platform
 import sys
 
@@ -12,7 +13,13 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .. import native_3d  # noqa: E402
-from ..version import APP_DESCRIPTION, __version__  # noqa: E402
+from ..version import (  # noqa: E402
+    APP_AUTHORS,
+    APP_COPYRIGHT,
+    APP_DESCRIPTION,
+    WEBSITE_URL,
+    __version__,
+)
 
 _REPO_URL = "https://github.com/andyswings/EstiSketch"
 
@@ -60,13 +67,17 @@ def create_about_dialog(parent: Gtk.Window | None) -> Gtk.AboutDialog:
         program_name="EstiSketch",
         version=__version__,
         comments=APP_DESCRIPTION,
-        website=_REPO_URL,
-        website_label="GitHub Repository",
-        authors=["Andrew Sharon"],
+        website=WEBSITE_URL,
+        website_label="estisketch.com",
+        authors=list(APP_AUTHORS),
+        copyright=APP_COPYRIGHT,
         license_type=Gtk.License.MIT_X11,
         system_information=build_system_information(),
     )
+    if hasattr(dialog, "add_credit_section"):
+        dialog.add_credit_section("Source Code", [f"GitHub {_REPO_URL}"])
 
+    fallback_icon = os.environ.get("FLATPAK_ID") or "estisketch"
     icon_path = Path(__file__).resolve().parent.parent / "Icons" / "estisketch.png"
     if icon_path.is_file():
         try:
@@ -75,8 +86,8 @@ def create_about_dialog(parent: Gtk.Window | None) -> Gtk.AboutDialog:
             )
             dialog.set_logo(texture)
         except (GLib.Error, OSError):
-            dialog.set_logo_icon_name("estisketch")
+            dialog.set_logo_icon_name(fallback_icon)
     else:
-        dialog.set_logo_icon_name("estisketch")
+        dialog.set_logo_icon_name(fallback_icon)
 
     return dialog

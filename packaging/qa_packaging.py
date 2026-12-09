@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -117,6 +118,43 @@ def check_version_consistency(repo_root: Path = REPO_ROOT) -> list[str]:
                 ".github/workflows/release.yml contains hardcoded 'EstiSketch 0.4.0-beta' grep"
             )
 
+    metainfo_xml = (
+        repo_root / "packaging" / "flatpak" / "io.github.andyswings.EstiSketch.metainfo.xml"
+    )
+    if not metainfo_xml.is_file():
+        errors.append(f"Missing Flatpak metainfo XML: {metainfo_xml}")
+    else:
+        try:
+            tree = ET.parse(metainfo_xml)
+            release_elem = tree.getroot().find("./releases/release")
+            if release_elem is None:
+                errors.append(
+                    "Flatpak metainfo XML is missing <releases><release .../></releases>"
+                )
+            else:
+                meta_ver = (release_elem.attrib.get("version") or "").strip()
+                if meta_ver != raw_ver:
+                    errors.append(
+                        f"Flatpak metainfo top release version '{meta_ver}' != '{raw_ver}'"
+                    )
+        except ET.ParseError as exc:
+            errors.append(f"Invalid Flatpak metainfo XML ({metainfo_xml}): {exc}")
+
+    snapcraft_yaml = repo_root / "snap" / "snapcraft.yaml"
+    if snapcraft_yaml.is_file():
+        snap_text = snapcraft_yaml.read_text(encoding="utf-8")
+        m_snap = re.search(
+            r'^version:\s*["\']?([^"\'\s]+)["\']?',
+            snap_text,
+            re.MULTILINE,
+        )
+        if not m_snap:
+            errors.append("snap/snapcraft.yaml is missing top-level 'version:'")
+        elif m_snap.group(1).strip() != raw_ver:
+            errors.append(
+                f"snap/snapcraft.yaml version '{m_snap.group(1).strip()}' != '{raw_ver}'"
+            )
+
     return errors
 
 
@@ -128,6 +166,10 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
         "pyproject.toml",
         "packaging/build_native_3d.py",
         "packaging/build_deb.py",
+        "packaging/build_flatpak.py",
+        "packaging/flatpak/io.github.andyswings.EstiSketch.yml",
+        "packaging/flatpak/io.github.andyswings.EstiSketch.desktop",
+        "packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml",
         "packaging/estisketch.spec",
         "packaging/estisketch.desktop",
         "packaging/build_pyinstaller_appimage.sh",
@@ -135,6 +177,8 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
         "conda-recipe/meta.yaml",
         "conda-recipe/bld.bat",
         "construct.yaml",
+        "snap/snapcraft.yaml",
+        "snap/gui/icon.png",
         "src/EstiSketch/assets_3d/manifest.json",
     ]
     for rel in required_files:
@@ -159,18 +203,77 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
     ps1_text = (repo_root / "packaging" / "build_windows_installer.ps1").read_text(
         encoding="utf-8"
     )
-    for token in ("rust", "crates", "conda-recipe"):
+    for token in ("rust", "crates", "conda-recipe", "RELEASE_NOTES.md"):
         if token not in ps1_text:
             errors.append(f"packaging/build_windows_installer.ps1 is missing '{token}' staging")
 
     bld_bat = (repo_root / "conda-recipe" / "bld.bat").read_text(encoding="utf-8")
-    for token in ("build_native_3d.py",):
+    for token in ("build_native_3d.py", "RELEASE_NOTES.md"):
         if token not in bld_bat:
             errors.append(f"conda-recipe/bld.bat is missing '{token}'")
 
     desktop_text = (repo_root / "packaging" / "estisketch.desktop").read_text(encoding="utf-8")
     if "Exec=estisketch" not in desktop_text:
         errors.append("packaging/estisketch.desktop is missing 'Exec=estisketch'")
+
+    flatpak_dir = repo_root / "packaging" / "flatpak"
+    flatpak_manifest = flatpak_dir / "io.github.andyswings.EstiSketch.yml"
+    if flatpak_manifest.is_file():
+        fp_text = flatpak_manifest.read_text(encoding="utf-8")
+        for token in (
+            "io.github.andyswings.EstiSketch",
+            "estisketch_3d_py",
+            "RELEASE_NOTES.md",
+            "metainfo.xml",
+            "numpy",
+        ):
+            if token not in fp_text:
+                errors.append(
+                    f"packaging/flatpak/io.github.andyswings.EstiSketch.yml is missing '{token}'"
+                )
+
+    flatpak_desktop = flatpak_dir / "io.github.andyswings.EstiSketch.desktop"
+    if flatpak_desktop.is_file():
+        fp_desk_text = flatpak_desktop.read_text(encoding="utf-8")
+        for token in (
+            "Exec=estisketch",
+            "Icon=io.github.andyswings.EstiSketch",
+            "StartupWMClass=io.github.andyswings.EstiSketch",
+        ):
+            if token not in fp_desk_text:
+                errors.append(
+                    "packaging/flatpak/io.github.andyswings.EstiSketch.desktop "
+                    f"is missing '{token}'"
+                )
+
+    flatpak_metainfo = flatpak_dir / "io.github.andyswings.EstiSketch.metainfo.xml"
+    if flatpak_metainfo.is_file() and shutil.which("appstreamcli") is not None:
+        val_proc = _run_cmd(["appstreamcli", "validate", "--no-net", str(flatpak_metainfo)])
+        if val_proc.returncode != 0:
+            errors.append(
+                "appstreamcli validate failed for Flatpak metainfo: "
+                f"{val_proc.stderr.strip() or val_proc.stdout.strip()}"
+            )
+
+    snap_manifest = repo_root / "snap" / "snapcraft.yaml"
+    if snap_manifest.is_file():
+        snap_text = snap_manifest.read_text(encoding="utf-8")
+        for token in (
+            "base: core24",
+            "extensions: [gnome]",
+            "interface: dbus",
+            "io.github.andyswings.EstiSketch",
+            "opengl",
+            "home",
+            "removable-media",
+            "rustup",
+            "build_native_3d.py",
+            "RELEASE_NOTES.md",
+            "estisketch.desktop",
+            "${SNAP}/meta/gui/icon.png",
+        ):
+            if token not in snap_text:
+                errors.append(f"snap/snapcraft.yaml is missing '{token}'")
 
     return errors
 
@@ -194,6 +297,7 @@ def _run_cmd(
 def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
     """Inspect a built ``.deb`` archive, extract it cleanly, and smoke-test imports."""
     errors: list[str] = []
+    deb_path = deb_path.resolve()
     if not deb_path.is_file():
         return [f"Debian archive not found: {deb_path}"]
     if shutil.which("dpkg-deb") is None:
@@ -238,6 +342,12 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
             return [f"dpkg-deb -x failed: {ext.stderr.strip()}"]
 
         dist_pkgs = tmp_path / "usr" / "lib" / "python3" / "dist-packages"
+        deb_notes = tmp_path / "usr" / "share" / "estisketch" / "RELEASE_NOTES.md"
+        if not deb_notes.is_file():
+            errors.append(f"Extracted .deb is missing {deb_notes}")
+        deb_banner = dist_pkgs / "EstiSketch" / "Resources" / "welcome_banner.jpeg"
+        if not deb_banner.is_file():
+            errors.append(f"Extracted .deb is missing {deb_banner}")
 
         env = os.environ.copy()
         env["PYTHONPATH"] = str(dist_pkgs)
@@ -286,6 +396,7 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
 def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list[str]:
     """Validate a built Linux AppImage bundle (`--version` and internal payload)."""
     errors: list[str] = []
+    appimage_path = appimage_path.resolve()
     if not appimage_path.is_file():
         return [f"AppImage not found: {appimage_path}"]
 
@@ -321,8 +432,211 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
                 errors.append("Extracted AppImage is missing _native_3d*.so")
             if not any(sq.rglob("assets_3d/manifest.json")):
                 errors.append("Extracted AppImage is missing assets_3d/manifest.json")
+            if not any(sq.rglob("RELEASE_NOTES.md")):
+                errors.append("Extracted AppImage is missing RELEASE_NOTES.md")
+            if not any(sq.rglob("Resources/welcome_banner.jpeg")):
+                errors.append("Extracted AppImage is missing Resources/welcome_banner.jpeg")
         else:
             errors.append(f"AppImage --appimage-extract failed: {ext.stderr.strip()}")
+
+    return errors
+
+
+def verify_flatpak_artifact(
+    bundle_path: Path,
+    expected_version: str,
+    *,
+    run_smoke_test: bool = True,
+) -> list[str]:
+    """Validate a built ``.flatpak`` bundle via OSTree inspection and sandboxed smoke tests."""
+    errors: list[str] = []
+    bundle_path = bundle_path.resolve()
+    if not bundle_path.is_file():
+        return [f"Flatpak bundle not found: {bundle_path}"]
+    if bundle_path.suffix.lower() != ".flatpak":
+        errors.append(f"Expected .flatpak bundle extension, got '{bundle_path.suffix}'")
+    size_bytes = bundle_path.stat().st_size
+    if size_bytes < 500_000:
+        errors.append(f"Flatpak bundle is unexpectedly small ({size_bytes} bytes)")
+
+    app_id = "io.github.andyswings.EstiSketch"
+    if shutil.which("ostree") is not None and shutil.which("flatpak") is not None:
+        with tempfile.TemporaryDirectory(prefix="estisketch_flatpak_qa_") as tmp:
+            repo_dir = Path(tmp) / "repo"
+            repo_dir.mkdir(parents=True, exist_ok=True)
+            init_proc = _run_cmd(
+                ["ostree", f"--repo={repo_dir}", "init", "--mode=archive-z2"]
+            )
+            if init_proc.returncode != 0:
+                errors.append(
+                    f"ostree init failed: {init_proc.stderr.strip() or init_proc.stdout.strip()}"
+                )
+            else:
+                imp_proc = _run_cmd(
+                    [
+                        "flatpak",
+                        "build-import-bundle",
+                        "--no-update-summary",
+                        str(repo_dir),
+                        str(bundle_path),
+                    ]
+                )
+                if imp_proc.returncode != 0:
+                    errors.append(
+                        "flatpak build-import-bundle failed: "
+                        f"{imp_proc.stderr.strip() or imp_proc.stdout.strip()}"
+                    )
+                else:
+                    refs_proc = _run_cmd(["ostree", f"--repo={repo_dir}", "refs"])
+                    refs = [r.strip() for r in refs_proc.stdout.splitlines() if r.strip()]
+                    app_ref = next((r for r in refs if r.startswith(f"app/{app_id}/")), None)
+                    if app_ref is None:
+                        errors.append(
+                            f"Flatpak bundle missing app ref '{app_id}' (found: {refs})"
+                        )
+                    else:
+                        ls_proc = _run_cmd(
+                            ["ostree", f"--repo={repo_dir}", "ls", "-R", app_ref]
+                        )
+                        if ls_proc.returncode != 0:
+                            errors.append(
+                                f"ostree ls failed: {ls_proc.stderr.strip()}"
+                            )
+                        else:
+                            listing = ls_proc.stdout
+                            required_patterns = (
+                                r"/files/bin/estisketch$",
+                                r"/files/lib/python3\.\d+/site-packages/EstiSketch/main\.py$",
+                                (
+                                    r"/files/lib/python3\.\d+/site-packages/"
+                                    r"EstiSketch/_native_3d.*\.so$"
+                                ),
+                                (
+                                    r"/files/lib/python3\.\d+/site-packages/"
+                                    r"EstiSketch/assets_3d/manifest\.json$"
+                                ),
+                                (
+                                    r"/files/lib/python3\.\d+/site-packages/"
+                                    r"EstiSketch/assets_3d/.+\.glb$"
+                                ),
+                                (
+                                    r"/files/lib/python3\.\d+/site-packages/"
+                                    r"EstiSketch/Resources/welcome_banner\.jpeg$"
+                                ),
+                                r"/files/lib/python3\.\d+/site-packages/numpy/__init__\.py$",
+                                r"/files/share/estisketch/RELEASE_NOTES\.md$",
+                                r"/files/share/estisketch/examples/.+\.(esk|xml)$",
+                                (
+                                    r"/files/share/applications/"
+                                    r"io\.github\.andyswings\.EstiSketch\.desktop$"
+                                ),
+                                (
+                                    r"/files/share/metainfo/"
+                                    r"io\.github\.andyswings\.EstiSketch\.metainfo\.xml$"
+                                ),
+                                (
+                                    r"/files/share/icons/hicolor/128x128/apps/"
+                                    r"io\.github\.andyswings\.EstiSketch\.png$"
+                                ),
+                                (
+                                    r"/files/share/icons/hicolor/256x256/apps/"
+                                    r"io\.github\.andyswings\.EstiSketch\.png$"
+                                ),
+                                (
+                                    r"/files/share/icons/hicolor/512x512/apps/"
+                                    r"io\.github\.andyswings\.EstiSketch\.png$"
+                                ),
+                            )
+                            for pattern in required_patterns:
+                                if not re.search(pattern, listing, re.MULTILINE):
+                                    errors.append(
+                                        "Flatpak bundle missing expected file matching "
+                                        f"'{pattern}'"
+                                    )
+
+    if run_smoke_test and shutil.which("flatpak") is not None:
+        runtime_ok = False
+        for scope_flag in ("--user", "--system"):
+            rt_proc = _run_cmd(["flatpak", "info", scope_flag, "org.gnome.Platform//50"])
+            if rt_proc.returncode == 0:
+                runtime_ok = True
+                break
+        if runtime_ok:
+            was_installed = (
+                _run_cmd(["flatpak", "info", "--user", app_id]).returncode == 0
+            )
+            inst_proc = _run_cmd(
+                ["flatpak", "install", "--user", "--reinstall", "-y", str(bundle_path)]
+            )
+            if inst_proc.returncode != 0:
+                errors.append(
+                    "Flatpak user install failed: "
+                    f"{inst_proc.stderr.strip() or inst_proc.stdout.strip()}"
+                )
+            else:
+                try:
+                    env = os.environ.copy()
+                    xvfb = shutil.which("xvfb-run") if not env.get("DISPLAY") else None
+                    ver_cmd = [
+                        "flatpak",
+                        "run",
+                        "--env=GDK_BACKEND=x11",
+                        "--env=GSK_RENDERER=cairo",
+                        "--env=GTK_A11Y=none",
+                        app_id,
+                        "--version",
+                    ]
+                    if xvfb:
+                        ver_cmd = [xvfb, "-a", *ver_cmd]
+                    ver_proc = _run_cmd(ver_cmd, env=env)
+                    if ver_proc.returncode != 0:
+                        errors.append(
+                            f"Flatpak --version failed ({ver_proc.returncode}): "
+                            f"{ver_proc.stderr.strip() or ver_proc.stdout.strip()}"
+                        )
+                    elif f"EstiSketch {expected_version}" not in ver_proc.stdout:
+                        errors.append(
+                            f"Flatpak --version output '{ver_proc.stdout.strip()}' "
+                            f"does not match 'EstiSketch {expected_version}'"
+                        )
+
+                    smoke_code = (
+                        "from pathlib import Path; "
+                        "import gi; gi.require_version('Gtk', '4.0'); "
+                        "from gi.repository import Gtk; "
+                        "import cairo, numpy; "
+                        "import EstiSketch; "
+                        "from EstiSketch import native_3d, sample_projects, welcome_content; "
+                        "assert native_3d.is_native_3d_available(), "
+                        "native_3d.native_3d_load_error(); "
+                        "pkg = Path(EstiSketch.__file__).resolve().parent; "
+                        "assert (pkg / 'assets_3d' / 'manifest.json').is_file(); "
+                        "assert welcome_content.find_release_notes_path() is not None; "
+                        "assert len(sample_projects.discover_sample_projects()) > 0; "
+                        "print('FLATPAK_SMOKE_OK')"
+                    )
+                    smoke_cmd = [
+                        "flatpak",
+                        "run",
+                        "--command=python3",
+                        "--env=GDK_BACKEND=x11",
+                        "--env=GSK_RENDERER=cairo",
+                        "--env=GTK_A11Y=none",
+                        app_id,
+                        "-c",
+                        smoke_code,
+                    ]
+                    if xvfb:
+                        smoke_cmd = [xvfb, "-a", *smoke_cmd]
+                    smoke_proc = _run_cmd(smoke_cmd, env=env)
+                    if smoke_proc.returncode != 0 or "FLATPAK_SMOKE_OK" not in smoke_proc.stdout:
+                        errors.append(
+                            "Flatpak runtime smoke test failed:\n"
+                            f"{smoke_proc.stdout}\n{smoke_proc.stderr}"
+                        )
+                finally:
+                    if not was_installed:
+                        _run_cmd(["flatpak", "uninstall", "--user", "-y", app_id])
 
     return errors
 
@@ -335,6 +649,7 @@ def verify_windows_installer(
 ) -> list[str]:
     """Validate a built Windows Constructor ``.exe`` installer."""
     errors: list[str] = []
+    exe_path = exe_path.resolve()
     if not exe_path.is_file():
         return [f"Windows installer not found: {exe_path}"]
     if exe_path.suffix.lower() != ".exe":
@@ -473,6 +788,7 @@ def run_preflight(
                     "--max-line-length=100",
                     "packaging/qa_packaging.py",
                     "packaging/build_deb.py",
+                    "packaging/build_flatpak.py",
                     "packaging/build_native_3d.py",
                     "src/EstiSketch/bug_report.py",
                     "src/EstiSketch/bug_report_capture.py",
@@ -553,6 +869,9 @@ def main(argv: list[str] | None = None) -> int:
         "--appimage", action="store_true", help="Build and verify Linux AppImage."
     )
     parser.add_argument(
+        "--flatpak", action="store_true", help="Build and verify Linux Flatpak bundle."
+    )
+    parser.add_argument(
         "--windows", action="store_true", help="Build and verify Windows .exe installer."
     )
     parser.add_argument(
@@ -562,6 +881,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--verify-deb", type=Path, help="Verify a specific .deb file.")
     parser.add_argument("--verify-appimage", type=Path, help="Verify a specific .AppImage file.")
+    parser.add_argument("--verify-flatpak", type=Path, help="Verify a specific .flatpak bundle.")
     parser.add_argument("--verify-windows", type=Path, help="Verify a specific Windows .exe file.")
     parser.add_argument(
         "--silent-install-windows",
@@ -583,9 +903,11 @@ def main(argv: list[str] | None = None) -> int:
             args.preflight,
             args.deb,
             args.appimage,
+            args.flatpak,
             args.windows,
             args.verify_deb,
             args.verify_appimage,
+            args.verify_flatpak,
             args.verify_windows,
         ]
     ):
@@ -696,6 +1018,58 @@ def main(argv: list[str] | None = None) -> int:
                             "appimage_verify",
                             "FAIL",
                             "No .AppImage artifact found in dist/",
+                        )
+                    )
+
+        if run_all or args.flatpak or args.verify_flatpak:
+            if sys.platform != "linux" and not args.verify_flatpak:
+                results.append(CheckResult("flatpak_qa", "SKIP", "Host OS is not Linux"))
+            else:
+                fp_target = args.verify_flatpak
+                if fp_target is None:
+                    if not args.skip_build:
+                        if any(shutil.which(t) is None for t in ("flatpak-builder", "flatpak")):
+                            results.append(
+                                CheckResult(
+                                    "flatpak_build",
+                                    "SKIP",
+                                    "flatpak/flatpak-builder not installed on host",
+                                )
+                            )
+                        else:
+                            fp_proc = _run_cmd(
+                                [sys.executable, str(REPO_ROOT / "packaging" / "build_flatpak.py")]
+                            )
+                            results.append(
+                                CheckResult(
+                                    name="flatpak_build",
+                                    status="PASS" if fp_proc.returncode == 0 else "FAIL",
+                                    details="packaging/build_flatpak.py",
+                                    errors=[]
+                                    if fp_proc.returncode == 0
+                                    else [fp_proc.stderr.strip() or fp_proc.stdout],
+                                )
+                            )
+                            created_paths.append(REPO_ROOT / "build_flatpak")
+                    bundles = sorted(dist_dir.glob("*.flatpak"))
+                    fp_target = bundles[-1] if bundles else None
+
+                if fp_target is not None:
+                    fp_errs = verify_flatpak_artifact(fp_target, expected_ver)
+                    results.append(
+                        CheckResult(
+                            name="flatpak_verify",
+                            status="PASS" if not fp_errs else "FAIL",
+                            details=str(fp_target.name),
+                            errors=fp_errs,
+                        )
+                    )
+                elif not any(r.name == "flatpak_build" and r.status == "SKIP" for r in results):
+                    results.append(
+                        CheckResult(
+                            "flatpak_verify",
+                            "FAIL",
+                            "No .flatpak bundle found in dist/",
                         )
                     )
 

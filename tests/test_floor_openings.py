@@ -14,8 +14,7 @@ from EstiSketch import config  # noqa: E402
 from EstiSketch.Canvas.canvas_area import CanvasArea  # noqa: E402
 from EstiSketch.Dialogs.layers_panel import LayersPanel  # noqa: E402
 from EstiSketch.Dialogs.properties_dock import PropertiesDock  # noqa: E402
-from EstiSketch.Printing.print_renderer import export_svg  # noqa: E402
-from EstiSketch.Printing.print_settings import PrintSettings  # noqa: E402
+from EstiSketch.basic_print import export_basic_pdf  # noqa: E402
 from EstiSketch.components import FloorOpening, Room, Stair  # noqa: E402
 from EstiSketch.geometry.room_holes import (  # noqa: E402
     OPENING_SOURCE_PREFIX,
@@ -242,9 +241,11 @@ def test_draw_scene_ghost_and_svg_export(tmp_path):
     canvas.current_opening_preview = (50.0, 50.0)
     canvas.draw_scene(cr, 1.0, 2.0, printing=False)
 
-    svg_path = tmp_path / "floor_opening.svg"
-    export_svg(canvas, PrintSettings(), str(svg_path))
-    assert svg_path.exists() and svg_path.stat().st_size > 200
+    pdf_path = tmp_path / "floor_opening.pdf"
+    export_basic_pdf(canvas, pdf_path)
+    assert pdf_path.exists()
+    assert pdf_path.read_bytes().startswith(b"%PDF-")
+    assert pdf_path.stat().st_size > 200
 
 
 def test_xml_save_and_open_roundtrip(tmp_path):

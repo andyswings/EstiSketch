@@ -1,0 +1,128 @@
+name: estisketch
+title: EstiSketch
+base: core24
+version: "1.0.0"
+summary: 2D/3D architectural drafting and floor-plan design tool
+description: |
+  EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation
+  tool designed for contractors, builders, and designers to draft multi-story
+  floor plans, inspect real-time 3D models, generate material takeoffs, and
+  produce scaled PDF and SVG construction prints.
+
+  Features include mitered straight and curved walls, parametric doors, windows,
+  stairs, roofs, cabinetry, a real-time OpenGL 3.3 3D viewport powered by a
+  native Rust engine, Blender live sync, Sweet Home 3D (.sh3d) interop, and
+  portable .esk project archives.
+license: MIT
+source-code: https://github.com/andyswings/EstiSketch
+issues: https://github.com/andyswings/EstiSketch/issues
+website: https://github.com/andyswings/EstiSketch
+icon: snap/gui/icon.png
+grade: stable
+confinement: strict
+
+slots:
+  dbus-estisketch:
+    interface: dbus
+    bus: session
+    name: io.github.andyswings.EstiSketch
+
+apps:
+  estisketch:
+    command: bin/estisketch
+    common-id: io.github.andyswings.EstiSketch
+    desktop: usr/share/applications/estisketch.desktop
+    # The gnome extension automatically bundles GTK 4, Libadwaita, GObject
+    # Introspection (gi), pycairo, Mesa/OpenGL drivers (mesa-2404), desktop
+    # portals, and plugs: desktop, desktop-legacy, gsettings, opengl, wayland, x11.
+    extensions: [gnome]
+    plugs:
+      - opengl
+      - home
+      - removable-media
+      - network
+    slots:
+      - dbus-estisketch
+
+parts:
+  estisketch:
+    plugin: nil
+    source: .
+    source-type: local
+    build-snaps:
+      - rustup/latest/stable
+    build-packages:
+      - build-essential
+      - pkg-config
+      - python3-dev
+      - python3-pip
+      - python3-venv
+    build-environment:
+      - PYO3_PYTHON: /usr/bin/python3
+      - PYO3_USE_ABI3_FORWARD_COMPATIBILITY: "1"
+      - PIP_DISABLE_PIP_VERSION_CHECK: "1"
+    override-build: |
+      set -euo pipefail
+      # Clear gnome-46-2404-sdk build env overrides that conflict with core24/rustup libc & Python 3.12
+      unset LD_LIBRARY_PATH PYTHONPATH
+      cd "${CRAFT_PART_SRC}"
+
+      # 1. Configure Rust stable toolchain via rustup (PyO3 0.29 requires rustc >= 1.83)
+      export RUSTUP_HOME="${CRAFT_PART_BUILD}/.rustup"
+      export CARGO_HOME="${CRAFT_PART_BUILD}/.cargo"
+      export CARGO_TARGET_DIR="${CRAFT_PART_BUILD}/cargo-target"
+      export PATH="${CARGO_HOME}/bin:/snap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:${PATH}"
+      rustup set profile minimal
+      rustup default stable
+
+      # 2. Compile EstiSketch Rust crates (estisketch_3d_core, estisketch_3d_gl, estisketch_3d_py)
+      rm -f src/EstiSketch/_native_3d*.so src/EstiSketch/_native_3d*.pyd src/EstiSketch/_native_3d*.dylib
+      /usr/bin/python3 packaging/build_native_3d.py
+
+      # 3. Install binary numpy and EstiSketch into a Python 3.12 venv at CRAFT_PART_INSTALL.
+      #    PyGObject (gi) and pycairo (cairo) are supplied by gnome-46-2404 via PYTHONPATH,
+      #    so --no-deps avoids building/shadowing duplicate GTK4 bindings.
+      /usr/bin/python3 -m venv "${CRAFT_PART_INSTALL}"
+      "${CRAFT_PART_INSTALL}/bin/pip" install \
+        --no-cache-dir --only-binary=:all: "numpy>=1.26,<3"
+      "${CRAFT_PART_INSTALL}/bin/pip" install \
+        --no-cache-dir --no-deps .
+      "${CRAFT_PART_INSTALL}/bin/pip" uninstall -y pip
+
+      # 4. Make the venv symlinks and launcher portable inside the snap runtime
+      sed -i '/^command = /d' "${CRAFT_PART_INSTALL}/pyvenv.cfg"
+      ln -sf /usr/bin/python3.12 "${CRAFT_PART_INSTALL}/bin/python3"
+      ln -sf python3 "${CRAFT_PART_INSTALL}/bin/python"
+      ln -sf python3 "${CRAFT_PART_INSTALL}/bin/python3.12"
+      cat > "${CRAFT_PART_INSTALL}/bin/estisketch" <<'EOF'
+      #!/bin/sh
+      SNAP_DIR="${SNAP:-$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)}"
+      exec "${SNAP_DIR}/bin/python3" -m EstiSketch.main "$@"
+      EOF
+      chmod 0755 "${CRAFT_PART_INSTALL}/bin/estisketch"
+
+      # 5. Bundle release notes and curated sample projects
+      install -Dm644 RELEASE_NOTES.md \
+        "${CRAFT_PART_INSTALL}/share/estisketch/RELEASE_NOTES.md"
+      install -d \
+        "${CRAFT_PART_INSTALL}/share/estisketch/examples/demo_houses" \
+        "${CRAFT_PART_INSTALL}/share/estisketch/examples/bathroom_remodel"
+      for f in examples/demo_houses/*.esk examples/demo_houses/*.xml; do
+        if [ -f "$f" ]; then
+          install -Dm644 "$f" "${CRAFT_PART_INSTALL}/share/estisketch/examples/demo_houses/"
+        fi
+      done
+      for f in examples/bathroom_remodel/*.esk examples/bathroom_remodel/*.xml; do
+        if [ -f "$f" ]; then
+          case "$(basename "$f")" in
+            Remodel_Option_7.esk) continue ;;
+          esac
+          install -Dm644 "$f" "${CRAFT_PART_INSTALL}/share/estisketch/examples/bathroom_remodel/"
+        fi
+      done
+
+      # 6. Install desktop entry derived from packaging/estisketch.desktop with snap icon path
+      install -Dm644 packaging/estisketch.desktop \
+        "${CRAFT_PART_INSTALL}/usr/share/applications/estisketch.desktop"
+      sed -i 's|^Icon=.*|Icon=${SNAP}/meta/gui/icon.png|' \
+        "${CRAFT_PART_INSTALL}/usr/share/applications/estisketch.desktop"

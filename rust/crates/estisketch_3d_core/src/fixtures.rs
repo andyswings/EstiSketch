@@ -9,12 +9,20 @@ use glam::{Vec2, Vec3};
 
 use crate::materials::{
     appliance_glass_material, chrome_material, concrete_material, fabric_linen_material,
-    fixture_material, glass_material, hardware_material, porcelain_material, stainless_material,
-    trim_material, upholstery_material, wood_furniture_material,
+    fixture_material, glass_material, hardware_material, light_diffuser_material,
+    porcelain_material, stainless_material, trim_material, upholstery_material,
+    vent_grille_material, wood_furniture_material,
 };
 use crate::mesh::{MaterialDef, MeshBuilder, MeshPart, PartFlags};
 use crate::scene_ir::FixtureIR;
 use crate::sinks::{kitchen_sink_specs, push_recessed_basin, push_sink_bowl};
+
+fn is_ceiling_mounted(symbol_type: &str) -> bool {
+    matches!(
+        symbol_type.to_lowercase().as_str(),
+        "recessed_light" | "recessed_light_wet" | "ceiling_light" | "exhaust_fan"
+    )
+}
 
 struct PartBag {
     primary: MeshBuilder,
@@ -23,10 +31,12 @@ struct PartBag {
     dark_glass: MeshBuilder,
     clear_glass: MeshBuilder,
     soft: MeshBuilder,
+    luminous: MeshBuilder,
     primary_mat: MaterialDef,
     accent_mat: MaterialDef,
     metal_mat: MaterialDef,
     soft_mat: MaterialDef,
+    luminous_mat: MaterialDef,
 }
 
 impl PartBag {
@@ -38,15 +48,20 @@ impl PartBag {
             dark_glass: MeshBuilder::new(),
             clear_glass: MeshBuilder::new(),
             soft: MeshBuilder::new(),
+            luminous: MeshBuilder::new(),
             primary_mat: fixture_material(&fx.symbol_type, fx.fill_color),
             accent_mat: trim_material(),
             metal_mat: chrome_material(),
             soft_mat: fabric_linen_material(),
+            luminous_mat: light_diffuser_material(),
         }
     }
 
     fn flush(self, fx: &FixtureIR, parts: &mut Vec<MeshPart>) {
-        let flags = PartFlags::default();
+        let flags = PartFlags {
+            is_roof_or_ceiling: is_ceiling_mounted(&fx.symbol_type),
+            is_wall: false,
+        };
         if let Some(p) = self.primary.into_part(
             &fx.id,
             "fixture",
@@ -107,6 +122,16 @@ impl PartBag {
         ) {
             parts.push(p);
         }
+        if let Some(p) = self.luminous.into_part(
+            &fx.id,
+            "fixture",
+            &fx.level_id,
+            "Diffuser",
+            flags,
+            self.luminous_mat,
+        ) {
+            parts.push(p);
+        }
     }
 }
 
@@ -114,9 +139,9 @@ impl PartBag {
 pub fn emit_procedural_fixture(fx: &FixtureIR, parts: &mut Vec<MeshPart>) {
     let origin = Vec3::new(fx.loc_m[0] as f32, fx.loc_m[1] as f32, fx.loc_m[2] as f32);
     let rot = fx.rot_z_rad as f32;
-    let w = (fx.width_m as f32).max(0.10);
-    let d = (fx.depth_m as f32).max(0.10);
-    let h = (fx.height_m as f32).max(0.08);
+    let w = (fx.width_m as f32).max(0.05);
+    let d = (fx.depth_m as f32).max(0.05);
+    let h = (fx.height_m as f32).max(0.02);
     let sym = fx.symbol_type.to_lowercase();
 
     let mut bag = PartBag::new(fx);
@@ -141,6 +166,19 @@ pub fn emit_procedural_fixture(fx: &FixtureIR, parts: &mut Vec<MeshPart>) {
         "water_heater" => build_water_heater(&mut bag, origin, rot, w, d, h),
         "furnace" => build_furnace(&mut bag, origin, rot, w, d, h),
         "air_conditioner" => build_ac_unit(&mut bag, origin, rot, w, d, h),
+        "recessed_light" | "recessed_light_wet" => build_recessed_light(
+            &mut bag,
+            fx,
+            origin,
+            rot,
+            w,
+            d,
+            h,
+            sym == "recessed_light_wet",
+        ),
+        "ceiling_light" => build_ceiling_light(&mut bag, fx, origin, rot, w, d, h),
+        "wall_sconce" => build_wall_sconce(&mut bag, fx, origin, rot, w, d, h),
+        "exhaust_fan" => build_exhaust_fan(&mut bag, fx, origin, rot, w, d, h),
         "sofa" | "loveseat" | "armchair" => build_seating(&mut bag, fx, origin, rot, w, d, h),
         "coffee_table" | "end_table" | "dining_table" => {
             build_table(&mut bag, fx, origin, rot, w, d, h, sym != "dining_table")
@@ -1402,5 +1440,237 @@ fn build_bookshelf(
                 Vec3::new(bw, d * 0.68, 0.22),
             );
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_recessed_light(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+    is_wet: bool,
+) {
+    bag.primary_mat = vent_grille_material(fx.fill_color);
+    let outer_r = 0.5 * w.min(d);
+    let trim_t = (h * 0.30).clamp(0.008, h * 0.45);
+    // Flush ceiling trim ring
+    bag.primary.push_cylinder(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, h - trim_t),
+        [outer_r, outer_r],
+        trim_t,
+        20,
+    );
+    // Recessed baffle housing
+    bag.accent.push_cylinder(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, h * 0.28),
+        [outer_r * 0.72, outer_r * 0.80],
+        (h * 0.72).max(0.006),
+        18,
+    );
+    if is_wet {
+        // Waterproof chrome gasket bezel + domed frosted lens
+        bag.metal.push_cylinder(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, h * 0.22),
+            [outer_r * 0.82, outer_r * 0.86],
+            (h * 0.48).max(0.006),
+            20,
+        );
+        bag.luminous.push_cylinder(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, 0.0),
+            [outer_r * 0.64, outer_r * 0.76],
+            (h * 0.42).max(0.006),
+            18,
+        );
+    } else {
+        // Recessed warm-white diffuser disk
+        bag.luminous.push_cylinder(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, h * 0.14),
+            [outer_r * 0.72, outer_r * 0.72],
+            (h * 0.24).max(0.006),
+            18,
+        );
+    }
+}
+
+fn build_ceiling_light(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.metal_mat = if fx.fill_color.is_some() {
+        vent_grille_material(fx.fill_color)
+    } else {
+        hardware_material()
+    };
+    let outer_r = 0.5 * w.min(d);
+    let canopy_t = (h * 0.22).clamp(0.012, h * 0.35);
+    // Brushed metal ceiling canopy
+    bag.metal.push_cylinder(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, h - canopy_t),
+        [outer_r * 0.92, outer_r * 0.96],
+        canopy_t,
+        20,
+    );
+    // Two-tier frosted glass drum / dome diffuser
+    let upper_h = (h * 0.46).max(0.012);
+    let lower_h = (h - canopy_t - upper_h - h * 0.12).max(0.010);
+    bag.luminous.push_cylinder(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, h - canopy_t - upper_h),
+        [outer_r * 0.84, outer_r * 0.90],
+        upper_h,
+        20,
+    );
+    bag.luminous.push_cylinder(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, h * 0.12),
+        [outer_r * 0.52, outer_r * 0.82],
+        lower_h,
+        20,
+    );
+    // Bottom finial cap
+    bag.metal.push_cylinder(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, 0.0),
+        [outer_r * 0.12, outer_r * 0.18],
+        (h * 0.14).max(0.008),
+        12,
+    );
+}
+
+fn build_wall_sconce(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.metal_mat = if fx.fill_color.is_some() {
+        vent_grille_material(fx.fill_color)
+    } else {
+        hardware_material()
+    };
+    let plate_d = (d * 0.16).clamp(0.012, 0.032);
+    // Wall backplate flush against +Y host wall
+    bag.metal.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, d * 0.5 - plate_d * 0.5, h * 0.5),
+        Vec3::new((w * 0.72).max(0.04), plate_d, (h * 0.56).max(0.04)),
+        0.004,
+    );
+    // Forward stem arm toward -Y
+    let shade_y = -d * 0.12;
+    let arm_len = ((d * 0.5 - plate_d) - shade_y).max(0.02);
+    bag.metal.push_oriented_box(
+        origin,
+        rot,
+        Vec3::new(0.0, shade_y + arm_len * 0.5, h * 0.34),
+        Vec3::new(
+            (w * 0.12).clamp(0.016, 0.032),
+            arm_len,
+            (h * 0.10).clamp(0.014, 0.028),
+        ),
+    );
+    // Frosted glass shade & lower socket collar
+    let shade_r = (w * 0.26).min(d * 0.34).max(0.03);
+    bag.metal.push_cylinder(
+        origin,
+        rot,
+        Vec3::new(0.0, shade_y, h * 0.08),
+        [shade_r * 0.55, shade_r * 0.65],
+        (h * 0.14).max(0.010),
+        16,
+    );
+    bag.luminous.push_cylinder(
+        origin,
+        rot,
+        Vec3::new(0.0, shade_y, h * 0.18),
+        [shade_r * 0.85, shade_r],
+        (h * 0.76).max(0.03),
+        18,
+    );
+}
+
+fn build_exhaust_fan(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.primary_mat = vent_grille_material(fx.fill_color);
+    let rim_t = (h * 0.42).clamp(0.010, h * 0.55);
+    // Flush square ceiling housing bezel
+    bag.primary.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, h - rim_t * 0.5),
+        Vec3::new(w, d, rim_t),
+        0.004,
+    );
+    // Recessed dark plenum interior behind louver slats
+    bag.dark_glass.push_oriented_box(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, h * 0.54),
+        Vec3::new(
+            (w - 0.036).max(0.03),
+            (d - 0.036).max(0.03),
+            (h * 0.36).max(0.008),
+        ),
+    );
+    // Perimeter grille frame strips + 6 intake louver slats
+    let frame_w = (w.min(d) * 0.08).clamp(0.012, 0.028);
+    let slat_h = (h * 0.32).max(0.008);
+    let slat_z = h * 0.24;
+    for sx in [-w * 0.5 + frame_w * 0.5, w * 0.5 - frame_w * 0.5] {
+        bag.primary.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(sx, 0.0, slat_z),
+            Vec3::new(frame_w, d, slat_h),
+        );
+    }
+    let inner_w = (w - 2.0 * frame_w).max(0.03);
+    let inner_d = (d - 2.0 * frame_w).max(0.03);
+    let slat_count = 6usize;
+    let step = inner_d / (slat_count as f32 + 1.0);
+    let slat_d = (step * 0.42).clamp(0.006, 0.016);
+    for i in 1..=slat_count {
+        let sy = -inner_d * 0.5 + (i as f32) * step;
+        bag.primary.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(0.0, sy, slat_z),
+            Vec3::new(inner_w, slat_d, slat_h),
+        );
     }
 }

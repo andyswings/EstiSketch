@@ -45,6 +45,28 @@ def is_esk_archive(filepath: str | Path) -> bool:
         return False
 
 
+def resolve_auto_upgrade_save_path(
+    filepath: str | Path,
+    *,
+    default_format: str = "esk",
+) -> tuple[str, bool]:
+    """Upgrade a legacy ``.xml`` save target to ``.esk`` unless XML is preferred.
+
+    Args:
+        filepath: Existing project path being saved.
+        default_format: Configured default format key (``"esk"`` or ``"xml"``).
+
+    Returns:
+        Tuple of ``(resolved_path, converted)`` where ``converted`` is True
+        when a legacy ``.xml`` path was upgraded to ``.esk``.
+    """
+    fmt = str(default_format or "esk").strip().lower()
+    p = Path(filepath)
+    if fmt != "xml" and p.suffix.lower() == ".xml":
+        return (str(p.with_suffix(".esk")), True)
+    return (str(filepath), False)
+
+
 def _sanitize_archive_relpath(rel_path: str) -> str:
     """Validate and normalize an internal archive POSIX path (blocking ``..`` or roots)."""
     cleaned = rel_path.replace("\\", "/").strip()

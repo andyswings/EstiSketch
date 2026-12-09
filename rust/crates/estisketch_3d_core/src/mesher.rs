@@ -762,6 +762,16 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
     }
 }
 
+fn quant_opt_color(c: Option<[f64; 3]>) -> Option<[u16; 3]> {
+    c.map(|rgb| {
+        [
+            (rgb[0].clamp(0.0, 1.0) * 1000.0).round() as u16,
+            (rgb[1].clamp(0.0, 1.0) * 1000.0).round() as u16,
+            (rgb[2].clamp(0.0, 1.0) * 1000.0).round() as u16,
+        ]
+    })
+}
+
 fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) {
     let mut roof_mb = MeshBuilder::new();
     let thick = (roof.thickness_m as f32).max(0.04);
@@ -856,7 +866,9 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
     }
 
     // Gable wall infills (stay visible when roofs are hidden since they belong to exterior walls)
-    let mut gables_by_lvl_finish: BTreeMap<(String, String), MeshBuilder> = BTreeMap::new();
+    type GableBucketKey = (String, String, Option<[u16; 3]>);
+    let mut gables_by_mat: BTreeMap<GableBucketKey, (MeshBuilder, Option<[f64; 3]>)> =
+        BTreeMap::new();
     for g in &roof.gable_infills {
         let a = Vec2::new(g.p_start_m[0] as f32, g.p_start_m[1] as f32);
         let b = Vec2::new(g.p_end_m[0] as f32, g.p_end_m[1] as f32);
@@ -880,12 +892,34 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
         } else {
             g.level_id.clone()
         };
-        let finish = if g.finish.is_empty() {
-            ext_finish.to_string()
+        let ext_fin = if g.finish.is_empty() {
+            ext_finish
         } else {
-            g.finish.clone()
+            &g.finish
         };
-        let mb = gables_by_lvl_finish.entry((lvl_id, finish)).or_default();
+        let ext_col = g.color;
+
+        let l_fin = if g.left_finish.is_empty() {
+            ext_fin
+        } else {
+            &g.left_finish
+        };
+        let l_col = if g.left_finish.is_empty() && g.left_color.is_none() {
+            ext_col
+        } else {
+            g.left_color
+        };
+
+        let r_fin = if g.right_finish.is_empty() {
+            ext_fin
+        } else {
+            &g.right_finish
+        };
+        let r_col = if g.right_finish.is_empty() && g.right_color.is_none() {
+            ext_col
+        } else {
+            g.right_color
+        };
 
         let l0 = Vec3::new(a.x, a.y, zb);
         let l1 = Vec3::new(b.x, b.y, zb);
@@ -894,14 +928,29 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
         let r1 = Vec3::new(b.x + n.x * t, b.y + n.y * t, zb);
         let rp = Vec3::new(pk.x + n.x * t, pk.y + n.y * t, zp);
 
-        mb.push_tri(l0, l1, lp, [[0.0, 0.0], [len, 0.0], [len * 0.5, zp - zb]]);
-        mb.push_tri(r1, r0, rp, [[len, 0.0], [0.0, 0.0], [len * 0.5, zp - zb]]);
-        mb.push_quad(r0, l0, lp, rp);
-        mb.push_quad(l1, r1, rp, lp);
-        mb.push_quad(r0, r1, l1, l0);
+        let left_entry = gables_by_mat
+            .entry((lvl_id.clone(), l_fin.to_string(), quant_opt_color(l_col)))
+            .or_insert_with(|| (MeshBuilder::new(), l_col));
+        left_entry
+            .0
+            .push_tri(l0, l1, lp, [[0.0, 0.0], [len, 0.0], [len * 0.5, zp - zb]]);
+
+        let right_entry = gables_by_mat
+            .entry((lvl_id.clone(), r_fin.to_string(), quant_opt_color(r_col)))
+            .or_insert_with(|| (MeshBuilder::new(), r_col));
+        right_entry
+            .0
+            .push_tri(r1, r0, rp, [[len, 0.0], [0.0, 0.0], [len * 0.5, zp - zb]]);
+
+        let edge_entry = gables_by_mat
+            .entry((lvl_id, ext_fin.to_string(), quant_opt_color(ext_col)))
+            .or_insert_with(|| (MeshBuilder::new(), ext_col));
+        edge_entry.0.push_quad(r0, l0, lp, rp);
+        edge_entry.0.push_quad(l1, r1, rp, lp);
+        edge_entry.0.push_quad(r0, r1, l1, l0);
     }
 
-    for ((lvl_id, finish), mb) in gables_by_lvl_finish {
+    for ((lvl_id, finish, _col_key), (mb, color)) in gables_by_mat {
         if let Some(p) = mb.into_part(
             &roof.id,
             "roof",
@@ -911,7 +960,7 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
                 is_roof_or_ceiling: false,
                 is_wall: true,
             },
-            wall_finish_material(&finish, None),
+            wall_finish_material(&finish, color),
         ) {
             parts.push(p);
         }
@@ -943,6 +992,11 @@ fn emit_rim_band_mesh(rim: &RimBandIR, ext_finish: &str, parts: &mut Vec<MeshPar
     let z_bot = rim.z_bottom_m as f32;
     let z_top = z_bot + (rim.height_m as f32).max(0.02);
     mb.push_extruded_polygon(&rim.footprint_m, &[], z_bot, z_top);
+    let fin = if rim.finish.is_empty() {
+        ext_finish
+    } else {
+        &rim.finish
+    };
     if let Some(p) = mb.into_part(
         &rim.id,
         "rim_band",
@@ -952,7 +1006,7 @@ fn emit_rim_band_mesh(rim: &RimBandIR, ext_finish: &str, parts: &mut Vec<MeshPar
             is_roof_or_ceiling: false,
             is_wall: true,
         },
-        wall_finish_material(ext_finish, None),
+        wall_finish_material(fin, rim.color),
     ) {
         parts.push(p);
     }
@@ -1432,6 +1486,11 @@ mod tests {
                     thickness_m: 0.14,
                     finish: "Siding".into(),
                     level_id: "lvl_1".into(),
+                    color: None,
+                    left_finish: String::new(),
+                    right_finish: String::new(),
+                    left_color: None,
+                    right_color: None,
                 }],
             }],
             footers: vec![FooterIR {
@@ -1447,6 +1506,8 @@ mod tests {
                 footprint_m: vec![[-3.0, -2.0], [3.0, -2.0], [3.0, -1.86], [-3.0, -1.86]],
                 z_bottom_m: -0.25,
                 height_m: 0.25,
+                finish: String::new(),
+                color: None,
             }],
             stairs: vec![StairIR {
                 id: "stair_1".into(),
@@ -1741,6 +1802,11 @@ mod tests {
             "water_heater",
             "furnace",
             "air_conditioner",
+            "recessed_light",
+            "recessed_light_wet",
+            "ceiling_light",
+            "wall_sconce",
+            "exhaust_fan",
             "sofa",
             "loveseat",
             "armchair",
@@ -1862,6 +1928,110 @@ mod tests {
             has_left_wall_bs,
             "missing -X wall backsplash on corner sink/cabinet"
         );
+    }
+
+    #[test]
+    fn lighting_and_exhaust_fan_ceiling_flags_and_bounds() {
+        let mut scene = rich_scene();
+        scene.walls.clear();
+        scene.openings.clear();
+        scene.rooms.clear();
+        scene.roofs.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.stairs.clear();
+        let specs = [
+            (
+                "fx_rec",
+                "recessed_light",
+                0.1524,
+                0.1524,
+                0.0508,
+                2.3876,
+                true,
+            ),
+            (
+                "fx_wet",
+                "recessed_light_wet",
+                0.1524,
+                0.1524,
+                0.0508,
+                2.3876,
+                true,
+            ),
+            (
+                "fx_ceil",
+                "ceiling_light",
+                0.3556,
+                0.3556,
+                0.1143,
+                2.3241,
+                true,
+            ),
+            (
+                "fx_fan",
+                "exhaust_fan",
+                0.2540,
+                0.2540,
+                0.0635,
+                2.3749,
+                true,
+            ),
+            (
+                "fx_sc",
+                "wall_sconce",
+                0.2540,
+                0.1524,
+                0.2032,
+                1.7272,
+                false,
+            ),
+        ];
+        scene.fixtures = specs
+            .iter()
+            .map(|(id, sym, w, d, h, z, _)| crate::scene_ir::FixtureIR {
+                id: (*id).into(),
+                level_id: "lvl_1".into(),
+                symbol_type: (*sym).into(),
+                category: "lighting_ventilation".into(),
+                loc_m: [0.0, 0.0, *z],
+                rot_z_rad: 0.0,
+                width_m: *w,
+                depth_m: *d,
+                height_m: *h,
+                has_countertop: false,
+                countertop_overhang_m: 0.0,
+                countertop_thickness_m: 0.038,
+                countertop_material: "quartz".into(),
+                has_backsplash: false,
+                fill_color: None,
+                countertop_color: None,
+            })
+            .collect();
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
+        let built = build_scene_mesh(&state);
+
+        for (id, _sym, _w, _d, h, z, expect_ceil) in specs {
+            let entity_parts: Vec<_> = built.parts.iter().filter(|p| p.entity_id == id).collect();
+            assert!(!entity_parts.is_empty(), "missing mesh parts for {id}");
+            for p in entity_parts {
+                assert_eq!(
+                    p.is_roof_or_ceiling, expect_ceil,
+                    "wrong ceiling flag on {id}"
+                );
+                for v in &p.vertices {
+                    assert!(
+                        v.pos[2] >= (z as f32) - 1e-4 && v.pos[2] <= (z + h) as f32 + 1e-4,
+                        "{id} vertex z={} out of [{}, {}]",
+                        v.pos[2],
+                        z,
+                        z + h
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -2297,6 +2467,11 @@ mod tests {
                     thickness_m: 0.14,
                     finish: "Drywall".into(),
                     level_id: "lvl_2".into(),
+                    color: None,
+                    left_finish: String::new(),
+                    right_finish: String::new(),
+                    left_color: None,
+                    right_color: None,
                 }],
             }],
             footers: vec![],
@@ -2544,5 +2719,59 @@ mod tests {
             guard.z_max_m,
             &filter_l1,
         ));
+    }
+
+    #[test]
+    fn gable_infill_inherits_wall_side_finishes_and_colors() {
+        let mut scene = rich_scene();
+        scene.roofs[0].gable_infills = vec![GableInfillIR {
+            p_start_m: [-3.0, -2.0],
+            p_end_m: [-3.0, 2.0],
+            p_peak_m: [-3.0, 0.0],
+            z_base_m: 2.4384,
+            z_peak_m: 3.6,
+            thickness_m: 0.14,
+            finish: "Hardie Lap Siding".into(),
+            level_id: "lvl_1".into(),
+            color: Some([0.45, 0.65, 0.88]),
+            left_finish: "Drywall".into(),
+            right_finish: "Hardie Lap Siding".into(),
+            left_color: None,
+            right_color: Some([0.45, 0.65, 0.88]),
+        }];
+        scene.rim_bands[0].finish = "Hardie Lap Siding".into();
+        scene.rim_bands[0].color = Some([0.45, 0.65, 0.88]);
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
+        let built = build_scene_mesh(&state);
+
+        let infills: Vec<&MeshPart> = built
+            .parts
+            .iter()
+            .filter(|p| p.entity_kind == "roof" && p.sub_part == "GableInfill")
+            .collect();
+        let siding_infill = infills
+            .iter()
+            .find(|p| p.material.name == "Hardie Lap Siding")
+            .expect("siding gable infill part");
+        assert!((siding_infill.material.base_color[0] - 0.45).abs() < 1e-4);
+        assert!((siding_infill.material.base_color[1] - 0.65).abs() < 1e-4);
+        assert!((siding_infill.material.base_color[2] - 0.88).abs() < 1e-4);
+
+        let drywall_infill = infills
+            .iter()
+            .find(|p| p.material.name == "Drywall")
+            .expect("interior drywall gable infill face");
+        assert!((drywall_infill.material.base_color[0] - 0.91).abs() < 1e-2);
+
+        let rim = built
+            .parts
+            .iter()
+            .find(|p| p.entity_kind == "rim_band" && p.sub_part == "RimBand")
+            .expect("rim band part");
+        assert_eq!(rim.material.name, "Hardie Lap Siding");
+        assert!((rim.material.base_color[0] - 0.45).abs() < 1e-4);
+        assert!((rim.material.base_color[2] - 0.88).abs() < 1e-4);
     }
 }

@@ -355,6 +355,38 @@ class EditEventsMixin:
             self.queue_draw()
             return
 
+        # Handle interactive ObjectGroup scaling
+        if getattr(self, "scaling_group", None):
+            curr_dev_x = self.drag_start_x + offset_x
+            curr_dev_y = self.drag_start_y + offset_y
+            px, py = self._scaling_group_pivot
+            curr_model = self.device_to_model(curr_dev_x, curr_dev_y, pixels_per_inch)
+            curr_dist = math.hypot(curr_model[0] - px, curr_model[1] - py)
+            start_dist = max(1e-3, float(getattr(self, "_scaling_group_start_dist", 1.0)))
+            target_factor = max(0.05, min(20.0, curr_dist / start_dist))
+            try:
+                from gi.repository import Gdk
+                event = gesture.get_current_event()
+                state = event.get_modifier_state() if hasattr(event, "get_modifier_state") else event.state
+                if state & Gdk.ModifierType.SHIFT_MASK:
+                    target_factor = max(0.05, round(target_factor / 0.05) * 0.05)
+            except Exception:
+                pass
+            last_factor = float(getattr(self, "_scaling_group_last_factor", 1.0))
+            delta_factor = target_factor / last_factor
+            if abs(delta_factor - 1.0) > 1e-5:
+                if self.scale_group(
+                    self.scaling_group,
+                    delta_factor,
+                    delta_factor,
+                    pivot=self._scaling_group_pivot,
+                    save_undo=False,
+                ):
+                    self._scaling_group_last_factor = target_factor
+                    self._scaling_group_current_factor = target_factor
+            self.queue_draw()
+            return
+
         # Handle ObjectGroup unit dragging
         if getattr(self, "dragging_group", None):
             if not getattr(self, "_group_drag_moved", True):

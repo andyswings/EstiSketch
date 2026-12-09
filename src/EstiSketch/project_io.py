@@ -961,10 +961,16 @@ def load_project_xml_root(
     # Restore active level ID
     active_level_id = _get_attr_text(root, "active_level_id", "")
     if hasattr(canvas, 'active_level_id'):
-        if active_level_id:
+        levels = getattr(canvas, 'levels', None)
+        valid_level_ids = (
+            {getattr(lv, 'id', '') for lv in levels}
+            if isinstance(levels, list)
+            else set()
+        )
+        if active_level_id and (not valid_level_ids or active_level_id in valid_level_ids):
             canvas.active_level_id = active_level_id
-        elif canvas.levels:
-            canvas.active_level_id = canvas.levels[0].id
+        elif isinstance(levels, list) and levels:
+            canvas.active_level_id = levels[0].id
 
     # --- Restore Layers ---
     layers_elem = root.find("Layers")
@@ -984,10 +990,17 @@ def load_project_xml_root(
             if hasattr(canvas, 'layers'):
                 canvas.layers.append(layer)
 
-    # Restore active layer ID
+    # Restore active layer ID and ensure it is valid/visible on the active level
+    if hasattr(canvas, "show_all_levels") and isinstance(
+        getattr(canvas, "show_all_levels", None), bool
+    ):
+        canvas.show_all_levels = False
     active_layer_id = _get_attr_text(root, "active_layer_id", "")
     if hasattr(canvas, 'active_layer_id'):
         canvas.active_layer_id = active_layer_id
+    has_ensure = callable(getattr(canvas, "_ensure_valid_active_layer", None))
+    if has_ensure and isinstance(getattr(canvas, "layers", None), list):
+        canvas._ensure_valid_active_layer()
 
     # --- Restore Wall Sets ---
     walls_elem = root.find("WallSets")

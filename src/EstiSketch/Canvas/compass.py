@@ -130,4 +130,6 @@ def draw_north_arrow(
         cr.move_to(lx, ly)
         cr.show_text(deg_text)
 
+    # Clear leftover current point from show_text() so subsequent overlays do not connect to it.
+    cr.new_path()
     cr.restore()

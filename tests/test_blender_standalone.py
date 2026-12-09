@@ -24,7 +24,7 @@ from EstiSketch.native_3d import is_native_3d_available
 from EstiSketch.project_io import open_project
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-HOUSE1 = REPO_ROOT / "examples" / "demo_houses" / "house1_gable_2bed_1_5bath_1200sqft.xml"
+HOUSE1 = REPO_ROOT / "tests" / "fixtures" / "house1_gable_2bed_1_5bath_1200sqft.xml"
 
 
 def test_config_default_blender_asset_source() -> None:
@@ -86,10 +86,13 @@ def test_export_standalone_blender_bundle(tmp_path: Path) -> None:
 
 
 _STANDALONE_PROBE = r'''
-import json, os, sys
+import json, math, os, sys
 sys.path.insert(0, {src!r})
 import bpy
 from EstiSketch.blender_bridge import estisketch_to_blender as etb
+
+manifest_doc = json.loads(open({manifest!r}, encoding="utf-8").read())
+entities_meta = manifest_doc.get("entities", {{}})
 
 stats = etb.build_standalone_in_blender(
     glb_path={glb!r},
@@ -100,6 +103,31 @@ stats = etb.build_standalone_in_blender(
 )
 fx_objs = [o for o in bpy.data.objects if str(o.get("ESTISKETCH_ID", "")).startswith("fixture-")]
 assert fx_objs, "Expected imported fixture objects with ESTISKETCH_ID"
+
+rotated_checked = 0
+for o in fx_objs:
+    eid = str(o.get("ESTISKETCH_ID", ""))
+    assert o.rotation_mode == "XYZ", f"{{o.name}} stayed in {{o.rotation_mode}}"
+    exp_rot = float(entities_meta[eid]["rot_z_rad"])
+    got_rot = float(o.matrix_world.to_euler("XYZ").z)
+    # Compare shortest angular distance modulo 2*pi
+    ang_err = abs(math.atan2(math.sin(got_rot - exp_rot), math.cos(got_rot - exp_rot)))
+    assert ang_err < 1e-4, f"{{o.name}} rot mismatch: got={{got_rot}} exp={{exp_rot}}"
+    if abs(math.sin(exp_rot)) > 0.1 or math.cos(exp_rot) < 0.0:
+        rotated_checked += 1
+assert rotated_checked >= 5, f"Expected >=5 rotated fixtures, saw {{rotated_checked}}"
+
+# Ensure vertex world-space bounds after _recenter_movable_object still align with
+# the raw glTF import mesh before recentering.
+target_rot_fx = next(
+    o for o in fx_objs
+    if abs(math.sin(float(entities_meta[str(o["ESTISKETCH_ID"])]["rot_z_rad"]))) > 0.5
+)
+target_rot_id = str(target_rot_fx["ESTISKETCH_ID"])
+world_pts = [target_rot_fx.matrix_world @ v.co for v in target_rot_fx.data.vertices]
+rot_world_min = [min(p[i] for p in world_pts) for i in range(3)]
+rot_world_max = [max(p[i] for p in world_pts) for i in range(3)]
+
 target_fx = fx_objs[0]
 target_id = target_fx["ESTISKETCH_ID"]
 orig_x = float(target_fx.location.x)
@@ -110,11 +138,28 @@ bpy.context.active_object.name = "UserAddedCube"
 bpy.ops.wm.save_mainfile()
 
 delta_path = os.path.join({sync!r}, "delta.esk-delta.zip")
+upgraded_mats = [m.name for m in bpy.data.materials if m.get("estisketch_procedural")]
+linked_base_mats = [
+    m.name
+    for m in bpy.data.materials
+    if m.get("estisketch_procedural")
+    and m.node_tree
+    and any(
+        n.type == "BSDF_PRINCIPLED" and n.inputs["Base Color"].is_linked
+        for n in m.node_tree.nodes
+    )
+]
 out = {{
     "stats": stats,
     "target_id": target_id,
+    "target_rot_id": target_rot_id,
+    "rot_world_min": rot_world_min,
+    "rot_world_max": rot_world_max,
+    "rotated_checked": rotated_checked,
     "delta_exists": os.path.isfile(delta_path),
     "fx_count": len(fx_objs),
+    "upgraded_mats": upgraded_mats,
+    "linked_base_mats": linked_base_mats,
 }}
 print("STANDALONE_PROBE_JSON" + json.dumps(out))
 '''
@@ -163,8 +208,31 @@ def test_blender_factory_startup_standalone_without_hb5_and_live_sync(
     assert out["stats"]["backend"] == "estisketch"
     assert out["stats"]["hb5_fallback"] is (asset_source == "hb5")
     assert out["stats"]["entities"] >= 20
+    assert out["stats"]["materials_upgraded"] >= 5
+    assert len(out["upgraded_mats"]) >= 5
+    assert len(out["linked_base_mats"]) >= 3
     assert out["fx_count"] >= 10
+    assert out["rotated_checked"] >= 5
     assert out["delta_exists"] is True
+
+    # Compare the rotated fixture's Blender world bounding box directly against
+    # EstiSketch's rotated world footprint in meters so we prove vertices are rotated too.
+    rot_fx = next(f for f in canvas.fixtures if f.identifier == out["target_rot_id"])
+    manifest_data = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    cx_in, cy_in = manifest_data["plan_center_in"]
+    inch_to_m = float(manifest_data["inch_to_m"])
+    corners_m = [
+        ((wx - cx_in) * inch_to_m, -(wy - cy_in) * inch_to_m)
+        for wx, wy in rot_fx.world_corners(include_overhang=True)
+    ]
+    exp_min_x = min(c[0] for c in corners_m)
+    exp_max_x = max(c[0] for c in corners_m)
+    exp_min_y = min(c[1] for c in corners_m)
+    exp_max_y = max(c[1] for c in corners_m)
+    assert out["rot_world_min"][0] >= exp_min_x - 0.15
+    assert out["rot_world_max"][0] <= exp_max_x + 0.15
+    assert out["rot_world_min"][1] >= exp_min_y - 0.15
+    assert out["rot_world_max"][1] <= exp_max_y + 0.15
 
     delta_zip = sync_dir / "delta.esk-delta.zip"
     with zipfile.ZipFile(delta_zip) as zf:

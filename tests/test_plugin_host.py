@@ -17,7 +17,7 @@ from EstiSketch import config  # noqa: E402
 from EstiSketch.Canvas.canvas_area import CanvasArea  # noqa: E402
 from EstiSketch.Dialogs.settings_ui import create_settings_dialog  # noqa: E402
 from EstiSketch.esk_archive import save_esk_project  # noqa: E402
-from EstiSketch.file_menu import create_file_menu  # noqa: E402
+from EstiSketch.file_menu import create_header_menus  # noqa: E402
 from EstiSketch.measurement_utils import format_ft_in  # noqa: E402
 from EstiSketch.plugins import (  # noqa: E402
     PLUGIN_API_VERSION,
@@ -265,8 +265,8 @@ def test_toolbar_file_menu_and_settings_free_vs_plugin_registration() -> None:
         section="tools",
         order=5,
     )
-    menu_btn = create_file_menu(app, plugin_items=[plugin_item])
-    popover = menu_btn.get_popover()
+    menus = create_header_menus(app, plugin_items=[plugin_item])
+    popover = menus.tools_button.get_popover()
     assert isinstance(popover, Gtk.PopoverMenu)
     actions = _extract_menu_actions(popover.get_menu_model())
     assert "app.pro_sample" in actions

@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.andyswings.EstiSketch</id>
+  <name>EstiSketch</name>
+  <summary>2D/3D architectural drafting and floor-plan design tool</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+
+  <developer id="io.github.andyswings">
+    <name>Andrew Sharon</name>
+  </developer>
+
+  <description>
+    <p>
+      EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation
+      tool designed for contractors, builders, and designers to draft multi-story
+      floor plans, inspect real-time 3D models, generate material takeoffs, and
+      produce scaled PDF and SVG construction prints.
+    </p>
+    <ul>
+      <li>2D floor-plan drafting with mitered straight and curved walls, rooms, slabs, and footers</li>
+      <li>Real-time OpenGL 3.3 3D viewport with interactive picking, shadows, SSAO, and Blender live sync</li>
+      <li>Parametric doors, windows, stairs, roof solver, cabinetry, and 3D fixture catalog</li>
+      <li>Material takeoff calculations, Sweet Home 3D (.sh3d) import/export, and scaled PDF/SVG printing</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.andyswings.EstiSketch.desktop</launchable>
+
+  <url type="homepage">https://github.com/andyswings/EstiSketch</url>
+  <url type="bugtracker">https://github.com/andyswings/EstiSketch/issues</url>
+  <url type="vcs-browser">https://github.com/andyswings/EstiSketch</url>
+
+  <content_rating type="oars-1.1" />
+
+  <categories>
+    <category>Graphics</category>
+    <category>2DGraphics</category>
+    <category>3DGraphics</category>
+    <category>Engineering</category>
+  </categories>
+
+  <keywords>
+    <keyword>floorplan</keyword>
+    <keyword>architecture</keyword>
+    <keyword>drafting</keyword>
+    <keyword>3d</keyword>
+    <keyword>cad</keyword>
+    <keyword>estimator</keyword>
+  </keywords>
+
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+
+  <releases>
+    <release version="1.0.0" date="2026-12-08">
+      <description>
+        <p>
+          EstiSketch 1.0.0 public release featuring complete 2D architectural drafting,
+          real-time native Rust/OpenGL 3.3 3D viewport with non-modal HUD controls, Blender
+          live sync, Sweet Home 3D (.sh3d) interop, material takeoffs, fit-to-page PDF
+          printing, and open-core add-on support.
+        </p>
+      </description>
+    </release>
+    <release version="0.7.0-beta" date="2026-12-06">
+      <description>
+        <p>
+          Added startup splash screen and responsive Welcome Panel, open-core plugin host API
+          with live Add-on Manager, unified 2D toolbar and compact 3D HUD, Blender sRGB-linear
+          material fidelity, wall hover clear-space readouts, native lighting symbols, and
+          built-in fit-to-page PDF printing.
+        </p>
+      </description>
+    </release>
+    <release version="0.6.0-beta" date="2026-12-02">
+      <description>
+        <p>
+          Added single-pitch shed and porch roofs, two-finger touchpad and pinch-to-zoom across
+          2D and 3D views, full 2D wall corner mitering, 15 procedural floor patterns, and
+          stairwell guardrail controls.
+        </p>
+      </description>
+    </release>
+    <release version="0.5.0-beta" date="2026-12-01">
+      <description>
+        <p>
+          Introduced the native Rust and OpenGL 3.3 real-time 3D viewport, portable .esk ZIP
+          archives, one-click Blender live sync, and Sweet Home 3D interop.
+        </p>
+      </description>
+    </release>
+  </releases>
+</component>

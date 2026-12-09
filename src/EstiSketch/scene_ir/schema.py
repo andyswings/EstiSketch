@@ -159,6 +159,11 @@ class GableInfillIR:
     thickness_m: float
     finish: str
     level_id: str = ""
+    color: RgbColor | None = None
+    left_finish: str = ""
+    right_finish: str = ""
+    left_color: RgbColor | None = None
+    right_color: RgbColor | None = None
 
 
 @dataclass
@@ -193,6 +198,8 @@ class RimBandIR:
     footprint_m: list[Point2D]
     z_bottom_m: float
     height_m: float
+    finish: str = ""
+    color: RgbColor | None = None
 
 
 @dataclass

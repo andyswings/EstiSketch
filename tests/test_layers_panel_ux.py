@@ -148,3 +148,53 @@ def test_open_project_syncs_layers_panel_count_badges():
     expected_count = len(c.get_objects_by_layer_id(loaded_layer_id))
     assert expected_count > 0
     assert panel.layer_count_buttons[loaded_layer_id].get_label() == f"({expected_count})"
+
+
+def test_objects_list_checkbox_selection_does_not_rebuild_or_jump_scroll():
+    c = _make_canvas()
+    lid = c.layers[0].id
+    walls = [
+        Wall(
+            (0.0, float(i * 20)),
+            (100.0, float(i * 20)),
+            width=5.5,
+            height=96.0,
+            identifier=f"w-{i}",
+            custom_name=f"Wall {i:02d}",
+            layer_id=lid,
+        )
+        for i in range(15)
+    ]
+    c.wall_sets = [walls]
+
+    panel = LayersPanel(c)
+    panel.objects_tab_btn.set_active(True)
+    panel.refresh_objects_list()
+
+    initial_rows = _children(panel.all_objects_box)
+    target_wall = walls[10]
+    target_chk = panel._object_select_checks[id(target_wall)][1]
+
+    # Simulate a scrolled-down Objects viewport
+    adj = panel.obj_scroll.get_vadjustment()
+    adj.configure(350.0, 0.0, 1200.0, 16.0, 160.0, 200.0)
+    assert adj.get_value() == pytest.approx(350.0)
+
+    # Toggle selection checkbox ON and OFF -> rows stay identical and scroll stays put
+    target_chk.set_active(True)
+    assert len(c.selected_items) == 1 and c.selected_items[0]["object"] is target_wall
+    assert _children(panel.all_objects_box) == initial_rows
+    assert panel._object_select_checks[id(target_wall)][1] is target_chk
+    assert adj.get_value() == pytest.approx(350.0)
+
+    target_chk.set_active(False)
+    assert c.selected_items == []
+    assert _children(panel.all_objects_box) == initial_rows
+    assert adj.get_value() == pytest.approx(350.0)
+
+    # Canvas-originated selection-changed syncs checkboxes in-place without resetting scroll
+    c.selected_items = [{"type": "wall", "object": walls[12]}]
+    c.emit("selection-changed", c.selected_items)
+    assert panel._object_select_checks[id(walls[12])][1].get_active() is True
+    assert _children(panel.all_objects_box) == initial_rows
+    assert adj.get_value() == pytest.approx(350.0)

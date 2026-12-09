@@ -26,6 +26,23 @@ bl_info = {
 _IGNORED_TYPES = frozenset({"CAMERA", "LIGHT", "EMPTY", "SPEAKER", "LIGHT_PROBE"})
 
 
+def _object_rot_z(obj: object) -> float:
+    """Return Z rotation in **radians** regardless of Blender ``rotation_mode``."""
+    mode = str(getattr(obj, "rotation_mode", "XYZ") or "XYZ").upper()
+    if mode == "QUATERNION":
+        quat = getattr(obj, "rotation_quaternion", None)
+        to_euler = getattr(quat, "to_euler", None)
+        if callable(to_euler):
+            return float(to_euler("XYZ")[2])
+    elif mode == "AXIS_ANGLE":
+        mb = getattr(obj, "matrix_basis", None)
+        to_euler = getattr(mb, "to_euler", None)
+        if callable(to_euler):
+            return float(to_euler("XYZ")[2])
+    rot = getattr(obj, "rotation_euler", (0.0, 0.0, 0.0))
+    return float(rot[2])
+
+
 def _object_mesh_hash(obj: object) -> str:
     """Deterministic hash of local mesh vertex coordinates in millimeters."""
     mesh = getattr(obj, "data", None)
@@ -59,7 +76,6 @@ def export_delta_bundle_from_blender(output_zip: str | Path) -> Path:
         if hasattr(obj, "get"):
             est_id = str(obj.get("estisketch_id") or obj.get("ESTISKETCH_ID") or "")
         loc = getattr(obj, "location", (0.0, 0.0, 0.0))
-        rot = getattr(obj, "rotation_euler", (0.0, 0.0, 0.0))
         scale = getattr(obj, "scale", (1.0, 1.0, 1.0))
 
         entry: dict[str, object] = {
@@ -67,7 +83,7 @@ def export_delta_bundle_from_blender(output_zip: str | Path) -> Path:
             "blender_type": obj_type,
             "estisketch_id": est_id,
             "loc_m": [float(loc[0]), float(loc[1]), float(loc[2])],
-            "rot_z_rad": float(rot[2]),
+            "rot_z_rad": _object_rot_z(obj),
             "scale": [float(scale[0]), float(scale[1]), float(scale[2])],
             "mesh_hash": _object_mesh_hash(obj),
         }

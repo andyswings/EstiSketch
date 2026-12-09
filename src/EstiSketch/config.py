@@ -40,6 +40,9 @@ def get_plugins_dir(config_dir: str | Path | None = None) -> Path:
 # Use platform-appropriate writable config directory for user settings
 CONFIG_DIR = get_config_dir()
 CONFIG_FILE = os.path.join(CONFIG_DIR, "settings.json")
+DEFAULT_ADDON_REGISTRY_URL = (
+    "https://raw.githubusercontent.com/andrewr34/EstiSketch-Addons/main/registry.json"
+)
 
 DEFAULT_SETTINGS = {
     "WINDOW_TITLE": "EstiSketch",
@@ -113,11 +116,15 @@ DEFAULT_SETTINGS = {
     "MAX_RECENT_FILES": 6,
     "POLYLINE_TYPE": "solid",
     "SHOW_PROPERTIES_PANEL": True,
+    "SHOW_SPLASH_SCREEN": True,
+    "SHOW_WELCOME_PANEL": True,
     "LAYERS_PROPERTIES_SPLIT": 200,
     "JOINT_SNAP_TOLERANCE": 1,
     "LAYER_FOCUS_MODE": False,
     "BLENDER_EXECUTABLE": "",
     "BLENDER_ASSET_SOURCE": "estisketch",
+    "ADDON_REGISTRY_URL": DEFAULT_ADDON_REGISTRY_URL,
+    "DISABLED_PLUGINS": [],
     "DEBUG": False
 }
 

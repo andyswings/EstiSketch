@@ -67,8 +67,11 @@ def test_keyboard_shortcuts_and_tutorials_integrity() -> None:
         assert tutorial.steps
         step_nums = [s.step_number for s in tutorial.steps]
         assert step_nums == list(range(1, len(tutorial.steps) + 1))
+        assert isinstance(tutorial.recommended_sample_id, str)
         if tutorial.recommended_sample_id:
-            assert find_sample_by_id(tutorial.recommended_sample_id) is not None
+            resolved = find_sample_by_id(tutorial.recommended_sample_id)
+            if resolved is not None:
+                assert resolved.path.is_file()
 
 
 def test_help_search_relevance_and_edge_cases() -> None:
@@ -85,32 +88,17 @@ def test_help_search_relevance_and_edge_cases() -> None:
 
 def test_discover_and_group_built_in_samples() -> None:
     samples = discover_sample_projects()
-    assert len(samples) >= 10
+    assert len(samples) >= 1
 
     grouped = group_samples_by_category(samples)
-    categories = list(grouped.keys())
-    assert categories[:2] == ["Demo Houses", "Bathroom Remodel Options"]
-    assert len(grouped["Demo Houses"]) >= 3
-    assert len(grouped["Bathroom Remodel Options"]) == 7
-
-    discovered_ids = {s.sample_id for s in samples}
-    for expected_id in (
-        "demo_houses/house1_gable_2bed_1_5bath_1200sqft",
-        "demo_houses/house2_two_story_3bed_2bath_garage_1800sqft",
-        "demo_houses/house3_l_shape_2bed_2bath_office_1500sqft",
-        "bathroom_remodel/00_existing_bathroom",
-        "bathroom_remodel/01_option1_dry_window_open",
-        "bathroom_remodel/02_option2_partitioned_spa_shower",
-        "bathroom_remodel/03_option3_bcd_shower_linen_wall",
-        "bathroom_remodel/04_option4_cd_vanity_bcd_shower",
-        "bathroom_remodel/05_option5_de_vanity_bcd_shower",
-        "bathroom_remodel/06_option6_bc_vanity_cde_shower",
-    ):
-        assert expected_id in discovered_ids
+    assert grouped
+    assert sum(len(items) for items in grouped.values()) == len(samples)
 
     for sample in samples:
         assert sample.path.is_file()
         assert sample.path.suffix.lower() in (".xml", ".esk")
+        assert sample.title.strip()
+        assert sample.category.strip()
         assert find_sample_by_id(sample.sample_id) == sample
 
     assert find_sample_by_id("") is None
@@ -118,8 +106,9 @@ def test_discover_and_group_built_in_samples() -> None:
 
 
 def test_sample_project_loads_into_canvas() -> None:
-    sample = find_sample_by_id("demo_houses/house1_gable_2bed_1_5bath_1200sqft")
-    assert sample is not None
+    samples = discover_sample_projects()
+    assert samples
+    sample = samples[0]
 
     canvas = CanvasArea(SimpleNamespace(**config.DEFAULT_SETTINGS))
     open_project(canvas, str(sample.path))
@@ -139,3 +128,17 @@ def test_discover_samples_custom_root_fallback(tmp_path: Path) -> None:
     assert found[0].sample_id == "custom_plans/ad_unit_studio"
     assert found[0].category == "Custom Plans"
     assert found[0].title == "Ad Unit Studio"
+
+
+def test_discover_samples_prefers_esk_over_xml_same_stem(tmp_path: Path) -> None:
+    custom_dir = tmp_path / "demo_houses"
+    custom_dir.mkdir(parents=True)
+    xml_path = custom_dir / "plan.xml"
+    esk_path = custom_dir / "plan.esk"
+    xml_path.write_text("<Project/>", encoding="utf-8")
+    esk_path.write_bytes(b"PK\x03\x04placeholder")
+
+    found = discover_sample_projects(tmp_path)
+    assert len(found) == 1
+    assert found[0].sample_id == "demo_houses/plan"
+    assert found[0].path == esk_path

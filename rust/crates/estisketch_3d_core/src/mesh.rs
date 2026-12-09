@@ -42,12 +42,65 @@ pub enum MaterialStyle {
     VinylPlank = 17,
 }
 
+impl MaterialStyle {
+    /// Stable snake_case identifier written to `.glb` material extras (`estisketch_style`).
+    ///
+    /// Consumers such as the Blender bridge rebuild procedural shader graphs from this name,
+    /// so values must stay stable across releases.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MaterialStyle::Solid => "solid",
+            MaterialStyle::Wood => "wood",
+            MaterialStyle::Tile => "tile",
+            MaterialStyle::Brick => "brick",
+            MaterialStyle::Siding => "siding",
+            MaterialStyle::Stone => "stone",
+            MaterialStyle::Shingle => "shingle",
+            MaterialStyle::Glass => "glass",
+            MaterialStyle::Concrete => "concrete",
+            MaterialStyle::Herringbone => "herringbone",
+            MaterialStyle::Chevron => "chevron",
+            MaterialStyle::TileOffsetHalf => "tile_offset_half",
+            MaterialStyle::TileOffsetThird => "tile_offset_third",
+            MaterialStyle::TileHex => "tile_hex",
+            MaterialStyle::TileBasketweave => "tile_basketweave",
+            MaterialStyle::CarpetPlush => "carpet_plush",
+            MaterialStyle::CarpetWeave => "carpet_weave",
+            MaterialStyle::VinylPlank => "vinyl_plank",
+        }
+    }
+}
+
+/// Convert one display-referred sRGB channel (`0.0..=1.0`) to linear light.
+pub fn srgb_to_linear(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.040_45 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Convert one linear-light channel (`0.0..=1.0`) to display-referred sRGB.
+pub fn linear_to_srgb(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
 /// Architectural PBR surface definition.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MaterialDef {
     /// Human-readable material identifier.
     pub name: String,
-    /// Linear-friendly RGBA base color (`[r, g, b, a]` in `0.0..=1.0`).
+    /// Display-referred **sRGB** RGBA base color (`[r, g, b, a]` in `0.0..=1.0`).
+    ///
+    /// The GL viewport shades these values directly; the `.glb` exporter converts RGB to
+    /// linear light for glTF `baseColorFactor`, and the asset loader converts imported glTF
+    /// linear factors back to sRGB so both paths stay consistent.
     pub base_color: [f32; 4],
     /// PBR roughness in `0.0..=1.0`.
     pub roughness: f32,
@@ -64,7 +117,7 @@ pub struct MaterialDef {
 }
 
 /// Quantized key used when deduplicating materials for `.glb` export.
-pub type MaterialKey = (String, [u16; 4], u16, u16, u32, bool);
+pub type MaterialKey = (String, [u16; 4], u16, u16, u32, bool, [i32; 2]);
 
 /// Flags classifying mesh part visibility in Dollhouse and X-Ray modes.
 #[derive(Copy, Clone, Debug, Default)]
@@ -91,6 +144,10 @@ impl MaterialDef {
             q(self.metallic),
             self.style as u32,
             self.transparent,
+            [
+                (self.pattern_scale * 1000.0).round() as i32,
+                (self.pattern_rotation_deg * 10.0).round() as i32,
+            ],
         )
     }
 }

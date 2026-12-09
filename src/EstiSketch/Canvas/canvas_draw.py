@@ -7,7 +7,7 @@ from . import wall_room_renderer as wr
 from . import render_fixtures as rf
 from .label_utils import upright_angle
 from .compass import draw_north_arrow
-from ..Printing.print_settings import resolve_stroke_width
+from .stroke_utils import resolve_stroke_width
 
 
 class CanvasDrawMixin:
@@ -141,6 +141,14 @@ class CanvasDrawMixin:
 
         # Draw interactive compass rose overlay in device coordinates.
         self.draw_compass_rose(cr, width, height)
+
+        demo_overlay = getattr(self, "_demo_overlay_draw", None)
+        if callable(demo_overlay):
+            cr.save()
+            try:
+                demo_overlay(cr, width, height)
+            finally:
+                cr.restore()
 
     def _compass_geometry(
             self,
@@ -633,47 +641,49 @@ class CanvasDrawMixin:
                 if item["type"] == "wall":
                     # print("Wall selected")
                     wall = item["object"]
+                    in_group = hasattr(self, "is_object_in_group") and self.is_object_in_group(wall)
 
-                    for pt, pt_name in [
-                            (wall.start, "start"), (wall.end, "end")]:
-                        cr.set_source_rgba(1, 1, 0, 1.0)  # Yellow handles
-                        cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
-                        cr.fill()
-                        # Draw a border
-                        cr.set_source_rgba(0, 0, 0, 1.0)
-                        cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
-                        cr.set_line_width(1.0 / self.zoom)
-                        cr.stroke()
+                    if not in_group:
+                        for pt, pt_name in [
+                                (wall.start, "start"), (wall.end, "end")]:
+                            cr.set_source_rgba(1, 1, 0, 1.0)  # Yellow handles
+                            cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
+                            cr.fill()
+                            # Draw a border
+                            cr.set_source_rgba(0, 0, 0, 1.0)
+                            cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
+                            cr.set_line_width(1.0 / self.zoom)
+                            cr.stroke()
 
-                    # Draw arc midpoint handle for curved walls
-                    if wall.is_curved and wall.arc_center and wall.arc_radius:
-                        cx, cy = wall.arc_center
-                        radius = wall.arc_radius
-                        start_angle = math.atan2(wall.start[1] - cy, wall.start[0] - cx)
-                        end_angle = math.atan2(wall.end[1] - cy, wall.end[0] - cx)
-                        
-                        # Calculate midpoint angle (accounting for arc direction)
-                        angle_diff = end_angle - start_angle
-                        while angle_diff > math.pi:
-                            angle_diff -= 2 * math.pi
-                        while angle_diff < -math.pi:
-                            angle_diff += 2 * math.pi
-                        
-                        mid_angle = start_angle + angle_diff / 2
-                        
-                        # Arc midpoint position
-                        arc_mid_x = cx + radius * math.cos(mid_angle)
-                        arc_mid_y = cy + radius * math.sin(mid_angle)
-                        
-                        # Draw cyan/teal handle for arc midpoint
-                        cr.set_source_rgba(0, 0.8, 0.8, 1.0)  # Cyan handle
-                        cr.arc(arc_mid_x, arc_mid_y, handle_radius, 0, 2 * 3.14159)
-                        cr.fill()
-                        # Draw a border
-                        cr.set_source_rgba(0, 0, 0, 1.0)
-                        cr.arc(arc_mid_x, arc_mid_y, handle_radius, 0, 2 * 3.14159)
-                        cr.set_line_width(1.0 / self.zoom)
-                        cr.stroke()
+                        # Draw arc midpoint handle for curved walls
+                        if wall.is_curved and wall.arc_center and wall.arc_radius:
+                            cx, cy = wall.arc_center
+                            radius = wall.arc_radius
+                            start_angle = math.atan2(wall.start[1] - cy, wall.start[0] - cx)
+                            end_angle = math.atan2(wall.end[1] - cy, wall.end[0] - cx)
+
+                            # Calculate midpoint angle (accounting for arc direction)
+                            angle_diff = end_angle - start_angle
+                            while angle_diff > math.pi:
+                                angle_diff -= 2 * math.pi
+                            while angle_diff < -math.pi:
+                                angle_diff += 2 * math.pi
+
+                            mid_angle = start_angle + angle_diff / 2
+
+                            # Arc midpoint position
+                            arc_mid_x = cx + radius * math.cos(mid_angle)
+                            arc_mid_y = cy + radius * math.sin(mid_angle)
+
+                            # Draw cyan/teal handle for arc midpoint
+                            cr.set_source_rgba(0, 0.8, 0.8, 1.0)  # Cyan handle
+                            cr.arc(arc_mid_x, arc_mid_y, handle_radius, 0, 2 * 3.14159)
+                            cr.fill()
+                            # Draw a border
+                            cr.set_source_rgba(0, 0, 0, 1.0)
+                            cr.arc(arc_mid_x, arc_mid_y, handle_radius, 0, 2 * 3.14159)
+                            cr.set_line_width(1.0 / self.zoom)
+                            cr.stroke()
 
                     # Set a red color with some opacity.
                     cr.set_source_rgba(1, 0, 0, 1.0)  # Opaque red.
@@ -819,17 +829,19 @@ class CanvasDrawMixin:
 
                 elif item["type"] == "polyline":
                     pl = item["object"]
+                    in_group = hasattr(self, "is_object_in_group") and self.is_object_in_group(pl)
 
-                    # Draw endpoint handles (yellow circles like walls)
-                    for pt in [pl.start, pl.end]:
-                        cr.set_source_rgba(1, 1, 0, 1.0)  # Yellow handles
-                        cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
-                        cr.fill()
-                        # Draw a border
-                        cr.set_source_rgba(0, 0, 0, 1.0)
-                        cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
-                        cr.set_line_width(1.0 / self.zoom)
-                        cr.stroke()
+                    if not in_group:
+                        # Draw endpoint handles (yellow circles like walls)
+                        for pt in [pl.start, pl.end]:
+                            cr.set_source_rgba(1, 1, 0, 1.0)  # Yellow handles
+                            cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
+                            cr.fill()
+                            # Draw a border
+                            cr.set_source_rgba(0, 0, 0, 1.0)
+                            cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
+                            cr.set_line_width(1.0 / self.zoom)
+                            cr.stroke()
 
                     # Draw selection highlight
                     cr.set_source_rgba(1, 0, 0, 1.0)               # solid red
@@ -861,14 +873,22 @@ class CanvasDrawMixin:
                     cr.stroke()
 
                     # Draw endpoint handles (yellow with black outline)
-                    for pt in [rline.start, rline.end]:
-                        cr.set_source_rgba(1.0, 1.0, 0.0, 1.0)  # Yellow handle
-                        cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
-                        cr.fill()
-                        cr.set_source_rgba(0.0, 0.0, 0.0, 1.0)
-                        cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
-                        cr.set_line_width(1.0 / self.zoom)
-                        cr.stroke()
+                    roof_obj = item.get("roof")
+                    has_in_group_fn = hasattr(self, "is_object_in_group")
+                    in_group = all((
+                        roof_obj is not None,
+                        has_in_group_fn,
+                        bool(has_in_group_fn and self.is_object_in_group(roof_obj)),
+                    ))
+                    if not in_group:
+                        for pt in [rline.start, rline.end]:
+                            cr.set_source_rgba(1.0, 1.0, 0.0, 1.0)  # Yellow handle
+                            cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
+                            cr.fill()
+                            cr.set_source_rgba(0.0, 0.0, 0.0, 1.0)
+                            cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
+                            cr.set_line_width(1.0 / self.zoom)
+                            cr.stroke()
 
                 elif item["type"] == "roof":
                     roof = item["object"]
@@ -912,15 +932,16 @@ class CanvasDrawMixin:
                         cr.set_line_width(2.0 / self.zoom)
                         cr.stroke()
 
-                        # Vertex handles
-                        for pt in room.points:
-                            cr.set_source_rgba(1, 1, 0, 1.0)  # Yellow handles
-                            cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
-                            cr.fill()
-                            cr.set_source_rgba(0, 0, 0, 1.0)
-                            cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
-                            cr.set_line_width(1.0 / self.zoom)
-                            cr.stroke()
+                        # Vertex handles (suppressed when room belongs to a group)
+                        if not (hasattr(self, "is_object_in_group") and self.is_object_in_group(room)):
+                            for pt in room.points:
+                                cr.set_source_rgba(1, 1, 0, 1.0)  # Yellow handles
+                                cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
+                                cr.fill()
+                                cr.set_source_rgba(0, 0, 0, 1.0)
+                                cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
+                                cr.set_line_width(1.0 / self.zoom)
+                                cr.stroke()
 
                 elif item["type"] == "floor_opening":
                     opening = item["object"]
@@ -937,14 +958,15 @@ class CanvasDrawMixin:
                         cr.set_line_width(2.0 / self.zoom)
                         cr.stroke()
 
-                        for pt in opening.points:
-                            cr.set_source_rgba(1, 1, 0, 1.0)
-                            cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
-                            cr.fill()
-                            cr.set_source_rgba(0, 0, 0, 1.0)
-                            cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
-                            cr.set_line_width(1.0 / self.zoom)
-                            cr.stroke()
+                        if not (hasattr(self, "is_object_in_group") and self.is_object_in_group(opening)):
+                            for pt in opening.points:
+                                cr.set_source_rgba(1, 1, 0, 1.0)
+                                cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
+                                cr.fill()
+                                cr.set_source_rgba(0, 0, 0, 1.0)
+                                cr.arc(pt[0], pt[1], handle_radius, 0, 2 * 3.14159)
+                                cr.set_line_width(1.0 / self.zoom)
+                                cr.stroke()
 
                 elif item["type"] == "opening_vertex":
                     opening, idx = item["object"]
@@ -982,8 +1004,13 @@ class CanvasDrawMixin:
                         cr.set_line_width(2.0 / self.zoom)
                         cr.stroke()
 
-                        # Rotation handle in front (+Y local) when single unlocked fixture is selected
-                        if len(self.selected_items) == 1 and not self.is_object_on_locked_layer(fix):
+                        # Rotation handle in front (+Y local) when single unlocked ungrouped fixture is selected
+                        in_group = hasattr(self, "is_object_in_group") and self.is_object_in_group(fix)
+                        if all((
+                            len(self.selected_items) == 1,
+                            not in_group,
+                            not self.is_object_on_locked_layer(fix),
+                        )):
                             front_mid = (
                                 (corners[2][0] + corners[3][0]) / 2.0,
                                 (corners[2][1] + corners[3][1]) / 2.0,
@@ -1007,6 +1034,7 @@ class CanvasDrawMixin:
         self.draw_group_overlays(cr, pixels_per_inch)
         if getattr(self.config, "SHOW_MEASUREMENT_HINTS", True):
             self.draw_live_measurements(cr, pixels_per_inch)
+            self.draw_wall_hover_measurements(cr, pixels_per_inch)
         self.draw_alignment_guide(cr, pixels_per_inch)
         self.draw_snap_indicator(cr, pixels_per_inch)
         self.draw_edit_face_guide(cr, pixels_per_inch)
@@ -1096,7 +1124,7 @@ class CanvasDrawMixin:
             cr.move_to(rx, ry - 4.0 / T)
             cr.show_text(label)
 
-            # Rotation handle (only when unlocked and a single group is selected)
+            # Rotation & corner scale handles (only when unlocked and a single group is selected)
             if not group.locked and len(selected_groups) == 1:
                 cx = (min_x + max_x) / 2.0
                 top_y = min_y
@@ -1119,6 +1147,22 @@ class CanvasDrawMixin:
                 cr.arc(hx, hy, handle_r, 0, 2 * math.pi)
                 cr.stroke()
 
+                # Four corner square scale handles
+                sq = 8.0 / T
+                corners = {
+                    "nw": (rx, ry),
+                    "ne": (rx + rw, ry),
+                    "se": (rx + rw, ry + rh),
+                    "sw": (rx, ry + rh),
+                }
+                for _corner_name, (sx, sy) in corners.items():
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 1.0)
+                    cr.rectangle(sx - sq / 2.0, sy - sq / 2.0, sq, sq)
+                    cr.fill_preserve()
+                    cr.set_source_rgba(0.15, 0.45, 0.85, 1.0)
+                    cr.set_line_width(1.4 / T)
+                    cr.stroke()
+
                 # Live rotation angle readout if actively rotating this group
                 if getattr(self, "rotating_group", None) is group:
                     deg = getattr(self, "_rotating_group_current_deg", 0.0)
@@ -1126,6 +1170,16 @@ class CanvasDrawMixin:
                     cr.set_font_size(12.0 / T)
                     cr.move_to(hx + 10.0 / T, hy + 4.0 / T)
                     cr.show_text(f"{deg:.1f}°")
+
+                # Live scale percentage readout if actively scaling this group
+                if getattr(self, "scaling_group", None) is group:
+                    factor = getattr(self, "_scaling_group_current_factor", 1.0)
+                    active_corner = getattr(self, "_scaling_group_handle", "se")
+                    ax, ay = corners.get(active_corner, corners["se"])
+                    cr.set_source_rgba(0.15, 0.45, 0.85, 1.0)
+                    cr.set_font_size(12.0 / T)
+                    cr.move_to(ax + 10.0 / T, ay - 6.0 / T)
+                    cr.show_text(f"{factor * 100.0:.0f}%")
         cr.restore()
 
     def draw_live_measurements(self, cr, pixels_per_inch):
@@ -1384,6 +1438,7 @@ class CanvasDrawMixin:
         if math.hypot(dx, dy) < 1:
             return
         cr.save()
+        cr.new_path()
         scale = self.zoom * pixels_per_inch
         cr.set_line_width(1.0 / scale)
         dash = 4.0 / scale
@@ -1393,6 +1448,161 @@ class CanvasDrawMixin:
         cr.line_to(cand[0], cand[1])
         cr.stroke()
         cr.restore()
+
+    def draw_wall_hover_measurements(
+        self,
+        cr: cairo.Context,
+        pixels_per_inch: float,
+    ) -> None:
+        """Draw pre-click hover distances along an existing wall before drawing starts.
+
+        Renders a subtle proposed-wall thickness notch on the host wall together
+        with live dimension lines from both proposed wall faces to the nearest
+        intersecting wall face (or open wall end) on each side.
+
+        Args:
+            cr: Active Cairo context transformed into model space (inches).
+            pixels_per_inch: Base screen scale factor in pixels per inch.
+        """
+        if getattr(self, "drawing_wall", False):
+            return
+        if getattr(self, "tool_mode", None) != "draw_walls":
+            return
+        meas = getattr(self, "wall_hover_measurements", None)
+        if meas is None:
+            return
+        scale = float(getattr(self, "zoom", 1.0)) * float(pixels_per_inch)
+        if scale <= 1e-9:
+            return
+
+        sx, sy = meas.snap_point
+        ux, uy = meas.unit_dir
+        nx, ny = meas.unit_normal
+        half_new = meas.new_wall_width / 2.0
+        half_host = meas.host_width / 2.0
+
+        # Place dimension lines outside the host wall on the side closest to cursor.
+        dim_sign = 1.0
+        last_pos = getattr(self, "_last_mouse_pos", None)
+        if last_pos is not None:
+            rel_n = (last_pos[0] - sx) * nx + (last_pos[1] - sy) * ny
+            if rel_n < -1e-3:
+                dim_sign = -1.0
+        dnx, dny = nx * dim_sign, ny * dim_sign
+
+        angle = math.atan2(uy, ux)
+        label_angle = upright_angle(angle)
+
+        cr.save()
+        try:
+            # 1. Proposed wall thickness notch across host wall
+            p0 = (sx - half_new * ux - half_host * nx, sy - half_new * uy - half_host * ny)
+            p1 = (sx + half_new * ux - half_host * nx, sy + half_new * uy - half_host * ny)
+            p2 = (sx + half_new * ux + half_host * nx, sy + half_new * uy + half_host * ny)
+            p3 = (sx - half_new * ux + half_host * nx, sy - half_new * uy + half_host * ny)
+
+            cr.new_path()
+            cr.move_to(p0[0], p0[1])
+            cr.line_to(p1[0], p1[1])
+            cr.line_to(p2[0], p2[1])
+            cr.line_to(p3[0], p3[1])
+            cr.close_path()
+            cr.set_source_rgba(0.12, 0.52, 0.88, 0.22)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.10, 0.45, 0.85, 0.90)
+            cr.set_line_width(1.25 / scale)
+            cr.set_dash([4.0 / scale, 3.0 / scale])
+            cr.stroke()
+            cr.set_dash([])
+
+            # 2. Dual side dimension lines + upright measurement pills
+            base_offset = half_host + 18.0 / scale
+            ext_past = 4.0 / scale
+            tick_half = 4.0 / scale
+
+            sides = [meas.neg_side, meas.pos_side]
+            for idx, side in enumerate(sides):
+                if side is None or side.distance_in < 0.05:
+                    continue
+                ax, ay = side.proposed_edge_pt
+                bx, by = side.target_pt
+
+                w1_start = (ax + half_host * dnx, ay + half_host * dny)
+                w2_start = (bx + half_host * dnx, by + half_host * dny)
+                d1 = (ax + base_offset * dnx, ay + base_offset * dny)
+                d2 = (bx + base_offset * dnx, by + base_offset * dny)
+                w1_end = (
+                    ax + (base_offset + ext_past) * dnx,
+                    ay + (base_offset + ext_past) * dny,
+                )
+                w2_end = (
+                    bx + (base_offset + ext_past) * dnx,
+                    by + (base_offset + ext_past) * dny,
+                )
+
+                cr.set_source_rgba(0.12, 0.45, 0.80, 0.65)
+                cr.set_line_width(1.0 / scale)
+                cr.move_to(w1_start[0], w1_start[1])
+                cr.line_to(w1_end[0], w1_end[1])
+                cr.move_to(w2_start[0], w2_start[1])
+                cr.line_to(w2_end[0], w2_end[1])
+                cr.stroke()
+
+                cr.set_source_rgba(0.08, 0.38, 0.75, 0.95)
+                cr.set_line_width(1.4 / scale)
+                cr.move_to(d1[0], d1[1])
+                cr.line_to(d2[0], d2[1])
+                for pt in (d1, d2):
+                    tx = (ux - dnx) * tick_half * 0.7
+                    ty = (uy - dny) * tick_half * 0.7
+                    cr.move_to(pt[0] - tx, pt[1] - ty)
+                    cr.line_to(pt[0] + tx, pt[1] + ty)
+                cr.stroke()
+
+                converter = getattr(self, "converter", None)
+                if converter is not None:
+                    label = converter.format_measurement(side.distance_in, use_fraction=False)
+                else:
+                    label = f'{side.distance_in:.1f}"'
+
+                mid_x = (d1[0] + d2[0]) / 2.0
+                mid_y = (d1[1] + d2[1]) / 2.0
+                seg_px = math.hypot(d2[0] - d1[0], d2[1] - d1[1]) * scale
+
+                cr.save()
+                cr.translate(mid_x, mid_y)
+                cr.rotate(label_angle)
+                nudge = (16.0 if seg_px < 48.0 else 11.0) / scale
+                if idx == 1 and seg_px < 48.0:
+                    nudge += 4.0 / scale
+                rot_ny = -math.sin(label_angle) * dnx + math.cos(label_angle) * dny
+                label_y = math.copysign(nudge, rot_ny) if abs(rot_ny) > 1e-6 else -nudge
+
+                cr.select_font_face("Sans", 0, 1)
+                cr.set_font_size(11.0 / scale)
+                ext = cr.text_extents(label)
+                pad_x = 4.5 / scale
+                pad_y = 2.5 / scale
+                rx = -ext.width / 2.0 - pad_x
+                ry = label_y - ext.height / 2.0 - pad_y
+                rw = ext.width + 2.0 * pad_x
+                rh = ext.height + 2.0 * pad_y
+
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.92)
+                cr.rectangle(rx, ry, rw, rh)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.10, 0.45, 0.85, 0.85)
+                cr.set_line_width(0.9 / scale)
+                cr.stroke()
+
+                cr.set_source_rgba(0.05, 0.22, 0.48, 1.0)
+                text_x = -ext.width / 2.0 - ext.x_bearing
+                text_y = label_y - ext.height / 2.0 - ext.y_bearing
+                cr.move_to(text_x, text_y)
+                cr.show_text(label)
+                cr.restore()
+        finally:
+            cr.restore()
 
     def _stroke_face_guide(self, cr, guide, pixels_per_inch):
         """Stroke a face-flush or centerline guide.
@@ -1488,6 +1698,7 @@ class CanvasDrawMixin:
                 base_x, base_y = snap_x, snap_y
 
         cr.save()
+        cr.new_path()
         scale = self.zoom * pixels_per_inch
         cr.set_line_width(2.0 / scale)
         cr.set_font_size(12 / scale)
@@ -1525,6 +1736,7 @@ class CanvasDrawMixin:
             else:
                 cr.set_source_rgb(0.0, 0.7, 0.8)
                 label = "Faces flush"
+            cr.new_path()
             cr.arc(snap_x, snap_y, 5 / scale, 0, 2 * math.pi)
             cr.fill()
             cr.move_to(snap_x + 15 / scale, snap_y)
@@ -1581,6 +1793,7 @@ class CanvasDrawMixin:
                 cr.stroke()
                 cr.restore()
             cr.set_source_rgb(0, 1, 1)
+            cr.new_path()
             cr.arc(snap_x, snap_y, 7 / scale, 0, 2 * math.pi)
             cr.fill()
             cr.move_to(snap_x + 15 / scale, snap_y)
@@ -1592,6 +1805,7 @@ class CanvasDrawMixin:
             cr.stroke()
             cr.move_to(snap_x + 15 / scale, snap_y)
             cr.show_text("Aligned")
+        cr.new_path()
         cr.restore()
 
     def draw_rulers(self, cr, width, height, pixels_per_inch):
@@ -1727,16 +1941,17 @@ class CanvasDrawMixin:
                 cr.rectangle(0, 0, w, h)
                 cr.stroke()
 
-                # Draw rotation handle (small circle at top-right corner)
-                handle_radius = 4.0
-                cr.set_source_rgb(0, 0.5, 1)
-                cr.set_dash([])
-                cr.arc(w, 0, handle_radius, 0, 2 * math.pi)
-                cr.fill()
-                cr.set_source_rgb(0, 0, 0)
-                cr.arc(w, 0, handle_radius, 0, 2 * math.pi)
-                cr.set_line_width(1.0)
-                cr.stroke()
+                # Draw rotation handle (small circle at top-right corner) unless grouped
+                if not (hasattr(self, "is_object_in_group") and self.is_object_in_group(text)):
+                    handle_radius = 4.0
+                    cr.set_source_rgb(0, 0.5, 1)
+                    cr.set_dash([])
+                    cr.arc(w, 0, handle_radius, 0, 2 * math.pi)
+                    cr.fill()
+                    cr.set_source_rgb(0, 0, 0)
+                    cr.arc(w, 0, handle_radius, 0, 2 * math.pi)
+                    cr.set_line_width(1.0)
+                    cr.stroke()
 
             cr.restore()
 
@@ -2308,7 +2523,7 @@ class CanvasDrawMixin:
             cr.restore()
 
         # 6. Selected handles
-        if is_selected:
+        if is_selected and not (hasattr(self, "is_object_in_group") and self.is_object_in_group(chain)):
             handle_r = 4.0 / (self.zoom * pixels_per_inch)
             # Offset handle at center of chain
             mid_t = (t_min + t_max) / 2.0
@@ -2509,7 +2724,7 @@ class CanvasDrawMixin:
             cr.show_text(line_str)
 
         # Selection handles
-        if is_selected:
+        if is_selected and not (hasattr(self, "is_object_in_group") and self.is_object_in_group(callout)):
             handle_r = 4.0 / (self.zoom * pixels_per_inch)
             for h_pt in (tip, elbow, shoulder):
                 cr.arc(h_pt[0], h_pt[1], handle_r, 0, 2 * math.pi)
@@ -2566,7 +2781,7 @@ class CanvasDrawMixin:
         cr.arc(cx, cy, circle.radius, 0, 2 * math.pi)
         cr.stroke()
 
-        if is_selected:
+        if is_selected and not (hasattr(self, "is_object_in_group") and self.is_object_in_group(circle)):
             # Draw handle at 0 degrees (right side)
             handle_radius = (self.handle_radius - 7) / (self.zoom * pixels_per_inch)
             hx = cx + circle.radius
@@ -2640,9 +2855,9 @@ class CanvasDrawMixin:
             cr.arc(cx, cy, arc.radius, arc.start_angle, arc.end_angle)
         cr.stroke()
 
-        if is_selected:
+        if is_selected and not (hasattr(self, "is_object_in_group") and self.is_object_in_group(arc)):
             handle_radius = (self.handle_radius - 7) / (self.zoom * pixels_per_inch)
-            
+
             # Start Handle
             sx = cx + arc.radius * math.cos(arc.start_angle)
             sy = cy + arc.radius * math.sin(arc.start_angle)
