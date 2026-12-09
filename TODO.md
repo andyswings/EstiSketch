@@ -155,6 +155,10 @@
 
 ## Done ✅ (latest first)
 
+### CI Fix: Install `elfutils` (`eu-strip`) for Flatpak Build Job (2026-12-08)
+
+- [x] **Fixed GitHub Actions `build-flatpak` `eu-strip` missing binary error**: Added `elfutils` (providing `eu-strip` and `eu-elfcompress`, which `flatpak-builder` lists under `Recommends` and `--no-install-recommends` skipped) to the `build-flatpak` `apt-get install` step in `.github/workflows/release.yml`.
+
 ### Feature: Automated Snap Build Job in GitHub Actions Release Workflow (2026-12-08)
 
 - [x] **Added asset-only `build-snap` job to `.github/workflows/release.yml`**: Configured `build-snap` using `snapcore/action-build@v1` after freeing runner disk space, verified and uploaded the `snap-package` artifact, and wired `build-snap` and `release-assets/*.snap` into the `release` job alongside `.deb`, `AppImage`, `Flatpak`, and Windows `.exe` (`tests/test_packaging_qa.py`).
