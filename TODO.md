@@ -155,6 +155,10 @@
 
 ## Done ✅ (latest first)
 
+### Feature: `estisketch.com` Website Links Across App UI (2026-12-08)
+
+- [x] **Added `https://estisketch.com` links for add-on and EstiSketch Pro discovery**: Added `WEBSITE_URL` (`src/EstiSketch/version.py`) and shared `open_external_url()` helper (`src/EstiSketch/Dialogs/url_launcher.py` using `Gtk.UriLauncher` with `Gio.AppInfo`/`webbrowser` fallback), updated `create_about_dialog()` (`src/EstiSketch/Dialogs/about_dialog.py`) to point `website` to `estisketch.com` while preserving the GitHub link under `Source Code` credits, added a `Visit estisketch.com` button to `AddonManagerDialog` (`src/EstiSketch/Dialogs/addon_manager_dialog.py`), added an `EstiSketch Website (estisketch.com)` button under `LEARN & RESOURCES` in `WelcomePanel` (`src/EstiSketch/Dialogs/welcome_panel.py`), and added `Help -> Visit estisketch.com` (`app.open_website`) in `src/EstiSketch/file_menu.py` and `src/EstiSketch/main.py` (`tests/test_stage1_polish.py`, `tests/test_welcome_panel.py`, `tests/test_addon_manager.py`).
+
 ### Stage 1 Launch Readiness: Non-Modal 3D HUD Panels, `is_pro_licensed()` Stub & `v1.0.0` Bump (2026-12-08)
 
 - [x] **Fixed 3D viewport HUD menu freeze & stuck highlight**: Replaced the 5 `Gtk.MenuButton` + modal `Gtk.Popover` (`autohide=True`) dropdowns in `Viewport3DWidget` (`src/EstiSketch/View3D/viewport.py`) with non-modal `Gtk.ToggleButton` + in-overlay `Gtk.Frame`/`Gtk.Stack` panels and root-level `CAPTURE` click-outside/`Escape` dismissal (`_dismiss_hud_panel_if_outside`, `_on_root_changed`, `_on_unmap`), preventing GTK4/Wayland nested `Gtk.DropDown` grab deadlocks (`tests/test_view_3d.py`).

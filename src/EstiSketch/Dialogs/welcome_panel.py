@@ -12,7 +12,8 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from ..plugins.api import BrandingSpec, WelcomeTemplateSpec  # noqa: E402
-from ..version import __version__  # noqa: E402
+from ..version import WEBSITE_URL, __version__  # noqa: E402
+from .url_launcher import open_external_url  # noqa: E402
 from ..welcome_content import (  # noqa: E402
     RecentProjectItem,
     ReleaseInfo,
@@ -330,6 +331,7 @@ class WelcomePanel(Gtk.Window):
         on_video_tutorials: Callable[[], None] | None = None,
         on_help_center: Callable[[], None] | None = None,
         on_about: Callable[[], None] | None = None,
+        on_visit_website: Callable[[], None] | None = None,
         on_toggle_show_on_startup: Callable[[bool], None] | None = None,
     ) -> None:
         """Create the Welcome Panel window.
@@ -353,6 +355,7 @@ class WelcomePanel(Gtk.Window):
             on_video_tutorials: Callback invoked for Video Tutorials.
             on_help_center: Callback invoked for Help Center.
             on_about: Callback invoked for About dialog.
+            on_visit_website: Callback invoked when opening ``estisketch.com``.
             on_toggle_show_on_startup: Callback receiving updated startup toggle state.
         """
         super().__init__(
@@ -419,6 +422,7 @@ class WelcomePanel(Gtk.Window):
                 on_video_tutorials=on_video_tutorials,
                 on_help_center=on_help_center,
                 on_about=on_about,
+                on_visit_website=on_visit_website,
             )
         )
         root.append(self._body_scroll)
@@ -634,6 +638,7 @@ class WelcomePanel(Gtk.Window):
         on_video_tutorials: Callable[[], None] | None,
         on_help_center: Callable[[], None] | None,
         on_about: Callable[[], None] | None,
+        on_visit_website: Callable[[], None] | None = None,
     ) -> Gtk.Widget:
         """Build the responsive body (two-column or stacked on narrow viewports)."""
         body_orientation = (
@@ -751,6 +756,22 @@ class WelcomePanel(Gtk.Window):
         learn_grid.attach(self._help_center_btn, 1, 0, 1, 1)
         learn_grid.attach(self._release_notes_btn, 0, 1, 1, 1)
         learn_grid.attach(self._about_btn, 1, 1, 1, 1)
+
+        def _visit_website() -> None:
+            if callable(on_visit_website):
+                on_visit_website()
+            else:
+                open_external_url(WEBSITE_URL, self)
+
+        self._website_btn = self._make_icon_compact_btn(
+            "web-browser-symbolic",
+            "EstiSketch Website (estisketch.com)",
+            _visit_website,
+        )
+        self._website_btn.set_tooltip_text(
+            "Visit https://estisketch.com for add-ons, updates, and EstiSketch Pro"
+        )
+        learn_grid.attach(self._website_btn, 0, 2, 2, 1)
         left.append(learn_grid)
 
         body.append(left)

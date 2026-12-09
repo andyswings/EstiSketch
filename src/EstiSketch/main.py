@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, GObject
-from .version import VIDEO_TUTORIALS_URL, __version__  # noqa: E402
+from .version import VIDEO_TUTORIALS_URL, WEBSITE_URL, __version__  # noqa: E402
 from .autosave import AutoSaveManager, RecoveryEntry  # noqa: E402
 from .project_io import save_project, open_project
 from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
@@ -26,6 +26,7 @@ from .Dialogs import about_dialog
 from .Dialogs import help_dialog
 from .Dialogs import settings_ui
 from .Dialogs.addon_manager_dialog import AddonManagerDialog  # noqa: E402
+from .Dialogs.url_launcher import open_external_url  # noqa: E402
 from .Dialogs.splash_screen import SplashScreen  # noqa: E402
 from .Dialogs.welcome_panel import WelcomePanel  # noqa: E402
 from .welcome_content import WelcomeTemplateItem  # noqa: E402
@@ -268,6 +269,11 @@ class EstimatorApp(Gtk.Application):
         about_action = Gio.SimpleAction.new("about", None)
         about_action.connect("activate", self.on_about_clicked)
         self.add_action(about_action)
+
+        # Open EstiSketch website
+        website_action = Gio.SimpleAction.new("open_website", None)
+        website_action.connect("activate", self.on_open_website)
+        self.add_action(website_action)
 
         # Architectural layout checks
         layout_checks_action = Gio.SimpleAction.new("layout_checks", None)
@@ -1944,8 +1950,13 @@ class EstimatorApp(Gtk.Application):
             plugin_manager=self.plugin_manager,
             config_ns=self.config,
             on_plugins_changed=self.reload_plugins,
+            on_open_website=self.on_open_website,
         )
         dlg.present()
+
+    def on_open_website(self, *_args: object) -> None:
+        """Open the EstiSketch website in the user's default browser."""
+        open_external_url(WEBSITE_URL, getattr(self, "window", None))
 
     def on_about_clicked(self, *_args: object) -> None:
         """Open the modal About EstiSketch dialog displaying version info."""
@@ -1988,6 +1999,7 @@ class EstimatorApp(Gtk.Application):
             on_video_tutorials=self.on_video_tutorials_clicked,
             on_help_center=lambda: self.on_help_clicked(None),
             on_about=self.on_about_clicked,
+            on_visit_website=self.on_open_website,
             on_toggle_show_on_startup=self._set_show_welcome_on_startup,
         )
 

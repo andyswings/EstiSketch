@@ -4,4 +4,5 @@ APP_DESCRIPTION = (
 )
 APP_AUTHORS: tuple[str, ...] = ("Andrew Sharon",)
 APP_COPYRIGHT = "Copyright © 2025–2026 Andrew Sharon"
+WEBSITE_URL = "https://estisketch.com"
 VIDEO_TUTORIALS_URL = ""

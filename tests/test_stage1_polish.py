@@ -32,6 +32,7 @@ from EstiSketch.version import (  # noqa: E402
     APP_AUTHORS,
     APP_COPYRIGHT,
     APP_DESCRIPTION,
+    WEBSITE_URL,
     __version__,
 )
 
@@ -206,6 +207,8 @@ def test_version_exposed_in_about_help_and_menu() -> None:
         assert dlg.get_comments() == APP_DESCRIPTION
         assert dlg.get_authors() == list(APP_AUTHORS)
         assert dlg.get_copyright() == APP_COPYRIGHT
+        assert dlg.get_website() == WEBSITE_URL
+        assert dlg.get_website_label() == "estisketch.com"
         assert __version__ in (dlg.get_system_information() or "")
     finally:
         dlg.destroy()
@@ -226,6 +229,7 @@ def test_version_exposed_in_about_help_and_menu() -> None:
     actions = _extract_menu_actions(popover.get_menu_model())
     assert "app.about" in actions
     assert "app.help" in actions
+    assert "app.open_website" in actions
     assert "app.exit" in actions
 
 

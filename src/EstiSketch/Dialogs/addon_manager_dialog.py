@@ -25,6 +25,8 @@ from ..plugins.installer import (  # noqa: E402
     uninstall_addon,
 )
 from ..plugins.manager import PluginManager, PluginRecord, get_user_plugins_dir  # noqa: E402
+from ..version import WEBSITE_URL  # noqa: E402
+from .url_launcher import open_external_url  # noqa: E402
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,7 @@ class AddonManagerDialog(Gtk.Window):
         *,
         plugins_dir: Path | None = None,
         on_plugins_changed: Callable[[], object] | None = None,
+        on_open_website: Callable[[], None] | None = None,
     ) -> None:
         """Create the Add-on Manager dialog.
 
@@ -63,6 +66,8 @@ class AddonManagerDialog(Gtk.Window):
             plugins_dir: Optional override for the writable user plugins directory.
             on_plugins_changed: Optional host callback that reloads plugins live
                 (unloading/re-registering actions, menus, and toolbar buttons).
+            on_open_website: Optional callback invoked when the user clicks
+                ``Visit estisketch.com``.
         """
         super().__init__(title="Add-on Manager")
         if parent is not None:
@@ -76,6 +81,7 @@ class AddonManagerDialog(Gtk.Window):
             plugins_dir if plugins_dir is not None else get_user_plugins_dir()
         )
         self._on_plugins_changed = on_plugins_changed
+        self._on_open_website = on_open_website
         self._catalog_entries: list[CatalogAddonEntry] = []
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -92,6 +98,16 @@ class AddonManagerDialog(Gtk.Window):
         spacer = Gtk.Box()
         spacer.set_hexpand(True)
         header.append(spacer)
+        self._website_btn = Gtk.Button()
+        site_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        site_box.append(Gtk.Image.new_from_icon_name("web-browser-symbolic"))
+        site_box.append(Gtk.Label(label="Visit estisketch.com"))
+        self._website_btn.set_child(site_box)
+        self._website_btn.set_tooltip_text(
+            "Visit https://estisketch.com to browse and download add-ons (including EstiSketch Pro)"
+        )
+        self._website_btn.connect("clicked", self._on_visit_website_clicked)
+        header.append(self._website_btn)
         close_btn = Gtk.Button(label="Close")
         close_btn.connect("clicked", lambda _b: self.close())
         header.append(close_btn)
@@ -504,6 +520,13 @@ class AddonManagerDialog(Gtk.Window):
             self._save_config_key("DISABLED_PLUGINS", sorted(disabled))
         self._apply_live_reload(f"Uninstalled '{item.name or item.addon_id}'.")
         self.refresh_installed_list()
+
+    def _on_visit_website_clicked(self, _button: Gtk.Button) -> None:
+        if callable(self._on_open_website):
+            self._on_open_website()
+            return
+        if not open_external_url(WEBSITE_URL, self):
+            self._set_status(f"Visit {WEBSITE_URL} in your browser.")
 
     def _on_open_plugins_folder(self, _button: Gtk.Button) -> None:
         self._plugins_dir.mkdir(parents=True, exist_ok=True)

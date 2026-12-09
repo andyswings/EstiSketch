@@ -17,6 +17,7 @@ from ..version import (  # noqa: E402
     APP_AUTHORS,
     APP_COPYRIGHT,
     APP_DESCRIPTION,
+    WEBSITE_URL,
     __version__,
 )
 
@@ -66,13 +67,15 @@ def create_about_dialog(parent: Gtk.Window | None) -> Gtk.AboutDialog:
         program_name="EstiSketch",
         version=__version__,
         comments=APP_DESCRIPTION,
-        website=_REPO_URL,
-        website_label="GitHub Repository",
+        website=WEBSITE_URL,
+        website_label="estisketch.com",
         authors=list(APP_AUTHORS),
         copyright=APP_COPYRIGHT,
         license_type=Gtk.License.MIT_X11,
         system_information=build_system_information(),
     )
+    if hasattr(dialog, "add_credit_section"):
+        dialog.add_credit_section("Source Code", [f"GitHub {_REPO_URL}"])
 
     fallback_icon = os.environ.get("FLATPAK_ID") or "estisketch"
     icon_path = Path(__file__).resolve().parent.parent / "Icons" / "estisketch.png"

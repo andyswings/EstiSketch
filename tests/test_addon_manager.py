@@ -454,6 +454,7 @@ def test_live_menu_toolbar_and_dialog_hot_reload(tmp_path: Path, monkeypatch) ->
         lambda _d: None,
     )
     reload_calls: list[str] = []
+    website_calls: list[str] = []
     dlg = AddonManagerDialog(
         parent=None,
         plugin_manager=PluginManager(),
@@ -463,8 +464,11 @@ def test_live_menu_toolbar_and_dialog_hot_reload(tmp_path: Path, monkeypatch) ->
         ),
         plugins_dir=tmp_path / "plugins",
         on_plugins_changed=lambda: reload_calls.append("reloaded"),
+        on_open_website=lambda: website_calls.append("opened"),
     )
     try:
+        dlg._website_btn.emit("clicked")  # noqa: SLF001
+        assert website_calls == ["opened"]
         dlg._on_toggle_addon("sample.hot", False)
         assert reload_calls == ["reloaded"]
         assert not dlg._banner.get_visible()

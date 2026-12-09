@@ -249,6 +249,7 @@ def test_welcome_panel_branding_actions_and_startup_toggle(tmp_path: Path) -> No
         on_video_tutorials=lambda: events.append(("tutorials", True)),
         on_help_center=lambda: events.append(("help", True)),
         on_about=lambda: events.append(("about", True)),
+        on_visit_website=lambda: events.append(("website", True)),
         on_toggle_show_on_startup=lambda val: events.append(("toggle", val)),
     )
     try:
@@ -272,6 +273,7 @@ def test_welcome_panel_branding_actions_and_startup_toggle(tmp_path: Path) -> No
         pro_panel._video_tutorials_btn.emit("clicked")
         pro_panel._help_center_btn.emit("clicked")
         pro_panel._about_btn.emit("clicked")
+        pro_panel._website_btn.emit("clicked")
 
         assert ("toggle", False) in events
         assert ("new", True) in events
@@ -282,6 +284,7 @@ def test_welcome_panel_branding_actions_and_startup_toggle(tmp_path: Path) -> No
         assert ("tutorials", True) in events
         assert ("help", True) in events
         assert ("about", True) in events
+        assert ("website", True) in events
         tpl_events = [val for kind, val in events if kind == "template"]
         assert len(tpl_events) == 1
         assert isinstance(tpl_events[0], WelcomeTemplateItem)
