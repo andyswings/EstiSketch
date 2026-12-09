@@ -29,7 +29,7 @@ from EstiSketch.scene_ir.solvers import solve_project_roofs_3d
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SIMPLE_HOUSE_XML = REPO_ROOT / "tests" / "fixtures" / "simple_house.xml"
-DEMO_HOUSES_DIR = REPO_ROOT / "examples" / "demo_houses"
+DEMO_HOUSES_DIR = REPO_ROOT / "tests" / "fixtures"
 
 
 @dataclass
@@ -138,7 +138,9 @@ class _StubCanvas:
 def _sample_xml_paths() -> list[Path]:
     paths: list[Path] = [SIMPLE_HOUSE_XML]
     if DEMO_HOUSES_DIR.is_dir():
-        paths.extend(sorted(DEMO_HOUSES_DIR.glob("*.xml")))
+        for xml_path in sorted(DEMO_HOUSES_DIR.glob("*.xml")):
+            if xml_path not in paths:
+                paths.append(xml_path)
     return paths
 
 

@@ -122,7 +122,7 @@ def discover_sample_projects(
     if root is None:
         return []
 
-    samples: list[SampleProject] = []
+    by_id: dict[str, SampleProject] = {}
     for path in sorted(root.rglob("*")):
         if not path.is_file():
             continue
@@ -133,6 +133,10 @@ def discover_sample_projects(
 
         rel = path.relative_to(root)
         sample_id = rel.with_suffix("").as_posix()
+        existing = by_id.get(sample_id)
+        if existing is not None and existing.path.suffix.lower() == ".esk":
+            continue
+
         curated = _CURATED_SAMPLES.get(sample_id)
         if curated is not None:
             title, category, description = curated
@@ -142,16 +146,15 @@ def discover_sample_projects(
             title = _prettify_name(path.stem)
             description = f"Bundled sample project ({rel.as_posix()})."
 
-        samples.append(
-            SampleProject(
-                sample_id=sample_id,
-                title=title,
-                category=category,
-                description=description,
-                path=path,
-            )
+        by_id[sample_id] = SampleProject(
+            sample_id=sample_id,
+            title=title,
+            category=category,
+            description=description,
+            path=path,
         )
 
+    samples = list(by_id.values())
     samples.sort(
         key=lambda s: (_CATEGORY_ORDER.get(s.category, 100), s.category, s.sample_id)
     )

@@ -25,7 +25,7 @@ from test_blender_sync import _Fixture, _SyncCanvas
 from test_esk_archive import _minimal_glb
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-HOUSE2 = REPO_ROOT / "examples" / "demo_houses"
+HOUSE2 = REPO_ROOT / "tests" / "fixtures"
 HOUSE2 /= "house2_two_story_3bed_2bath_garage_1800sqft.xml"
 
 

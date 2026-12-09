@@ -122,7 +122,7 @@ def test_find_blender_executable_configured_path(tmp_path):
     assert os.path.isfile(launcher.get_bridge_script_path())
 
 
-DEMO_DIR = os.path.join(PROJECT_ROOT, "examples", "demo_houses")
+DEMO_DIR = os.path.join(PROJECT_ROOT, "tests", "fixtures")
 
 
 def test_solve_roof_simple_house_legacy_gable():

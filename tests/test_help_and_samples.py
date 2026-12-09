@@ -139,3 +139,17 @@ def test_discover_samples_custom_root_fallback(tmp_path: Path) -> None:
     assert found[0].sample_id == "custom_plans/ad_unit_studio"
     assert found[0].category == "Custom Plans"
     assert found[0].title == "Ad Unit Studio"
+
+
+def test_discover_samples_prefers_esk_over_xml_same_stem(tmp_path: Path) -> None:
+    custom_dir = tmp_path / "demo_houses"
+    custom_dir.mkdir(parents=True)
+    xml_path = custom_dir / "plan.xml"
+    esk_path = custom_dir / "plan.esk"
+    xml_path.write_text("<Project/>", encoding="utf-8")
+    esk_path.write_bytes(b"PK\x03\x04placeholder")
+
+    found = discover_sample_projects(tmp_path)
+    assert len(found) == 1
+    assert found[0].sample_id == "demo_houses/plan"
+    assert found[0].path == esk_path

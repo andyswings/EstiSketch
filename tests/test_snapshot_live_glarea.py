@@ -19,7 +19,7 @@ from EstiSketch.project_io import open_project  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 HOUSE_XML = (
-    REPO_ROOT / "examples" / "demo_houses" / "house1_gable_2bed_1_5bath_1200sqft.xml"
+    REPO_ROOT / "tests" / "fixtures" / "house1_gable_2bed_1_5bath_1200sqft.xml"
 )
 
 

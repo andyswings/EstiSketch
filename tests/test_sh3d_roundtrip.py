@@ -291,7 +291,9 @@ def test_import_native_sh3d_without_estisketch_properties(tmp_path: Path) -> Non
 
 def test_demo_house2_sh3d_round_trip(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parent.parent
-    house2 = repo_root / "examples" / "demo_houses" / "house2_two_story_3bed_2bath_garage_1800sqft.xml"
+    house2 = (
+        repo_root / "tests" / "fixtures" / "house2_two_story_3bed_2bath_garage_1800sqft.xml"
+    )
     src_canvas = _make_canvas()
     open_project(src_canvas, str(house2))
 

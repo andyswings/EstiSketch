@@ -13,10 +13,10 @@ import EstiSketch._native_3d as native_3d
 from EstiSketch.scene_ir import SceneIR, build_scene_ir_from_xml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-COLONIAL_ESK = REPO_ROOT / "examples" / "demo_houses" / "simple_two_story_colonial.esk"
+COLONIAL_ESK = REPO_ROOT / "tests" / "fixtures" / "simple_two_story_colonial.esk"
 HOUSE2_XML = REPO_ROOT.joinpath(
-    "examples",
-    "demo_houses",
+    "tests",
+    "fixtures",
     "house2_two_story_3bed_2bath_garage_1800sqft.xml",
 )
 
