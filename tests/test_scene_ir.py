@@ -720,3 +720,90 @@ def test_plan17_18_19_stairs_and_conical_roof_tie_in() -> None:
         assert max(abs(r - expected_r) for r in radii) < 1e-4
     if native_3d.is_native_3d_available():
         assert native_3d.scene_mesh_stats(ir19)["triangle_count"] > 0
+
+
+def test_kitchen_base_cabinet_range_and_sink_heights_align() -> None:
+    """Base cabinet total height includes countertop (36\"), matching range_stove and sink elevation."""
+    from EstiSketch.components import Fixture  # noqa: E402
+    from EstiSketch.scene_ir import build_scene_ir_from_canvas  # noqa: E402
+    from EstiSketch.scene_ir.parsed import ParsedFixture, ParsedLevel, ParsedProject  # noqa: E402
+    from EstiSketch.scene_ir.builder import build_scene_ir  # noqa: E402
+
+    base = Fixture(symbol_type="base_cabinet", x=12.0, y=12.0)
+    stove = Fixture(symbol_type="range_stove", x=39.0, y=13.0)
+    sink = Fixture(symbol_type="kitchen_sink_single", x=12.0, y=12.0)
+
+    proj = ParsedProject(
+        levels=[ParsedLevel(id="lvl_1", name="Level 1", elevation=0.0, height=96.0)],
+        fixtures=[
+            ParsedFixture(
+                identifier=base.identifier,
+                symbol_type="base_cabinet",
+                category="kitchen_cabinet",
+                level_id="lvl_1",
+                layer_id="lay_1",
+                x=base.x,
+                y=base.y,
+                width=base.width,
+                depth=base.depth,
+                height=base.height,
+                rotation=0.0,
+                elevation=base.elevation,
+                mount_surface=base.mount_surface,
+                has_countertop=base.has_countertop,
+                countertop_overhang=base.countertop_overhang,
+                countertop_thickness=base.countertop_thickness,
+                countertop_material=base.countertop_material,
+                has_backsplash=base.has_backsplash,
+                door_swing=base.door_swing,
+            ),
+            ParsedFixture(
+                identifier=stove.identifier,
+                symbol_type="range_stove",
+                category="kitchen_appliance",
+                level_id="lvl_1",
+                layer_id="lay_1",
+                x=stove.x,
+                y=stove.y,
+                width=stove.width,
+                depth=stove.depth,
+                height=stove.height,
+                rotation=0.0,
+                elevation=stove.elevation,
+                mount_surface=stove.mount_surface,
+                has_countertop=stove.has_countertop,
+                countertop_overhang=stove.countertop_overhang,
+                countertop_thickness=stove.countertop_thickness,
+                countertop_material=stove.countertop_material,
+                has_backsplash=stove.has_backsplash,
+                door_swing=stove.door_swing,
+            ),
+            ParsedFixture(
+                identifier=sink.identifier,
+                symbol_type="kitchen_sink_single",
+                category="bathroom_fixture",
+                level_id="lvl_1",
+                layer_id="lay_1",
+                x=sink.x,
+                y=sink.y,
+                width=sink.width,
+                depth=sink.depth,
+                height=sink.height,
+                rotation=0.0,
+                elevation=sink.elevation,
+                mount_surface=sink.mount_surface,
+                has_countertop=sink.has_countertop,
+                countertop_overhang=sink.countertop_overhang,
+                countertop_thickness=sink.countertop_thickness,
+                countertop_material=sink.countertop_material,
+                has_backsplash=sink.has_backsplash,
+                door_swing=sink.door_swing,
+            ),
+        ],
+    )
+    ir = build_scene_ir(proj)
+    by_sym = {f.symbol_type: f for f in ir.fixtures}
+    assert by_sym["base_cabinet"].height_m == pytest.approx(36.0 * INCH_TO_M)
+    assert by_sym["range_stove"].height_m == pytest.approx(36.0 * INCH_TO_M)
+    assert by_sym["kitchen_sink_single"].loc_m[2] == pytest.approx(36.0 * INCH_TO_M)
+    assert callable(build_scene_ir_from_canvas)

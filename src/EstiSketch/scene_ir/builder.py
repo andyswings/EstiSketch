@@ -9,6 +9,7 @@ from typing import Protocol, TypeVar
 from ..components import is_ground_floor_level
 from .parsed import (
     INCH_TO_M,
+    ParsedFixture,
     ParsedLevel,
     ParsedProject,
     ParsedWall,
@@ -136,6 +137,33 @@ def _resolve_exterior_finish_and_color(
     if not rf_dry:
         return (rf, None)
     return (ext or fallback_finish, None)
+
+
+def _resolve_countertop_mount_elevation_in(
+    fx: ParsedFixture,
+    fixtures: list[ParsedFixture],
+) -> float:
+    """Align countertop-mounted fixtures (drop-in sinks/cooktops) to host countertop top."""
+    if fx.mount_surface != "countertop":
+        return fx.elevation
+    for host in fixtures:
+        if host.identifier == fx.identifier or not host.has_countertop:
+            continue
+        if host.level_id != fx.level_id:
+            continue
+        dx = fx.x - host.x
+        dy = fx.y - host.y
+        rad = math.radians(host.rotation)
+        cos_r = math.cos(rad)
+        sin_r = math.sin(rad)
+        lx = dx * cos_r + dy * sin_r
+        ly = -dx * sin_r + dy * cos_r
+        in_x = abs(lx) <= 0.5 * host.width + 2.0
+        in_y = abs(ly) <= 0.5 * host.depth + host.countertop_overhang + 2.0
+        near_top = abs(fx.elevation - (host.elevation + host.height)) <= host.countertop_thickness + 1.0
+        if in_x and in_y and near_top:
+            return host.elevation + host.height + host.countertop_thickness
+    return fx.elevation
 
 
 def build_scene_ir(project: ParsedProject) -> SceneIR:
@@ -700,6 +728,12 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
     for fx in work.fixtures:
         lvl = level_by_id.get(fx.level_id, default_level)
         loc_m, rot_z_rad = compute_centered_fixture_transform(fx, lvl.elevation, cx, cy)
+        resolved_elev_in = _resolve_countertop_mount_elevation_in(fx, work.fixtures)
+        if resolved_elev_in != fx.elevation:
+            loc_m = (loc_m[0], loc_m[1], (lvl.elevation + resolved_elev_in) * INCH_TO_M)
+        effective_height_in = fx.height + (
+            fx.countertop_thickness if fx.has_countertop else 0.0
+        )
         fixtures_ir.append(
             FixtureIR(
                 id=fx.identifier,
@@ -710,7 +744,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 rot_z_rad=rot_z_rad,
                 width_m=fx.width * INCH_TO_M,
                 depth_m=fx.depth * INCH_TO_M,
-                height_m=fx.height * INCH_TO_M,
+                height_m=effective_height_in * INCH_TO_M,
                 has_countertop=fx.has_countertop,
                 countertop_overhang_m=fx.countertop_overhang * INCH_TO_M,
                 countertop_thickness_m=fx.countertop_thickness * INCH_TO_M,

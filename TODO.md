@@ -151,9 +151,14 @@
 
 ## 🐛 Known Bugs / FIXMEs
 
-*(No open known bugs.)*
+*(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+### Bug Fixes: Shed / Porch Roof Tie-Ins & Range/Stove Cooktop Height Alignment (2026-12-10)
+
+- [x] **Extended shed / porch roofs upslope along their pitch plane to tie into adjacent main roofs**: Added `_intersect_line_with_polygon_2d`, `_intersect_ray_with_polygon_2d`, `_simplify_collinear_polygon_2d`, and `_tie_in_shed_roof_facets` in `src/EstiSketch/scene_ir/solvers.py` and wired them into `solve_project_roofs_3d()`, extending upslope tie-in edges along the exact shed roof plane until they intersect steeper adjacent roof facets (supporting dual porches, partial-width notched tie-ins, and valley kinks while leaving detached sheds and 1st-floor porches under 2nd-story roofs untouched) (`tests/test_shed_roof.py`).
+- [x] **Aligned `range_stove` cooktop height with kitchen base cabinets**: Updated `AssetLibrary::instantiate_fixture_parts()` in `rust/crates/estisketch_3d_core/src/assets.rs` to scale bundled `.glb` assets against `entry.native_size_m` rather than total mesh bounds so protruding rear control panels/headboards keep their proportions and the `range_stove` cooktop sits at `36.0"` (`0.9144 m`), and updated `build_scene_ir()` + `_resolve_countertop_mount_elevation_in()` in `src/EstiSketch/scene_ir/builder.py` so countertop-topped fixtures pass total finished height (`height + countertop_thickness = 36.0"`) and drop-in countertop fixtures align flush to the finished countertop top (`tests/test_scene_ir.py`, `assets.rs` unit tests).
 
 ### Feature: Static Website & GitHub Pages Deployment (`site/`) (2026-12-08)
 
