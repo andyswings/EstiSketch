@@ -435,3 +435,68 @@ def test_build_deb_copies_only_demo_houses(
 
     bathroom_dest = staged_dir / "usr" / "share" / "estisketch" / "examples" / "bathroom_remodel"
     assert not bathroom_dest.exists()
+
+
+def test_release_workflow_automation_config() -> None:
+    """Verify release.yml supports automated main version-bump releases and manual dispatch."""
+    workflow_path = REPO_ROOT / ".github" / "workflows" / "release.yml"
+    text = workflow_path.read_text(encoding="utf-8")
+
+    expected_tokens = (
+        "src/EstiSketch/version.py",
+        "publish_release",
+        "needs.prepare.outputs.should_run == 'true'",
+        "needs.prepare.outputs.should_release == 'true'",
+        "tag_name: ${{ needs.prepare.outputs.tag }}",
+        "target_commitish: ${{ github.sha }}",
+        "release-assets/*.deb",
+        "release-assets/*.AppImage",
+        "release-assets/*.flatpak",
+        "release-assets/*.snap",
+        "release-assets/*.exe",
+        "release-assets/SHA256SUMS.txt",
+    )
+    for token in expected_tokens:
+        assert token in text
+
+    try:
+        import yaml
+    except ImportError:
+        return
+
+    data = yaml.safe_load(text)
+    assert isinstance(data, dict)
+
+    # PyYAML 1.1 parses bare 'on:' as boolean True.
+    on_cfg = data.get("on") or data.get(True)
+    assert isinstance(on_cfg, dict)
+
+    push_cfg = on_cfg["push"]
+    assert "main" in push_cfg["branches"]
+    assert "src/EstiSketch/version.py" in push_cfg["paths"]
+    assert push_cfg["tags"]
+
+    dispatch_inputs = on_cfg["workflow_dispatch"]["inputs"]
+    assert dispatch_inputs["publish_release"]["default"] is True
+    assert dispatch_inputs["draft"]["default"] is False
+    assert dispatch_inputs["tag"]["default"] == ""
+
+    jobs = data["jobs"]
+    prepare_outputs = jobs["prepare"]["outputs"]
+    for key in ("should_run", "should_release", "version", "tag", "prerelease", "draft"):
+        assert key in prepare_outputs
+
+    test_job = jobs["test"]
+    assert test_job["needs"] == "prepare"
+    assert test_job["if"] == "needs.prepare.outputs.should_run == 'true'"
+
+    release_job = jobs["release"]
+    assert release_job["needs"] == [
+        "prepare",
+        "build-deb",
+        "build-appimage",
+        "build-flatpak",
+        "build-snap",
+        "build-windows",
+    ]
+    assert release_job["if"] == "needs.prepare.outputs.should_release == 'true'"

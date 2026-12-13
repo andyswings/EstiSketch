@@ -135,6 +135,10 @@
 
 ## Done ✅ (latest first)
 
+### CI: Automated GitHub Actions Release Workflow (2026-12-13)
+
+- [x] **Automated `.github/workflows/release.yml` for version bumps on `main` and manual dispatch**: Added a `prepare` preflight job that resolves `__version__` from `src/EstiSketch/version.py`, validates version consistency and packaging manifests up front, automatically runs the full build and publishes a GitHub Release (and tag) on pushes to `main` touching `src/EstiSketch/version.py` when no matching tag exists yet, enables `publish_release: true` by default on `workflow_dispatch` (with `draft` and optional `tag` inputs), and preserves tag-push triggers (`tests/test_packaging_qa.py`).
+
 ### Release: Bump Version to `1.0.1` (2026-12-13)
 
 - [x] **Bumped EstiSketch release version to `1.0.1` across code, packaging, docs, and tests**: Updated `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py`.
