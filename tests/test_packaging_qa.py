@@ -95,10 +95,12 @@ def test_verify_appimage_resolves_relative_path(
             sq = cwd / "squashfs-root"
             (sq / "assets_3d").mkdir(parents=True)
             (sq / "Resources").mkdir(parents=True)
+            (sq / "examples" / "demo_houses").mkdir(parents=True)
             (sq / "_native_3d.abi3.so").write_bytes(b"so")
             (sq / "assets_3d" / "manifest.json").write_text("{}", encoding="utf-8")
             (sq / "RELEASE_NOTES.md").write_text("# Notes", encoding="utf-8")
             (sq / "Resources" / "welcome_banner.jpeg").write_bytes(b"jpg")
+            (sq / "examples" / "demo_houses" / "plan.esk").write_bytes(b"esk")
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         raise AssertionError(f"Unexpected command: {cmd}")
 
@@ -270,3 +272,166 @@ def test_verify_flatpak_artifact_mocked(
     assert any(expected_abs in cmd and "build-import-bundle" in cmd for cmd in recorded_cmds)
     assert any(expected_abs in cmd and "install" in cmd for cmd in recorded_cmds)
     assert any("uninstall" in cmd for cmd in recorded_cmds)
+
+
+def test_verify_appimage_checks_demo_houses_and_rejects_bathroom_remodel(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify AppImage QA requires examples/demo_houses and rejects bathroom_remodel."""
+    qa = _load_qa_module()
+    fake_appimage = tmp_path / "EstiSketch-1.0.0-x86_64.AppImage"
+    fake_appimage.write_bytes(b"fake-appimage")
+    include_demo = False
+    include_bathroom = False
+
+    def _fake_run_cmd(
+        cmd: list[str],
+        *,
+        cwd: Path = qa.REPO_ROOT,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if "--version" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="EstiSketch 1.0.0\n", stderr="")
+        if "--appimage-extract" in cmd:
+            sq = cwd / "squashfs-root"
+            (sq / "assets_3d").mkdir(parents=True)
+            (sq / "Resources").mkdir(parents=True)
+            (sq / "_native_3d.abi3.so").write_bytes(b"so")
+            (sq / "assets_3d" / "manifest.json").write_text("{}", encoding="utf-8")
+            (sq / "RELEASE_NOTES.md").write_text("# Notes", encoding="utf-8")
+            (sq / "Resources" / "welcome_banner.jpeg").write_bytes(b"jpg")
+            if include_demo:
+                (sq / "examples" / "demo_houses").mkdir(parents=True)
+                (sq / "examples" / "demo_houses" / "plan.esk").write_bytes(b"esk")
+            if include_bathroom:
+                (sq / "examples" / "bathroom_remodel").mkdir(parents=True)
+                (sq / "examples" / "bathroom_remodel" / "bath.esk").write_bytes(b"esk")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"Unexpected command: {cmd}")
+
+    monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
+
+    missing_errors = qa.verify_appimage_artifact(fake_appimage, "1.0.0")
+    assert any("demo_houses" in err for err in missing_errors)
+
+    include_demo = True
+    include_bathroom = True
+    bathroom_errors = qa.verify_appimage_artifact(fake_appimage, "1.0.0")
+    assert any("bathroom_remodel" in err for err in bathroom_errors)
+
+
+def test_verify_flatpak_rejects_bathroom_remodel_listing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify Flatpak QA rejects bundles containing examples/bathroom_remodel/."""
+    qa = _load_qa_module()
+    fake_bundle = tmp_path / "EstiSketch-1.0.0-x86_64.flatpak"
+    fake_bundle.write_bytes(b"0" * 600_000)
+
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda name: f"/usr/bin/{name}" if name in ("ostree", "flatpak") else None,
+    )
+
+    ostree_listing = "\n".join(
+        [
+            "-00755 0 0 100 /files/bin/estisketch",
+            "-00644 0 0 100 /files/lib/python3.13/site-packages/EstiSketch/main.py",
+            "-00755 0 0 100 /files/lib/python3.13/site-packages/EstiSketch/_native_3d.abi3.so",
+            (
+                "-00644 0 0 100 "
+                "/files/lib/python3.13/site-packages/EstiSketch/assets_3d/manifest.json"
+            ),
+            "-00644 0 0 100 /files/lib/python3.13/site-packages/EstiSketch/assets_3d/bed/bed.glb",
+            (
+                "-00644 0 0 100 "
+                "/files/lib/python3.13/site-packages/EstiSketch/Resources/welcome_banner.jpeg"
+            ),
+            "-00644 0 0 100 /files/lib/python3.13/site-packages/numpy/__init__.py",
+            "-00644 0 0 100 /files/share/estisketch/RELEASE_NOTES.md",
+            "-00644 0 0 100 /files/share/estisketch/examples/demo_houses/plan.esk",
+            "-00644 0 0 100 /files/share/estisketch/examples/bathroom_remodel/bath.esk",
+            (
+                "-00644 0 0 100 "
+                "/files/share/applications/io.github.andyswings.EstiSketch.desktop"
+            ),
+            (
+                "-00644 0 0 100 "
+                "/files/share/metainfo/io.github.andyswings.EstiSketch.metainfo.xml"
+            ),
+            (
+                "-00644 0 0 100 "
+                "/files/share/icons/hicolor/128x128/apps/io.github.andyswings.EstiSketch.png"
+            ),
+            (
+                "-00644 0 0 100 "
+                "/files/share/icons/hicolor/256x256/apps/io.github.andyswings.EstiSketch.png"
+            ),
+            (
+                "-00644 0 0 100 "
+                "/files/share/icons/hicolor/512x512/apps/io.github.andyswings.EstiSketch.png"
+            ),
+        ]
+    )
+
+    def _fake_run_cmd(
+        cmd: list[str],
+        *,
+        cwd: Path = qa.REPO_ROOT,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if cmd[0] == "ostree" and "init" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[:2] == ["flatpak", "build-import-bundle"]:
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        if cmd[0] == "ostree" and cmd[2] == "refs":
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout="app/io.github.andyswings.EstiSketch/x86_64/master\n",
+                stderr="",
+            )
+        if cmd[0] == "ostree" and cmd[2] == "ls":
+            return subprocess.CompletedProcess(cmd, 0, stdout=ostree_listing, stderr="")
+        raise AssertionError(f"Unexpected command: {cmd}")
+
+    monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
+    errors = qa.verify_flatpak_artifact(fake_bundle, "1.0.0", run_smoke_test=False)
+    assert any("bathroom_remodel" in err for err in errors)
+
+
+def test_build_deb_copies_only_demo_houses(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify build_deb stages all demo_houses examples with 0644 mode and skips bathroom."""
+    script_path = REPO_ROOT / "packaging" / "build_deb.py"
+    spec = importlib.util.spec_from_file_location("build_deb", script_path)
+    assert spec is not None and spec.loader is not None
+    build_deb = importlib.util.module_from_spec(spec)
+    sys.modules["build_deb"] = build_deb
+    spec.loader.exec_module(build_deb)
+
+    staged_dir = tmp_path / "build_deb"
+    monkeypatch.setattr(build_deb, "BUILD_DIR", staged_dir)
+    build_deb.create_structure()
+    build_deb.copy_files()
+
+    demo_src = REPO_ROOT / "examples" / "demo_houses"
+    expected_names = sorted(
+        p.name for p in demo_src.iterdir()
+        if p.is_file() and p.suffix.lower() in (".esk", ".xml")
+    )
+    assert expected_names
+
+    demo_dest = staged_dir / "usr" / "share" / "estisketch" / "examples" / "demo_houses"
+    copied_files = sorted(p.name for p in demo_dest.iterdir() if p.is_file())
+    assert copied_files == expected_names
+    for copied in demo_dest.iterdir():
+        assert (copied.stat().st_mode & 0o777) == 0o644
+
+    bathroom_dest = staged_dir / "usr" / "share" / "estisketch" / "examples" / "bathroom_remodel"
+    assert not bathroom_dest.exists()

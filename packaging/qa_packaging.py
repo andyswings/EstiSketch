@@ -191,26 +191,34 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
             errors.append(f"pyproject.toml package-data is missing '{token}'")
 
     spec_text = (repo_root / "packaging" / "estisketch.spec").read_text(encoding="utf-8")
-    for token in ("assets_3d", "_native_3d"):
+    for token in ("assets_3d", "_native_3d", "demo_houses"):
         if token not in spec_text:
             errors.append(f"packaging/estisketch.spec is missing '{token}' bundling")
+    if "bathroom_remodel" in spec_text:
+        errors.append("packaging/estisketch.spec must not bundle 'bathroom_remodel'")
 
     deb_text = (repo_root / "packaging" / "build_deb.py").read_text(encoding="utf-8")
-    for token in ("build_native_3d.py", "estisketch.desktop"):
+    for token in ("build_native_3d.py", "estisketch.desktop", "demo_houses"):
         if token not in deb_text:
             errors.append(f"packaging/build_deb.py is missing '{token}'")
+    if "bathroom_remodel" in deb_text:
+        errors.append("packaging/build_deb.py must not bundle 'bathroom_remodel'")
 
     ps1_text = (repo_root / "packaging" / "build_windows_installer.ps1").read_text(
         encoding="utf-8"
     )
-    for token in ("rust", "crates", "conda-recipe", "RELEASE_NOTES.md"):
+    for token in ("rust", "crates", "conda-recipe", "RELEASE_NOTES.md", "demo_houses"):
         if token not in ps1_text:
             errors.append(f"packaging/build_windows_installer.ps1 is missing '{token}' staging")
+    if "bathroom_remodel" in ps1_text:
+        errors.append("packaging/build_windows_installer.ps1 must not stage 'bathroom_remodel'")
 
     bld_bat = (repo_root / "conda-recipe" / "bld.bat").read_text(encoding="utf-8")
-    for token in ("build_native_3d.py", "RELEASE_NOTES.md"):
+    for token in ("build_native_3d.py", "RELEASE_NOTES.md", "demo_houses"):
         if token not in bld_bat:
             errors.append(f"conda-recipe/bld.bat is missing '{token}'")
+    if "bathroom_remodel" in bld_bat:
+        errors.append("conda-recipe/bld.bat must not bundle 'bathroom_remodel'")
 
     desktop_text = (repo_root / "packaging" / "estisketch.desktop").read_text(encoding="utf-8")
     if "Exec=estisketch" not in desktop_text:
@@ -224,6 +232,7 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
             "io.github.andyswings.EstiSketch",
             "estisketch_3d_py",
             "RELEASE_NOTES.md",
+            "share/estisketch/examples/demo_houses",
             "metainfo.xml",
             "numpy",
         ):
@@ -231,6 +240,11 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
                 errors.append(
                     f"packaging/flatpak/io.github.andyswings.EstiSketch.yml is missing '{token}'"
                 )
+        if "share/estisketch/examples/bathroom_remodel" in fp_text:
+            errors.append(
+                "packaging/flatpak/io.github.andyswings.EstiSketch.yml must not bundle "
+                "'bathroom_remodel'"
+            )
 
     flatpak_desktop = flatpak_dir / "io.github.andyswings.EstiSketch.desktop"
     if flatpak_desktop.is_file():
@@ -269,11 +283,14 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
             "rustup",
             "build_native_3d.py",
             "RELEASE_NOTES.md",
+            "examples/demo_houses",
             "estisketch.desktop",
             "${SNAP}/meta/gui/icon.png",
         ):
             if token not in snap_text:
                 errors.append(f"snap/snapcraft.yaml is missing '{token}'")
+        if "bathroom_remodel" in snap_text:
+            errors.append("snap/snapcraft.yaml must not bundle 'bathroom_remodel'")
 
     return errors
 
@@ -327,10 +344,13 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
         r"/usr/lib/python3/dist-packages/EstiSketch/_native_3d.*\.so$",
         r"/usr/lib/python3/dist-packages/EstiSketch/assets_3d/manifest\.json$",
         r"/usr/lib/python3/dist-packages/EstiSketch/assets_3d/.+\.glb$",
+        r"/usr/share/estisketch/examples/demo_houses/.+\.(esk|xml)$",
     )
     for pattern in required_patterns:
         if not re.search(pattern, listing, re.MULTILINE):
             errors.append(f".deb contents missing expected entry matching '{pattern}'")
+    if re.search(r"/usr/share/estisketch/examples/bathroom_remodel/", listing, re.MULTILINE):
+        errors.append(".deb contents must not include examples/bathroom_remodel/")
 
     if errors:
         return errors
@@ -348,6 +368,14 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
         deb_banner = dist_pkgs / "EstiSketch" / "Resources" / "welcome_banner.jpeg"
         if not deb_banner.is_file():
             errors.append(f"Extracted .deb is missing {deb_banner}")
+        deb_examples = tmp_path / "usr" / "share" / "estisketch" / "examples"
+        deb_demo_dir = deb_examples / "demo_houses"
+        if not deb_demo_dir.is_dir() or not any(
+            p.suffix.lower() in (".esk", ".xml") for p in deb_demo_dir.iterdir()
+        ):
+            errors.append(f"Extracted .deb is missing demo_houses examples in {deb_demo_dir}")
+        if (deb_examples / "bathroom_remodel").exists():
+            errors.append(f"Extracted .deb must not include {deb_examples / 'bathroom_remodel'}")
 
         env = os.environ.copy()
         env["PYTHONPATH"] = str(dist_pkgs)
@@ -373,13 +401,15 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
         smoke_code = (
             "from pathlib import Path; "
             "import EstiSketch; "
-            "from EstiSketch import _native_3d, native_3d, "
+            "from EstiSketch import _native_3d, native_3d, sample_projects, "
             "bug_report, sh3d_exporter, sh3d_importer, esk_archive; "
             "from EstiSketch.geometry import room_summary; "
             "assert native_3d.is_native_3d_available(), native_3d.native_3d_load_error(); "
             "pkg_dir = Path(EstiSketch.__file__).resolve().parent; "
             f"assert str(pkg_dir).startswith({str(dist_pkgs)!r}), pkg_dir; "
             "assert (pkg_dir / 'assets_3d' / 'manifest.json').is_file(); "
+            f"samples = sample_projects.discover_sample_projects({str(deb_examples)!r}); "
+            "assert samples and all(s.sample_id.startswith('demo_houses/') for s in samples); "
             "print(f'SMOKE_OK version={EstiSketch.__version__} "
             "native_ver={native_3d.native_3d_version()}')"
         )
@@ -436,6 +466,13 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
                 errors.append("Extracted AppImage is missing RELEASE_NOTES.md")
             if not any(sq.rglob("Resources/welcome_banner.jpeg")):
                 errors.append("Extracted AppImage is missing Resources/welcome_banner.jpeg")
+            if not any(
+                next(sq.rglob(pat), None) is not None
+                for pat in ("examples/demo_houses/*.esk", "examples/demo_houses/*.xml")
+            ):
+                errors.append("Extracted AppImage is missing examples/demo_houses samples")
+            if any(sq.rglob("examples/bathroom_remodel/*")):
+                errors.append("Extracted AppImage must not include examples/bathroom_remodel")
         else:
             errors.append(f"AppImage --appimage-extract failed: {ext.stderr.strip()}")
 
@@ -525,7 +562,7 @@ def verify_flatpak_artifact(
                                 ),
                                 r"/files/lib/python3\.\d+/site-packages/numpy/__init__\.py$",
                                 r"/files/share/estisketch/RELEASE_NOTES\.md$",
-                                r"/files/share/estisketch/examples/.+\.(esk|xml)$",
+                                r"/files/share/estisketch/examples/demo_houses/.+\.(esk|xml)$",
                                 (
                                     r"/files/share/applications/"
                                     r"io\.github\.andyswings\.EstiSketch\.desktop$"
@@ -553,6 +590,14 @@ def verify_flatpak_artifact(
                                         "Flatpak bundle missing expected file matching "
                                         f"'{pattern}'"
                                     )
+                            if re.search(
+                                r"/files/share/estisketch/examples/bathroom_remodel/",
+                                listing,
+                                re.MULTILINE,
+                            ):
+                                errors.append(
+                                    "Flatpak bundle must not include examples/bathroom_remodel/"
+                                )
 
     if run_smoke_test and shutil.which("flatpak") is not None:
         runtime_ok = False
@@ -612,7 +657,9 @@ def verify_flatpak_artifact(
                         "pkg = Path(EstiSketch.__file__).resolve().parent; "
                         "assert (pkg / 'assets_3d' / 'manifest.json').is_file(); "
                         "assert welcome_content.find_release_notes_path() is not None; "
-                        "assert len(sample_projects.discover_sample_projects()) > 0; "
+                        "samples = sample_projects.discover_sample_projects(); "
+                        "assert samples and all("
+                        "s.sample_id.startswith('demo_houses/') for s in samples); "
                         "print('FLATPAK_SMOKE_OK')"
                     )
                     smoke_cmd = [
@@ -678,11 +725,14 @@ def verify_windows_installer(
                     "-c",
                     (
                         "from pathlib import Path; "
-                        "from EstiSketch import native_3d; "
+                        "from EstiSketch import native_3d, sample_projects; "
                         "assert native_3d.is_native_3d_available(), "
                         "native_3d.native_3d_load_error(); "
                         "p = Path(native_3d.__file__).parent / 'assets_3d' / 'manifest.json'; "
-                        "assert p.is_file()"
+                        "assert p.is_file(); "
+                        "samples = sample_projects.discover_sample_projects(); "
+                        "assert samples and all("
+                        "s.sample_id.startswith('demo_houses/') for s in samples)"
                     ),
                 ]
             )

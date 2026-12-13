@@ -10,7 +10,6 @@
 
 *Goal: Complete public website, checkout/licensing hooks, and walkthrough videos supporting the $99–$149 one-time `estisketch-pro` commercial add-on.*
 
-- [ ] Product website + Merchant of Record checkout (Lemon Squeezy / Paddle) wired to Ed25519 license key fulfillment.
 - [ ] Trade-focused YouTube walkthroughs and wiring the published channel/playlist URL into `VIDEO_TUTORIALS_URL` (`src/EstiSketch/version.py`).
 
 ## 🏗️ Stage 3 — v1.1 Core Builder Expansion & Native Ray Tracing
@@ -135,6 +134,22 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+### Release: Bump Version to `1.0.1` (2026-12-13)
+
+- [x] **Bumped EstiSketch release version to `1.0.1` across code, packaging, docs, and tests**: Updated `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py`.
+
+### Website: Dynamic Latest GitHub Release Download Links (`site/`) (2026-12-13)
+
+- [x] **Wired website installer buttons and CLI snippets to the latest GitHub Release**: Updated `site/index.html` fallback URLs to `/releases/latest` with `1.0.0` filenames and added `syncLatestReleaseDownloads()` in `site/script.js` to resolve `.deb`, `.AppImage`, `.flatpak`, `.snap`, and `.exe` direct download URLs and install commands from the GitHub Releases API (with 15-minute `sessionStorage` caching and prerelease/offline fallbacks).
+
+### Stage 2: Product Website, Polar MoR Checkout & Ed25519 License Fulfillment (2026-12-13)
+
+- [x] **Completed product website + Merchant of Record checkout (Polar) wired to Ed25519 license key fulfillment.**
+
+### Packaging: Bundle `examples/demo_houses` Across All Installers (2026-12-13)
+
+- [x] **Bundled `examples/demo_houses` (`.esk`/`.xml`) and excluded `examples/bathroom_remodel` across all installers**: Updated `packaging/build_deb.py`, `packaging/estisketch.spec`, `packaging/build_windows_installer.ps1`, `conda-recipe/bld.bat`, `conda-recipe/meta.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.yml`, and `snap/snapcraft.yaml` so only `examples/demo_houses` is shipped in Linux `.deb`, AppImage, Flatpak, Snap, and Windows `.exe` installers while keeping `examples/bathroom_remodel/` in the repo, and enforced this in `packaging/qa_packaging.py` and `tests/test_packaging_qa.py`.
 
 ### Bug Fixes: Shed / Porch Roof Tie-Ins & Range/Stove Cooktop Height Alignment (2026-12-10)
 

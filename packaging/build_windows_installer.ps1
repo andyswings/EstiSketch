@@ -31,6 +31,19 @@ try {
             Copy-Item -Recurse -Path $SrcDir -Destination (Join-Path $StageSrc $Dir)
         }
     }
+    $DemoHousesSrc = Join-Path (Join-Path $ProjectRoot "examples") "demo_houses"
+    if (-not (Test-Path $DemoHousesSrc)) {
+        throw "Missing demo_houses examples directory: $DemoHousesSrc"
+    }
+    $DemoHouseFiles = Get-ChildItem -Path $DemoHousesSrc -File | Where-Object { $_.Extension -in @(".esk", ".xml") }
+    if (-not $DemoHouseFiles) {
+        throw "No .esk or .xml example files found in $DemoHousesSrc"
+    }
+    $DemoHousesStage = Join-Path (Join-Path $StageSrc "examples") "demo_houses"
+    New-Item -ItemType Directory -Force -Path $DemoHousesStage | Out-Null
+    foreach ($DemoFile in $DemoHouseFiles) {
+        Copy-Item -Path $DemoFile.FullName -Destination (Join-Path $DemoHousesStage $DemoFile.Name)
+    }
     $RustStage = Join-Path $StageSrc "rust"
     New-Item -ItemType Directory -Force -Path $RustStage | Out-Null
     foreach ($RustFile in @("Cargo.toml", "Cargo.lock")) {

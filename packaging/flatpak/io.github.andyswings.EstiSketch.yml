@@ -40,9 +40,8 @@ modules:
       - cp rust/target/release/lib_native_3d.so src/EstiSketch/_native_3d.abi3.so
       - pip3 install --verbose --exists-action=i --no-index --no-deps --no-build-isolation --prefix=${FLATPAK_DEST} .
       - install -Dm644 RELEASE_NOTES.md ${FLATPAK_DEST}/share/estisketch/RELEASE_NOTES.md
-      - install -d ${FLATPAK_DEST}/share/estisketch/examples/demo_houses ${FLATPAK_DEST}/share/estisketch/examples/bathroom_remodel
+      - install -d ${FLATPAK_DEST}/share/estisketch/examples/demo_houses
       - for f in examples/demo_houses/*.esk examples/demo_houses/*.xml; do if [ -f "$f" ]; then install -Dm644 "$f" ${FLATPAK_DEST}/share/estisketch/examples/demo_houses/; fi; done
-      - for f in examples/bathroom_remodel/*.esk examples/bathroom_remodel/*.xml; do if [ -f "$f" ]; then install -Dm644 "$f" ${FLATPAK_DEST}/share/estisketch/examples/bathroom_remodel/; fi; done
       - install -Dm644 packaging/flatpak/io.github.andyswings.EstiSketch.desktop ${FLATPAK_DEST}/share/applications/io.github.andyswings.EstiSketch.desktop
       - install -Dm644 packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml ${FLATPAK_DEST}/share/metainfo/io.github.andyswings.EstiSketch.metainfo.xml
       - |
@@ -72,7 +71,7 @@ modules:
           - src/EstiSketch/_native_3d*.so
           - src/EstiSketch/_native_3d*.pyd
           - src/EstiSketch/_native_3d*.dylib
-          - examples/bathroom_remodel/Remodel_Option_7.esk
+          - examples/bathroom_remodel
       - type: dir
         path: ../../build_flatpak/cargo-vendor
         dest: rust/vendor
