@@ -37,12 +37,14 @@
       <nav class="nav-links" aria-label="Primary">
         <a href="#features">Features</a>
         <a href="#capabilities">Capabilities</a>
+        <a href="#pro">EstiSketch Pro</a>
         <a href="#editions">Free vs. Pro</a>
         <a href="#download">Download</a>
       </nav>
 
       <div class="nav-actions">
         <a class="btn btn-secondary btn-sm" href="https://github.com/andyswings/EstiSketch" target="_blank" rel="noopener">GitHub</a>
+        <a class="btn btn-amber btn-sm" href="#pro">Get Pro</a>
         <a class="btn btn-primary btn-sm" href="#download">Download Free</a>
       </div>
 
@@ -52,6 +54,7 @@
     <div id="mobile-menu" class="mobile-menu">
       <a href="#features">Features</a>
       <a href="#capabilities">Capabilities</a>
+      <a href="#pro">EstiSketch Pro</a>
       <a href="#editions">Free vs. Pro</a>
       <a href="#download">Download</a>
       <a href="https://github.com/andyswings/EstiSketch" target="_blank" rel="noopener">GitHub Repository</a>
@@ -72,12 +75,12 @@
             </div>
             <h1>2D/3D Floor Plan Drafting, Live Visuals &amp; Material Takeoffs</h1>
             <p class="hero-sub">
-              Built for residential contractors, builders, and designers. Draft multi-story floor plans in GTK4, inspect real-time Rust/OpenGL 3D models, and sync live with Blender&mdash;with automated material estimating coming soon via the EstiSketch Pro add-on.
+              Built for residential contractors, builders, and designers. Draft multi-story floor plans free in GTK4, inspect real-time Rust/OpenGL 3D models, and sync live with Blender&mdash;then add EstiSketch Pro for automated framing takeoffs, bid pricing, DXF/Excel exports, and scaled plan sets.
             </p>
             <div class="hero-cta-row">
               <a class="btn btn-primary" href="#download">Download Free</a>
+              <a class="btn btn-amber" href="#pro">Get EstiSketch Pro</a>
               <a class="btn btn-secondary" href="https://github.com/andyswings/EstiSketch" target="_blank" rel="noopener">View on GitHub</a>
-              <a class="btn btn-secondary" href="#features">See Features</a>
             </div>
             <div class="hero-meta">
               <span>MIT-Licensed Core</span>
@@ -106,7 +109,7 @@
         </div>
         <div class="highlight-item">
           <strong>Live Add-on Architecture</strong>
-          <span>Hot-reload plugins with zero restart &mdash; Pro Material Estimator add-on coming soon.</span>
+          <span>Hot-reload plugins with zero restart &mdash; EstiSketch Pro plugs straight in with offline Ed25519 keys.</span>
         </div>
       </div>
     </section>
@@ -166,14 +169,14 @@
               <span class="zoom-hint">Click to enlarge</span>
             </div>
             <div class="feature-copy">
-              <span class="feature-tag pro">Open-Core · Pro Coming Soon</span>
-              <h3>Live Add-on Manager &amp; Upcoming Pro Material Estimator</h3>
-              <p>Install, toggle, or reload plugins on the fly without restarting. The core drafting engine ships free and open source in v1.0, while the upcoming commercial EstiSketch Pro add-on (proprietary, currently in development) will plug right in when ready.</p>
+              <span class="feature-tag pro">Commercial Add-on · Perpetual v1.x</span>
+              <h3>Live Add-on Manager &amp; EstiSketch Pro Material Estimator</h3>
+              <p>Install, toggle, or reload plugins on the fly without restarting. The core 2D/3D drafting engine ships free and open source under MIT, while EstiSketch Pro installs straight through the Add-on Manager with offline Ed25519 licensing.</p>
               <ul class="check-list amber">
-                <li>Included in v1.0: Hot-reloadable Python Plugin Host API &amp; live Add-on Manager</li>
-                <li>Coming soon: Automated framing, sheathing, drywall, flooring, roof, and fixture takeoffs</li>
-                <li>Coming soon: Configurable material pricing database and waste-aware calculations</li>
-                <li>Coming soon: Parametric multi-style Floor Plan Generator &amp; TXT/CSV/PDF supplier quotes</li>
+                <li>Included in Free v1.0: Hot-reloadable Python Plugin Host API &amp; live Add-on Manager</li>
+                <li>EstiSketch Pro: Automated framing, floor joist/beam, roof, and foundation takeoffs with cut-list waste optimization</li>
+                <li>EstiSketch Pro: Persistent contractor price book, labor/markup bid pricing, and door/window/room schedules</li>
+                <li>EstiSketch Pro: Parametric Floor Plan Generator, DXF import/export, Excel workbooks, and scaled PDF construction sets</li>
               </ul>
             </div>
           </article>
@@ -410,13 +413,124 @@
       </div>
     </section>
 
+    <!-- EstiSketch Pro Commercial Add-on -->
+    <section id="pro" class="section pro-section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-eyebrow pro-eyebrow">EstiSketch Pro · Commercial Add-on</span>
+          <h2>Turn Drafted Plans into Ready-to-Bid Material Lists &amp; Plan Sets</h2>
+          <p>EstiSketch&rsquo;s 2D/3D drafting core remains MIT-licensed and free forever. EstiSketch Pro is a proprietary commercial add-on that plugs directly into the Add-on Manager for contractors, estimators, and design-build teams.</p>
+        </div>
+
+        <div class="pro-split-callout" role="note" aria-label="Open-Core separation">
+          <div class="pro-split-col">
+            <span class="feature-tag">EstiSketch Free (MIT Open Source)</span>
+            <p>Full 2D/3D architectural drafting, Rust/OpenGL 3.3 viewport, unified 3D roof solver, 30+ fixtures, Blender live sync, and basic single-view PDF/SVG export.</p>
+          </div>
+          <div class="pro-split-col">
+            <span class="feature-tag pro">EstiSketch Pro (Perpetual v1.x Add-on)</span>
+            <p>Full construction estimating &amp; documentation suite: automated takeoffs, lumber waste optimization, contractor bid pricing, schedules/tags, DXF CAD, Excel workbooks, and multi-sheet PDF sets.</p>
+          </div>
+        </div>
+
+        <div class="pro-showcase-grid">
+          <div class="cap-card pro-cap-card">
+            <div class="cap-card-head">
+              <h4>Automated Takeoff Engine</h4>
+              <span class="kbd amber">Ctrl+Shift+M</span>
+            </div>
+            <p>Calculates foundation concrete/rebar, non-slab floor joists with span warnings &amp; auto support beams, wall framing, sheathing, roofing, drywall, trim, and cut-list waste optimization.</p>
+          </div>
+          <div class="cap-card pro-cap-card">
+            <div class="cap-card-head">
+              <h4>Cost, Labor &amp; Markup Pricing</h4>
+              <span class="kbd amber">Ctrl+Shift+C</span>
+            </div>
+            <p>Persistent unit price book, trade labor rates, tax, waste contingency, and overhead/profit margin rules generating contractor and client-facing bid quotes.</p>
+          </div>
+          <div class="cap-card pro-cap-card">
+            <div class="cap-card-head">
+              <h4>Schedules &amp; 2D Plan Tags</h4>
+              <span class="kbd amber">Ctrl+Shift+D</span>
+            </div>
+            <p>Generates door, window, room finish, and structural schedules linked with synced 2D callout tags and interactive plan inspection.</p>
+          </div>
+          <div class="cap-card pro-cap-card">
+            <div class="cap-card-head">
+              <h4>Parametric Floor Plan Generator</h4>
+              <span class="kbd amber">Ctrl+Shift+N</span>
+            </div>
+            <p>Instantly generates multi-option 1&ndash;5 bedroom, 1&ndash;2 story starter floor plans across 6 residential styles ready for direct 2D/3D editing.</p>
+          </div>
+          <div class="cap-card pro-cap-card">
+            <div class="cap-card-head">
+              <h4>DXF CAD Import &amp; Export</h4>
+              <span class="kbd amber">Ctrl+Shift+X</span>
+            </div>
+            <p>Interactive DXF viewer, clean 2D CAD geometry import onto locked/editable layers, and scaled DXF plan &amp; schedule export.</p>
+          </div>
+          <div class="cap-card pro-cap-card">
+            <div class="cap-card-head">
+              <h4>Scaled Multi-Sheet PDF Sets</h4>
+              <span class="kbd amber">Title Block</span>
+            </div>
+            <p>Branded multi-page &amp; tiled architectural PDF construction sets with live page preview, custom title blocks, scale bars, and signature blocks.</p>
+          </div>
+          <div class="cap-card pro-cap-card">
+            <div class="cap-card-head">
+              <h4>Native Excel (.xlsx) Workbooks</h4>
+              <span class="kbd amber">Multi-Sheet</span>
+            </div>
+            <p>Exports structured Excel workbooks containing itemized BOM quantities, lumber cut-list optimization sheets, schedules, and cost estimates.</p>
+          </div>
+          <div class="cap-card pro-cap-card">
+            <div class="cap-card-head">
+              <h4>Wall Assemblies &amp; Blender Studio</h4>
+              <span class="kbd amber">Ctrl+Shift+A/B</span>
+            </div>
+            <p>Reusable project templates and multi-layer wall assemblies, plus one-click Blender Auto-Render Studio camera rigs and physical sky presets.</p>
+          </div>
+        </div>
+
+        <div class="pro-pricing-banner">
+          <div class="pro-pricing-copy">
+            <span class="feature-tag pro">Perpetual v1.x License · No Subscription</span>
+            <h3>Buy EstiSketch Pro Once &mdash; Own v1.x Forever</h3>
+            <p>One-time purchase includes every EstiSketch Pro v1.x feature and update, verified 100% offline inside the app via Ed25519 cryptographic keys. No mandatory subscription, no telemetry, and no license server phone-home. Future v2.0 major upgrades will be strictly optional.</p>
+            <div class="trust-pills">
+              <span>All v1.x Updates Included</span>
+              <span>100% Offline Ed25519 Activation</span>
+              <span>Linux &amp; Windows Add-on</span>
+              <span>No Recurring Fees</span>
+            </div>
+          </div>
+          <div class="pro-pricing-box">
+            <div class="pro-price-amount">$129 <span>USD</span></div>
+            <div class="pro-price-sub">One-time perpetual v1.x license</div>
+            <a
+              class="btn btn-amber btn-lg"
+              href="https://buy.polar.sh/polar_cl_vbEHaK0oLmD6wX477gnQyITgw0X777Sz1K1FB339FGu"
+              data-pro-checkout
+              data-polar-checkout-theme="dark"
+            >
+              Buy EstiSketch Pro &mdash; $129
+            </a>
+            <button class="btn btn-secondary btn-sm pro-guide-btn" type="button" data-open-activation>
+              How Offline Activation Works
+            </button>
+            <p class="pro-checkout-note">Secure checkout powered by Polar (MoR). License key delivered instantly on your receipt and via email.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- Free vs. Pro Editions -->
     <section id="editions" class="section">
       <div class="container">
         <div class="section-header">
           <span class="section-eyebrow">Open-Core Licensing</span>
           <h2>Free to Draft Forever. Upgrade When You Estimate.</h2>
-          <p>EstiSketch v1.0&rsquo;s core 2D/3D CAD engine is MIT-licensed open source with zero ads or watermarks. EstiSketch Pro is a separate commercial, closed-source add-on currently in development and coming soon.</p>
+          <p>EstiSketch&rsquo;s core 2D/3D CAD engine is MIT-licensed open source with zero ads or watermarks. EstiSketch Pro is a commercial add-on with a perpetual v1.x license.</p>
         </div>
 
         <div class="editions-grid">
@@ -443,21 +557,28 @@
           <div class="edition-card pro-card">
             <div class="edition-header">
               <h3>EstiSketch Pro</h3>
-              <span class="feature-tag pro">Commercial · Coming Soon</span>
+              <span class="feature-tag pro">Perpetual v1.x · Commercial</span>
             </div>
-            <div class="edition-price">In Development · Proprietary One-Time License per Major Version</div>
-            <p class="edition-desc">Not yet available for download at v1.0 launch. Once released, it will install directly via the Add-on Manager to turn drafted plans into lumber, finish, and supplier takeoffs.</p>
+            <div class="edition-price">$129 One-Time · All v1.x Updates · Offline Ed25519 Key</div>
+            <p class="edition-desc">Installs directly into EstiSketch via the Add-on Manager to turn drafted plans into lumber, finish, cost bids, schedules, and construction sets.</p>
             <ul class="check-list amber">
-              <li>Builds on everything in EstiSketch Free v1.0</li>
-              <li>Will add automated framing, lumber, foundation &amp; concrete takeoffs</li>
-              <li>Will calculate sheathing, housewrap, siding, drywall, flooring &amp; roofing</li>
-              <li>Will roll up door, window, stair, cabinetry &amp; fixture schedules</li>
-              <li>Will include customizable material pricing &amp; waste-minimization settings</li>
-              <li>Will include the Parametric Floor Plan Generator (1&ndash;5 bed, 1&ndash;2 story, 6 styles)</li>
-              <li>Will export TXT, CSV, and PDF supplier quotes</li>
+              <li>Includes everything in EstiSketch Free</li>
+              <li>Automated framing, floor joist/beam, roof, sheathing &amp; foundation takeoffs</li>
+              <li>Cost, labor, tax &amp; markup pricing engine with persistent price book</li>
+              <li>Door, window, room &amp; material schedules with synced 2D plan tags</li>
+              <li>Parametric Floor Plan Generator (1&ndash;5 bed, 1&ndash;2 story, 6 styles)</li>
+              <li>DXF import/export, native Excel (.xlsx) workbooks &amp; tiled PDF sets</li>
+              <li>Custom wall assemblies, project templates &amp; Blender Studio presets</li>
             </ul>
             <div class="edition-footer">
-              <a class="btn btn-amber" href="#download">Start with EstiSketch Free v1.0</a>
+              <a
+                class="btn btn-amber"
+                href="https://buy.polar.sh/polar_cl_vbEHaK0oLmD6wX477gnQyITgw0X777Sz1K1FB339FGu"
+                data-pro-checkout
+                data-polar-checkout-theme="dark"
+              >
+                Buy EstiSketch Pro &mdash; $129
+              </a>
             </div>
           </div>
         </div>
@@ -576,9 +697,42 @@ python run_dev.py</pre>
     </div>
   </div>
 
+  <!-- Post-Checkout / Offline Activation Modal -->
+  <div id="pro-checkout-modal" class="pro-modal" role="dialog" aria-modal="true" aria-labelledby="pro-modal-title">
+    <div class="pro-modal-inner">
+      <div class="pro-modal-head">
+        <span class="feature-tag pro">EstiSketch Pro · Perpetual v1.x</span>
+        <button id="pro-modal-close" class="lightbox-close" type="button" aria-label="Close modal">Close (Esc)</button>
+      </div>
+      <h3 id="pro-modal-title">Your Offline Ed25519 License Key &amp; Activation Guide</h3>
+      <p id="pro-modal-intro" class="pro-modal-intro">
+        Your signed <code>ESPRO1.&lt;payload&gt;.&lt;signature&gt;</code> license key is included on your checkout receipt and sent straight to your email address. No account login or internet connection is required inside EstiSketch.
+      </p>
+      <ol class="activation-steps">
+        <li>
+          <strong>Download the EstiSketch Pro Add-on (.zip):</strong>
+          Download <code>estisketch-pro-0.1.0-addon.zip</code> directly from your Polar purchase receipt or Customer Portal.
+        </li>
+        <li>
+          <strong>Install in EstiSketch:</strong> Open EstiSketch &rarr; <code>Add-on Manager</code> &rarr; <code>Install from .zip</code> and select the downloaded archive.
+        </li>
+        <li>
+          <strong>Open License Dialog:</strong> Go to <code>Plugins &rarr; Pro License &amp; Activation</code> (or <code>Add-on Manager &rarr; EstiSketch Pro &rarr; Enter License Key</code>).
+        </li>
+        <li>
+          <strong>Activate Offline:</strong> Paste your <code>ESPRO1....</code> license key from your receipt or email and click <strong>Activate License</strong>.
+        </li>
+      </ol>
+      <p class="pro-modal-support">
+        Need help or lost a receipt? Email <a href="mailto:support@estisketch.com">support@estisketch.com</a> with your order ID.
+      </p>
+    </div>
+  </div>
+
   <!-- Toast -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+  <script src="https://cdn.jsdelivr.net/npm/@polar-sh/checkout@0.1/dist/embed.global.js" defer></script>
   <script src="script.js"></script>
 </body>
 </html>

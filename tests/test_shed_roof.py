@@ -28,8 +28,18 @@ from EstiSketch.scene_ir import (  # noqa: E402
     INCH_TO_M,
     build_scene_ir_from_canvas,
 )
-from EstiSketch.scene_ir.parsed import parse_estisketch_canvas  # noqa: E402
-from EstiSketch.scene_ir.solvers import solve_roof_3d  # noqa: E402
+from EstiSketch.scene_ir.parsed import (  # noqa: E402
+    ParsedLevel,
+    ParsedProject,
+    ParsedRoof,
+    ParsedRoofEdge,
+    ParsedWall,
+    parse_estisketch_canvas,
+)
+from EstiSketch.scene_ir.solvers import (  # noqa: E402
+    solve_project_roofs_3d,
+    solve_roof_3d,
+)
 
 
 def _require_gtk_display() -> None:
@@ -240,3 +250,274 @@ def test_properties_dock_shed_and_room_ceiling_none() -> None:
     assert dock.roof_page.pitch_mode_row.get_visible() is False
     dock.roof_page.eave_height_spin.set_value(92.0)
     assert roof.eave_height == pytest.approx(92.0)
+
+
+def _make_gable_main_project(
+    shed_roofs: list[ParsedRoof],
+    *,
+    extra_levels: list[ParsedLevel] | None = None,
+    main_level_id: str = "lvl_1",
+    main_eave_z: float = 96.0,
+) -> ParsedProject:
+    """Build a minimal ParsedProject with a 240\"x240\" 6/12 north-south gable main roof."""
+    lvl1 = ParsedLevel(id="lvl_1", name="Level 1", elevation=0.0, height=main_eave_z)
+    levels = [lvl1] + list(extra_levels or [])
+
+    def _wall(wid: str, idx: int, s: tuple[float, float], e: tuple[float, float]) -> ParsedWall:
+        return ParsedWall(
+            identifier=wid,
+            set_index=0,
+            wall_index=idx,
+            start=s,
+            end=e,
+            width=6.0,
+            height=main_eave_z,
+            height_at_end=main_eave_z,
+            exterior_wall=True,
+            level_id=main_level_id,
+            layer_id="lay_1",
+        )
+
+    walls = [
+        _wall("w_w", 0, (0.0, 0.0), (0.0, 240.0)),
+        _wall("w_e", 1, (240.0, 0.0), (240.0, 240.0)),
+        _wall("w_n", 2, (0.0, 0.0), (240.0, 0.0)),
+        _wall("w_s", 3, (0.0, 240.0), (240.0, 240.0)),
+    ]
+    main_roof = ParsedRoof(
+        identifier="roof_main",
+        level_id=main_level_id,
+        layer_id="lay_1",
+        roof_type="gable",
+        pitch_rise=6.0,
+        pitch_run=12.0,
+        overhang=12.0,
+        material="asphalt_shingle",
+        eave_height=main_eave_z,
+        edges=[
+            ParsedRoofEdge("w_w", "eave"),
+            ParsedRoofEdge("w_e", "eave"),
+            ParsedRoofEdge("w_n", "gable"),
+            ParsedRoofEdge("w_s", "gable"),
+        ],
+        ridge_lines=[((120.0, -12.0), (120.0, 252.0))],
+        eave_lines=[((0.0, 0.0), (0.0, 240.0)), ((240.0, 0.0), (240.0, 240.0))],
+        outline_points=[(-12.0, -12.0), (252.0, -12.0), (252.0, 252.0), (-12.0, 252.0)],
+    )
+    return ParsedProject(
+        levels=levels,
+        walls=walls,
+        roofs=[main_roof] + shed_roofs,
+    )
+
+
+def _make_shed_roof(
+    roof_id: str,
+    x_min: float,
+    x_max: float,
+    y_min: float,
+    y_max: float,
+    eave_side: str,
+    *,
+    pitch_rise: float = 3.0,
+    eave_height: float = 96.0,
+    level_id: str = "lvl_1",
+) -> ParsedRoof:
+    """Create a rectangular ParsedRoof of type 'shed' with low eave on ``eave_side``."""
+    eave_map = {
+        "west": ((x_min, y_max), (x_min, y_min)),
+        "east": ((x_max, y_min), (x_max, y_max)),
+        "north": ((x_min, y_min), (x_max, y_min)),
+        "south": ((x_max, y_max), (x_min, y_max)),
+    }
+    return ParsedRoof(
+        identifier=roof_id,
+        level_id=level_id,
+        layer_id="lay_1",
+        roof_type="shed",
+        pitch_rise=pitch_rise,
+        pitch_run=12.0,
+        overhang=12.0,
+        material="asphalt_shingle",
+        eave_height=eave_height,
+        eave_lines=[eave_map[eave_side]],
+        outline_points=[(x_min, y_min), (x_max, y_min), (x_max, y_max), (x_min, y_max)],
+    )
+
+
+def test_dual_porch_shed_roofs_tie_into_main_gable_on_same_pitch() -> None:
+    """Left & right porch shed roofs extend upslope on their 3/12 plane until meeting the 6/12 main roof."""
+    left_shed = _make_shed_roof("roof_left", -60.0, 0.0, 36.0, 204.0, "west")
+    right_shed = _make_shed_roof("roof_right", 240.0, 300.0, 36.0, 204.0, "east")
+    proj = _make_gable_main_project([left_shed, right_shed])
+
+    solved = solve_project_roofs_3d(proj)
+    assert len(solved) == 3
+
+    left_verts = solved[1].facets[0].vertices_3d
+    assert min(v[0] for v in left_verts) == pytest.approx(-60.0)
+    assert max(v[0] for v in left_verts) == pytest.approx(60.0, abs=1e-3)
+    assert min(v[2] for v in left_verts) == pytest.approx(96.0, abs=1e-3)
+    assert max(v[2] for v in left_verts) == pytest.approx(126.0, abs=1e-3)
+    for vx, _vy, vz in left_verts:
+        # Must stay strictly on the original 3/12 shed plane: z = 96 + 0.25 * (x + 60)
+        assert vz == pytest.approx(96.0 + 0.25 * (vx + 60.0), abs=1e-3)
+
+    right_verts = solved[2].facets[0].vertices_3d
+    assert max(v[0] for v in right_verts) == pytest.approx(300.0)
+    assert min(v[0] for v in right_verts) == pytest.approx(180.0, abs=1e-3)
+    assert min(v[2] for v in right_verts) == pytest.approx(96.0, abs=1e-3)
+    assert max(v[2] for v in right_verts) == pytest.approx(126.0, abs=1e-3)
+    for vx, _vy, vz in right_verts:
+        assert vz == pytest.approx(96.0 + 0.25 * (300.0 - vx), abs=1e-3)
+
+
+def test_shed_roof_wider_than_main_roof_notches_cleanly() -> None:
+    """Overhanging porch section beyond main roof remains at x=0 while aligned section ties in to x=60."""
+    wide_shed = _make_shed_roof("roof_wide", -60.0, 0.0, 100.0, 320.0, "west")
+    proj = _make_gable_main_project([wide_shed])
+    solved = solve_project_roofs_3d(proj)
+
+    verts = solved[1].facets[0].vertices_3d
+    assert len(verts) >= 6
+    assert min(v[0] for v in verts) == pytest.approx(-60.0)
+    assert max(v[0] for v in verts) == pytest.approx(60.0, abs=1e-3)
+    # Overhanging corner at y=320 stays unextended at x=0
+    assert any(
+        abs(vx - 0.0) < 0.1 and abs(vy - 320.0) < 0.1 for vx, vy, _ in verts
+    )
+    for vx, _vy, vz in verts:
+        assert vz == pytest.approx(96.0 + 0.25 * (vx + 60.0), abs=1e-3)
+
+
+def test_first_floor_porch_does_not_extend_under_second_story_roof() -> None:
+    """A 1st-floor porch abutting a 2nd-story wall must not extend into a higher 2nd-story roof."""
+    lvl2 = ParsedLevel(id="lvl_2", name="Level 2", elevation=108.0, height=96.0)
+    porch_shed = _make_shed_roof("roof_porch", -60.0, 0.0, 36.0, 204.0, "west", level_id="lvl_1")
+    proj = _make_gable_main_project(
+        [porch_shed],
+        extra_levels=[lvl2],
+        main_level_id="lvl_2",
+        main_eave_z=204.0,
+    )
+    solved = solve_project_roofs_3d(proj)
+    verts = solved[1].facets[0].vertices_3d
+    assert max(v[0] for v in verts) == pytest.approx(0.0, abs=1e-3)
+
+
+def test_detached_shed_across_yard_does_not_extend_to_house() -> None:
+    """A freestanding shed roof more than 24\" from the main roof remains untouched."""
+    detached_shed = _make_shed_roof("roof_detached", -120.0, -60.0, 48.0, 192.0, "west")
+    proj = _make_gable_main_project([detached_shed])
+    solved = solve_project_roofs_3d(proj)
+    verts = solved[1].facets[0].vertices_3d
+    assert max(v[0] for v in verts) == pytest.approx(-60.0, abs=1e-3)
+
+
+def test_shed_roof_meeting_valley_creates_kinked_intersection() -> None:
+    """A porch shed roof intersecting two adjacent valley facets produces an exact kink at the valley."""
+    lvl1 = ParsedLevel(id="lvl_1", name="Level 1", elevation=0.0, height=96.0)
+    # L-shaped courtyard walls: wing A along x=0 (y<=120), wing B along y=120 (x<=0)
+
+    def _lwall(wid: str, idx: int, s: tuple[float, float], e: tuple[float, float]) -> ParsedWall:
+        return ParsedWall(
+            identifier=wid,
+            set_index=0,
+            wall_index=idx,
+            start=s,
+            end=e,
+            width=6.0,
+            height=96.0,
+            height_at_end=96.0,
+            exterior_wall=True,
+            level_id="lvl_1",
+            layer_id="lay_1",
+        )
+
+    walls = [
+        _lwall("w1", 0, (0.0, -120.0), (0.0, 120.0)),
+        _lwall("w2", 1, (0.0, 120.0), (-240.0, 120.0)),
+        _lwall("w3", 2, (-240.0, 120.0), (-240.0, 360.0)),
+        _lwall("w4", 3, (-240.0, 360.0), (240.0, 360.0)),
+        _lwall("w5", 4, (240.0, 360.0), (240.0, -120.0)),
+        _lwall("w6", 5, (240.0, -120.0), (0.0, -120.0)),
+    ]
+    main_roof = ParsedRoof(
+        identifier="roof_l",
+        level_id="lvl_1",
+        layer_id="lay_1",
+        roof_type="hip",
+        pitch_rise=6.0,
+        pitch_run=12.0,
+        overhang=12.0,
+        material="asphalt_shingle",
+        eave_height=96.0,
+        edges=[
+            ParsedRoofEdge("w1", "eave"),
+            ParsedRoofEdge("w2", "eave"),
+            ParsedRoofEdge("w3", "eave"),
+            ParsedRoofEdge("w4", "eave"),
+            ParsedRoofEdge("w5", "eave"),
+            ParsedRoofEdge("w6", "eave"),
+        ],
+        valley_lines=[((-12.0, 108.0), (120.0, 240.0))],
+        ridge_lines=[((120.0, 0.0), (120.0, 240.0)), ((-120.0, 240.0), (120.0, 240.0))],
+        hip_lines=[
+            ((-12.0, -132.0), (120.0, 0.0)),
+            ((252.0, -132.0), (120.0, 0.0)),
+            ((252.0, 372.0), (120.0, 240.0)),
+            ((-252.0, 372.0), (-120.0, 240.0)),
+            ((-252.0, 108.0), (-120.0, 240.0)),
+        ],
+        eave_lines=[
+            ((0.0, -120.0), (0.0, 120.0)),
+            ((0.0, 120.0), (-240.0, 120.0)),
+            ((-240.0, 120.0), (-240.0, 360.0)),
+            ((-240.0, 360.0), (240.0, 360.0)),
+            ((240.0, 360.0), (240.0, -120.0)),
+            ((240.0, -120.0), (0.0, -120.0)),
+        ],
+        outline_points=[
+            (-12.0, -132.0),
+            (252.0, -132.0),
+            (252.0, 372.0),
+            (-252.0, 372.0),
+            (-252.0, 108.0),
+            (-12.0, 108.0),
+        ],
+    )
+    # 45-deg rotated shed porch facing the inside corner (0, 120) so it spans across both valley slopes.
+    s2 = math.sqrt(2.0) / 2.0
+    # Low eave at (-48, 72) rotated +45 deg, high edge along x - y = -120 through (0, 120)
+    eave_a = (-60.0, 100.0)
+    eave_b = (-20.0, 60.0)
+    high_a = (-20.0, 140.0)
+    high_b = (20.0, 100.0)
+    porch_shed = ParsedRoof(
+        identifier="roof_valley_porch",
+        level_id="lvl_1",
+        layer_id="lay_1",
+        roof_type="shed",
+        pitch_rise=3.0,
+        pitch_run=12.0,
+        overhang=12.0,
+        material="asphalt_shingle",
+        eave_height=96.0,
+        eave_lines=[(eave_a, eave_b)],
+        outline_points=[eave_a, eave_b, high_b, high_a],
+    )
+    proj = ParsedProject(levels=[lvl1], walls=walls, roofs=[main_roof, porch_shed])
+    solved = solve_project_roofs_3d(proj)
+    verts = solved[1].facets[0].vertices_3d
+    # Expect >= 5 vertices because the tie-in edge kinks where it crosses the valley x = y - 120.
+    assert len(verts) >= 5
+    # Verify a vertex sits directly on the valley line x = y - 120 upslope of (0, 120)
+    assert any(
+        vx > 5.0 and abs((vy - 120.0) - vx) < 0.5
+        for vx, vy, _ in verts
+    )
+    # Verify all vertices lie on the shed plane: z = 96 + 0.25 * dist_from_eave
+    ex0, ey0 = eave_a
+    for vx, vy, vz in verts:
+        d_up = (vx - ex0) * s2 + (vy - ey0) * s2
+        assert vz == pytest.approx(96.0 + 0.25 * d_up, abs=1e-3)

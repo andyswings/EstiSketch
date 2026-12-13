@@ -101,9 +101,26 @@ impl AssetLibrary {
         }
         let asset = self.cache.get(&sym)?.as_ref()?;
 
-        let sx = (fx.width_m as f32).max(0.05) / asset.size_m[0].max(0.05);
-        let sy = (fx.depth_m as f32).max(0.05) / asset.size_m[1].max(0.05);
-        let sz = (fx.height_m as f32).max(0.05) / asset.size_m[2].max(0.05);
+        // Scale against manifest nominal dimensions so protruding sub-parts
+        // (e.g. a range's rear control panel or a bed's headboard) keep their intended proportion.
+        let ref_w = if entry.native_size_m[0] > 0.05 {
+            entry.native_size_m[0]
+        } else {
+            asset.size_m[0]
+        };
+        let ref_d = if entry.native_size_m[1] > 0.05 {
+            entry.native_size_m[1]
+        } else {
+            asset.size_m[1]
+        };
+        let ref_h = if entry.native_size_m[2] > 0.05 {
+            entry.native_size_m[2]
+        } else {
+            asset.size_m[2]
+        };
+        let sx = (fx.width_m as f32).max(0.05) / ref_w.max(0.05);
+        let sy = (fx.depth_m as f32).max(0.05) / ref_d.max(0.05);
+        let sz = (fx.height_m as f32).max(0.05) / ref_h.max(0.05);
         let scale = Vec3::new(sx, sy, sz);
         let origin = Vec3::new(fx.loc_m[0] as f32, fx.loc_m[1] as f32, fx.loc_m[2] as f32);
         let (sr, cr) = (fx.rot_z_rad as f32).sin_cos();
@@ -1007,5 +1024,119 @@ mod tests {
         let glb = export_loaded_asset_to_glb(&asset, "pergola").expect("export obj->glb");
         let reparsed = parse_glb_bytes(&glb).expect("reparse glb");
         assert_eq!(info.mesh_hash, compute_asset_mesh_hash(&reparsed));
+    }
+
+    #[test]
+    fn range_stove_cooktop_matches_base_cabinet_countertop_height() {
+        let assets_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("..")
+            .join("src")
+            .join("EstiSketch")
+            .join("assets_3d");
+        let mut lib = AssetLibrary::load_from_dir(&assets_dir).expect("load assets_3d manifest");
+
+        let range_fx = FixtureIR {
+            id: "fx_range".into(),
+            level_id: "lvl_1".into(),
+            symbol_type: "range_stove".into(),
+            category: "kitchen_appliance".into(),
+            loc_m: [0.0, 0.0, 0.0],
+            rot_z_rad: 0.0,
+            width_m: 0.762,
+            depth_m: 0.6604,
+            height_m: 0.9144,
+            has_countertop: false,
+            countertop_overhang_m: 0.0,
+            countertop_thickness_m: 0.0381,
+            countertop_material: "quartz".into(),
+            has_backsplash: false,
+            fill_color: None,
+            countertop_color: None,
+        };
+        let cab_fx = FixtureIR {
+            id: "fx_cab".into(),
+            level_id: "lvl_1".into(),
+            symbol_type: "base_cabinet".into(),
+            category: "kitchen_cabinet".into(),
+            loc_m: [1.0, 0.0, 0.0],
+            rot_z_rad: 0.0,
+            width_m: 0.6096,
+            depth_m: 0.6096,
+            height_m: 0.9144,
+            has_countertop: true,
+            countertop_overhang_m: 0.0381,
+            countertop_thickness_m: 0.0381,
+            countertop_material: "quartz".into(),
+            has_backsplash: false,
+            fill_color: None,
+            countertop_color: None,
+        };
+
+        let mut state = SceneState::new();
+        state
+            .load_scene(SceneIR {
+                schema_version: SCENE_IR_SCHEMA_VERSION,
+                plan_center_in: [0.0, 0.0],
+                sun: SunIR::default(),
+                levels: vec![],
+                walls: vec![],
+                openings: vec![],
+                rooms: vec![],
+                roofs: vec![],
+                footers: vec![],
+                rim_bands: vec![],
+                stairs: vec![],
+                fixtures: vec![range_fx, cab_fx],
+                custom_assets: vec![],
+            })
+            .unwrap();
+        let built = crate::mesher::build_scene_mesh_with_assets(&state, Some(&mut lib));
+
+        let ct_part = built
+            .parts
+            .iter()
+            .find(|p| p.sub_part == "RunCountertop")
+            .expect("expected RunCountertop part");
+        let ct_top_z = ct_part
+            .vertices
+            .iter()
+            .map(|v| v.pos[2])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (ct_top_z - 0.9144).abs() < 1e-3,
+            "countertop top expected at 0.9144 m, got {ct_top_z}"
+        );
+
+        let glass_part = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "fx_range" && p.material.name.contains("DarkGlass"))
+            .expect("expected range_stove DarkGlass part");
+        let cooktop_top_z = glass_part
+            .vertices
+            .iter()
+            .map(|v| v.pos[2])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            (0.9144..=0.935).contains(&cooktop_top_z),
+            "range cooktop expected near 0.9144..0.935 m, got {cooktop_top_z}"
+        );
+
+        let body_part = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "fx_range" && p.material.name.contains("StainlessSteel"))
+            .expect("expected range_stove StainlessSteel body part");
+        let body_top_z = body_part
+            .vertices
+            .iter()
+            .map(|v| v.pos[2])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            body_top_z > 1.05,
+            "range rear control panel expected > 1.05 m above floor, got {body_top_z}"
+        );
     }
 }

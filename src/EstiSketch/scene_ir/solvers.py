@@ -1520,15 +1520,367 @@ def _tie_in_conical_roof_facets(
     )
 
 
+def _intersect_line_with_polygon_2d(
+    da: float,
+    db: float,
+    dc: float,
+    poly: list[Point2D],
+) -> list[Line2D]:
+    """Intersect infinite line ``da*x + db*y + dc = 0`` with closed polygon ``poly``."""
+    norm = math.hypot(da, db)
+    if norm <= 1e-9 or len(poly) < 3:
+        return []
+    tx, ty = -db / norm, da / norm
+    hits: list[tuple[float, Point2D]] = []
+    n = len(poly)
+    for i in range(n):
+        p0 = poly[i]
+        p1 = poly[(i + 1) % n]
+        f0 = da * p0[0] + db * p0[1] + dc
+        f1 = da * p1[0] + db * p1[1] + dc
+        if abs(f0) <= 1e-5:
+            hits.append((p0[0] * tx + p0[1] * ty, p0))
+        if (f0 > 1e-5 and f1 < -1e-5) or (f0 < -1e-5 and f1 > 1e-5):
+            t = f0 / (f0 - f1)
+            pt = (p0[0] + t * (p1[0] - p0[0]), p0[1] + t * (p1[1] - p0[1]))
+            hits.append((pt[0] * tx + pt[1] * ty, pt))
+    if len(hits) < 2:
+        return []
+    hits.sort(key=lambda item: item[0])
+    uniq: list[Point2D] = []
+    for _, pt in hits:
+        if not uniq or math.hypot(pt[0] - uniq[-1][0], pt[1] - uniq[-1][1]) > 1e-3:
+            uniq.append(pt)
+    segs: list[Line2D] = []
+    for k in range(len(uniq) - 1):
+        q0, q1 = uniq[k], uniq[k + 1]
+        if math.hypot(q1[0] - q0[0], q1[1] - q0[1]) <= 1e-3:
+            continue
+        mx, my = 0.5 * (q0[0] + q1[0]), 0.5 * (q0[1] + q1[1])
+        if _facet_contains_2d(mx, my, poly, tol_in=0.25):
+            segs.append((q0, q1))
+    return segs
+
+
+def _intersect_ray_with_polygon_2d(
+    origin: Point2D,
+    u: Point2D,
+    poly: list[Point2D],
+) -> list[tuple[float, float]]:
+    """Return merged ``[t_in, t_out]`` ray intervals (``t >= 0``) inside ``poly``."""
+    n = len(poly)
+    if n < 3:
+        return []
+    ox, oy = origin
+    ux, uy = u
+    nx, ny = -uy, ux
+    ts: list[float] = []
+    if _facet_contains_2d(ox, oy, poly, tol_in=0.5):
+        ts.append(0.0)
+    for i in range(n):
+        p0 = poly[i]
+        p1 = poly[(i + 1) % n]
+        f0 = (p0[0] - ox) * nx + (p0[1] - oy) * ny
+        f1 = (p1[0] - ox) * nx + (p1[1] - oy) * ny
+        if abs(f0) <= 1e-5:
+            t0 = (p0[0] - ox) * ux + (p0[1] - oy) * uy
+            if t0 >= -1e-4:
+                ts.append(max(0.0, t0))
+        if (f0 > 1e-5 and f1 < -1e-5) or (f0 < -1e-5 and f1 > 1e-5):
+            alpha = f0 / (f0 - f1)
+            px = p0[0] + alpha * (p1[0] - p0[0])
+            py = p0[1] + alpha * (p1[1] - p0[1])
+            t_cross = (px - ox) * ux + (py - oy) * uy
+            if t_cross >= -1e-4:
+                ts.append(max(0.0, t_cross))
+    if len(ts) < 2:
+        return []
+    ts.sort()
+    uniq_t: list[float] = []
+    for t_val in ts:
+        if not uniq_t or t_val - uniq_t[-1] > 1e-3:
+            uniq_t.append(t_val)
+    raw_intervals: list[tuple[float, float]] = []
+    for k in range(len(uniq_t) - 1):
+        t0, t1 = uniq_t[k], uniq_t[k + 1]
+        if t1 - t0 <= 1e-3:
+            continue
+        tm = 0.5 * (t0 + t1)
+        if _facet_contains_2d(ox + tm * ux, oy + tm * uy, poly, tol_in=0.25):
+            raw_intervals.append((t0, t1))
+    if not raw_intervals:
+        return []
+    merged: list[tuple[float, float]] = [raw_intervals[0]]
+    for t0, t1 in raw_intervals[1:]:
+        if t0 - merged[-1][1] <= 0.5:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], t1))
+        else:
+            merged.append((t0, t1))
+    return merged
+
+
+def _simplify_collinear_polygon_2d(
+    poly: list[Point2D],
+    dist_tol: float = 0.05,
+) -> list[Point2D]:
+    """Remove duplicate and collinear interior vertices from a 2D polygon (inches)."""
+    pts = _clean_polygon_pts(poly, tol=0.1)
+    if len(pts) < 3:
+        return pts
+    changed = True
+    while changed and len(pts) > 3:
+        changed = False
+        n = len(pts)
+        for i in range(n):
+            prev = pts[(i - 1) % n]
+            cur = pts[i]
+            nxt = pts[(i + 1) % n]
+            dx = nxt[0] - prev[0]
+            dy = nxt[1] - prev[1]
+            seg_len = math.hypot(dx, dy)
+            if seg_len <= 1e-6:
+                pts.pop(i)
+                changed = True
+                break
+            perp = abs((cur[0] - prev[0]) * (-dy) + (cur[1] - prev[1]) * dx) / seg_len
+            dot = (cur[0] - prev[0]) * (nxt[0] - cur[0]) + (cur[1] - prev[1]) * (nxt[1] - cur[1])
+            if perp <= dist_tol and dot >= -1e-6:
+                pts.pop(i)
+                changed = True
+                break
+    return pts
+
+
+def _tie_in_shed_roof_facets(
+    solved: SolvedRoofGeometry,
+    roof: ParsedRoof,
+    other_solved: list[SolvedRoofGeometry],
+    max_gap_in: float = 24.0,
+) -> SolvedRoofGeometry:
+    """Extend a single-pitch shed roof upslope along its plane until it meets an adjacent roof."""
+    if roof.roof_type != "shed" or len(solved.facets) != 1 or not other_solved:
+        return solved
+
+    facet = solved.facets[0]
+    shed_plane = _facet_plane_equation(facet.vertices_3d)
+    if shed_plane is None:
+        return solved
+    a_s, b_s, c_s = shed_plane
+
+    poly_2d = _clean_polygon_pts([(v[0], v[1]) for v in facet.vertices_3d], tol=0.25)
+    if len(poly_2d) < 3:
+        return solved
+    if _polygon_signed_area_2d(poly_2d) < 0.0:
+        poly_2d.reverse()
+
+    s_shed = math.hypot(a_s, b_s)
+    if s_shed > 1e-6:
+        ux, uy = a_s / s_shed, b_s / s_shed
+    elif roof.eave_lines:
+        es, ee = roof.eave_lines[0]
+        edx, edy = ee[0] - es[0], ee[1] - es[1]
+        elen = math.hypot(edx, edy)
+        if elen <= 1e-6:
+            return solved
+        ux, uy = -edy / elen, edx / elen
+        cx = sum(p[0] for p in poly_2d) / len(poly_2d)
+        cy = sum(p[1] for p in poly_2d) / len(poly_2d)
+        emx, emy = 0.5 * (es[0] + ee[0]), 0.5 * (es[1] + ee[1])
+        if (cx - emx) * ux + (cy - emy) * uy < 0.0:
+            ux, uy = -ux, -uy
+    else:
+        return solved
+    u: Point2D = (ux, uy)
+
+    other_planes: list[tuple[list[Point2D], tuple[float, float, float]]] = []
+    for orf in other_solved:
+        for ofacet in orf.facets:
+            oplane = _facet_plane_equation(ofacet.vertices_3d)
+            if oplane is None:
+                continue
+            opoly = _clean_polygon_pts([(v[0], v[1]) for v in ofacet.vertices_3d], tol=0.25)
+            if len(opoly) >= 3:
+                other_planes.append((opoly, oplane))
+    if not other_planes:
+        return solved
+
+    def _z_other_top(x: float, y: float) -> float | None:
+        zs = [
+            a * x + b * y + c
+            for f_poly, (a, b, c) in other_planes
+            if _facet_contains_2d(x, y, f_poly, tol_in=0.5)
+        ]
+        return max(zs) if zs else None
+
+    candidate_facets: list[
+        tuple[list[Point2D], tuple[float, float, float], float, list[Line2D]]
+    ] = []
+    for f_poly, (a, b, c) in other_planes:
+        s_f = a * ux + b * uy
+        if s_f <= s_shed + 1e-5:
+            continue
+        segs = _intersect_line_with_polygon_2d(a - a_s, b - b_s, c - c_s, f_poly)
+        if segs:
+            candidate_facets.append((f_poly, (a, b, c), s_f, segs))
+    if not candidate_facets:
+        return solved
+
+    def _ray_hit(origin: Point2D) -> tuple[float, tuple[float, float, float]] | None:
+        all_intervals: list[tuple[float, float]] = []
+        for f_poly, _ in other_planes:
+            all_intervals.extend(_intersect_ray_with_polygon_2d(origin, u, f_poly))
+        if not all_intervals:
+            return None
+        all_intervals.sort(key=lambda item: item[0])
+        merged: list[tuple[float, float]] = [all_intervals[0]]
+        for t0, t1 in all_intervals[1:]:
+            if t0 - merged[-1][1] <= 1.0:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], t1))
+            else:
+                merged.append((t0, t1))
+
+        win_pair = next((iv for iv in merged if iv[0] <= max_gap_in), None)
+        if win_pair is None:
+            return None
+        win_start, win_end = win_pair
+        p_entry_x = origin[0] + win_start * ux
+        p_entry_y = origin[1] + win_start * uy
+        z_shed_entry = a_s * p_entry_x + b_s * p_entry_y + c_s
+        z_other_entry = _z_other_top(p_entry_x, p_entry_y)
+        if z_other_entry is None or z_shed_entry <= z_other_entry + 0.25:
+            return None
+
+        z_shed_o = a_s * origin[0] + b_s * origin[1] + c_s
+        best: tuple[float, tuple[float, float, float]] | None = None
+        for f_poly, (a_f, b_f, c_f), s_f, _segs in candidate_facets:
+            z_f_o = a_f * origin[0] + b_f * origin[1] + c_f
+            t_hit = (z_shed_o - z_f_o) / (s_f - s_shed)
+            if t_hit <= 0.25 or t_hit < win_start - 0.5 or t_hit > win_end + 0.5:
+                continue
+            hx = origin[0] + t_hit * ux
+            hy = origin[1] + t_hit * uy
+            if not _facet_contains_2d(hx, hy, f_poly, tol_in=0.5):
+                continue
+            z_shed_h = a_s * hx + b_s * hy + c_s
+            z_top = _z_other_top(hx, hy)
+            if z_top is not None and abs(z_top - z_shed_h) <= 0.75:
+                if best is None or t_hit < best[0]:
+                    best = (t_hit, (a_f, b_f, c_f))
+        return best
+
+    # Pre-collect 2D points whose projection along -u onto upslope edges creates clean kinks.
+    crit_points: list[Point2D] = []
+    all_cand_segs: list[Line2D] = []
+    for _f_poly, _plane, _sf, segs in candidate_facets:
+        for s_pt, e_pt in segs:
+            crit_points.append(s_pt)
+            crit_points.append(e_pt)
+            all_cand_segs.append((s_pt, e_pt))
+    for i in range(len(all_cand_segs)):
+        for j in range(i + 1, len(all_cand_segs)):
+            res = _line_intersect_2d(
+                all_cand_segs[i][0],
+                all_cand_segs[i][1],
+                all_cand_segs[j][0],
+                all_cand_segs[j][1],
+            )
+            if res is not None:
+                ix, iy, t_i, u_j = res
+                if -1e-3 <= t_i <= 1.0 + 1e-3 and -1e-3 <= u_j <= 1.0 + 1e-3:
+                    crit_points.append((ix, iy))
+    for f_poly, _ in other_planes:
+        crit_points.extend(f_poly)
+
+    new_poly: list[Point2D] = []
+    extended = False
+    n_verts = len(poly_2d)
+    for i in range(n_verts):
+        pa = poly_2d[i]
+        pb = poly_2d[(i + 1) % n_verts]
+        edx = pb[0] - pa[0]
+        edy = pb[1] - pa[1]
+        elen = math.hypot(edx, edy)
+        if elen <= 1e-6:
+            new_poly.append(pa)
+            continue
+        # poly_2d is CCW, so outward edge normal is (edy / elen, -edx / elen).
+        out_dot = (edy * ux - edx * uy) / elen
+        if out_dot <= 0.25:
+            new_poly.append(pa)
+            continue
+
+        crit_s: list[float] = [0.0, 1.0]
+        for cpt in crit_points:
+            proj = _line_intersect_2d(pa, pb, cpt, (cpt[0] + ux, cpt[1] + uy))
+            if proj is not None:
+                _, _, s_ab, r_u = proj
+                if r_u <= 1e-3 and 0.0 < s_ab < 1.0:
+                    crit_s.append(s_ab)
+        crit_s.sort()
+        uniq_s: list[float] = []
+        for sv in crit_s:
+            if not uniq_s or sv - uniq_s[-1] > 1e-4:
+                uniq_s.append(sv)
+        if uniq_s[-1] < 1.0:
+            uniq_s[-1] = 1.0
+
+        new_poly.append(pa)
+        for k in range(len(uniq_s) - 1):
+            s0, s1 = uniq_s[k], uniq_s[k + 1]
+            p0 = (pa[0] + s0 * edx, pa[1] + s0 * edy)
+            p1 = (pa[0] + s1 * edx, pa[1] + s1 * edy)
+            pm = (0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1]))
+            hit = _ray_hit(pm)
+            if hit is None:
+                new_poly.append(p0)
+                new_poly.append(p1)
+            else:
+                _, (a_f, b_f, c_f) = hit
+                s_f = a_f * ux + b_f * uy
+                denom = s_f - s_shed
+                if denom <= 1e-6:
+                    new_poly.append(p0)
+                    new_poly.append(p1)
+                else:
+                    z0_diff = (a_s * p0[0] + b_s * p0[1] + c_s) - (a_f * p0[0] + b_f * p0[1] + c_f)
+                    z1_diff = (a_s * p1[0] + b_s * p1[1] + c_s) - (a_f * p1[0] + b_f * p1[1] + c_f)
+                    t0 = max(0.0, z0_diff / denom)
+                    t1 = max(0.0, z1_diff / denom)
+                    new_poly.append((p0[0] + t0 * ux, p0[1] + t0 * uy))
+                    new_poly.append((p1[0] + t1 * ux, p1[1] + t1 * uy))
+                    extended = True
+        new_poly.append(pb)
+
+    if not extended:
+        return solved
+
+    simplified = _simplify_collinear_polygon_2d(new_poly)
+    if len(simplified) < 3 or abs(_polygon_signed_area_2d(simplified)) <= 1.0:
+        return solved
+
+    lifted_verts: list[Point3D] = [
+        (x, y, a_s * x + b_s * y + c_s) for x, y in simplified
+    ]
+    return SolvedRoofGeometry(
+        roof_id=solved.roof_id,
+        level_id=solved.level_id,
+        material=solved.material,
+        facets=[SolvedRoofFacet(vertices_3d=lifted_verts, pitch_rise=facet.pitch_rise)],
+        gable_infills=list(solved.gable_infills),
+    )
+
+
 def solve_project_roofs_3d(project: ParsedProject) -> list[SolvedRoofGeometry]:
-    """Solve all 3D roof geometries for ``project`` including conical back-arc tie-ins."""
+    """Solve all 3D roof geometries for ``project`` including conical and shed tie-ins."""
     base_solved = [solve_roof_3d(roof, project) for roof in project.roofs]
     if len(base_solved) <= 1:
         return base_solved
     out: list[SolvedRoofGeometry] = []
     for idx, (roof, solved) in enumerate(zip(project.roofs, base_solved)):
         others = [item for j, item in enumerate(base_solved) if j != idx]
-        out.append(_tie_in_conical_roof_facets(solved, roof, project, others))
+        tied = _tie_in_conical_roof_facets(solved, roof, project, others)
+        tied = _tie_in_shed_roof_facets(tied, roof, others)
+        out.append(tied)
     return out
 
 
