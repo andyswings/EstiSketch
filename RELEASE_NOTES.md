@@ -1,5 +1,23 @@
 # EstiSketch Release Notes
 
+## Version 1.0.1
+**Date:** 2026-12-13
+
+### Highlights
+- **Shed / Porch Roof Tie-In & Cooktop Height Fixes:** Extended single-pitch shed and porch roofs upslope along their pitch plane to tie cleanly into steeper adjacent main roofs, and aligned `range_stove` cooktops with kitchen base cabinets at `36.0"`.
+- **Bundled Demo House Samples Across All Installers:** Packaged `examples/demo_houses` across Linux `.deb`, AppImage, Flatpak, Snap, and Windows `.exe` installers and refreshed bundled sample projects to `.esk` format.
+- **Website & Automated Release Pipelines:** Launched `estisketch.com` (`site/`) with dynamic latest GitHub Release download resolution, wired `estisketch.com` links into the app UI, and automated Snap and Flatpak release packaging.
+
+### Bug Fixes
+- Extended shed/porch roof upslope tie-in edges along the exact roof plane until intersecting steeper adjacent roof facets (supporting dual porches, notched tie-ins, and valley kinks).
+- Scaled `.glb` fixture meshes against `native_size_m` and calibrated countertop mount elevations so `range_stove` cooktops sit flush at `36.0"`.
+
+### Packaging & Infrastructure
+- Bumped release version to `1.0.1` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, Flatpak AppStream metainfo, `README.md`, `site/index.html`, and tests.
+- Added `build-snap` and `elfutils` support to `.github/workflows/release.yml` and bundled `examples/demo_houses` in all five platform installers.
+
+---
+
 ## Version 1.0.0
 **Date:** 2026-12-08
 
@@ -221,18 +239,18 @@
 ## Installation
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./dist/estisketch_1.0.0_amd64.deb
+  sudo apt install ./dist/estisketch_1.0.1_amd64.deb
   ```
 - **Linux Portable (`AppImage`):**
   ```bash
-  chmod +x dist/EstiSketch-1.0.0-x86_64.AppImage
-  ./dist/EstiSketch-1.0.0-x86_64.AppImage
+  chmod +x dist/EstiSketch-1.0.1-x86_64.AppImage
+  ./dist/EstiSketch-1.0.1-x86_64.AppImage
   ```
 - **Linux (`Flatpak`):**
   ```bash
-  flatpak install --user dist/EstiSketch-1.0.0-x86_64.flatpak
+  flatpak install --user dist/EstiSketch-1.0.1-x86_64.flatpak
   ```
-- **Windows (`.exe` Installer):** Download and run `EstiSketch-1.0.0-Windows-x86_64.exe` from the Releases page.
+- **Windows (`.exe` Installer):** Download and run `EstiSketch-1.0.1-Windows-x86_64.exe` from the Releases page.
 - **From Source (pip):**
   ```bash
   pip install .

@@ -79,7 +79,7 @@ def create_structure():
     (BUILD_DIR / "usr/bin").mkdir(parents=True)
     (BUILD_DIR / "usr/lib/python3/dist-packages").mkdir(parents=True)
     (BUILD_DIR / "usr/share/applications").mkdir(parents=True)
-    (BUILD_DIR / "usr/share/estisketch").mkdir(parents=True)
+    (BUILD_DIR / "usr/share/estisketch/examples/demo_houses").mkdir(parents=True)
     (BUILD_DIR / "usr/share/icons/hicolor/128x128/apps").mkdir(parents=True)
 
 
@@ -98,6 +98,21 @@ def copy_files():
         release_notes_dest = BUILD_DIR / "usr/share/estisketch/RELEASE_NOTES.md"
         shutil.copy(release_notes_src, release_notes_dest)
         release_notes_dest.chmod(0o644)
+
+    demo_src_dir = PROJECT_ROOT / "examples" / "demo_houses"
+    if not demo_src_dir.is_dir():
+        raise RuntimeError(f"Missing demo_houses examples directory: {demo_src_dir}")
+    demo_files = sorted(
+        p for p in demo_src_dir.iterdir()
+        if p.is_file() and p.suffix.lower() in (".esk", ".xml")
+    )
+    if not demo_files:
+        raise RuntimeError(f"No .esk/.xml files found in {demo_src_dir}")
+    demo_dest_dir = BUILD_DIR / "usr/share/estisketch/examples/demo_houses"
+    for sample_src in demo_files:
+        sample_dest = demo_dest_dir / sample_src.name
+        shutil.copy(sample_src, sample_dest)
+        sample_dest.chmod(0o644)
 
     desktop_dest = BUILD_DIR / "usr/share/applications/estisketch.desktop"
     shutil.copy(

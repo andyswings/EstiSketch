@@ -44,6 +44,16 @@ native_binaries = [
     for path in glob.glob(os.path.join(SRC_DIR, 'EstiSketch', ext))
 ]
 
+demo_house_datas = [
+    (path, os.path.join('examples', 'demo_houses'))
+    for ext in ('*.esk', '*.xml')
+    for path in sorted(glob.glob(os.path.join(ROOT_DIR, 'examples', 'demo_houses', ext)))
+]
+assert demo_house_datas, (
+    f"No demo_houses example files found in "
+    f"{os.path.join(ROOT_DIR, 'examples', 'demo_houses')}"
+)
+
 a = Analysis(
     [os.path.join(ROOT_DIR, 'run_estisketch.py')],
     pathex=[SRC_DIR],
@@ -54,6 +64,7 @@ a = Analysis(
         (os.path.join(SRC_DIR, 'EstiSketch', 'assets_3d'), os.path.join('EstiSketch', 'assets_3d')),
         (os.path.join(SRC_DIR, 'EstiSketch', 'settings.json'), 'EstiSketch'),
         (os.path.join(ROOT_DIR, 'RELEASE_NOTES.md'), '.'),
+        *demo_house_datas,
     ],
     hiddenimports=hiddenimports,
     hookspath=[],

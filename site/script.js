@@ -202,6 +202,175 @@
     // ignore invalid query strings
   }
 
+  // Dynamic Latest GitHub Release Download Links
+  function syncLatestReleaseDownloads() {
+    const releaseButtons = document.querySelectorAll("[data-release-asset]");
+    if (!releaseButtons.length) return;
+
+    const GITHUB_REPO = "andyswings/EstiSketch";
+    const RELEASES_API_LATEST = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+    const RELEASES_API_LIST = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=1`;
+    const RELEASES_DOWNLOAD_PREFIX = `https://github.com/${GITHUB_REPO}/releases/download/`;
+    const RELEASES_PAGE_PREFIX = `https://github.com/${GITHUB_REPO}/releases/`;
+    const CACHE_KEY = "estisketch_latest_release_v1";
+    const CACHE_TTL_MS = 15 * 60 * 1000;
+
+    const ASSET_SPECS = {
+      deb: {
+        ext: ".deb",
+        cmdId: "cmd-deb",
+        buildCmd: (name) => `sudo apt install ./${name}\nestisketch`,
+      },
+      appimage: {
+        ext: ".appimage",
+        cmdId: "cmd-appimage",
+        buildCmd: (name) => `chmod +x ${name}\n./${name}`,
+      },
+      flatpak: {
+        ext: ".flatpak",
+        cmdId: "cmd-flatpak",
+        buildCmd: (name) => `flatpak install ./${name}\nflatpak run io.github.andyswings.EstiSketch`,
+      },
+      snap: {
+        ext: ".snap",
+        cmdId: "cmd-snap",
+        buildCmd: (name) => `sudo snap install --dangerous ./${name}\nestisketch`,
+      },
+      windows: {
+        ext: ".exe",
+        cmdId: "cmd-win",
+        buildCmd: (name) => name,
+      },
+    };
+
+    function pickAsset(assets, ext) {
+      if (!Array.isArray(assets)) return null;
+      const matches = assets.filter(
+        (a) =>
+          a &&
+          typeof a.name === "string" &&
+          a.name.toLowerCase().endsWith(ext) &&
+          typeof a.browser_download_url === "string" &&
+          a.browser_download_url.startsWith(RELEASES_DOWNLOAD_PREFIX)
+      );
+      if (!matches.length) return null;
+      const preferred = matches.find((a) => /(?:amd64|x86_64)/i.test(a.name));
+      return preferred || matches[0];
+    }
+
+    function formatVersionLabel(tagName) {
+      if (typeof tagName !== "string") return "";
+      const cleaned = tagName.trim();
+      if (!cleaned) return "";
+      return cleaned.startsWith("v") ? cleaned : `v${cleaned}`;
+    }
+
+    function applyRelease(release) {
+      if (!release || typeof release !== "object") return;
+      const versionLabel = formatVersionLabel(release.tag_name);
+      const releasePageUrl =
+        typeof release.html_url === "string" &&
+        release.html_url.startsWith(RELEASES_PAGE_PREFIX)
+          ? release.html_url
+          : null;
+
+      releaseButtons.forEach((btn) => {
+        const key = btn.getAttribute("data-release-asset");
+        const spec = key ? ASSET_SPECS[key] : null;
+        if (!spec) return;
+
+        const asset = pickAsset(release.assets, spec.ext);
+        if (asset) {
+          btn.setAttribute("href", asset.browser_download_url);
+          btn.setAttribute("download", asset.name);
+          btn.removeAttribute("target");
+          btn.setAttribute("title", asset.name);
+
+          const baseLabel = btn.getAttribute("data-base-label") || btn.textContent.trim();
+          btn.textContent = versionLabel ? `${baseLabel} (${versionLabel})` : baseLabel;
+
+          const cmdEl = document.getElementById(spec.cmdId);
+          if (cmdEl) {
+            cmdEl.textContent = spec.buildCmd(asset.name);
+          }
+        } else if (releasePageUrl) {
+          btn.setAttribute("href", releasePageUrl);
+          btn.setAttribute("target", "_blank");
+        }
+      });
+    }
+
+    function readCachedRelease() {
+      try {
+        const raw = window.sessionStorage && window.sessionStorage.getItem(CACHE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (
+          parsed &&
+          typeof parsed.timestamp === "number" &&
+          Date.now() - parsed.timestamp < CACHE_TTL_MS &&
+          parsed.release
+        ) {
+          return parsed.release;
+        }
+      } catch (_) {
+        // ignore storage access or parse failures
+      }
+      return null;
+    }
+
+    function writeCachedRelease(release) {
+      try {
+        if (window.sessionStorage) {
+          window.sessionStorage.setItem(
+            CACHE_KEY,
+            JSON.stringify({ timestamp: Date.now(), release })
+          );
+        }
+      } catch (_) {
+        // ignore storage quota or privacy-mode errors
+      }
+    }
+
+    async function fetchLatestRelease() {
+      const cached = readCachedRelease();
+      if (cached) {
+        applyRelease(cached);
+        return;
+      }
+      if (typeof window.fetch !== "function") return;
+
+      try {
+        const headers = { Accept: "application/vnd.github+json" };
+        let res = await window.fetch(RELEASES_API_LATEST, { headers });
+        let release = null;
+
+        if (res.ok) {
+          release = await res.json();
+        } else if (res.status === 404) {
+          res = await window.fetch(RELEASES_API_LIST, { headers });
+          if (res.ok) {
+            const list = await res.json();
+            if (Array.isArray(list)) {
+              release = list.find((r) => r && !r.draft) || null;
+            }
+          }
+        }
+
+        if (release && !release.draft) {
+          writeCachedRelease(release);
+          applyRelease(release);
+        }
+      } catch (_) {
+        // Keep static /releases/latest fallback links when offline or rate-limited
+      }
+    }
+
+    fetchLatestRelease();
+  }
+
+  syncLatestReleaseDownloads();
+
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       closeLightbox();

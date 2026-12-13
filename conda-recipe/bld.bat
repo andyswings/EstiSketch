@@ -24,3 +24,12 @@ if errorlevel 1 exit 1
 
 copy /Y "RELEASE_NOTES.md" "%PREFIX%\share\estisketch\RELEASE_NOTES.md"
 if errorlevel 1 exit 1
+
+if not exist "%PREFIX%\share\estisketch\examples\demo_houses" mkdir "%PREFIX%\share\estisketch\examples\demo_houses"
+if errorlevel 1 exit 1
+
+if exist "examples\demo_houses\*.esk" copy /Y "examples\demo_houses\*.esk" "%PREFIX%\share\estisketch\examples\demo_houses\"
+if errorlevel 1 exit 1
+
+if exist "examples\demo_houses\*.xml" copy /Y "examples\demo_houses\*.xml" "%PREFIX%\share\estisketch\examples\demo_houses\"
+if errorlevel 1 exit 1

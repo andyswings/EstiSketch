@@ -60,6 +60,17 @@
   </requires>
 
   <releases>
+    <release version="1.0.1" date="2026-12-13">
+      <description>
+        <p>
+          EstiSketch 1.0.1 maintenance release fixing shed and porch roof upslope
+          tie-ins and range/stove cooktop height alignment, bundling the demo house
+          sample projects across all installers, refreshing sample files to .esk
+          format, adding estisketch.com links, and automating Snap and Flatpak
+          release packaging.
+        </p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-08">
       <description>
         <p>
