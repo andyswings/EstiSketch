@@ -207,6 +207,11 @@ a:hover {
   color: #160c02;
 }
 
+.btn-lg {
+  padding: 14px 24px;
+  font-size: 1rem;
+}
+
 .btn-sm {
   padding: 8px 14px;
   font-size: 0.86rem;
@@ -634,6 +639,212 @@ a:hover {
   padding-top: 24px;
 }
 
+/* EstiSketch Pro Commercial Section */
+.pro-section {
+  background:
+    radial-gradient(circle at 88% 12%, rgba(245, 158, 11, 0.11), transparent 46%),
+    rgba(8, 17, 33, 0.78);
+  border-top: 1px solid rgba(245, 158, 11, 0.24);
+  border-bottom: 1px solid rgba(245, 158, 11, 0.24);
+}
+
+.pro-eyebrow {
+  color: var(--amber);
+}
+
+.pro-split-callout {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 18px;
+  margin-bottom: 28px;
+}
+
+.pro-split-col {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 22px;
+}
+
+.pro-split-col p {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 0.93rem;
+}
+
+.pro-showcase-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-bottom: 34px;
+}
+
+.pro-cap-card {
+  border-color: rgba(245, 158, 11, 0.22);
+}
+
+.kbd.amber {
+  color: var(--amber);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.pro-pricing-banner {
+  display: grid;
+  grid-template-columns: 1.2fr 0.8fr;
+  gap: 28px;
+  align-items: center;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.11), rgba(16, 32, 58, 0.95));
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: var(--radius);
+  padding: 32px;
+  box-shadow: var(--shadow);
+}
+
+.pro-pricing-copy h3 {
+  margin: 0 0 10px;
+  font-size: 1.55rem;
+  color: #ffffff;
+}
+
+.pro-pricing-copy p {
+  margin: 0 0 18px;
+  color: #cbd5e1;
+  font-size: 0.96rem;
+}
+
+.trust-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.trust-pills span {
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(6, 14, 28, 0.72);
+  border: 1px solid rgba(245, 158, 11, 0.32);
+  color: #fde68a;
+}
+
+.pro-pricing-box {
+  background: rgba(4, 9, 20, 0.82);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  border-radius: var(--radius);
+  padding: 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pro-price-amount {
+  font-size: 2.5rem;
+  font-weight: 800;
+  line-height: 1.05;
+  color: #ffffff;
+  letter-spacing: -0.03em;
+}
+
+.pro-price-amount span {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--amber);
+}
+
+.pro-price-sub {
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.pro-guide-btn {
+  width: 100%;
+}
+
+.pro-checkout-note {
+  margin: 4px 0 0;
+  font-size: 0.78rem;
+  color: var(--text-dim);
+}
+
+/* Post-Checkout & Activation Modal */
+.pro-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 85;
+  background: rgba(3, 8, 18, 0.88);
+  backdrop-filter: blur(8px);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.pro-modal.open {
+  display: flex;
+}
+
+.pro-modal-inner {
+  width: 100%;
+  max-width: 640px;
+  background: var(--bg-surface);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: var(--radius);
+  padding: 28px;
+  box-shadow: var(--shadow);
+}
+
+.pro-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.pro-modal-head .feature-tag {
+  margin-bottom: 0;
+}
+
+.pro-modal-inner h3 {
+  margin: 0 0 10px;
+  font-size: 1.4rem;
+  color: #ffffff;
+}
+
+.pro-modal-intro {
+  margin: 0 0 18px;
+  color: #cbd5e1;
+  font-size: 0.94rem;
+}
+
+.activation-steps {
+  margin: 0 0 18px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: #e2e8f0;
+  font-size: 0.92rem;
+}
+
+.activation-steps code {
+  background: rgba(4, 9, 20, 0.9);
+  border: 1px solid var(--border);
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 0.84rem;
+  color: var(--cyan);
+}
+
+.pro-modal-support {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
 /* Download & Install */
 .install-box {
   background: var(--bg-card);
@@ -824,6 +1035,11 @@ a:hover {
   .cap-grid {
     grid-template-columns: repeat(2, 1fr);
   }
+  .pro-showcase-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .pro-split-callout,
+  .pro-pricing-banner,
   .editions-grid {
     grid-template-columns: 1fr;
   }
@@ -846,6 +1062,7 @@ a:hover {
     display: inline-flex;
   }
   .highlights-grid,
+  .pro-showcase-grid,
   .cap-grid {
     grid-template-columns: 1fr;
   }

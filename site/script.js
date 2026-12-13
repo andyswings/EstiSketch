@@ -120,7 +120,92 @@
       if (e.target === lightbox) closeLightbox();
     });
   }
+
+  // EstiSketch Pro Merchant of Record Checkout & Post-Checkout Modal
+  const ESTISKETCH_PRO_CHECKOUT = {
+    provider: "polar",
+    checkoutUrl: "https://buy.polar.sh/polar_cl_vbEHaK0oLmD6wX477gnQyITgw0X777Sz1K1FB339FGu",
+    supportEmail: "support@estisketch.com",
+  };
+
+  const proModal = document.getElementById("pro-checkout-modal");
+  const proModalClose = document.getElementById("pro-modal-close");
+  const proModalTitle = document.getElementById("pro-modal-title");
+  const proModalIntro = document.getElementById("pro-modal-intro");
+
+  function openProModal(mode) {
+    if (!proModal) return;
+    if (proModalTitle && proModalIntro) {
+      if (mode === "confirmed") {
+        proModalTitle.textContent = "Purchase Confirmed — Activate EstiSketch Pro";
+        proModalIntro.innerHTML =
+          "Your offline <code>ESPRO1.&lt;payload&gt;.&lt;signature&gt;</code> license key is ready on your checkout receipt and has been sent to your email. Follow the steps below to activate EstiSketch Pro offline:";
+      } else {
+        proModalTitle.textContent = "Your Offline Ed25519 License Key & Activation Guide";
+        proModalIntro.innerHTML =
+          "Your signed <code>ESPRO1.&lt;payload&gt;.&lt;signature&gt;</code> license key is included on your checkout receipt and sent straight to your email address. No account login or internet connection is required inside EstiSketch.";
+      }
+    }
+    proModal.classList.add("open");
+  }
+
+  function closeProModal() {
+    if (!proModal) return;
+    proModal.classList.remove("open");
+  }
+
+  if (proModalClose) {
+    proModalClose.addEventListener("click", closeProModal);
+  }
+  if (proModal) {
+    proModal.addEventListener("click", (e) => {
+      if (e.target === proModal) closeProModal();
+    });
+  }
+
+  document.querySelectorAll("[data-open-activation]").forEach((btn) => {
+    btn.addEventListener("click", () => openProModal("guide"));
+  });
+
+  document.querySelectorAll("[data-pro-checkout]").forEach((link) => {
+    const liveUrl = ESTISKETCH_PRO_CHECKOUT.checkoutUrl;
+    link.setAttribute("href", liveUrl);
+    link.addEventListener("click", async (e) => {
+      if (!liveUrl) {
+        e.preventDefault();
+        openProModal("guide");
+        return;
+      }
+      const polar = window.PolarEmbedCheckout;
+      if (polar && typeof polar.create === "function") {
+        e.preventDefault();
+        try {
+          const checkout = await polar.create(liveUrl, "dark");
+          if (checkout && typeof checkout.addEventListener === "function") {
+            checkout.addEventListener("success", () => openProModal("confirmed"));
+            checkout.addEventListener("confirmed", () => openProModal("confirmed"));
+          }
+        } catch (_) {
+          window.location.href = liveUrl;
+        }
+      }
+      // If Polar embed script is blocked, allow default navigation to hosted checkoutUrl
+    });
+  });
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("checkout") === "success") {
+      openProModal("confirmed");
+    }
+  } catch (_) {
+    // ignore invalid query strings
+  }
+
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeLightbox();
+    if (e.key === "Escape") {
+      closeLightbox();
+      closeProModal();
+    }
   });
 })();
