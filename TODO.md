@@ -135,6 +135,10 @@
 
 ## Done ✅ (latest first)
 
+### Bug Fix: Python 3.14 `dataclasses` Module Loading in Release Workflow (2026-12-13)
+
+- [x] **Fixed Python 3.14 `AttributeError` when loading `packaging/qa_packaging.py` in `.github/workflows/release.yml`**: Registered `sys.modules[spec.name] = mod` before `spec.loader.exec_module(mod)` in both inline `/usr/bin/python3 -c` snippets in the `prepare` job so `@dataclass` resolution under Python 3.14 (`from __future__ import annotations`) finds the module in `sys.modules`, and added `test_release_workflow_prepare_python_snippets` in `tests/test_packaging_qa.py`.
+
 ### Bug Fix & Release: Windows GTK4 Pro Activation Lockup Fix & Bump Version to `1.0.2` (2026-12-13)
 
 - [x] **Fixed Windows GTK4 modal/focus lockup during Pro add-on installation and activation**: Made `AddonManagerDialog` non-modal (`set_modal(False)`), deferred folder/archive installs out of native `Gtk.FileDialog` finish callbacks via `GLib.idle_add`, tracked a single `AddonManagerDialog` instance in `EstiSketchApp` so live plugin reloads do not re-spawn a modal `WelcomePanel` underneath, and hardened `AddonManagerDialog` and `WelcomePanel` `close-request` teardowns (`set_modal(False)`, `set_transient_for(None)`, and deferred parent focus restoration) (`tests/test_addon_manager.py`, `tests/test_welcome_panel.py`).

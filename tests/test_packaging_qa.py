@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
+import textwrap
 from types import ModuleType
 
 import pytest
@@ -500,3 +502,29 @@ def test_release_workflow_automation_config() -> None:
         "build-windows",
     ]
     assert release_job["if"] == "needs.prepare.outputs.should_release == 'true'"
+
+
+def test_release_workflow_prepare_python_snippets() -> None:
+    """Verify inline Python snippets in release.yml register qa_packaging in sys.modules."""
+    workflow_path = REPO_ROOT / ".github" / "workflows" / "release.yml"
+    text = workflow_path.read_text(encoding="utf-8")
+
+    snippets = re.findall(r"/usr/bin/python3\s+-c\s+'(.*?)'", text, flags=re.DOTALL)
+    assert len(snippets) == 2
+
+    outputs: list[str] = []
+    for snippet in snippets:
+        code = textwrap.dedent(snippet)
+        assert "sys.modules[" in code
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"Snippet failed: {proc.stderr}"
+        outputs.append(proc.stdout.strip())
+
+    assert outputs[0] == _load_qa_module().read_version_py(REPO_ROOT)
+    assert outputs[1] == ""

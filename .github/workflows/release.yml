@@ -59,10 +59,12 @@ jobs:
 
           VERSION="$(/usr/bin/python3 -c '
           import importlib.util
+          import sys
           from pathlib import Path
 
           spec = importlib.util.spec_from_file_location("qa_packaging", Path("packaging/qa_packaging.py"))
           mod = importlib.util.module_from_spec(spec)
+          sys.modules[spec.name] = mod
           spec.loader.exec_module(mod)
           print(mod.read_version_py(Path(".")))
           ')"
@@ -118,6 +120,7 @@ jobs:
 
           spec = importlib.util.spec_from_file_location("qa_packaging", Path("packaging/qa_packaging.py"))
           mod = importlib.util.module_from_spec(spec)
+          sys.modules[spec.name] = mod
           spec.loader.exec_module(mod)
           errors = mod.check_version_consistency(Path(".")) + mod.check_packaging_manifests(Path("."))
           for err in errors:
