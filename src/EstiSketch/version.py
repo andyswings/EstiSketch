@@ -1,4 +1,4 @@
-__version__ = "1.0.2"
+__version__ = "1.0.3"
 APP_DESCRIPTION = (
     "2D/3D architectural drafting, floor-plan design, and building estimation tool"
 )

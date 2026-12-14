@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import textwrap
@@ -456,7 +458,10 @@ def test_release_workflow_automation_config() -> None:
         "release-assets/*.flatpak",
         "release-assets/*.snap",
         "release-assets/*.exe",
+        "release-assets/*.pkg",
         "release-assets/SHA256SUMS.txt",
+        "macos-15",
+        "macos-15-intel",
     )
     for token in expected_tokens:
         assert token in text
@@ -500,8 +505,14 @@ def test_release_workflow_automation_config() -> None:
         "build-flatpak",
         "build-snap",
         "build-windows",
+        "build-macos",
     ]
     assert release_job["if"] == "needs.prepare.outputs.should_release == 'true'"
+
+    macos_job = jobs["build-macos"]
+    assert macos_job["needs"] == "test"
+    macos_runners = [entry["os"] for entry in macos_job["strategy"]["matrix"]["include"]]
+    assert macos_runners == ["macos-15", "macos-15-intel"]
 
 
 def test_release_workflow_prepare_python_snippets() -> None:
@@ -528,3 +539,150 @@ def test_release_workflow_prepare_python_snippets() -> None:
 
     assert outputs[0] == _load_qa_module().read_version_py(REPO_ROOT)
     assert outputs[1] == ""
+
+
+def test_make_icns_generates_valid_container_and_validates_inputs(tmp_path: Path) -> None:
+    """Verify make_icns.py packages repo PNG icons and rejects non-square or duplicate sizes."""
+    script_path = REPO_ROOT / "packaging" / "make_icns.py"
+    spec = importlib.util.spec_from_file_location("make_icns", script_path)
+    assert spec is not None and spec.loader is not None
+    make_icns = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = make_icns
+    spec.loader.exec_module(make_icns)
+
+    out_icns = tmp_path / "estisketch.icns"
+    icon_512 = REPO_ROOT / "src" / "EstiSketch" / "Icons" / "estisketch.png"
+    icon_128 = REPO_ROOT / "packaging" / "estisketch_128.png"
+    make_icns.pngs_to_icns([icon_512, icon_128], out_icns)
+
+    data = out_icns.read_bytes()
+    assert data[:4] == b"icns"
+    total_len = struct.unpack(">I", data[4:8])[0]
+    assert total_len == len(data)
+    assert b"ic09" in data
+    assert b"ic07" in data
+
+    with pytest.raises(ValueError, match="Duplicate"):
+        make_icns.pngs_to_icns([icon_128, icon_128], tmp_path / "dup.icns")
+
+    bad_png = tmp_path / "rect.png"
+    ihdr_data = struct.pack(">IIBBBBB", 100, 128, 8, 6, 0, 0, 0)
+    bad_png.write_bytes(
+        b"".join(
+            [
+                b"\x89PNG\r\n\x1a\n",
+                struct.pack(">I", len(ihdr_data)),
+                b"IHDR",
+                ihdr_data,
+                b"\x00\x00\x00\x00",
+            ]
+        )
+    )
+    with pytest.raises(ValueError, match="square"):
+        make_icns.pngs_to_icns([bad_png], tmp_path / "bad.icns")
+
+
+def test_verify_macos_installer_mocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify verify_macos_installer validates extension, size, and pkgutil expansion."""
+    qa = _load_qa_module()
+
+    wrong_ext = tmp_path / "EstiSketch-1.0.3.zip"
+    wrong_ext.write_bytes(b"0" * 1_100_000)
+    assert any(".pkg" in err for err in qa.verify_macos_installer(wrong_ext, "1.0.3"))
+
+    too_small = tmp_path / "EstiSketch-1.0.3-MacOSX-arm64.pkg"
+    too_small.write_bytes(b"tiny")
+    assert any("small" in err for err in qa.verify_macos_installer(too_small, "1.0.3"))
+
+    valid_pkg = tmp_path / "EstiSketch-1.0.3-MacOSX-arm64.pkg"
+    valid_pkg.write_bytes(b"x" * 1_200_000)
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda name: "/usr/sbin/pkgutil" if name == "pkgutil" else None,
+    )
+
+    def _fake_run_cmd(
+        cmd: list[str],
+        *,
+        cwd: Path = qa.REPO_ROOT,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        assert cmd[0] == "pkgutil"
+        assert cmd[1] == "--expand"
+        expanded = Path(cmd[3])
+        expanded.mkdir(parents=True, exist_ok=True)
+        (expanded / "Distribution").write_text("<installer-gui-script/>", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
+    assert qa.verify_macos_installer(valid_pkg, "1.0.3") == []
+
+
+def test_macos_config_dir_and_gtk_runtime(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify macOS config dir and Conda GTK runtime environment configuration."""
+    import EstiSketch
+    from EstiSketch import config as app_config
+
+    monkeypatch.setattr(app_config.sys, "platform", "darwin")
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    assert app_config.get_config_dir() == os.path.join(
+        str(tmp_path), "Library", "Application Support", "EstiSketch"
+    )
+
+    custom_xdg = str(tmp_path / "xdg")
+    monkeypatch.setenv("XDG_CONFIG_HOME", custom_xdg)
+    assert app_config.get_config_dir() == os.path.join(custom_xdg, "estisketch")
+
+    fake_prefix = tmp_path / "conda_mac"
+    typelibs = fake_prefix / "lib" / "girepository-1.0"
+    schemas = fake_prefix / "share" / "glib-2.0" / "schemas"
+    typelibs.mkdir(parents=True)
+    schemas.mkdir(parents=True)
+
+    monkeypatch.setattr(EstiSketch.sys, "platform", "darwin")
+    monkeypatch.setattr(EstiSketch.sys, "prefix", str(fake_prefix))
+    monkeypatch.delenv("GI_TYPELIB_PATH", raising=False)
+    monkeypatch.delenv("XDG_DATA_DIRS", raising=False)
+    monkeypatch.delenv("GSETTINGS_SCHEMA_DIR", raising=False)
+
+    EstiSketch._configure_macos_gtk_runtime()
+    assert os.environ["GI_TYPELIB_PATH"].split(os.pathsep)[0] == str(typelibs)
+    assert os.environ["XDG_DATA_DIRS"].split(os.pathsep)[0] == str(fake_prefix / "share")
+    assert os.environ["GSETTINGS_SCHEMA_DIR"] == str(schemas)
+
+
+def test_open_file_dialog_uses_native_dialog_on_macos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify macOS delegates open_file_dialog to Gtk.FileDialog native helper."""
+    from EstiSketch.Dialogs import file_dialogs
+
+    called: dict[str, object] = {}
+
+    def _fake_native(
+        parent: object,
+        title: str,
+        filters: list[object],
+        on_selected: object,
+        *,
+        default_filter: object = None,
+        initial_folder: str | None = None,
+    ) -> str:
+        called["title"] = title
+        called["initial_folder"] = initial_folder
+        return "native-dialog-sentinel"
+
+    monkeypatch.setattr(file_dialogs.sys, "platform", "darwin")
+    monkeypatch.setattr(file_dialogs, "_open_via_native_file_dialog", _fake_native)
+
+    res = file_dialogs.open_file_dialog(None, "Open Plan", [], lambda _p: None)
+    assert res == "native-dialog-sentinel"
+    assert called["title"] == "Open Plan"

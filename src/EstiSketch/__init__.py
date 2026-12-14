@@ -44,4 +44,23 @@ def _configure_windows_gtk_runtime() -> None:
         _prepend_env_path("XDG_DATA_DIRS", share_dir)
 
 
+def _configure_macos_gtk_runtime() -> None:
+    """Ensure Conda GTK4 GI typelibs, XDG data dirs, and GSettings schemas work on macOS."""
+    if sys.platform != "darwin":
+        return
+
+    typelib_dir = os.path.join(sys.prefix, "lib", "girepository-1.0")
+    if os.path.isdir(typelib_dir):
+        _prepend_env_path("GI_TYPELIB_PATH", typelib_dir)
+
+    share_dir = os.path.join(sys.prefix, "share")
+    if os.path.isdir(share_dir):
+        _prepend_env_path("XDG_DATA_DIRS", share_dir)
+
+    schemas_dir = os.path.join(sys.prefix, "share", "glib-2.0", "schemas")
+    if os.path.isdir(schemas_dir) and "GSETTINGS_SCHEMA_DIR" not in os.environ:
+        os.environ["GSETTINGS_SCHEMA_DIR"] = schemas_dir
+
+
 _configure_windows_gtk_runtime()
+_configure_macos_gtk_runtime()

@@ -1,12 +1,13 @@
 [workspace]
 channels = ["conda-forge"]
 name = "EstiSketch"
-platforms = ["win-64"]
-version = "1.0.2"
+platforms = ["win-64", "osx-arm64", "osx-64"]
+version = "1.0.3"
 
 [tasks]
 build-conda-pkg = "conda build conda-recipe --python 3.12 --no-anaconda-upload -c conda-forge"
 build-windows-installer = "powershell -NoProfile -ExecutionPolicy Bypass -File packaging/build_windows_installer.ps1"
+build-macos-installer = "bash packaging/build_macos_installer.sh"
 
 [dependencies]
 python = "3.12.*"

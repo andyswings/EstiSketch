@@ -1,5 +1,19 @@
 # EstiSketch Release Notes
 
+## Version 1.0.3
+**Date:** 2026-12-13
+
+### Highlights
+- **Native macOS Installers (`arm64` & `x86_64`):** Added native macOS `.pkg` installers built with Conda, Constructor, and Menuinst (installing an `EstiSketch.app` launcher bundle) for both Apple Silicon (`arm64`) and Intel (`x86_64`) Macs.
+- **macOS Runtime & Native 3D Support:** Configured PyO3 macOS dynamic symbol linking (`pyo3-build-config`), Conda GTK4 GI typelib/schema/data paths (`_configure_macos_gtk_runtime()`), `~/Library/Application Support/EstiSketch` config storage, and native `Gtk.FileDialog` file dialogs.
+- **Automated macOS CI & Download Support:** Added a `build-macos` GitHub Actions release matrix (`macos-15` and `macos-15-intel`), extended `packaging/qa_packaging.py` with `.pkg` verification, and added macOS `.pkg` downloads to `estisketch.com`.
+
+### Packaging & Infrastructure
+- Bumped release version to `1.0.3` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, Flatpak AppStream metainfo, `README.md`, `site/index.html`, and tests.
+- Added `packaging/make_icns.py`, `conda-recipe/build.sh`, and `packaging/build_macos_installer.sh` to bundle GTK4, the native Rust 3D viewport, and `examples/demo_houses` on macOS.
+
+---
+
 ## Version 1.0.2
 **Date:** 2026-12-13
 

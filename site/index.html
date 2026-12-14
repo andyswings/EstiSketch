@@ -500,7 +500,7 @@
             <div class="trust-pills">
               <span>All v1.x Updates Included</span>
               <span>100% Offline Ed25519 Activation</span>
-              <span>Linux &amp; Windows Add-on</span>
+              <span>Linux, Windows &amp; macOS Add-on</span>
               <span>No Recurring Fees</span>
             </div>
           </div>
@@ -591,7 +591,7 @@
         <div class="section-header">
           <span class="section-eyebrow">Get Started</span>
           <h2>Download EstiSketch</h2>
-          <p>Prebuilt native installers for Linux and Windows, or run directly from source on Python 3.10+.</p>
+          <p>Prebuilt native installers for Linux, Windows, and macOS, or run directly from source on Python 3.10+.</p>
         </div>
 
         <div class="install-box">
@@ -601,13 +601,14 @@
             <button class="tab-btn" type="button" role="tab" aria-selected="false" data-os-tab="os-flatpak">Flatpak</button>
             <button class="tab-btn" type="button" role="tab" aria-selected="false" data-os-tab="os-snap">Snap</button>
             <button class="tab-btn" type="button" role="tab" aria-selected="false" data-os-tab="os-windows">Windows (.exe)</button>
+            <button class="tab-btn" type="button" role="tab" aria-selected="false" data-os-tab="os-macos">macOS (.pkg)</button>
             <button class="tab-btn" type="button" role="tab" aria-selected="false" data-os-tab="os-source">Build from Source</button>
           </div>
 
           <div id="os-deb" class="install-panel active" role="tabpanel">
             <p>Download the latest <code>.deb</code> package from GitHub Releases and install with <code>apt</code>:</p>
             <div class="code-block">
-              <pre id="cmd-deb">sudo apt install ./estisketch_1.0.2_amd64.deb
+              <pre id="cmd-deb">sudo apt install ./estisketch_1.0.3_amd64.deb
 estisketch</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-deb">Copy</button>
             </div>
@@ -617,8 +618,8 @@ estisketch</pre>
           <div id="os-appimage" class="install-panel" role="tabpanel">
             <p>Portable single-file Linux bundle with native GTK4 and Rust 3D libraries included:</p>
             <div class="code-block">
-              <pre id="cmd-appimage">chmod +x EstiSketch-1.0.2-x86_64.AppImage
-./EstiSketch-1.0.2-x86_64.AppImage</pre>
+              <pre id="cmd-appimage">chmod +x EstiSketch-1.0.3-x86_64.AppImage
+./EstiSketch-1.0.3-x86_64.AppImage</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-appimage">Copy</button>
             </div>
             <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases/latest" target="_blank" rel="noopener" data-release-asset="appimage" data-base-label="Download AppImage">Download Latest AppImage</a>
@@ -627,7 +628,7 @@ estisketch</pre>
           <div id="os-flatpak" class="install-panel" role="tabpanel">
             <p>Sandboxed Linux Flatpak bundle with GTK4 and native Rust 3D runtime dependencies included:</p>
             <div class="code-block">
-              <pre id="cmd-flatpak">flatpak install ./EstiSketch-1.0.2-x86_64.flatpak
+              <pre id="cmd-flatpak">flatpak install ./EstiSketch-1.0.3-x86_64.flatpak
 flatpak run io.github.andyswings.EstiSketch</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-flatpak">Copy</button>
             </div>
@@ -637,7 +638,7 @@ flatpak run io.github.andyswings.EstiSketch</pre>
           <div id="os-snap" class="install-panel" role="tabpanel">
             <p>Install the Linux Snap package directly from the Snap release bundle:</p>
             <div class="code-block">
-              <pre id="cmd-snap">sudo snap install --dangerous ./estisketch_1.0.2_amd64.snap
+              <pre id="cmd-snap">sudo snap install --dangerous ./estisketch_1.0.3_amd64.snap
 estisketch</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-snap">Copy</button>
             </div>
@@ -647,10 +648,23 @@ estisketch</pre>
           <div id="os-windows" class="install-panel" role="tabpanel">
             <p>Standalone 64-bit Windows installer built with Conda Constructor and bundled OpenGL 3.3 native 3D support (verified on Windows 11):</p>
             <div class="code-block">
-              <pre id="cmd-win">EstiSketch-1.0.2-Windows-x86_64.exe</pre>
+              <pre id="cmd-win">EstiSketch-1.0.3-Windows-x86_64.exe</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-win">Copy</button>
             </div>
             <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases/latest" target="_blank" rel="noopener" data-release-asset="windows" data-base-label="Download Windows Installer">Download Windows Installer</a>
+          </div>
+
+          <div id="os-macos" class="install-panel" role="tabpanel">
+            <p>Native macOS installers (<code>.pkg</code>) built with Conda Constructor for Apple Silicon (<code>arm64</code>) and Intel (<code>x86_64</code>), bundling GTK4 and the native OpenGL 3.3 3D viewport:</p>
+            <div class="code-block">
+              <pre id="cmd-macos">open EstiSketch-1.0.3-MacOSX-arm64.pkg</pre>
+              <button class="copy-btn" type="button" data-copy-target="cmd-macos">Copy</button>
+            </div>
+            <div class="hero-cta-row">
+              <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases/latest" target="_blank" rel="noopener" data-release-asset="macos-arm64" data-base-label="Download macOS Apple Silicon (.pkg)">Download macOS Apple Silicon (.pkg)</a>
+              <a class="btn btn-secondary" href="https://github.com/andyswings/EstiSketch/releases/latest" target="_blank" rel="noopener" data-release-asset="macos-x86_64" data-base-label="Download macOS Intel (.pkg)">Download macOS Intel (.pkg)</a>
+            </div>
+            <p><em>Unsigned build note:</em> On first launch, macOS Gatekeeper may ask you to confirm opening an unsigned installer/app &mdash; Control-click (right-click) the <code>.pkg</code> or <code>EstiSketch.app</code> and choose <strong>Open</strong>, or allow it under <strong>System Settings &rarr; Privacy &amp; Security</strong>.</p>
           </div>
 
           <div id="os-source" class="install-panel" role="tabpanel">

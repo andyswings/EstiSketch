@@ -864,6 +864,11 @@ class Viewport3DWidget(Gtk.Overlay):
                     "without hardware OpenGL install Microsoft's "
                     '"OpenCL, OpenGL, and Vulkan Compatibility Pack".'
                 )
+            elif sys.platform == "darwin":
+                msg += (
+                    "\n\nmacOS requires OpenGL 3.3 Core profile support from the active "
+                    "display driver."
+                )
             self._show_fallback(msg)
             return
         session = self._ensure_session()

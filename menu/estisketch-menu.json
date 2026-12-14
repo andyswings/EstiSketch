@@ -5,16 +5,30 @@
         {
             "name": "EstiSketch",
             "description": "2D/3D Architectural Drafting & Building Estimator",
-            "icon": "{{ MENU_DIR }}/estisketch.ico",
+            "icon": "{{ MENU_DIR }}/estisketch.{{ ICON_EXT }}",
             "activate": true,
             "command": [
-                "{{ PREFIX }}/pythonw.exe",
+                "{{ PREFIX }}/bin/python",
                 "-m",
                 "EstiSketch.main"
             ],
             "platforms": {
                 "win": {
-                    "desktop": true
+                    "desktop": true,
+                    "command": [
+                        "{{ PREFIX }}/pythonw.exe",
+                        "-m",
+                        "EstiSketch.main"
+                    ]
+                },
+                "osx": {
+                    "CFBundleIdentifier": "io.github.andyswings.EstiSketch",
+                    "CFBundleName": "EstiSketch",
+                    "command": [
+                        "{{ PREFIX }}/bin/python",
+                        "-m",
+                        "EstiSketch.main"
+                    ]
                 }
             }
         }

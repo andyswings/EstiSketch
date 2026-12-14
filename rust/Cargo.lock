@@ -85,6 +85,7 @@ dependencies = [
  "estisketch_3d_core",
  "estisketch_3d_gl",
  "pyo3",
+ "pyo3-build-config",
  "serde_json",
 ]
 

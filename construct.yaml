@@ -1,13 +1,17 @@
 name: EstiSketch
-version: 1.0.2
+version: 1.0.3
 license_file: LICENSE.txt
+installer_type: pkg  # [osx]
+reverse_domain_identifier: io.github.andyswings.EstiSketch  # [osx]
+initialize_conda: false  # [osx]
+initialize_by_default: false  # [osx]
 channels:
   - ../estisketch-conda-bld
   - https://conda.anaconda.org/conda-forge
 
 specs:
   - python 3.12.*
-  - estisketch 1.0.2
+  - estisketch 1.0.3
   - gtk4
   - pygobject
   - gobject-introspection

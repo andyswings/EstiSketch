@@ -174,8 +174,12 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
         "packaging/estisketch.desktop",
         "packaging/build_pyinstaller_appimage.sh",
         "packaging/build_windows_installer.ps1",
+        "packaging/build_macos_installer.sh",
+        "packaging/make_icns.py",
         "conda-recipe/meta.yaml",
         "conda-recipe/bld.bat",
+        "conda-recipe/build.sh",
+        "menu/estisketch-menu.json",
         "construct.yaml",
         "snap/snapcraft.yaml",
         "snap/gui/icon.png",
@@ -219,6 +223,38 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
             errors.append(f"conda-recipe/bld.bat is missing '{token}'")
     if "bathroom_remodel" in bld_bat:
         errors.append("conda-recipe/bld.bat must not bundle 'bathroom_remodel'")
+
+    mac_sh = (repo_root / "packaging" / "build_macos_installer.sh").read_text(encoding="utf-8")
+    for token in ("rust", "crates", "conda-recipe", "RELEASE_NOTES.md", "demo_houses"):
+        if token not in mac_sh:
+            errors.append(f"packaging/build_macos_installer.sh is missing '{token}' staging")
+    if "bathroom_remodel" in mac_sh:
+        errors.append("packaging/build_macos_installer.sh must not stage 'bathroom_remodel'")
+
+    build_sh = (repo_root / "conda-recipe" / "build.sh").read_text(encoding="utf-8")
+    for token in ("build_native_3d.py", "make_icns.py", "RELEASE_NOTES.md", "demo_houses"):
+        if token not in build_sh:
+            errors.append(f"conda-recipe/build.sh is missing '{token}'")
+    if "bathroom_remodel" in build_sh:
+        errors.append("conda-recipe/build.sh must not bundle 'bathroom_remodel'")
+
+    ctor_text = (repo_root / "construct.yaml").read_text(encoding="utf-8")
+    for token in ("installer_type: pkg", "reverse_domain_identifier"):
+        if token not in ctor_text:
+            errors.append(f"construct.yaml is missing macOS key '{token}'")
+
+    menu_path = repo_root / "menu" / "estisketch-menu.json"
+    if menu_path.is_file():
+        try:
+            menu_data = json.loads(menu_path.read_text(encoding="utf-8"))
+            items = menu_data.get("menu_items") or []
+            osx_cfg = items[0].get("platforms", {}).get("osx") if items else None
+            if not isinstance(osx_cfg, dict) or "CFBundleIdentifier" not in osx_cfg:
+                errors.append(
+                    "menu/estisketch-menu.json is missing platforms.osx.CFBundleIdentifier"
+                )
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            errors.append(f"Invalid menu/estisketch-menu.json: {exc}")
 
     desktop_text = (repo_root / "packaging" / "estisketch.desktop").read_text(encoding="utf-8")
     if "Exec=estisketch" not in desktop_text:
@@ -741,6 +777,80 @@ def verify_windows_installer(
     return errors
 
 
+def verify_macos_installer(
+    pkg_path: Path,
+    expected_version: str,
+    *,
+    run_install_test: bool = False,
+) -> list[str]:
+    """Validate a built macOS Constructor ``.pkg`` installer."""
+    errors: list[str] = []
+    pkg_path = pkg_path.resolve()
+    if not pkg_path.is_file():
+        return [f"macOS installer not found: {pkg_path}"]
+    if pkg_path.suffix.lower() != ".pkg":
+        errors.append(f"Expected .pkg installer extension, got '{pkg_path.suffix}'")
+    size_bytes = pkg_path.stat().st_size
+    if size_bytes < 1_000_000:
+        errors.append(f"macOS installer is unexpectedly small ({size_bytes} bytes)")
+
+    if shutil.which("pkgutil") is not None:
+        with tempfile.TemporaryDirectory(prefix="estisketch_mac_qa_") as tmp:
+            expanded_dir = Path(tmp) / "expanded"
+            exp = _run_cmd(["pkgutil", "--expand", str(pkg_path), str(expanded_dir)])
+            if exp.returncode != 0:
+                errors.append(
+                    f"pkgutil --expand failed ({exp.returncode}): "
+                    f"{exp.stderr.strip() or exp.stdout.strip()}"
+                )
+            elif not (expanded_dir / "Distribution").is_file():
+                errors.append("Expanded .pkg is missing Distribution metadata")
+
+    if run_install_test and sys.platform == "darwin":
+        inst = _run_cmd(
+            ["installer", "-pkg", str(pkg_path), "-target", "CurrentUserHomeDirectory"]
+        )
+        if inst.returncode != 0:
+            return [
+                f"macOS installer failed ({inst.returncode}): "
+                f"{inst.stderr.strip() or inst.stdout.strip()}"
+            ]
+        candidates = [
+            Path.home() / "estisketch" / "bin" / "python",
+            Path.home() / "EstiSketch" / "bin" / "python",
+            Path.home() / "opt" / "estisketch" / "bin" / "python",
+        ]
+        py_bin = next((c for c in candidates if c.is_file()), None)
+        if py_bin is None:
+            checked = ", ".join(str(c) for c in candidates)
+            return [f"Installed macOS Python runtime missing (checked: {checked})"]
+        ver = _run_cmd([str(py_bin), "-m", "EstiSketch.main", "--version"])
+        if ver.returncode != 0 or f"EstiSketch {expected_version}" not in ver.stdout:
+            errors.append(
+                f"Installed macOS --version failed: rc={ver.returncode} out={ver.stdout!r}"
+            )
+        smoke = _run_cmd(
+            [
+                str(py_bin),
+                "-c",
+                (
+                    "from pathlib import Path; "
+                    "from EstiSketch import native_3d, sample_projects; "
+                    "assert native_3d.is_native_3d_available(), "
+                    "native_3d.native_3d_load_error(); "
+                    "p = Path(native_3d.__file__).parent / 'assets_3d' / 'manifest.json'; "
+                    "assert p.is_file(); "
+                    "samples = sample_projects.discover_sample_projects(); "
+                    "assert samples and all("
+                    "s.sample_id.startswith('demo_houses/') for s in samples)"
+                ),
+            ]
+        )
+        if smoke.returncode != 0:
+            errors.append(f"Installed macOS smoke test failed: {smoke.stderr.strip()}")
+    return errors
+
+
 def run_preflight(
     repo_root: Path = REPO_ROOT,
     *,
@@ -840,6 +950,7 @@ def run_preflight(
                     "packaging/build_deb.py",
                     "packaging/build_flatpak.py",
                     "packaging/build_native_3d.py",
+                    "packaging/make_icns.py",
                     "src/EstiSketch/bug_report.py",
                     "src/EstiSketch/bug_report_capture.py",
                     "src/EstiSketch/Dialogs/bug_report_dialog.py",
@@ -925,6 +1036,9 @@ def main(argv: list[str] | None = None) -> int:
         "--windows", action="store_true", help="Build and verify Windows .exe installer."
     )
     parser.add_argument(
+        "--macos", action="store_true", help="Build and verify macOS .pkg installer."
+    )
+    parser.add_argument(
         "--skip-build",
         action="store_true",
         help="Verify existing artifacts in dist/ instead of building them first.",
@@ -933,10 +1047,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--verify-appimage", type=Path, help="Verify a specific .AppImage file.")
     parser.add_argument("--verify-flatpak", type=Path, help="Verify a specific .flatpak bundle.")
     parser.add_argument("--verify-windows", type=Path, help="Verify a specific Windows .exe file.")
+    parser.add_argument("--verify-macos", type=Path, help="Verify a specific macOS .pkg file.")
     parser.add_argument(
         "--silent-install-windows",
         action="store_true",
         help="On Windows, run silent install & smoke-test the installed environment.",
+    )
+    parser.add_argument(
+        "--install-test-macos",
+        action="store_true",
+        help="On macOS, install the .pkg into CurrentUserHomeDirectory and smoke-test it.",
     )
     parser.add_argument(
         "--cleanup",
@@ -955,10 +1075,12 @@ def main(argv: list[str] | None = None) -> int:
             args.appimage,
             args.flatpak,
             args.windows,
+            args.macos,
             args.verify_deb,
             args.verify_appimage,
             args.verify_flatpak,
             args.verify_windows,
+            args.verify_macos,
         ]
     ):
         parser.print_help()
@@ -1164,6 +1286,47 @@ def main(argv: list[str] | None = None) -> int:
                             status="PASS" if not win_errs else "FAIL",
                             details=str(win_target.name),
                             errors=win_errs,
+                        )
+                    )
+
+        if run_all or args.macos or args.verify_macos:
+            if sys.platform != "darwin" and not args.verify_macos and not args.skip_build:
+                results.append(CheckResult("macos_qa", "SKIP", "Host OS is not macOS"))
+            else:
+                mac_target = args.verify_macos
+                if mac_target is None:
+                    if not args.skip_build:
+                        mac_sh_path = REPO_ROOT / "packaging" / "build_macos_installer.sh"
+                        mac_proc = _run_cmd(["bash", str(mac_sh_path)])
+                        results.append(
+                            CheckResult(
+                                name="macos_build",
+                                status="PASS" if mac_proc.returncode == 0 else "FAIL",
+                                details="packaging/build_macos_installer.sh",
+                                errors=[]
+                                if mac_proc.returncode == 0
+                                else [mac_proc.stderr.strip() or mac_proc.stdout],
+                            )
+                        )
+                    pkgs = sorted(dist_dir.glob("*.pkg"))
+                    mac_target = pkgs[-1] if pkgs else None
+
+                if mac_target is None:
+                    results.append(
+                        CheckResult("macos_verify", "FAIL", "No .pkg installer found in dist/")
+                    )
+                else:
+                    mac_errs = verify_macos_installer(
+                        mac_target,
+                        expected_ver,
+                        run_install_test=bool(args.install_test_macos),
+                    )
+                    results.append(
+                        CheckResult(
+                            name="macos_verify",
+                            status="PASS" if not mac_errs else "FAIL",
+                            details=str(mac_target.name),
+                            errors=mac_errs,
                         )
                     )
     finally:

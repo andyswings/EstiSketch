@@ -13,6 +13,13 @@ def get_config_dir() -> str:
     if sys.platform == "win32":
         base_dir = os.environ.get("APPDATA") or os.path.expanduser("~")
         return os.path.join(base_dir, "EstiSketch")
+    if sys.platform == "darwin":
+        xdg_config = os.environ.get("XDG_CONFIG_HOME")
+        if xdg_config:
+            return os.path.join(xdg_config, "estisketch")
+        return os.path.join(
+            os.path.expanduser("~"), "Library", "Application Support", "EstiSketch"
+        )
     xdg_config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(
         os.path.expanduser("~"), ".config"
     )

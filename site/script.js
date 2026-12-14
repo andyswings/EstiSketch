@@ -241,9 +241,19 @@
         cmdId: "cmd-win",
         buildCmd: (name) => name,
       },
+      "macos-arm64": {
+        ext: ".pkg",
+        archPattern: /(?:arm64|aarch64)/i,
+        cmdId: "cmd-macos",
+        buildCmd: (name) => `open ${name}`,
+      },
+      "macos-x86_64": {
+        ext: ".pkg",
+        archPattern: /(?:x86_64|amd64)/i,
+      },
     };
 
-    function pickAsset(assets, ext) {
+    function pickAsset(assets, ext, archPattern) {
       if (!Array.isArray(assets)) return null;
       const matches = assets.filter(
         (a) =>
@@ -254,6 +264,9 @@
           a.browser_download_url.startsWith(RELEASES_DOWNLOAD_PREFIX)
       );
       if (!matches.length) return null;
+      if (archPattern) {
+        return matches.find((a) => archPattern.test(a.name)) || null;
+      }
       const preferred = matches.find((a) => /(?:amd64|x86_64)/i.test(a.name));
       return preferred || matches[0];
     }
@@ -279,7 +292,7 @@
         const spec = key ? ASSET_SPECS[key] : null;
         if (!spec) return;
 
-        const asset = pickAsset(release.assets, spec.ext);
+        const asset = pickAsset(release.assets, spec.ext, spec.archPattern);
         if (asset) {
           btn.setAttribute("href", asset.browser_download_url);
           btn.setAttribute("download", asset.name);
@@ -289,9 +302,11 @@
           const baseLabel = btn.getAttribute("data-base-label") || btn.textContent.trim();
           btn.textContent = versionLabel ? `${baseLabel} (${versionLabel})` : baseLabel;
 
-          const cmdEl = document.getElementById(spec.cmdId);
-          if (cmdEl) {
-            cmdEl.textContent = spec.buildCmd(asset.name);
+          if (spec.cmdId && spec.buildCmd) {
+            const cmdEl = document.getElementById(spec.cmdId);
+            if (cmdEl) {
+              cmdEl.textContent = spec.buildCmd(asset.name);
+            }
           }
         } else if (releasePageUrl) {
           btn.setAttribute("href", releasePageUrl);

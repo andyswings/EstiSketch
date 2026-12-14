@@ -401,9 +401,53 @@ jobs:
           path: dist/*.exe
           if-no-files-found: error
 
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    needs: test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Set up Miniforge with conda-forge
+        uses: conda-incubator/setup-miniconda@v4
+        with:
+          miniforge-version: latest
+          miniforge-variant: Miniforge3
+          channels: conda-forge
+          channel-priority: strict
+          activate-environment: base
+          auto-activate: true
+
+      - name: Install conda-build and constructor
+        run: conda install -n base -y -c conda-forge conda-build constructor
+
+      - name: Build macOS .pkg installer
+        run: bash packaging/build_macos_installer.sh
+
+      - name: Verify macOS installer
+        run: python packaging/qa_packaging.py --macos --skip-build
+
+      - name: Upload macOS installer artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-installer-${{ matrix.arch }}
+          path: dist/*.pkg
+          if-no-files-found: error
+
   release:
     runs-on: ubuntu-latest
-    needs: [prepare, build-deb, build-appimage, build-flatpak, build-snap, build-windows]
+    needs: [prepare, build-deb, build-appimage, build-flatpak, build-snap, build-windows, build-macos]
     if: needs.prepare.outputs.should_release == 'true'
     steps:
       - name: Checkout repository
@@ -435,4 +479,5 @@ jobs:
             release-assets/*.flatpak
             release-assets/*.snap
             release-assets/*.exe
+            release-assets/*.pkg
             release-assets/SHA256SUMS.txt

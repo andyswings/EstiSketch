@@ -93,14 +93,15 @@ def open_file_dialog(
 ) -> Gtk.FileChooserDialog | Gtk.FileDialog:
     """Open an existing file with reliable double-click activation on Linux.
 
-    On Windows, native Win32 dialogs launched via ``Gtk.FileDialog`` already open
-    files on double-click. On Linux/GTK4 (e.g. ``xdg-desktop-portal-gnome`` under
-    Ubuntu/GNOME), ``Gtk.FileDialog`` often leaves double-click selection unhandled,
-    so we present an in-process ``Gtk.FileChooserDialog`` with default ``ACCEPT``
-    response and bind ``activate`` on its internal file list/grid views.
+    On Windows and macOS, native file dialogs launched via ``Gtk.FileDialog``
+    already open files on double-click. On Linux/GTK4 (e.g.
+    ``xdg-desktop-portal-gnome`` under Ubuntu/GNOME), ``Gtk.FileDialog`` often
+    leaves double-click selection unhandled, so we present an in-process
+    ``Gtk.FileChooserDialog`` with default ``ACCEPT`` response and bind
+    ``activate`` on its internal file list/grid views.
     """
     folder_str = os.fspath(initial_folder) if initial_folder else None
-    if sys.platform == "win32":
+    if sys.platform in ("win32", "darwin"):
         return _open_via_native_file_dialog(
             parent,
             title,

@@ -60,6 +60,16 @@
   </requires>
 
   <releases>
+    <release version="1.0.3" date="2026-12-13">
+      <description>
+        <p>
+          EstiSketch 1.0.3 adds native macOS packaging and runtime support for
+          Apple Silicon (arm64) and Intel (x86_64) Macs (.pkg installers with an
+          EstiSketch.app launcher bundle), macOS PyO3 native 3D linking, and
+          automated macOS CI release builds.
+        </p>
+      </description>
+    </release>
     <release version="1.0.2" date="2026-12-13">
       <description>
         <p>

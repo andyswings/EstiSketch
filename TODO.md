@@ -117,7 +117,7 @@
 - [ ] Expanded IRC/IBC code compliance checking (11 architectural layout checks already complete in `geometry/design_checks.py`).
 - [ ] Artificial interior 3D lighting (sun position, north azimuth, PCF shadows, and SSAO already complete).
 - [ ] Advanced roof join tools.
-- [ ] Native macOS packaging & notarization (contingent on Windows Pro revenue).
+- [ ] Native macOS Apple Developer signing & notarization (native `.pkg` packaging & CI builds complete; signing/notarization contingent on Apple Developer enrollment).
 
 ## ⚪ Deferred / Out-of-Scope (Beyond v1.x 1–4 Unit Residential Guardrail)
 
@@ -134,6 +134,16 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+### Packaging, Platform Support & Release: Native macOS (`.pkg`) Builds, CI & Bump Version to `1.0.3` (2026-12-13)
+
+- [x] **Added native macOS Apple Silicon (`arm64`) and Intel (`x86_64`) build, packaging, runtime support, and CI**:
+  - Added `pyo3-build-config` + `rust/crates/estisketch_3d_py/build.rs` so Cargo links the PyO3 `cdylib` cleanly on macOS (`-undefined dynamic_lookup`).
+  - Added macOS runtime support in `src/EstiSketch/__init__.py` (`_configure_macos_gtk_runtime()` for Conda GI typelibs, XDG data dirs, and GSettings schemas), `src/EstiSketch/config.py` (`~/Library/Application Support/EstiSketch`), `src/EstiSketch/Dialogs/file_dialogs.py` (native `Gtk.FileDialog`), and `src/EstiSketch/View3D/viewport.py` (macOS OpenGL 3.3 Core error hint).
+  - Created `packaging/make_icns.py`, `conda-recipe/build.sh`, and `packaging/build_macos_installer.sh`, and updated `conda-recipe/meta.yaml`, `menu/estisketch-menu.json`, `construct.yaml`, and `pixi.toml` to produce standalone macOS `.pkg` installers with an `EstiSketch.app` launcher bundle and `demo_houses` samples.
+  - Extended `packaging/qa_packaging.py` (`--macos`, `--verify-macos`, `--install-test-macos`, `verify_macos_installer()`, manifest audits) and `.github/workflows/release.yml` (`build-macos` matrix on `macos-15` and `macos-15-intel` feeding `release-assets/*.pkg`).
+  - Updated `site/index.html`, `site/script.js`, `README.md`, and headless unit tests in `tests/test_packaging_qa.py`.
+- [x] **Bumped EstiSketch release version to `1.0.3` across code, packaging, docs, and tests**: Updated `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, `tests/test_stage1_polish.py`, and `tests/test_packaging_qa.py`.
 
 ### Bug Fix: Python 3.14 `dataclasses` Module Loading in Release Workflow (2026-12-13)
 
