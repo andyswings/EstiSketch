@@ -408,3 +408,20 @@ def test_welcome_panel_hero_does_not_crush_body_allocation() -> None:
         assert compact_panel._body_scroll.get_height() >= 200
     finally:
         compact_panel.destroy()
+
+
+def test_welcome_panel_clears_modal_and_transient_on_close_request() -> None:
+    """WelcomePanel detaches modal state and transient_for on close-request."""
+    _require_gtk_display()
+
+    parent_win = Gtk.Window(title="Host")
+    panel = WelcomePanel(parent=parent_win, branding=None, available_size=(1280, 800))
+    try:
+        assert panel.get_modal() is True
+        assert panel.get_transient_for() is parent_win
+        panel.emit("close-request")
+        assert panel.get_modal() is False
+        assert panel.get_transient_for() is None
+    finally:
+        panel.destroy()
+        parent_win.destroy()

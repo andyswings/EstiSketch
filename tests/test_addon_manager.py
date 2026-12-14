@@ -12,7 +12,7 @@ import gi
 import pytest
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, Gtk  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from EstiSketch import config  # noqa: E402
 from EstiSketch.Dialogs.addon_manager_dialog import AddonManagerDialog  # noqa: E402
@@ -500,3 +500,69 @@ def test_uninstall_addon_unlinks_symlink_preserving_target(tmp_path: Path) -> No
     with pytest.raises(ValueError, match="must reside directly inside"):
         uninstall_addon(outside_symlink, plugins_dir=plugins_dir)
     assert outside_symlink.is_symlink()
+
+
+def test_addon_manager_non_modal_close_and_deferred_file_install(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AddonManagerDialog stays non-modal, clears transient_for on close, and defers installs."""
+    if not Gtk.init_check():
+        pytest.skip("GTK4 display not available")
+
+    parent_win = Gtk.Window(title="Host")
+    dlg = AddonManagerDialog(
+        parent=parent_win,
+        plugin_manager=PluginManager(),
+        config_ns=SimpleNamespace(
+            ADDON_REGISTRY_URL=config.DEFAULT_ADDON_REGISTRY_URL,
+            DISABLED_PLUGINS=[],
+        ),
+        plugins_dir=tmp_path / "plugins",
+    )
+    try:
+        assert dlg.get_modal() is False
+        assert dlg.get_transient_for() is parent_win
+
+        installed_paths: list[Path] = []
+        monkeypatch.setattr(
+            dlg,
+            "_install_local_and_refresh",
+            lambda src: installed_paths.append(src),
+        )
+
+        class _FakeFile:
+            def __init__(self, path: str) -> None:
+                self._path = path
+
+            def get_path(self) -> str:
+                return self._path
+
+        class _FakeDialog:
+            def __init__(self, path: str) -> None:
+                self._file = _FakeFile(path)
+
+            def open_finish(self, _res: object) -> _FakeFile:
+                return self._file
+
+            def select_folder_finish(self, _res: object) -> _FakeFile:
+                return self._file
+
+        sample_zip = tmp_path / "pro_addon.zip"
+        sample_folder = tmp_path / "pro_folder"
+        dlg._on_file_selected(_FakeDialog(str(sample_zip)), None)  # type: ignore[arg-type]
+        dlg._on_folder_selected(_FakeDialog(str(sample_folder)), None)  # type: ignore[arg-type]
+        assert installed_paths == []
+
+        ctx = GLib.MainContext.default()
+        for _ in range(10):
+            while ctx.pending():
+                ctx.iteration(False)
+        assert installed_paths == [sample_zip, sample_folder]
+
+        dlg.emit("close-request")
+        assert dlg.get_modal() is False
+        assert dlg.get_transient_for() is None
+    finally:
+        dlg.destroy()
+        parent_win.destroy()

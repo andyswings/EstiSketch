@@ -135,6 +135,16 @@
 
 ## Done ✅ (latest first)
 
+### Bug Fix & Release: Windows GTK4 Pro Activation Lockup Fix & Bump Version to `1.0.2` (2026-12-13)
+
+- [x] **Fixed Windows GTK4 modal/focus lockup during Pro add-on installation and activation**: Made `AddonManagerDialog` non-modal (`set_modal(False)`), deferred folder/archive installs out of native `Gtk.FileDialog` finish callbacks via `GLib.idle_add`, tracked a single `AddonManagerDialog` instance in `EstiSketchApp` so live plugin reloads do not re-spawn a modal `WelcomePanel` underneath, and hardened `AddonManagerDialog` and `WelcomePanel` `close-request` teardowns (`set_modal(False)`, `set_transient_for(None)`, and deferred parent focus restoration) (`tests/test_addon_manager.py`, `tests/test_welcome_panel.py`).
+- [x] **Bumped EstiSketch release version to `1.0.2` across code, packaging, docs, and tests**: Updated `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py`.
+- [x] **Bundled `cryptography` in Windows Conda/Constructor/Pixi manifests**: Added `cryptography` to `conda-recipe/meta.yaml`, `construct.yaml`, and `pixi.toml` for fallback compatibility with legacy pure-Python Pro add-ons.
+
+### CI: Automated GitHub Actions Release Workflow (2026-12-13)
+
+- [x] **Automated `.github/workflows/release.yml` for version bumps on `main` and manual dispatch**: Added a `prepare` preflight job that resolves `__version__` from `src/EstiSketch/version.py`, validates version consistency and packaging manifests up front, automatically runs the full build and publishes a GitHub Release (and tag) on pushes to `main` touching `src/EstiSketch/version.py` when no matching tag exists yet, enables `publish_release: true` by default on `workflow_dispatch` (with `draft` and optional `tag` inputs), and preserves tag-push triggers (`tests/test_packaging_qa.py`).
+
 ### Release: Bump Version to `1.0.1` (2026-12-13)
 
 - [x] **Bumped EstiSketch release version to `1.0.1` across code, packaging, docs, and tests**: Updated `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py`.

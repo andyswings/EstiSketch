@@ -2,7 +2,7 @@
 channels = ["conda-forge"]
 name = "EstiSketch"
 platforms = ["win-64"]
-version = "1.0.1"
+version = "1.0.2"
 
 [tasks]
 build-conda-pkg = "conda build conda-recipe --python 3.12 --no-anaconda-upload -c conda-forge"
@@ -17,6 +17,7 @@ cairo = ">=1.18.4,<2"
 pycairo = ">=1.25.0,<2"
 numpy = ">=1.26.0,<3"
 reportlab = ">=4.0.0,<5"
+cryptography = ">=41.0.0"
 pkg-config = ">=0.29.2,<0.30"
 constructor = ">=3.14.0,<4"
 conda-build = ">=24.5.1,<25"

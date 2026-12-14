@@ -2,17 +2,156 @@ name: Release Builds
 
 on:
   push:
+    branches:
+      - main
+    paths:
+      - "src/EstiSketch/version.py"
     tags:
       - "[0-9]+.[0-9]+.*"
       - "v[0-9]+.[0-9]+.*"
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Create/update a GitHub Release and tag from src/EstiSketch/version.py"
+        type: boolean
+        default: true
+      draft:
+        description: "Create the GitHub Release as a draft instead of publishing immediately"
+        type: boolean
+        default: false
+      tag:
+        description: "Optional tag override (defaults to __version__ in src/EstiSketch/version.py)"
+        type: string
+        default: ""
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.meta.outputs.should_run }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      draft: ${{ steps.meta.outputs.draft }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Resolve release metadata and validate packaging
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+          GITHUB_REF_SHORT: ${{ github.ref_name }}
+          INPUT_PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+
+          VERSION="$(/usr/bin/python3 -c '
+          import importlib.util
+          from pathlib import Path
+
+          spec = importlib.util.spec_from_file_location("qa_packaging", Path("packaging/qa_packaging.py"))
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          print(mod.read_version_py(Path(".")))
+          ')"
+
+          if [ "$EVENT_NAME" = "push" ] && [[ "$GITHUB_REF_FULL" == refs/tags/* ]]; then
+            TAG="$GITHUB_REF_SHORT"
+            NORMALIZED_TAG="${TAG#v}"
+            if [ "$NORMALIZED_TAG" != "$VERSION" ]; then
+              echo "::error::Tag '$TAG' does not match __version__='$VERSION' in src/EstiSketch/version.py"
+              exit 1
+            fi
+            SHOULD_RUN="true"
+            SHOULD_RELEASE="true"
+            DRAFT="false"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            TAG="$VERSION"
+            EXISTING_TAGS="$(git ls-remote --tags origin "refs/tags/${TAG}" "refs/tags/v${TAG}")"
+            if [ -n "$EXISTING_TAGS" ]; then
+              SHOULD_RUN="false"
+              SHOULD_RELEASE="false"
+              DRAFT="false"
+              {
+                echo "### Automated Release Skipped"
+                echo ""
+                echo "Tag for version \`${TAG}\` already exists on \`origin\`. Skipping automated build and release."
+              } >> "$GITHUB_STEP_SUMMARY"
+            else
+              SHOULD_RUN="true"
+              SHOULD_RELEASE="true"
+              DRAFT="false"
+            fi
+          else
+            TAG="${INPUT_TAG:-$VERSION}"
+            if [ "${TAG#v}" != "$VERSION" ]; then
+              echo "::warning::Manual dispatch tag '$TAG' differs from __version__='$VERSION' in src/EstiSketch/version.py"
+            fi
+            SHOULD_RUN="true"
+            SHOULD_RELEASE="${INPUT_PUBLISH_RELEASE:-true}"
+            DRAFT="${INPUT_DRAFT:-false}"
+          fi
+
+          if echo "$TAG" | grep -qiE '(alpha|beta|rc)'; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+
+          if [ "$SHOULD_RUN" = "true" ]; then
+            /usr/bin/python3 -c '
+          import importlib.util
+          import sys
+          from pathlib import Path
+
+          spec = importlib.util.spec_from_file_location("qa_packaging", Path("packaging/qa_packaging.py"))
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          errors = mod.check_version_consistency(Path(".")) + mod.check_packaging_manifests(Path("."))
+          for err in errors:
+              print(f"::error::{err}")
+          if errors:
+              sys.exit(1)
+          '
+          fi
+
+          {
+            echo "should_run=${SHOULD_RUN}"
+            echo "should_release=${SHOULD_RELEASE}"
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "prerelease=${PRERELEASE}"
+            echo "draft=${DRAFT}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### Release Metadata"
+            echo ""
+            echo "- **Event**: \`${EVENT_NAME}\`"
+            echo "- **Version**: \`${VERSION}\`"
+            echo "- **Tag**: \`${TAG}\`"
+            echo "- **Should run**: \`${SHOULD_RUN}\`"
+            echo "- **Should release**: \`${SHOULD_RELEASE}\`"
+            echo "- **Prerelease**: \`${PRERELEASE}\`"
+            echo "- **Draft**: \`${DRAFT}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   test:
     runs-on: ubuntu-latest
+    needs: prepare
+    if: needs.prepare.outputs.should_run == 'true'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -261,8 +400,8 @@ jobs:
 
   release:
     runs-on: ubuntu-latest
-    needs: [build-deb, build-appimage, build-flatpak, build-snap, build-windows]
-    if: startsWith(github.ref, 'refs/tags/')
+    needs: [prepare, build-deb, build-appimage, build-flatpak, build-snap, build-windows]
+    if: needs.prepare.outputs.should_release == 'true'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -279,20 +418,13 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Check pre-release tag
-        id: tag_meta
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          if echo "$TAG" | grep -qiE '(alpha|beta|rc)'; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          prerelease: ${{ steps.tag_meta.outputs.prerelease }}
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          draft: ${{ needs.prepare.outputs.draft == 'true' }}
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
           generate_release_notes: true
           files: |
             release-assets/*.deb
