@@ -412,6 +412,9 @@ jobs:
             arch: x86_64
     runs-on: ${{ matrix.os }}
     needs: test
+    defaults:
+      run:
+        shell: bash -el {0}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6

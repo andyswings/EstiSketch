@@ -66,6 +66,17 @@ fi
 find "$STAGE_SRC" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 find "$STAGE_SRC" -type f \( -name "*.pyc" -o -name "*.pyo" -o -name "*.pyd" -o -name "_native_3d*.so" -o -name "_native_3d*.dylib" \) -delete 2>/dev/null || true
 
+# Ensure Conda base bin/ (where constructor and python3 live) is on PATH even in non-login shells.
+if command -v conda >/dev/null 2>&1; then
+    CONDA_BASE="$(conda info --base 2>/dev/null || true)"
+    if [ -n "$CONDA_BASE" ] && [ -d "$CONDA_BASE/bin" ]; then
+        case ":$PATH:" in
+            *":$CONDA_BASE/bin:"*) ;;
+            *) export PATH="$CONDA_BASE/bin:$PATH" ;;
+        esac
+    fi
+fi
+
 echo "Building EstiSketch conda package into $CONDA_BLD_PATH..."
 conda build "$STAGE_SRC/conda-recipe" --python 3.12 --no-anaconda-upload --override-channels -c conda-forge
 

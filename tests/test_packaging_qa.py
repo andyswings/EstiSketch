@@ -511,6 +511,7 @@ def test_release_workflow_automation_config() -> None:
 
     macos_job = jobs["build-macos"]
     assert macos_job["needs"] == "test"
+    assert macos_job["defaults"]["run"]["shell"] == "bash -el {0}"
     macos_runners = [entry["os"] for entry in macos_job["strategy"]["matrix"]["include"]]
     assert macos_runners == ["macos-15", "macos-15-intel"]
 
