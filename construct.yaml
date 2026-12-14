@@ -15,6 +15,7 @@ specs:
   - pycairo
   - numpy
   - reportlab
+  - cryptography
   - pkg-config
   - pip
 

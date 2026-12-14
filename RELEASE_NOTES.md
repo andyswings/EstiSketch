@@ -13,6 +13,7 @@
 
 ### Packaging & Infrastructure
 - Bumped release version to `1.0.2` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, Flatpak AppStream metainfo, `README.md`, `site/index.html`, and tests.
+- Bundled `cryptography` in the Windows Conda/Constructor installer (`conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`) for backwards compatibility with legacy pure-Python Pro add-ons.
 
 ---
 

@@ -29,12 +29,14 @@ requirements:
     - pycairo
     - numpy
     - reportlab
+    - cryptography
 
 test:
   imports:
     - EstiSketch
     - EstiSketch._native_3d
     - EstiSketch.main
+    - cryptography
   commands:
     - python -c "import EstiSketch; print(EstiSketch.__version__)"
     - python -m EstiSketch.main --version

@@ -139,6 +139,7 @@
 
 - [x] **Fixed Windows GTK4 modal/focus lockup during Pro add-on installation and activation**: Made `AddonManagerDialog` non-modal (`set_modal(False)`), deferred folder/archive installs out of native `Gtk.FileDialog` finish callbacks via `GLib.idle_add`, tracked a single `AddonManagerDialog` instance in `EstiSketchApp` so live plugin reloads do not re-spawn a modal `WelcomePanel` underneath, and hardened `AddonManagerDialog` and `WelcomePanel` `close-request` teardowns (`set_modal(False)`, `set_transient_for(None)`, and deferred parent focus restoration) (`tests/test_addon_manager.py`, `tests/test_welcome_panel.py`).
 - [x] **Bumped EstiSketch release version to `1.0.2` across code, packaging, docs, and tests**: Updated `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py`.
+- [x] **Bundled `cryptography` in Windows Conda/Constructor/Pixi manifests**: Added `cryptography` to `conda-recipe/meta.yaml`, `construct.yaml`, and `pixi.toml` for fallback compatibility with legacy pure-Python Pro add-ons.
 
 ### CI: Automated GitHub Actions Release Workflow (2026-12-13)
 
