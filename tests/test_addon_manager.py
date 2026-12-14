@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 from types import SimpleNamespace
+import warnings
 import zipfile
 
 import gi
@@ -25,11 +26,17 @@ from EstiSketch.plugins import (  # noqa: E402
 )
 from EstiSketch.toolbar import create_toolbar  # noqa: E402
 from EstiSketch.plugins.installer import (  # noqa: E402
+    check_bundle_platform_compatibility,
     discover_installed_manifests,
     fetch_addon_catalog,
+    inspect_addon_directory,
     install_from_local_path,
     install_from_url,
     uninstall_addon,
+)
+from EstiSketch.plugins.manager import (  # noqa: E402
+    PluginLoadError,
+    _resolve_error_install_path,
 )
 
 
@@ -566,3 +573,219 @@ def test_addon_manager_non_modal_close_and_deferred_file_install(
     finally:
         dlg.destroy()
         parent_win.destroy()
+
+
+def test_windows_error_path_resolution_and_manifest_metadata_preserved(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Windows drive-letter colons never drop plugin load errors or fall back to Pending."""
+    win_dir = r"C:\Users\demo\AppData\Roaming\EstiSketch\plugins\estisketch-pro"
+    existing = {win_dir}
+    monkeypatch.setattr(Path, "exists", lambda self: str(self) in existing)
+
+    err_plain = PluginLoadError(source=win_dir, error="boom")
+    assert _resolve_error_install_path(err_plain) == Path(win_dir)
+
+    err_suffixed = PluginLoadError(
+        source=f"{win_dir}:estisketch_pro.material_estimator",
+        error="boom",
+    )
+    assert _resolve_error_install_path(err_suffixed) == Path(win_dir)
+
+    err_missing = PluginLoadError(source=r"C:\missing\path", error="boom")
+    assert _resolve_error_install_path(err_missing) is None
+
+    monkeypatch.undo()
+
+    plugins_dir = tmp_path / "plugins"
+    bundle_dir = plugins_dir / "estisketch-pro"
+    (bundle_dir / "src").mkdir(parents=True)
+    (bundle_dir / "addon_manifest.json").write_text(
+        json.dumps(
+            {
+                "addon_id": "estisketch-pro",
+                "name": "estisketch-pro",
+                "version": "0.1.0",
+                "description": "Commercial Material Estimator plugin for EstiSketch",
+                "entry_points": {
+                    "material_estimator": "missing_native_mod:create_plugin",
+                },
+                "python_paths": ["src"],
+                "source": "user",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    mgr = PluginManager()
+    ctx = _dummy_context(tmp_path)
+    with warnings.catch_warnings(record=True):
+        warnings.simplefilter("always")
+        loaded = mgr.load_all(ctx, plugins_dir=plugins_dir, include_entry_points=False)
+
+    assert loaded == []
+    records = mgr.get_records()
+    assert len(records) == 1
+    rec = records[0]
+    assert rec.plugin_id == "estisketch-pro"
+    assert rec.name == "estisketch-pro"
+    assert rec.version == "0.1.0"
+    assert rec.description == "Commercial Material Estimator plugin for EstiSketch"
+    assert rec.loaded is False
+    assert rec.error and "missing_native_mod" in rec.error
+
+    if Gtk.init_check():
+        dlg = AddonManagerDialog(
+            parent=None,
+            plugin_manager=mgr,
+            config_ns=SimpleNamespace(
+                ADDON_REGISTRY_URL=config.DEFAULT_ADDON_REGISTRY_URL,
+                DISABLED_PLUGINS=[],
+            ),
+            plugins_dir=plugins_dir,
+        )
+        try:
+            rows = dlg._collect_display_rows()  # noqa: SLF001
+            assert len(rows) == 1
+            assert rows[0].status_label == "Error"
+            assert rows[0].error == rec.error
+        finally:
+            dlg.close()
+
+
+def _write_sealed_native_bundle(
+    bundle_dir: Path,
+    *,
+    include_linux: bool = False,
+    include_windows: bool = False,
+) -> None:
+    src_dir = bundle_dir / "src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    (bundle_dir / "addon_manifest.json").write_text(
+        json.dumps(
+            {
+                "addon_id": "estisketch-pro",
+                "name": "estisketch-pro",
+                "version": "0.1.0",
+                "description": "Commercial Material Estimator plugin for EstiSketch",
+                "entry_points": {
+                    "material_estimator": "_native_pro:create_plugin",
+                },
+                "python_paths": ["src"],
+                "source": "user",
+            }
+        ),
+        encoding="utf-8",
+    )
+    if include_linux:
+        (src_dir / "_native_pro.abi3.so").write_bytes(b"\x7fELF" + b"\x00" * 16)
+    if include_windows:
+        (src_dir / "_native_pro.pyd").write_bytes(b"MZ" + b"\x00" * 16)
+
+
+def test_sealed_native_bundle_platform_compatibility_and_install_guard(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Native-only bundles validate OS compatibility during install and discovery."""
+    linux_only = tmp_path / "linux_only"
+    _write_sealed_native_bundle(linux_only, include_linux=True)
+    linux_manifest = inspect_addon_directory(linux_only)
+
+    assert check_bundle_platform_compatibility(linux_only, linux_manifest, platform="linux") is None
+    win_err = check_bundle_platform_compatibility(linux_only, linux_manifest, platform="win32")
+    assert win_err is not None
+    assert "Linux" in win_err and "Windows" in win_err
+
+    universal = tmp_path / "universal"
+    _write_sealed_native_bundle(universal, include_linux=True, include_windows=True)
+    univ_manifest = inspect_addon_directory(universal)
+    assert check_bundle_platform_compatibility(universal, univ_manifest, platform="linux") is None
+    assert check_bundle_platform_compatibility(universal, univ_manifest, platform="win32") is None
+    mac_err = check_bundle_platform_compatibility(universal, univ_manifest, platform="darwin")
+    assert mac_err is not None and "macOS" in mac_err
+
+    linux_zip = tmp_path / "pro-linux.zip"
+    with zipfile.ZipFile(linux_zip, "w") as zf:
+        for file_path in linux_only.rglob("*"):
+            if file_path.is_file():
+                zf.write(file_path, arcname=str(file_path.relative_to(linux_only)))
+
+    win_only = tmp_path / "win_only"
+    _write_sealed_native_bundle(win_only, include_windows=True)
+    win_zip = tmp_path / "pro-win.zip"
+    with zipfile.ZipFile(win_zip, "w") as zf:
+        for file_path in win_only.rglob("*"):
+            if file_path.is_file():
+                zf.write(file_path, arcname=str(file_path.relative_to(win_only)))
+
+    plugins_dir = tmp_path / "plugins"
+    monkeypatch.setattr("EstiSketch.plugins.installer.sys.platform", "win32")
+    with pytest.raises(ValueError, match="Windows"):
+        install_from_local_path(linux_zip, plugins_dir=plugins_dir)
+
+    monkeypatch.setattr("EstiSketch.plugins.installer.sys.platform", "linux")
+    with pytest.raises(ValueError, match="Linux"):
+        install_from_local_path(win_zip, plugins_dir=plugins_dir)
+
+    # An already-installed wrong-platform bundle surfaces a clear Error in PluginManager.
+    preinstalled = plugins_dir / "estisketch-pro"
+    _write_sealed_native_bundle(preinstalled, include_windows=True)
+    mgr = PluginManager()
+    ctx = _dummy_context(tmp_path)
+    with warnings.catch_warnings(record=True):
+        warnings.simplefilter("always")
+        loaded = mgr.load_all(ctx, plugins_dir=plugins_dir, include_entry_points=False)
+    assert loaded == []
+    records = mgr.get_records()
+    assert len(records) == 1
+    assert records[0].loaded is False
+    assert records[0].error is not None and "Windows" in records[0].error
+
+
+def test_addon_manager_live_reload_surfaces_plugin_load_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_apply_live_reload displays PluginManager load errors instead of success text."""
+    if not Gtk.init_check():
+        pytest.skip("GTK4 display not available")
+
+    monkeypatch.setattr("EstiSketch.Dialogs.addon_manager_dialog.app_config.load_config", dict)
+    monkeypatch.setattr(
+        "EstiSketch.Dialogs.addon_manager_dialog.app_config.save_config",
+        lambda _d: None,
+    )
+
+    mgr = PluginManager()
+
+    def _reload_with_error() -> None:
+        mgr.load_errors.clear()
+        mgr.load_errors.append(
+            PluginLoadError(
+                source=str(tmp_path / "plugins" / "broken"),
+                error="Add-on 'estisketch-pro' only includes native binaries for Linux",
+                install_path=tmp_path / "plugins" / "broken",
+            )
+        )
+
+    dlg = AddonManagerDialog(
+        parent=None,
+        plugin_manager=mgr,
+        config_ns=SimpleNamespace(
+            ADDON_REGISTRY_URL=config.DEFAULT_ADDON_REGISTRY_URL,
+            DISABLED_PLUGINS=[],
+        ),
+        plugins_dir=tmp_path / "plugins",
+        on_plugins_changed=_reload_with_error,
+    )
+    try:
+        dlg._apply_live_reload("Installed 'estisketch-pro'.")  # noqa: SLF001
+        status_text = dlg._status_bar.get_text()  # noqa: SLF001
+        assert "no restart required" not in status_text
+        assert "Failed to load add-on:" in status_text
+        assert "native binaries for Linux" in status_text
+        assert dlg._status_bar.has_css_class("error")  # noqa: SLF001
+    finally:
+        dlg.close()

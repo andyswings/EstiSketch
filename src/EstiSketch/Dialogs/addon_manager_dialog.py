@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -273,8 +274,14 @@ class AddonManagerDialog(Gtk.Window):
         except OSError as exc:
             self._set_status(f"Could not save settings: {exc}")
 
-    def _set_status(self, message: str) -> None:
+    def _set_status(self, message: str, *, is_error: bool = False) -> None:
         self._status_bar.set_text(message)
+        if is_error:
+            self._status_bar.remove_css_class("dim-label")
+            self._status_bar.add_css_class("error")
+        else:
+            self._status_bar.remove_css_class("error")
+            self._status_bar.add_css_class("dim-label")
 
     def _show_restart_banner(self, message: str | None = None) -> None:
         if message:
@@ -289,12 +296,29 @@ class AddonManagerDialog(Gtk.Window):
         try:
             self._on_plugins_changed()
         except Exception as exc:
-            self._set_status(f"{action_summary} Live reload error: {exc}")
+            self._set_status(f"{action_summary} Live reload error: {exc}", is_error=True)
             self._show_restart_banner(
                 f"{action_summary} Live reload hit an error ({exc}); restart EstiSketch."
             )
             return
         self._banner.set_visible(False)
+        load_errors = (
+            self._plugin_manager.load_errors
+            if self._plugin_manager is not None
+            else []
+        )
+        if load_errors:
+            first_err = load_errors[0].error
+            extra = (
+                f" (+{len(load_errors) - 1} more)"
+                if len(load_errors) > 1
+                else ""
+            )
+            self._set_status(
+                f"{action_summary} Failed to load add-on: {first_err}{extra}",
+                is_error=True,
+            )
+            return
         self._set_status(f"{action_summary} Applied immediately — no restart required.")
 
     def _on_reload_all_clicked(self, _button: Gtk.Button) -> None:
@@ -304,7 +328,7 @@ class AddonManagerDialog(Gtk.Window):
     def _collect_display_rows(self) -> list[_DisplayAddonRow]:
         disabled = self._disabled_set()
         rows: list[_DisplayAddonRow] = []
-        seen_paths: set[Path] = set()
+        seen_paths: set[str] = set()
         seen_ids: set[str] = set()
 
         runtime_records: list[PluginRecord] = (
@@ -316,7 +340,7 @@ class AddonManagerDialog(Gtk.Window):
             if rec.source == "user" and rec.install_path is not None:
                 if not rec.install_path.exists():
                     continue
-                seen_paths.add(rec.install_path.resolve())
+                seen_paths.add(os.path.normcase(str(rec.install_path.resolve())))
             seen_ids.add(rec.plugin_id)
             is_enabled = rec.plugin_id not in disabled
             if not is_enabled:
@@ -342,7 +366,7 @@ class AddonManagerDialog(Gtk.Window):
             )
 
         for manifest in discover_installed_manifests(plugins_dir=self._plugins_dir):
-            resolved = manifest.install_path.resolve()
+            resolved = os.path.normcase(str(manifest.install_path.resolve()))
             if resolved in seen_paths:
                 continue
             is_enabled = manifest.addon_id not in disabled
@@ -603,7 +627,7 @@ class AddonManagerDialog(Gtk.Window):
         try:
             res = install_from_local_path(src_path, plugins_dir=self._plugins_dir)
         except Exception as exc:
-            self._set_status(f"Install failed: {exc}")
+            self._set_status(f"Install failed: {exc}", is_error=True)
             return
         self._handle_install_result(res)
 
@@ -729,7 +753,10 @@ class AddonManagerDialog(Gtk.Window):
     ) -> bool:
         trigger_btn.set_sensitive(True)
         if error_msg is not None or res is None:
-            self._set_status(f"Download/install failed: {error_msg or 'unknown error'}")
+            self._set_status(
+                f"Download/install failed: {error_msg or 'unknown error'}",
+                is_error=True,
+            )
             return False
         self._handle_install_result(res)
         return False

@@ -19,6 +19,7 @@ import json
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import sys
 import tarfile
 import tempfile
 from urllib.parse import unquote, urlparse
@@ -279,6 +280,129 @@ def inspect_addon_directory(source_dir: Path) -> InstalledAddonManifest:
     )
 
 
+_MACHO_MAGICS: tuple[bytes, ...] = (
+    b"\xfe\xed\xfa\xce",
+    b"\xfe\xed\xfa\xcf",
+    b"\xce\xfa\xed\xfe",
+    b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe",
+    b"\xbe\xba\xfe\xca",
+)
+
+
+def _friendly_platform_name(platform_name: str) -> str:
+    """Return a human-readable OS label for a ``sys.platform`` string."""
+    if platform_name == "win32":
+        return "Windows"
+    if platform_name == "darwin":
+        return "macOS"
+    if platform_name.startswith("linux"):
+        return "Linux"
+    return platform_name
+
+
+def _classify_native_extension(ext_path: Path) -> tuple[str, set[str]]:
+    """Classify a compiled Python extension into ``(os_label, platform_prefixes)``."""
+    suffix = ext_path.suffix.lower()
+    if suffix == ".pyd":
+        return "Windows", {"win32"}
+    if suffix == ".dylib":
+        return "macOS", {"darwin"}
+    try:
+        with open(ext_path, "rb") as fp:
+            magic = fp.read(4)
+    except OSError:
+        magic = b""
+    if magic == b"\x7fELF":
+        return "Linux", {"linux"}
+    if magic in _MACHO_MAGICS:
+        return "macOS", {"darwin"}
+    return "Linux/macOS", {"linux", "darwin"}
+
+
+def _platform_matches(target_platform: str, prefixes: set[str]) -> bool:
+    """Return True when ``target_platform`` matches one of ``prefixes``."""
+    return any(
+        target_platform == prefix or target_platform.startswith(prefix)
+        for prefix in prefixes
+    )
+
+
+def check_bundle_platform_compatibility(
+    bundle_dir: Path,
+    manifest: InstalledAddonManifest,
+    *,
+    platform: str | None = None,
+) -> str | None:
+    """Return an actionable error if ``manifest`` only ships native binaries for another OS.
+
+    Pure-Python entry points (``.py`` module or package ``__init__.py``) are always
+    considered compatible, and bundles that include a matching native binary alongside
+    other OS binaries (universal archives) pass cleanly.
+    """
+    if not manifest.entry_points:
+        return None
+
+    target_platform = platform if platform is not None else sys.platform
+    base_resolved = bundle_dir.resolve()
+    search_dirs: list[Path] = []
+    for rel_path in manifest.python_paths:
+        candidate = (bundle_dir / rel_path).resolve()
+        is_inside = candidate == base_resolved or base_resolved in candidate.parents
+        if is_inside and candidate.is_dir():
+            search_dirs.append(candidate)
+    if not search_dirs:
+        return None
+
+    for ep_spec in manifest.entry_points.values():
+        top_mod = ep_spec.partition(":")[0].strip().split(".")[0]
+        if not top_mod:
+            continue
+        has_pure_py = any(
+            (sdir / f"{top_mod}.py").is_file() or (sdir / top_mod / "__init__.py").is_file()
+            for sdir in search_dirs
+        )
+        if has_pure_py:
+            continue
+
+        native_files: list[Path] = []
+        for sdir in search_dirs:
+            for item in sorted(sdir.iterdir(), key=lambda p: p.name):
+                if not item.is_file():
+                    continue
+                if item.suffix.lower() not in (".pyd", ".so", ".dylib"):
+                    continue
+                if item.stem == top_mod or item.name.startswith(f"{top_mod}."):
+                    native_files.append(item)
+
+        if not native_files:
+            continue
+
+        found_platforms: list[str] = []
+        found_files: list[str] = []
+        matched = False
+        for native_path in native_files:
+            os_label, prefixes = _classify_native_extension(native_path)
+            if os_label not in found_platforms:
+                found_platforms.append(os_label)
+            found_files.append(native_path.name)
+            if _platform_matches(target_platform, prefixes):
+                matched = True
+
+        if not matched:
+            target_label = _friendly_platform_name(target_platform)
+            platforms_desc = "/".join(found_platforms)
+            files_desc = ", ".join(found_files)
+            addon_label = manifest.name or manifest.addon_id
+            return (
+                f"Add-on '{addon_label}' only includes native binaries for "
+                f"{platforms_desc} ({files_desc}) and cannot run on {target_label}. "
+                f"Install a {target_label} or universal add-on archive."
+            )
+
+    return None
+
+
 def _validate_archive_member(member_name: str, dest_resolved: Path) -> Path:
     posix = PurePosixPath(member_name.replace("\\", "/"))
     if posix.is_absolute() or ".." in posix.parts or (posix.parts and ":" in posix.parts[0]):
@@ -346,6 +470,9 @@ def _install_directory_bundle(
     overwrite: bool,
 ) -> InstallResult:
     manifest = inspect_addon_directory(source_dir)
+    compat_error = check_bundle_platform_compatibility(source_dir, manifest)
+    if compat_error is not None:
+        raise ValueError(compat_error)
     dest_dir = plugins_dir / _sanitize_dir_name(manifest.addon_id)
 
     if dest_dir.exists():

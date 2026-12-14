@@ -6,6 +6,8 @@ from dataclasses import dataclass
 import importlib
 from importlib import metadata as importlib_metadata
 from importlib import util as importlib_util
+import json
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -20,7 +22,11 @@ from .api import (
     PluginContext,
     PluginMetadata,
 )
-from .installer import ADDON_MANIFEST_NAME, inspect_addon_directory
+from .installer import (
+    ADDON_MANIFEST_NAME,
+    check_bundle_platform_compatibility,
+    inspect_addon_directory,
+)
 
 
 def get_user_plugins_dir(config_dir: str | Path | None = None) -> Path:
@@ -34,6 +40,29 @@ class PluginLoadError:
 
     source: str
     error: str
+    install_path: Path | None = None
+
+
+def _norm_path_key(path: Path) -> str:
+    """Return a platform-normalized string key for deduplicating filesystem paths."""
+    return os.path.normcase(str(path.resolve()))
+
+
+def _resolve_error_install_path(err: PluginLoadError) -> Path | None:
+    """Resolve the on-disk add-on path for a load error without breaking Windows drive letters."""
+    if err.install_path is not None:
+        return err.install_path if err.install_path.exists() else None
+    if err.source.startswith("entry_point:"):
+        return None
+    direct = Path(err.source)
+    if direct.exists():
+        return direct
+    head, sep, _tail = err.source.rpartition(":")
+    if sep and len(head) > 1:
+        candidate = Path(head)
+        if candidate.exists():
+            return candidate
+    return None
 
 
 @dataclass(frozen=True)
@@ -97,9 +126,17 @@ class PluginManager:
         """Return status records for all discovered, loaded, disabled, and failed plugins."""
         return list(self._records.values())
 
-    def _record_error(self, source: str, exc: BaseException | str) -> None:
+    def _record_error(
+        self,
+        source: str,
+        exc: BaseException | str,
+        *,
+        install_path: Path | None = None,
+    ) -> None:
         msg = f"{exc}"
-        self.load_errors.append(PluginLoadError(source=source, error=msg))
+        self.load_errors.append(
+            PluginLoadError(source=source, error=msg, install_path=install_path)
+        )
         warnings.warn(f"Plugin load failure ({source}): {msg}", UserWarning, stacklevel=2)
 
     def discover_entry_points(
@@ -139,7 +176,11 @@ class PluginManager:
 
     def _load_bundle_plugins(self, bundle_dir: Path) -> list[EstiSketchPlugin]:
         manifest = inspect_addon_directory(bundle_dir)
+        compat_error = check_bundle_platform_compatibility(bundle_dir, manifest)
+        if compat_error is not None:
+            raise ImportError(compat_error)
         base_resolved = bundle_dir.resolve()
+        inserted_path = False
         for rel_path in reversed(manifest.python_paths):
             candidate = (bundle_dir / rel_path).resolve()
             is_inside = candidate == base_resolved or base_resolved in candidate.parents
@@ -147,6 +188,9 @@ class PluginManager:
                 cand_str = str(candidate)
                 if cand_str not in sys.path:
                     sys.path.insert(0, cand_str)
+                    inserted_path = True
+        if inserted_path:
+            importlib.invalidate_caches()
 
         plugins: list[EstiSketchPlugin] = []
         if manifest.entry_points:
@@ -186,7 +230,7 @@ class PluginManager:
                     if plugin is not None:
                         discovered.append((source, plugin))
                 except Exception as exc:
-                    self._record_error(source, exc)
+                    self._record_error(source, exc, install_path=entry)
                 continue
 
             if not entry.is_dir():
@@ -202,7 +246,7 @@ class PluginManager:
                     for plugin in self._load_bundle_plugins(entry):
                         discovered.append((source, plugin))
                 except Exception as exc:
-                    self._record_error(source, exc)
+                    self._record_error(source, exc, install_path=entry)
             elif (entry / "__init__.py").is_file():
                 mod_name = f"estisketch_user_plugin_{entry.name}"
                 try:
@@ -210,7 +254,7 @@ class PluginManager:
                     if plugin is not None:
                         discovered.append((source, plugin))
                 except Exception as exc:
-                    self._record_error(source, exc)
+                    self._record_error(source, exc, install_path=entry)
         return discovered
 
     def register_plugin(
@@ -218,30 +262,45 @@ class PluginManager:
         plugin: EstiSketchPlugin,
         context: PluginContext,
         source: str = "direct",
+        *,
+        install_path: Path | None = None,
     ) -> bool:
         """Validate and register a single plugin onto ``context``."""
         meta = getattr(plugin, "metadata", None)
         if not isinstance(meta, PluginMetadata):
-            self._record_error(source, "Missing valid PluginMetadata")
+            self._record_error(source, "Missing valid PluginMetadata", install_path=install_path)
             return False
         if not meta.plugin_id or not meta.plugin_id.strip():
-            self._record_error(source, "Plugin plugin_id must be non-empty")
+            self._record_error(
+                source,
+                "Plugin plugin_id must be non-empty",
+                install_path=install_path,
+            )
             return False
         if meta.api_version > PLUGIN_API_VERSION:
             self._record_error(
                 source,
                 f"Plugin '{meta.plugin_id}' requires API v{meta.api_version} "
                 f"(host supports <= v{PLUGIN_API_VERSION})",
+                install_path=install_path,
             )
             return False
         if meta.plugin_id in self._loaded:
-            self._record_error(source, f"Duplicate plugin_id '{meta.plugin_id}'")
+            self._record_error(
+                source,
+                f"Duplicate plugin_id '{meta.plugin_id}'",
+                install_path=install_path,
+            )
             return False
 
         try:
             plugin.register(context)
         except Exception as exc:
-            self._record_error(f"{source}:{meta.plugin_id}", exc)
+            self._record_error(
+                f"{source}:{meta.plugin_id}",
+                exc,
+                install_path=install_path,
+            )
             return False
 
         self._loaded[meta.plugin_id] = plugin
@@ -266,13 +325,13 @@ class PluginManager:
         if include_user_dir:
             candidates.extend(self.discover_user_plugins(plugins_dir=plugins_dir))
 
-        seen_paths: set[Path] = set()
+        seen_paths: set[str] = set()
         for source, plugin in candidates:
             meta = plugin.metadata
             is_ep = source.startswith("entry_point:")
             install_path = None if is_ep else Path(source)
             if install_path is not None:
-                seen_paths.add(install_path.resolve())
+                seen_paths.add(_norm_path_key(install_path))
             record_source = "entry_point" if is_ep else "user"
 
             if meta.plugin_id in disabled_set:
@@ -290,7 +349,12 @@ class PluginManager:
                 continue
 
             err_before = len(self.load_errors)
-            ok = self.register_plugin(plugin, context, source=source)
+            ok = self.register_plugin(
+                plugin,
+                context,
+                source=source,
+                install_path=install_path,
+            )
             err_msg = (
                 self.load_errors[-1].error
                 if not ok and len(self.load_errors) > err_before
@@ -315,24 +379,34 @@ class PluginManager:
 
         # Include discovery failures so broken user add-ons remain visible & removable.
         for err in self.load_errors:
-            if err.source.startswith("entry_point:"):
+            err_path = _resolve_error_install_path(err)
+            if err_path is None:
                 continue
-            err_path = Path(err.source.split(":", 1)[0])
-            if not err_path.exists():
+            resolved_key = _norm_path_key(err_path)
+            if resolved_key in seen_paths:
                 continue
-            resolved = err_path.resolve()
-            if resolved in seen_paths:
-                continue
-            seen_paths.add(resolved)
-            fallback_id = err_path.stem
+            seen_paths.add(resolved_key)
+            plugin_id = err_path.stem
+            name = err_path.name
+            version = ""
+            description = ""
+            if err_path.is_dir():
+                try:
+                    manifest = inspect_addon_directory(err_path)
+                    plugin_id = manifest.addon_id or plugin_id
+                    name = manifest.name or name
+                    version = manifest.version
+                    description = manifest.description
+                except (ValueError, OSError, json.JSONDecodeError):
+                    pass
             self._records[f"error:{err_path.name}"] = PluginRecord(
-                plugin_id=fallback_id,
-                name=err_path.name,
-                version="",
-                description="",
+                plugin_id=plugin_id,
+                name=name,
+                version=version,
+                description=description,
                 source="user",
                 install_path=err_path,
-                enabled=fallback_id not in disabled_set,
+                enabled=plugin_id not in disabled_set,
                 loaded=False,
                 error=err.error,
             )

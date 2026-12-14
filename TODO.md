@@ -135,6 +135,10 @@
 
 ## Done ✅ (latest first)
 
+### Bug Fix: Windows Add-on Error Reporting & Native Platform Compatibility (2026-12-13)
+
+- [x] **Fixed Windows plugin discovery error loss (`Pending (Restart required)` loop) and added native binary platform validation**: Replaced `err.source.split(":", 1)[0]` with drive-letter-safe `_resolve_error_install_path()` and structured `install_path` on `PluginLoadError`, normalized deduplicated user plugin paths with `os.path.normcase`, and preserved manifest metadata on failed user add-on records in `src/EstiSketch/plugins/manager.py`; added `check_bundle_platform_compatibility()` in `src/EstiSketch/plugins/installer.py` so wrong-OS native bundles (such as a Linux `.abi3.so` archive installed on Windows) are rejected cleanly with an actionable message; updated `src/EstiSketch/Dialogs/addon_manager_dialog.py` to display `PluginManager.load_errors` in the status bar after live reloads (`tests/test_addon_manager.py`).
+
 ### Packaging, Platform Support & Release: Native macOS (`.pkg`) Builds, CI & Bump Version to `1.0.3` (2026-12-13)
 
 - [x] **Added native macOS Apple Silicon (`arm64`) and Intel (`x86_64`) build, packaging, runtime support, and CI**:
