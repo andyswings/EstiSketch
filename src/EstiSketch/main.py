@@ -188,6 +188,7 @@ class EstimatorApp(Gtk.Application):
         self._help_window: Optional[Gtk.Window] = None
         self._summary_window: Optional[Gtk.Window] = None
         self._welcome_panel: Optional[WelcomePanel] = None
+        self._addon_manager_dialog: Optional[AddonManagerDialog] = None
         self.plugin_manager: Optional[PluginManager] = None
         self.plugin_context: Optional[PluginContext] = None
         self._plugin_action_names: list[str] = []
@@ -551,10 +552,15 @@ class EstimatorApp(Gtk.Application):
         win.set_icon_name(icon_name)
         Gtk.Window.set_default_icon_name(icon_name)
 
+        addon_open = bool(
+            self._addon_manager_dialog is not None and
+            self._addon_manager_dialog.get_visible()
+        )
         if self._welcome_panel is not None and self._welcome_panel.get_visible():
             self._welcome_panel.close()
             self._welcome_panel = None
-            self.show_welcome_panel()
+            if not addon_open:
+                GLib.idle_add(lambda: (self.show_welcome_panel(), False)[1])
 
     def reload_plugins(self) -> list[PluginMetadata]:
         """Unload active plugins and reload enabled add-ons live without restart."""
@@ -1944,7 +1950,11 @@ class EstimatorApp(Gtk.Application):
         dialog.destroy()
 
     def on_addon_manager_clicked(self, *_args: object) -> None:
-        """Open the modal Add-on Manager dialog."""
+        """Open or focus the non-modal Add-on Manager dialog."""
+        if self._addon_manager_dialog is not None:
+            self._addon_manager_dialog.present()
+            return
+
         dlg = AddonManagerDialog(
             parent=self.window,
             plugin_manager=self.plugin_manager,
@@ -1952,6 +1962,15 @@ class EstimatorApp(Gtk.Application):
             on_plugins_changed=self.reload_plugins,
             on_open_website=self.on_open_website,
         )
+
+        def _clear_addon_ref(*_a: object) -> bool:
+            if self._addon_manager_dialog is dlg:
+                self._addon_manager_dialog = None
+            return False
+
+        dlg.connect("close-request", _clear_addon_ref)
+        dlg.connect("destroy", lambda *_a: _clear_addon_ref())
+        self._addon_manager_dialog = dlg
         dlg.present()
 
     def on_open_website(self, *_args: object) -> None:

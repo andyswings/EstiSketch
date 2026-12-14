@@ -60,6 +60,15 @@
   </requires>
 
   <releases>
+    <release version="1.0.2" date="2026-12-13">
+      <description>
+        <p>
+          EstiSketch 1.0.2 bugfix release resolving Windows GTK4 modal/focus
+          lockups during Pro add-on installation and license activation, and
+          improving Welcome Panel and Add-on Manager window teardown.
+        </p>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-13">
       <description>
         <p>

@@ -45,7 +45,7 @@ class _DisplayAddonRow:
 
 
 class AddonManagerDialog(Gtk.Window):
-    """Modal dialog for managing installed and downloadable EstiSketch add-ons."""
+    """Non-modal dialog for managing installed and downloadable EstiSketch add-ons."""
 
     def __init__(
         self,
@@ -70,10 +70,12 @@ class AddonManagerDialog(Gtk.Window):
                 ``Visit estisketch.com``.
         """
         super().__init__(title="Add-on Manager")
+        self._parent_window: Gtk.Window | None = parent
         if parent is not None:
             self.set_transient_for(parent)
-            self.set_modal(True)
+        self.set_modal(False)
         self.set_default_size(740, 540)
+        self.connect("close-request", self._on_close_request)
 
         self._plugin_manager = plugin_manager
         self._config = config_ns
@@ -541,6 +543,20 @@ class AddonManagerDialog(Gtk.Window):
         dialog = Gtk.FileDialog(title="Select Add-on Folder")
         dialog.select_folder(self, None, self._on_folder_selected)
 
+    def _restore_parent_focus(self) -> bool:
+        """Restore focus to the parent window after closing on Win32/GTK4."""
+        if self._parent_window is not None and self._parent_window.get_visible():
+            self._parent_window.present()
+        return False
+
+    def _on_close_request(self, _window: Gtk.Window) -> bool:
+        """Clear modality and transient parenting cleanly before Win32 window teardown."""
+        self.set_modal(False)
+        self.set_transient_for(None)
+        if self._parent_window is not None:
+            GLib.idle_add(self._restore_parent_focus)
+        return False
+
     def _on_folder_selected(
         self,
         dialog: Gtk.FileDialog,
@@ -552,7 +568,7 @@ class AddonManagerDialog(Gtk.Window):
             return
         path_str = folder.get_path() if folder is not None else None
         if path_str:
-            self._install_local_and_refresh(Path(path_str))
+            GLib.idle_add(self._run_deferred_local_install, Path(path_str))
 
     def _on_install_file_clicked(self, _button: Gtk.Button) -> None:
         dialog = Gtk.FileDialog(title="Select Add-on Archive (.zip, .whl, .tar.gz) or .py")
@@ -576,7 +592,12 @@ class AddonManagerDialog(Gtk.Window):
             return
         path_str = gfile.get_path() if gfile is not None else None
         if path_str:
-            self._install_local_and_refresh(Path(path_str))
+            GLib.idle_add(self._run_deferred_local_install, Path(path_str))
+
+    def _run_deferred_local_install(self, src_path: Path) -> bool:
+        """Install selected add-on after the native file chooser closes cleanly."""
+        self._install_local_and_refresh(src_path)
+        return False
 
     def _install_local_and_refresh(self, src_path: Path) -> None:
         try:

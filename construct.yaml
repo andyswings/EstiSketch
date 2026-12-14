@@ -1,5 +1,5 @@
 name: EstiSketch
-version: 1.0.1
+version: 1.0.2
 license_file: LICENSE.txt
 channels:
   - ../estisketch-conda-bld
@@ -7,7 +7,7 @@ channels:
 
 specs:
   - python 3.12.*
-  - estisketch 1.0.1
+  - estisketch 1.0.2
   - gtk4
   - pygobject
   - gobject-introspection

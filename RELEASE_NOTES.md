@@ -1,5 +1,21 @@
 # EstiSketch Release Notes
 
+## Version 1.0.2
+**Date:** 2026-12-13
+
+### Highlights
+- **Windows GTK4 Pro Activation & Add-on Manager Lockup Fix:** Made the Add-on Manager non-modal, deferred live add-on reload out of native `Gtk.FileDialog` finish callbacks, and hardened modal window teardown so activating EstiSketch Pro on Windows never leaves the main window unresponsive.
+- **Single-Instance Add-on Manager & Clean Focus Restoration:** Prevented duplicate Add-on Manager windows, suppressed stale Welcome Panel re-spawning while Add-on Manager is open, and cleanly released `transient_for` before restoring parent window focus.
+
+### Bug Fixes
+- Made `AddonManagerDialog` non-modal (`set_modal(False)`), deferred folder/archive installs via `GLib.idle_add`, and cleared transient parenting cleanly on `close-request`.
+- Hardened `WelcomePanel` and its Release Notes modal teardown (`set_modal(False)`, `set_transient_for(None)`, deferred parent focus restoration) so closing startup dialogs never stalls Win32 input.
+
+### Packaging & Infrastructure
+- Bumped release version to `1.0.2` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, Flatpak AppStream metainfo, `README.md`, `site/index.html`, and tests.
+
+---
+
 ## Version 1.0.1
 **Date:** 2026-12-13
 

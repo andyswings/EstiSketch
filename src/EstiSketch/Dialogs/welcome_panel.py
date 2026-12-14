@@ -363,6 +363,9 @@ class WelcomePanel(Gtk.Window):
             transient_for=parent,
             modal=True,
         )
+        self._parent_window: Gtk.Window | None = parent
+        self._suppress_parent_refocus: bool = False
+        self.connect("close-request", self._on_close_request)
         self._resolved_branding: ResolvedBranding = resolve_branding(branding)
         self._release_info: ReleaseInfo = load_release_info(
             version=__version__,
@@ -484,8 +487,24 @@ class WelcomePanel(Gtk.Window):
             return True
         return False
 
+    def _restore_parent_focus(self) -> bool:
+        """Restore focus to the parent window after closing on Win32/GTK4."""
+        if self._parent_window is not None and self._parent_window.get_visible():
+            self._parent_window.present()
+        return False
+
+    def _on_close_request(self, _window: Gtk.Window) -> bool:
+        """Detach modality and transient relationship cleanly before closing."""
+        self.set_modal(False)
+        self.set_transient_for(None)
+        if self._parent_window is not None and not self._suppress_parent_refocus:
+            GLib.idle_add(self._restore_parent_focus)
+        return False
+
     def _trigger_action(self, callback: Callable[[], None] | None) -> None:
         """Close the Welcome Panel first so modal child dialogs stack cleanly."""
+        if callable(callback):
+            self._suppress_parent_refocus = True
         self.close()
         if callable(callback):
             callback()
@@ -955,5 +974,12 @@ class WelcomePanel(Gtk.Window):
         )
         notes_win.add_controller(key_ctrl)
 
+        def _on_notes_close(_win: Gtk.Window) -> bool:
+            notes_win.set_modal(False)
+            notes_win.set_transient_for(None)
+            GLib.idle_add(lambda: (self.present() if self.get_visible() else None, False)[1])
+            return False
+
+        notes_win.connect("close-request", _on_notes_close)
         notes_win.set_child(vbox)
         notes_win.present()
