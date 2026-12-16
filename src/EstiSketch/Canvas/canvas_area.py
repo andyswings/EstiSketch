@@ -2,6 +2,7 @@ import math
 from typing import Optional, Tuple
 
 from ..components import Layer, Level, is_layer_on_ground_floor
+from ..models.building_units import BuildingUnit
 from ..roof_components import Roof, RoofEdge
 from .events_helpers import EventsHelpersMixin
 from .utils import MAX_CANVAS_ZOOM, MIN_CANVAS_ZOOM, UtilsMixin
@@ -119,6 +120,7 @@ class CanvasArea(Gtk.DrawingArea,
         self._compass_drag_moved = False
         self._compass_click_consumed = False
 
+        self.building_units: list[BuildingUnit] = []
         self.layers = [Layer(
             id=default_layer_id,
             name="Layer 0",

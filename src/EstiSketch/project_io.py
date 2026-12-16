@@ -31,6 +31,11 @@ from .components import (
 from . import esk_archive
 from .geometry.ceilings import normalize_ceiling_type, normalize_vault_direction
 from .geometry.room_holes import sync_stair_holes
+from .models.building_units import (
+    DEFAULT_UNIT_COLORS,
+    MAX_BUILDING_UNITS,
+    BuildingUnit,
+)
 from .roof_components import Roof, RoofEdge, RoofLine
 
 
@@ -49,6 +54,9 @@ def _save_obj_meta(elem, obj):
     override_path = getattr(obj, "custom_3d_override", "") or ""
     if override_path:
         elem.set("custom_3d_override", str(override_path))
+    unit_id = getattr(obj, "unit_id", "") or ""
+    if unit_id:
+        elem.set("unit_id", str(unit_id))
 
 
 def _load_obj_meta(elem, obj):
@@ -60,6 +68,7 @@ def _load_obj_meta(elem, obj):
     obj.custom_name = elem.get("custom_name", "") or ""
     obj.comment = elem.get("comment", "") or ""
     obj.custom_3d_override = elem.get("custom_3d_override", "") or ""
+    obj.unit_id = elem.get("unit_id", "") or ""
 
 
 def _rgb_to_hex(color) -> str:
@@ -128,6 +137,16 @@ def build_project_xml_tree(
         level_elem.set("elevation", str(level.elevation))
         level_elem.set("height", str(level.height))
         level_elem.set("floor_thickness", str(getattr(level, "floor_thickness", 10.0)))
+
+    # Save multi-family building units (omitted entirely for single-family projects)
+    building_units = list(getattr(canvas, "building_units", []) or [])
+    if building_units:
+        units_elem = ET.SubElement(root, "BuildingUnits")
+        for unit in building_units:
+            unit_elem = ET.SubElement(units_elem, "BuildingUnit")
+            unit_elem.set("id", unit.id)
+            unit_elem.set("name", unit.name)
+            unit_elem.set("color", _rgb_to_hex(unit.color))
 
     # Save active level ID
     active_level_id = getattr(canvas, 'active_level_id', '')
@@ -1034,6 +1053,20 @@ def load_project_xml_root(
         canvas.layers.clear()
     if hasattr(canvas, 'levels'):
         canvas.levels.clear()
+
+    # --- Restore Building Units (absent in older project files) ---
+    canvas.building_units = []
+    units_elem = root.find("BuildingUnits")
+    if units_elem is not None:
+        for unit_elem in units_elem.findall("BuildingUnit")[:MAX_BUILDING_UNITS]:
+            canvas.building_units.append(BuildingUnit(
+                name=_get_attr_text(unit_elem, "name", "Unit"),
+                color=(
+                    _hex_to_rgb(_get_attr_text(unit_elem, "color", ""))
+                    or DEFAULT_UNIT_COLORS[0]
+                ),
+                id=_get_attr_text(unit_elem, "id", ""),
+            ))
 
     # --- Restore Levels ---
     levels_elem = root.find("Levels")

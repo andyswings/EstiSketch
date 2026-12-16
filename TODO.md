@@ -14,7 +14,7 @@
 
 *Goal: Expand core 1–4 unit residential modeling, architectural/MEP elements, 3D Asset Library Phases A1–A3, local MCP integration, and the native Rust ray-tracing renderer (`estisketch_3d_rt`).*
 
-- [ ] Light Multi-Family Mode (1–4 units: duplexes, triplexes, quadplexes with unit tagging and mirrored/linked unit layouts in core 2D/3D/plugin API).
+- [ ] Light Multi-Family Mode follow-ups (core model, `unit_id` tagging, XML and per-unit summaries done): Properties dock / Layers panel unit assignment UI, unit color overlay in 2D/3D, mirrored/linked unit duplication, combined multi-unit takeoffs, plugin API exposure.
 - [ ] Railings/Guardrails (standalone deck, porch, and balcony guardrails; all stair railings in 2D/3D already complete).
 - [ ] Electrical symbols (outlets, switches, lights, panels).
 - [ ] HVAC registers & controls (supply vents, returns, thermostats; major units `water_heater`, `furnace`, `air_conditioner` already exist).
@@ -135,6 +135,8 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] Light Multi-Family Mode core (`models/building_units.py`, `project_io.py`, `Canvas/canvas_area.py`): `BuildingUnit` model (max 4 units), `unit_id` tag persisted for every object through the shared object-metadata save/load, `<BuildingUnits>` XML block (omitted for older single-family files), and `compute_unit_summaries()` giving per-unit room area, wall LF, door/window/fixture counts plus a shared/common bucket; tests in `tests/test_building_units.py` (2026-12-16).
 
 - [x] Fixed 3 environment-dependent test failures (`test_face_flush_editing.py`, `test_wall_length_snapping.py`): tests loaded the developer's real `~/.config/estisketch/settings.json` (custom `SNAP_THRESHOLD` of 2.0). Added autouse `tests/conftest.py` fixture that isolates `config.CONFIG_FILE` to a temp path so tests use `DEFAULT_SETTINGS` (2026-12-16).
 
