@@ -703,6 +703,22 @@ def solve_hb5_miter_angles(
     return (right_a, left_b)
 
 
+def _solve_t_junction_bevel_angle(
+    d_stem: Point2D,
+    d_host: Point2D,
+    max_shear_ratio: float = 4.0,
+) -> float:
+    """Return stem end-cap miter angle (radians) to lie flush along ``d_host``."""
+    cross = d_stem[0] * d_host[1] - d_stem[1] * d_host[0]
+    if abs(cross) < 0.25:
+        return 0.0
+    dot = d_stem[0] * d_host[0] + d_stem[1] * d_host[1]
+    if abs(dot) < 1e-3:
+        return 0.0
+    tan_val = max(-max_shear_ratio, min(max_shear_ratio, dot / cross))
+    return math.atan(tan_val)
+
+
 def compute_level_wall_miters(
     wall_entries: list[tuple[str, Point2D, Point2D, float, bool]],
     join_tol_m: float = 0.015,
@@ -741,6 +757,7 @@ def compute_level_wall_miters(
                 return True
         return False
 
+    # Pass 1: Standard end -> start corners (single non-collinear continuation)
     for i, (key_a, p0_a, p1_a, thick_a, ext_a) in enumerate(wall_entries):
         d_a = dirs[i]
         if d_a is None or _has_collinear_at(i, p1_a):
@@ -768,6 +785,80 @@ def compute_level_wall_miters(
             ra, lb = solve_hb5_miter_angles(d_a[2], thick_a, rot_b, thick_b)
             right_angles[key_a] = ra
             left_angles[key_b] = lb
+
+    # Pass 2: 3-way split-vertex T-junctions, mid-wall T-junctions, and 3-way mixed hubs
+    for i, (key_s, p0_s, p1_s, _thick_s, _ext_s) in enumerate(wall_entries):
+        d_s = dirs[i]
+        if d_s is None:
+            continue
+        stem_dir = (d_s[0], d_s[1])
+        for is_end, pt in ((False, p0_s), (True, p1_s)):
+            angles_map = right_angles if is_end else left_angles
+            if abs(angles_map[key_s]) > 1e-6 or _has_collinear_at(i, pt):
+                continue
+
+            best_host_dir: Point2D | None = None
+            best_score = float("inf")
+            # 2a. Collinear through-wall passing through pt
+            for j, (_, p0_j, p1_j, _, _) in enumerate(wall_entries):
+                d_j = dirs[j]
+                if j == i or d_j is None:
+                    continue
+                if _is_duplicate_seg(p0_s, p1_s, p0_j, p1_j, join_tol_m):
+                    continue
+                if (_pt_close(p0_j, pt) or _pt_close(p1_j, pt)) and _has_collinear_at(j, pt):
+                    cross = abs(stem_dir[0] * d_j[1] - stem_dir[1] * d_j[0])
+                    if cross >= 0.25:
+                        best_host_dir = (d_j[0], d_j[1])
+                        best_score = 0.0
+                        break
+
+            # 2b. Mid-wall T-junction landing inside another wall's span
+            if best_host_dir is None:
+                for j, (_, p0_j, p1_j, thick_j, _) in enumerate(wall_entries):
+                    d_j = dirs[j]
+                    if j == i or d_j is None:
+                        continue
+                    dx_j, dy_j = p1_j[0] - p0_j[0], p1_j[1] - p0_j[1]
+                    len_sq = dx_j * dx_j + dy_j * dy_j
+                    if len_sq <= 1e-6:
+                        continue
+                    t_proj = ((pt[0] - p0_j[0]) * dx_j + (pt[1] - p0_j[1]) * dy_j) / len_sq
+                    if not (0.02 < t_proj < 0.98):
+                        continue
+                    px = p0_j[0] + t_proj * dx_j
+                    py = p0_j[1] + t_proj * dy_j
+                    dist_m = math.hypot(pt[0] - px, pt[1] - py)
+                    if dist_m <= join_tol_m + thick_j and dist_m < best_score:
+                        cross = abs(stem_dir[0] * d_j[1] - stem_dir[1] * d_j[0])
+                        if cross >= 0.25:
+                            best_score = dist_m
+                            best_host_dir = (d_j[0], d_j[1])
+
+            # 2c. 3-way mixed corner or oblique reversed endpoint pair at pt
+            if best_host_dir is None:
+                for j, (_, p0_j, p1_j, _, _) in enumerate(wall_entries):
+                    d_j = dirs[j]
+                    if j == i or d_j is None:
+                        continue
+                    if _is_duplicate_seg(p0_s, p1_s, p0_j, p1_j, join_tol_m):
+                        continue
+                    if not (_pt_close(p0_j, pt) or _pt_close(p1_j, pt)):
+                        continue
+                    cross = abs(stem_dir[0] * d_j[1] - stem_dir[1] * d_j[0])
+                    if cross >= 0.25:
+                        dist_ep = min(
+                            math.hypot(pt[0] - p0_j[0], pt[1] - p0_j[1]),
+                            math.hypot(pt[0] - p1_j[0], pt[1] - p1_j[1]),
+                        )
+                        if dist_ep < best_score:
+                            best_score = dist_ep
+                            best_host_dir = (d_j[0], d_j[1])
+
+            if best_host_dir is not None:
+                bevel = _solve_t_junction_bevel_angle(stem_dir, best_host_dir)
+                if abs(bevel) > 1e-6:
+                    angles_map[key_s] = bevel
 
     return {k: (left_angles[k], right_angles[k]) for k in left_angles}
 

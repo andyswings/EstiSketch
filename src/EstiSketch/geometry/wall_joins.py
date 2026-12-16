@@ -81,20 +81,103 @@ def wall_join_polygon(
     return [a_end, pa, miter, pb, b_start]
 
 
+def wall_t_junction_polygon(
+    stem_far: Point,
+    stem_tip: Point,
+    stem_width: float,
+    host_start: Point,
+    host_end: Point,
+    host_width: float,
+    join_tol: float = 0.5,
+    miter_limit: float = 10.0,
+) -> Optional[List[Point]]:
+    """Compute a 2D fill polygon where a stem wall meets a host wall at a T-junction.
+
+    Handles both oblique (non-orthogonal) T-junctions and face-abutted T-junctions
+    stopping near the host's near face. Returns ``None`` for clean perpendicular
+    centerline T-junctions (already covered by standard butt-cap strokes) or when
+    the stem is near-parallel to or too far from the host wall.
+    """
+    u_stem = _unit(stem_far, stem_tip)
+    u_host = _unit(host_start, host_end)
+    if u_stem is None or u_host is None:
+        return None
+    cross = u_stem[0] * u_host[1] - u_stem[1] * u_host[0]
+    if abs(cross) < 0.15:
+        return None
+
+    h_dx = host_end[0] - host_start[0]
+    h_dy = host_end[1] - host_start[1]
+    h_len_sq = h_dx * h_dx + h_dy * h_dy
+    if h_len_sq <= 1e-9:
+        return None
+
+    h_nx, h_ny = -u_host[1], u_host[0]
+    signed_d = (stem_tip[0] - host_start[0]) * h_nx + (stem_tip[1] - host_start[1]) * h_ny
+    d_cl = abs(signed_d)
+    if d_cl > host_width / 2.0 + join_tol:
+        return None
+
+    t_tip = ((stem_tip[0] - host_start[0]) * h_dx + (stem_tip[1] - host_start[1]) * h_dy) / h_len_sq
+    if not (-0.08 <= t_tip <= 1.08):
+        return None
+
+    dot = abs(u_stem[0] * u_host[0] + u_stem[1] * u_host[1])
+    if dot < 0.02 and d_cl <= join_tol:
+        return None
+
+    n_stem = (-u_stem[1], u_stem[0])
+    hw_s = stem_width / 2.0
+    s_left = (stem_tip[0] + n_stem[0] * hw_s, stem_tip[1] + n_stem[1] * hw_s)
+    s_right = (stem_tip[0] - n_stem[0] * hw_s, stem_tip[1] - n_stem[1] * hw_s)
+
+    denom = u_stem[0] * h_nx + u_stem[1] * h_ny
+    if abs(denom) < 1e-6:
+        return None
+
+    max_reach = miter_limit * max(stem_width, host_width, 1.0)
+
+    def _project_edge_to_host(s_pt: Point) -> tuple[float, Point] | None:
+        dist_plane = (host_start[0] - s_pt[0]) * h_nx + (host_start[1] - s_pt[1]) * h_ny
+        lam = dist_plane / denom
+        if abs(lam) > max_reach:
+            return None
+        hx = s_pt[0] + lam * u_stem[0]
+        hy = s_pt[1] + lam * u_stem[1]
+        t_h = max(0.0, min(1.0, ((hx - host_start[0]) * h_dx + (hy - host_start[1]) * h_dy) / h_len_sq))
+        return (lam, (host_start[0] + t_h * h_dx, host_start[1] + t_h * h_dy))
+
+    res_l = _project_edge_to_host(s_left)
+    res_r = _project_edge_to_host(s_right)
+    if res_l is None or res_r is None:
+        return None
+    lam_l, h_left = res_l
+    lam_r, h_right = res_r
+
+    # Both side edges lie short of the host centerline -> clean quad up to centerline
+    if lam_l >= -1e-4 and lam_r >= -1e-4:
+        return [s_left, h_left, h_right, s_right]
+
+    # One side edge already crossed centerline on an oblique join -> fill the acute gap triangle
+    if lam_r > 1e-3:
+        return [stem_tip, h_right, s_right]
+    if lam_l > 1e-3:
+        return [stem_tip, h_left, s_left]
+    return None
+
+
 def collect_wall_corner_joins(
     segments: Sequence[WallJoinSegment],
     already_mitered_pairs: set[tuple[int, int]] | None = None,
     join_tol: float = 0.5,
     miter_limit: float = 10.0,
 ) -> list[tuple[list[Point], float]]:
-    """Collect ``(polygon_inches, opacity)`` miter fills for unmitered 2D corners.
+    """Collect ``(polygon_inches, opacity)`` miter fills for unmitered 2D corners & T-junctions.
 
-    Handles disconnected ``wall_sets``, reversed wall orientations, closing
-    corners broken by width/opacity changes, small endpoint gaps (within
-    ``join_tol`` inches), and walls on different layers of the same level.
-    Walls on different ``level_id`` values are never joined, and collinear
-    equal-width through-walls at T/X junctions are skipped so they keep clean
-    straight faces.
+    Handles disconnected ``wall_sets``, reversed wall orientations, closing corners
+    broken by width/opacity changes, small endpoint gaps (within ``join_tol`` inches),
+    mixed-thickness through-walls at T-junctions, oblique/face-abutted T-junctions,
+    multi-branch hubs, and walls on different layers of the same level.
     """
     mitered = already_mitered_pairs or set()
     by_level: dict[str, list[WallJoinSegment]] = {}
@@ -107,10 +190,10 @@ def collect_wall_corner_joins(
 
     joins: list[tuple[list[Point], float]] = []
     for level_segs in by_level.values():
-        # Cluster endpoints into junctions: (seg, pt, other_pt, u_out)
-        clusters: list[tuple[Point, list[tuple[WallJoinSegment, Point, Point, Point]]]] = []
+        # Cluster endpoints into junctions: (seg, pt, other_pt, u_out, is_end)
+        clusters: list[tuple[Point, list[tuple[WallJoinSegment, Point, Point, Point, bool]]]] = []
         for seg in level_segs:
-            for pt, other in ((seg.start, seg.end), (seg.end, seg.start)):
+            for is_end, (pt, other) in ((False, (seg.start, seg.end)), (True, (seg.end, seg.start))):
                 u_out = _unit(pt, other)
                 if u_out is None:
                     continue
@@ -118,53 +201,116 @@ def collect_wall_corner_joins(
                 for anchor, entries in clusters:
                     if math.hypot(pt[0] - anchor[0], pt[1] - anchor[1]) <= join_tol:
                         if not any(e[0].wall_id == seg.wall_id for e in entries):
-                            entries.append((seg, pt, other, u_out))
+                            entries.append((seg, pt, other, u_out, is_end))
                         matched = True
                         break
                 if not matched:
-                    clusters.append((pt, [(seg, pt, other, u_out)]))
+                    clusters.append((pt, [(seg, pt, other, u_out, is_end)]))
 
+        clustered_endpoints: set[tuple[int, bool]] = set()
         for _anchor, entries in clusters:
             if len(entries) < 2:
                 continue
+            for seg, _, _, _, is_end in entries:
+                clustered_endpoints.add((seg.wall_id, is_end))
+
             through_indices: set[int] = set()
+            through_pairs: list[tuple[int, int]] = []
             for p_idx in range(len(entries)):
-                seg_p, _, _, u_p = entries[p_idx]
+                _, _, _, u_p, _ = entries[p_idx]
                 for q_idx in range(p_idx + 1, len(entries)):
-                    seg_q, _, _, u_q = entries[q_idx]
+                    _, _, _, u_q, _ = entries[q_idx]
                     dot = u_p[0] * u_q[0] + u_p[1] * u_q[1]
-                    if dot < -0.995 and abs(seg_p.width - seg_q.width) < 1e-3:
+                    if dot < -0.995:
                         through_indices.add(p_idx)
                         through_indices.add(q_idx)
+                        through_pairs.append((p_idx, q_idx))
 
-            for i in range(len(entries)):
-                if i in through_indices:
-                    continue
-                seg_a, pt_a, other_a, _ = entries[i]
-                for j in range(i + 1, len(entries)):
-                    if j in through_indices:
+            # If a through-wall pair exists in this cluster, treat non-through branches as T-stems
+            if through_pairs:
+                p_idx, q_idx = through_pairs[0]
+                seg_p, _, other_p, _, _ = entries[p_idx]
+                seg_q, _, other_q, _, _ = entries[q_idx]
+                host_w = max(seg_p.width, seg_q.width)
+                host_op = min(seg_p.opacity, seg_q.opacity)
+                for k, (seg_s, pt_s, other_s, _u_s, _) in enumerate(entries):
+                    if k in through_indices:
                         continue
-                    seg_b, pt_b, other_b, _ = entries[j]
-                    if seg_a.wall_id == seg_b.wall_id:
-                        continue
-                    pair_key = (
-                        (seg_a.wall_id, seg_b.wall_id)
-                        if seg_a.wall_id < seg_b.wall_id
-                        else (seg_b.wall_id, seg_a.wall_id)
-                    )
-                    if pair_key in mitered:
-                        continue
-                    poly = wall_join_polygon(
-                        other_a,
-                        pt_a,
-                        seg_a.width,
-                        pt_b,
-                        other_b,
-                        seg_b.width,
+                    poly = wall_t_junction_polygon(
+                        other_s,
+                        pt_s,
+                        seg_s.width,
+                        other_p,
+                        other_q,
+                        host_w,
+                        join_tol=join_tol,
                         miter_limit=miter_limit,
                     )
                     if poly is not None:
-                        joins.append((poly, min(seg_a.opacity, seg_b.opacity)))
+                        joins.append((poly, min(seg_s.opacity, host_op)))
+                continue
+
+            non_through = list(entries)
+            if len(non_through) > 2:
+                non_through.sort(key=lambda e: math.atan2(e[3][1], e[3][0]))
+
+            pair_count = len(non_through) if len(non_through) > 2 else 1
+            for k in range(pair_count):
+                seg_a, pt_a, other_a, _ua, _ = non_through[k]
+                seg_b, pt_b, other_b, _ub, _ = non_through[(k + 1) % len(non_through)]
+                if seg_a.wall_id == seg_b.wall_id:
+                    continue
+                pair_key = (
+                    (seg_a.wall_id, seg_b.wall_id)
+                    if seg_a.wall_id < seg_b.wall_id
+                    else (seg_b.wall_id, seg_a.wall_id)
+                )
+                if pair_key in mitered:
+                    continue
+                poly = wall_join_polygon(
+                    other_a,
+                    pt_a,
+                    seg_a.width,
+                    pt_b,
+                    other_b,
+                    seg_b.width,
+                    miter_limit=miter_limit,
+                )
+                if poly is not None:
+                    joins.append((poly, min(seg_a.opacity, seg_b.opacity)))
+
+        # Mid-wall T-junctions for free endpoints meeting an interior host wall segment
+        for stem in level_segs:
+            for is_end, (stem_tip, stem_far) in (
+                (False, (stem.start, stem.end)),
+                (True, (stem.end, stem.start)),
+            ):
+                if (stem.wall_id, is_end) in clustered_endpoints:
+                    continue
+                for host in level_segs:
+                    if host.wall_id == stem.wall_id:
+                        continue
+                    hx0, hy0 = host.start
+                    hdx, hdy = host.end[0] - hx0, host.end[1] - hy0
+                    h_len_sq = hdx * hdx + hdy * hdy
+                    if h_len_sq <= 1e-6:
+                        continue
+                    t = ((stem_tip[0] - hx0) * hdx + (stem_tip[1] - hy0) * hdy) / h_len_sq
+                    if not (0.01 < t < 0.99):
+                        continue
+                    poly = wall_t_junction_polygon(
+                        stem_far,
+                        stem_tip,
+                        stem.width,
+                        host.start,
+                        host.end,
+                        host.width,
+                        join_tol=join_tol,
+                        miter_limit=miter_limit,
+                    )
+                    if poly is not None:
+                        joins.append((poly, min(stem.opacity, host.opacity)))
+                        break
 
     return joins
 

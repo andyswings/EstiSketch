@@ -37,6 +37,7 @@ from .Dialogs import image_export_dialog  # noqa: E402
 from .Dialogs import summary_panel  # noqa: E402
 from .Dialogs import building_units_dialog  # noqa: E402
 from .Dialogs import layout_checks_dialog
+from .Dialogs import wall_cleanup_dialog  # noqa: E402
 from .Dialogs.file_dialogs import open_file_dialog  # noqa: E402
 from . import basic_print  # noqa: E402
 from .Canvas import canvas_area
@@ -191,6 +192,7 @@ class EstimatorApp(Gtk.Application):
         self._help_window: Optional[Gtk.Window] = None
         self._summary_window: Optional[Gtk.Window] = None
         self._building_units_window: Optional[Gtk.Window] = None
+        self._wall_cleanup_window: Optional[Gtk.Window] = None
         self._welcome_panel: Optional[WelcomePanel] = None
         self._addon_manager_dialog: Optional[AddonManagerDialog] = None
         self.plugin_manager: Optional[PluginManager] = None
@@ -284,6 +286,11 @@ class EstimatorApp(Gtk.Application):
         layout_checks_action = Gio.SimpleAction.new("layout_checks", None)
         layout_checks_action.connect("activate", self.on_layout_checks)
         self.add_action(layout_checks_action)
+
+        # Clean up & auto-heal walls
+        wall_cleanup_action = Gio.SimpleAction.new("wall_cleanup", None)
+        wall_cleanup_action.connect("activate", self.on_wall_cleanup)
+        self.add_action(wall_cleanup_action)
 
         # Basic Project Summary window
         summary_action = Gio.SimpleAction.new("project_summary", None)
@@ -1980,6 +1987,22 @@ class EstimatorApp(Gtk.Application):
             self.canvas,
             on_navigate=self._refresh_sidebar_layers,
         )
+
+    def on_wall_cleanup(self, action: object, parameter: object) -> None:
+        """Open or focus the non-modal Wall Cleanup & Auto-Heal window."""
+        if self._wall_cleanup_window is not None:
+            self._wall_cleanup_window.present()
+            return
+        win = wall_cleanup_dialog.show_wall_cleanup_dialog(
+            self.window,
+            self.canvas,
+            on_changed=self._refresh_sidebar_layers,
+        )
+        win.connect(
+            "close-request",
+            lambda _w: (setattr(self, "_wall_cleanup_window", None), False)[1],
+        )
+        self._wall_cleanup_window = win
 
     def on_settings_clicked(self, button: Gtk.Button, *args) -> None:
         """

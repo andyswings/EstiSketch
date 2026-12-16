@@ -14,9 +14,6 @@
 
 *Goal: Expand core 1–4 unit residential modeling, architectural/MEP elements, 3D Asset Library Phases A1–A3, local MCP integration, and the native Rust ray-tracing renderer (`estisketch_3d_rt`).*
 
-- [ ] Wall cleanup (detect and merge/clean overlapping collinear walls).
-- [ ] Auto-heal (detect and fix tiny gaps between near-miss wall endpoints).
-- [ ] Automatic wall join improvements (3-way T-junctions and complex mixed-thickness joins; miter joins & face-flush snapping already exist).
 - [ ] 3D Asset Library Phases A1–A3 (`docs/3d_asset_library_plan.md`: build `tools/asset_pipeline/`, `manifest.json` v2, expand core catalog from 46 to \~120–150 stylized models `< 10 MB`, auto-projected `"polylines"` 2D symbols, and upgrade `Dialogs/fixture_browser.py` with grid/2D/3D previews, tags, Favorites, and Recents).
 - [ ] Add a lightweight local MCP endpoint to EstiSketch for generating rough framing layouts, room additions, or model queries via natural language.
 
@@ -131,6 +128,12 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Implemented Wall Cleanup, Auto-Heal & Automatic 2D/3D Wall Join Improvements (3-way T-junctions and complex mixed-thickness joins) (2026-12-16)**:
+  - Created headless wall topology analyzer & cleanup/auto-heal engine in `src/EstiSketch/geometry/wall_cleanup.py` (`analyze_wall_topology()`, `cleanup_and_heal_walls()`, `WallCleanupOptions`, `WallCleanupReport`): removes degenerate short stubs (preserving walls with doors/windows), heals near-miss endpoint-to-endpoint gaps (exact line intersections for corners, midpoints for collinear gaps) and near-miss T-junction gaps, merges overlapping/duplicate and contiguous split collinear walls (with direction/finish/height compatibility checks), re-projects hosted openings to exact world coordinates, and respects locked walls and layers.
+  - Upgraded 2D joins (`src/EstiSketch/geometry/wall_joins.py`) with `wall_t_junction_polygon()` and `collect_wall_corner_joins()` improvements for mixed-thickness collinear through-walls (eliminating protruding miter ears), oblique & face-abutted T-junctions (split-vertex and mid-wall), and cyclically ordered 3-way/4-way hubs.
+  - Upgraded 3D wall miters (`src/EstiSketch/scene_ir/solvers.py`) with `_solve_t_junction_bevel_angle()` and `compute_level_wall_miters()` Pass 2 for 3-way split-vertex T-junctions, mid-wall T-junctions, and mixed 3-way corners.
+  - Added interactive non-modal `WallCleanupDialog` (`src/EstiSketch/Dialogs/wall_cleanup_dialog.py`) wired into `Tools > Clean Up & Heal Walls...` (`file_menu.py`, `main.py`) with baseline/post-mutation undo snapshots and verified everything in `tests/test_wall_cleanup_and_joins.py`.
 
 - [x] **VirtualBox / Linux VM blank-window fix (`GSK_RENDERER=cairo` auto-fallback) (2026-12-16)**: Added `_configure_linux_gtk_runtime()` in `src/EstiSketch/__init__.py` and matching VM/software-GL checks (`LIBGL_ALWAYS_SOFTWARE`, `/sys/class/dmi/id/*`, and VirtualBox/VMware PCI vendor IDs `0x80ee` / `0x15ad`) in `packaging/build_pyinstaller_appimage.sh`, `packaging/AppRun`, and `packaging/AppRun.fat` so GTK 4.16–4.20 automatically uses `GSK_RENDERER=cairo` inside Linux VMs when unset while preserving GPU rendering on bare metal and explicit user overrides; covered in `tests/test_packaging_qa.py`.
 
