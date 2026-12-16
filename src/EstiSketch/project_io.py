@@ -147,6 +147,16 @@ def build_project_xml_tree(
             unit_elem.set("id", unit.id)
             unit_elem.set("name", unit.name)
             unit_elem.set("color", _rgb_to_hex(unit.color))
+            if getattr(unit, "linked_source_id", ""):
+                unit_elem.set("linked_source_id", str(unit.linked_source_id))
+            if getattr(unit, "mirror_axis", ""):
+                unit_elem.set("mirror_axis", str(unit.mirror_axis))
+                unit_elem.set("mirror_coord", str(float(getattr(unit, "mirror_coord", 0.0))))
+            if getattr(unit, "linked", False):
+                unit_elem.set("linked", "True")
+
+    if getattr(canvas, "show_unit_overlay", False):
+        root.set("show_unit_overlay", "True")
 
     # Save active level ID
     active_level_id = getattr(canvas, 'active_level_id', '')
@@ -1066,7 +1076,15 @@ def load_project_xml_root(
                     or DEFAULT_UNIT_COLORS[0]
                 ),
                 id=_get_attr_text(unit_elem, "id", ""),
+                linked_source_id=_get_attr_text(unit_elem, "linked_source_id", ""),
+                mirror_axis=_get_attr_text(unit_elem, "mirror_axis", ""),
+                mirror_coord=_get_attr_float(unit_elem, "mirror_coord", 0.0),
+                linked=_get_attr_text(unit_elem, "linked", "False") == "True",
             ))
+    if hasattr(canvas, "show_unit_overlay"):
+        canvas.show_unit_overlay = (
+            _get_attr_text(root, "show_unit_overlay", "False") == "True"
+        )
 
     # --- Restore Levels ---
     levels_elem = root.find("Levels")

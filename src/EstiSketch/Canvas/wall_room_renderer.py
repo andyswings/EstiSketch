@@ -19,6 +19,27 @@ from ..scene_ir import (
 from .floor_patterns import draw_floor_pattern, pattern_base_color
 
 
+def _unit_color_map(canvas: object) -> dict[str, tuple[float, float, float]]:
+    """Return ``{unit_id: (r, g, b)}`` for units defined on ``canvas``."""
+    colors: dict[str, tuple[float, float, float]] = {}
+    for unit in getattr(canvas, "building_units", []) or []:
+        uid = str(getattr(unit, "id", "") or "")
+        col = getattr(unit, "color", None)
+        if uid and isinstance(col, (tuple, list)) and len(col) >= 3:
+            colors[uid] = (float(col[0]), float(col[1]), float(col[2]))
+    return colors
+
+
+def _unit_name_map(canvas: object) -> dict[str, str]:
+    """Return ``{unit_id: name}`` for units defined on ``canvas``."""
+    names: dict[str, str] = {}
+    for unit in getattr(canvas, "building_units", []) or []:
+        uid = str(getattr(unit, "id", "") or "")
+        if uid:
+            names[uid] = str(getattr(unit, "name", "") or uid)
+    return names
+
+
 def _resolve_wall_level_id(canvas: object, wall: object) -> str:
     """Resolve the floor ``level_id`` for ``wall`` via its ``layer_id``."""
     layer_id = getattr(wall, "layer_id", "") or ""
@@ -266,7 +287,7 @@ def _draw_wall_side_accents(
         cr.restore()
 
 
-def draw_walls(self, cr):
+def draw_walls(self, cr, printing=False):
     cr.set_line_join(0)  # 0 = miter join.
     cr.set_line_cap(0)  # 0 = butt cap.
     cr.set_miter_limit(10.0)
@@ -343,6 +364,28 @@ def draw_walls(self, cr):
     for wall_set in self.wall_sets:
         if wall_set:
             _draw_wall_side_accents(cr, wall_set, is_visible, get_opacity, bb_line_width=bb_lw)
+
+    if not printing and getattr(self, "show_unit_overlay", False):
+        unit_colors = _unit_color_map(self)
+        if unit_colors:
+            cr.save()
+            try:
+                cr.set_line_cap(cairo.LINE_CAP_BUTT)
+                for wall_set in self.wall_sets:
+                    for wall in wall_set or ():
+                        if getattr(wall, "symbolic", False) or not is_visible(wall):
+                            continue
+                        uid = str(getattr(wall, "unit_id", "") or "")
+                        rgb = unit_colors.get(uid)
+                        if rgb is None:
+                            continue
+                        opacity = get_opacity(wall)
+                        cr.set_source_rgba(rgb[0], rgb[1], rgb[2], opacity * 0.85)
+                        cr.set_line_width(max(1.0, float(getattr(wall, "width", 4.5)) * 0.35))
+                        _trace_wall_segment(cr, wall, move_to_start=True)
+                        cr.stroke()
+            finally:
+                cr.restore()
 
     # Draw curved wall preview if in curve mode
     if (hasattr(self, 'wall_curve_mode') and self.wall_curve_mode and 
@@ -571,7 +614,7 @@ def _clip_outside_holes(cr, room, skip=None):
     cr.new_path()
 
 
-def draw_rooms(self, cr, zoom_transform):
+def draw_rooms(self, cr, zoom_transform, printing=False):
     from ..geometry.room_holes import sync_stair_holes
     sync_stair_holes(self)  # keep stair-derived holes current
     room_lw = resolve_stroke_width(self, "rooms", 1.0, zoom_transform)
@@ -680,6 +723,22 @@ def draw_rooms(self, cr, zoom_transform):
                 cr.stroke()
                 cr.restore()
 
+            if not printing and getattr(self, "show_unit_overlay", False):
+                uid = str(getattr(room, "unit_id", "") or "")
+                unit_rgb = _unit_color_map(self).get(uid)
+                if unit_rgb is not None:
+                    cr.save()
+                    try:
+                        _clip_outside_holes(cr, room)
+                        _poly_path(cr, room.points)
+                        cr.set_source_rgba(unit_rgb[0], unit_rgb[1], unit_rgb[2], opacity * 0.22)
+                        cr.fill_preserve()
+                        cr.set_source_rgba(unit_rgb[0], unit_rgb[1], unit_rgb[2], opacity * 0.70)
+                        cr.set_line_width(max(room_lw * 1.5, 1.5))
+                        cr.stroke()
+                    finally:
+                        cr.restore()
+
             # Architectural 2D ceiling indicator (vault ridge, tray step, or dropped perimeter)
             ceil_segs, ceil_poly = compute_2d_ceiling_overlay(room)
             if ceil_segs or len(ceil_poly) >= 3:
@@ -786,6 +845,11 @@ def draw_room_tags(
             show_area=bool(getattr(room, "show_area", True)),
             show_perimeter=bool(getattr(room, "show_perimeter", False)),
         )
+        if not printing and getattr(self, "show_unit_overlay", False):
+            uid = str(getattr(room, "unit_id", "") or "")
+            unit_name = _unit_name_map(self).get(uid)
+            if unit_name:
+                lines = [*lines, f"[{unit_name}]"]
         if not lines:
             continue
 

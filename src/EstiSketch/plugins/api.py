@@ -3,8 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Protocol
+from typing import Callable, Iterable, Protocol
 
+from ..models.building_units import (
+    BuildingUnit,
+    MultiUnitTakeoffSummary,
+    UnitSummary,
+    add_building_unit as _add_building_unit,
+    assign_unit as _assign_unit,
+    compute_multi_unit_takeoff as _compute_multi_unit_takeoff,
+    compute_unit_summaries as _compute_unit_summaries,
+    duplicate_unit_mirrored as _duplicate_unit_mirrored,
+    sync_linked_units as _sync_linked_units,
+)
 from ..settings_schema import SettingGroup
 
 PLUGIN_API_VERSION: int = 1
@@ -226,6 +237,102 @@ class PluginContext:
             extensions = {}
             setattr(self.canvas, "plugin_xml_extensions", extensions)
         extensions[plugin_id] = str(payload)
+
+    def _require_canvas(self) -> object:
+        if self.canvas is None:
+            raise RuntimeError("No active canvas is attached to PluginContext.")
+        return self.canvas
+
+    def get_building_units(self) -> list[BuildingUnit]:
+        """Return the list of ``BuildingUnit`` definitions on the active canvas."""
+        if self.canvas is None:
+            return []
+        return list(getattr(self.canvas, "building_units", []) or [])
+
+    def add_building_unit(self, name: str | None = None) -> BuildingUnit:
+        """Create and append a new ``BuildingUnit`` (up to 4) on the active canvas."""
+        canvas = self._require_canvas()
+        units = getattr(canvas, "building_units", None)
+        if not isinstance(units, list):
+            units = []
+            setattr(canvas, "building_units", units)
+        unit = _add_building_unit(units, name=name)
+        if hasattr(canvas, "queue_draw"):
+            canvas.queue_draw()
+        if hasattr(canvas, "emit"):
+            canvas.emit("content-changed")
+        return unit
+
+    def assign_unit_to_objects(self, objects: Iterable[object], unit_id: str) -> int:
+        """Tag ``objects`` with ``unit_id`` (``""`` clears the tag) and return count tagged."""
+        canvas = self._require_canvas()
+        units = list(getattr(canvas, "building_units", []) or [])
+        count = _assign_unit(objects, unit_id, units)
+        if count:
+            if hasattr(canvas, "queue_draw"):
+                canvas.queue_draw()
+            if hasattr(canvas, "emit"):
+                canvas.emit("content-changed")
+        return count
+
+    def duplicate_unit_mirrored(
+        self,
+        source_unit_id: str,
+        *,
+        axis: str = "x",
+        coord: float | None = None,
+        name: str | None = None,
+        linked: bool = True,
+    ) -> tuple[BuildingUnit, int]:
+        """Create a mirrored (and optionally linked) unit from ``source_unit_id``."""
+        canvas = self._require_canvas()
+        result = _duplicate_unit_mirrored(
+            canvas,
+            source_unit_id,
+            axis=axis,
+            coord=coord,
+            name=name,
+            linked=linked,
+        )
+        if hasattr(canvas, "queue_draw"):
+            canvas.queue_draw()
+        if hasattr(canvas, "emit"):
+            canvas.emit("content-changed")
+        return result
+
+    def sync_linked_units(self, source_unit_id: str | None = None) -> int:
+        """Refresh linked mirrored units (all or those tracking ``source_unit_id``)."""
+        canvas = self._require_canvas()
+        count = _sync_linked_units(canvas, source_unit_id=source_unit_id)
+        if count:
+            if hasattr(canvas, "queue_draw"):
+                canvas.queue_draw()
+            if hasattr(canvas, "emit"):
+                canvas.emit("content-changed")
+        return count
+
+    def get_unit_summaries(self) -> list[UnitSummary]:
+        """Return per-unit room, wall, opening, and fixture summaries."""
+        if self.canvas is None:
+            return []
+        units = list(getattr(self.canvas, "building_units", []) or [])
+        return _compute_unit_summaries(self.canvas, units)
+
+    def get_multi_unit_takeoff(self) -> MultiUnitTakeoffSummary:
+        """Return per-unit and combined framing, drywall, and fixture takeoffs."""
+        if self.canvas is None:
+            return MultiUnitTakeoffSummary(units=())
+        units = list(getattr(self.canvas, "building_units", []) or [])
+        return _compute_multi_unit_takeoff(self.canvas, units)
+
+    def set_unit_overlay_visible(self, visible: bool) -> None:
+        """Toggle the 2D/3D building-unit color overlay on the active canvas."""
+        canvas = self._require_canvas()
+        setattr(canvas, "show_unit_overlay", bool(visible))
+        if hasattr(canvas, "queue_draw"):
+            canvas.queue_draw()
+        if hasattr(canvas, "emit"):
+            canvas.emit("content-changed")
 
 
 class EstiSketchPlugin(Protocol):

@@ -59,6 +59,7 @@ class CanvasStateMixin:
             "dimension_chains": getattr(self, "dimension_chains", []),
             "leader_callouts": getattr(self, "leader_callouts", []),
             "groups": getattr(self, "groups", []),
+            "building_units": getattr(self, "building_units", []),
             "custom_assets": getattr(self, "custom_assets", []),
             "overrides_3d": getattr(self, "overrides_3d", {}),
             "north_angle": float(getattr(self, "north_angle", 0.0)),
@@ -109,6 +110,7 @@ class CanvasStateMixin:
         self.dimension_chains = restored.get("dimension_chains", [])
         self.leader_callouts = restored.get("leader_callouts", [])
         self.groups = restored.get("groups", [])
+        self.building_units = restored.get("building_units", [])
         self.custom_assets = restored.get("custom_assets", [])
         self.overrides_3d = restored.get("overrides_3d", {})
         self.north_angle = float(restored.get("north_angle", 0.0))

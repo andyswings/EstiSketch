@@ -15,7 +15,7 @@ CONTENT_LIST_ATTRS: tuple[str, ...] = (
     "wall_sets", "walls", "rooms", "doors", "windows", "texts", "dimensions",
     "dimension_chains", "leader_callouts", "polylines", "polyline_sets",
     "circles", "arcs", "roofs", "stairs", "fixtures", "columns", "column_constraints", "beams",
-    "floor_openings", "groups",
+    "floor_openings", "groups", "building_units",
     "blueprints", "selected_items", "clipboard", "undo_stack", "redo_stack",
     "current_room_points", "current_opening_points", "dimension_chain_points",
 )
@@ -42,7 +42,7 @@ TRANSIENT_NONE_ATTRS: tuple[str, ...] = (
 TRANSIENT_FALSE_ATTRS: tuple[str, ...] = (
     "drawing_wall", "wall_curve_mode", "drawing_polyline", "drawing_dimension",
     "drawing_dimension_chain", "drawing_leader", "drawing_circle", "drawing_arc",
-    "box_selecting", "drawing_beam",
+    "box_selecting", "drawing_beam", "show_unit_overlay",
 )
 
 

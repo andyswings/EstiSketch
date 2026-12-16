@@ -35,6 +35,7 @@ from .Dialogs import recovery_dialog  # noqa: E402
 from .Dialogs import bug_report_dialog  # noqa: E402
 from .Dialogs import image_export_dialog  # noqa: E402
 from .Dialogs import summary_panel  # noqa: E402
+from .Dialogs import building_units_dialog  # noqa: E402
 from .Dialogs import layout_checks_dialog
 from .Dialogs.file_dialogs import open_file_dialog  # noqa: E402
 from . import basic_print  # noqa: E402
@@ -189,6 +190,7 @@ class EstimatorApp(Gtk.Application):
         self._last_autosaved_revision: int = 0
         self._help_window: Optional[Gtk.Window] = None
         self._summary_window: Optional[Gtk.Window] = None
+        self._building_units_window: Optional[Gtk.Window] = None
         self._welcome_panel: Optional[WelcomePanel] = None
         self._addon_manager_dialog: Optional[AddonManagerDialog] = None
         self.plugin_manager: Optional[PluginManager] = None
@@ -287,6 +289,11 @@ class EstimatorApp(Gtk.Application):
         summary_action = Gio.SimpleAction.new("project_summary", None)
         summary_action.connect("activate", self.on_project_summary)
         self.add_action(summary_action)
+
+        # Building Units (Multi-Family) window
+        units_action = Gio.SimpleAction.new("building_units", None)
+        units_action.connect("activate", self.on_building_units)
+        self.add_action(units_action)
 
         # Open recent project
         recent_action = Gio.SimpleAction.new("open_recent", None)
@@ -1597,6 +1604,18 @@ class EstimatorApp(Gtk.Application):
             lambda _w: (setattr(self, "_summary_window", None), False)[1],
         )
         self._summary_window = win
+
+    def on_building_units(self, action: object, parameter: object) -> None:
+        """Open or focus the non-modal Building Units (Multi-Family) window."""
+        if self._building_units_window is not None:
+            self._building_units_window.present()
+            return
+        win = building_units_dialog.show_building_units_dialog(self.window, self.canvas)
+        win.connect(
+            "close-request",
+            lambda _w: (setattr(self, "_building_units_window", None), False)[1],
+        )
+        self._building_units_window = win
 
     def set_view_mode(self, mode: str) -> None:
         """Switch central workspace between ``'2d'``, ``'split'``, and ``'3d'``."""

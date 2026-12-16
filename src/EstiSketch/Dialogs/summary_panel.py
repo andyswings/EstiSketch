@@ -11,6 +11,7 @@ from ..geometry.room_summary import (  # noqa: E402
     ProjectBasicSummary,
     compute_basic_project_summary,
 )
+from ..models.building_units import compute_multi_unit_takeoff  # noqa: E402
 
 
 def _escape(text: str) -> str:
@@ -97,6 +98,22 @@ class BasicSummaryPanel(Gtk.Box):
         scroll.set_child(self._rooms_list)
         self.append(scroll)
 
+        self._units_heading = Gtk.Label()
+        self._units_heading.set_markup(
+            "<small><b>Multi-Unit Takeoff</b></small>"
+            if compact
+            else "<b>Multi-Unit Takeoff</b>"
+        )
+        self._units_heading.set_xalign(0.0)
+        self._units_heading.set_visible(False)
+        self.append(self._units_heading)
+
+        self._units_list = Gtk.ListBox()
+        self._units_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self._units_list.add_css_class("boxed-list")
+        self._units_list.set_visible(False)
+        self.append(self._units_list)
+
         self.refresh()
 
     @staticmethod
@@ -147,7 +164,10 @@ class BasicSummaryPanel(Gtk.Box):
         if display is None:
             return
         clipboard = display.get_clipboard()
-        clipboard.set(self._last_summary.format_text_report())
+        report = self._last_summary.format_text_report()
+        if getattr(self.canvas, "building_units", None):
+            report = f"{report}\n\n{compute_multi_unit_takeoff(self.canvas).format_text_report()}"
+        clipboard.set(report)
 
     def refresh(self) -> None:
         """Recompute summary metrics from ``self.canvas`` and update widgets."""
@@ -192,39 +212,93 @@ class BasicSummaryPanel(Gtk.Box):
             lbl.add_css_class("dim-label")
             empty_row.set_child(lbl)
             self._rooms_list.append(empty_row)
+        else:
+            for rm in summary.rooms:
+                row = Gtk.ListBoxRow()
+                row.set_activatable(False)
+                row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                row_box.set_margin_start(8)
+                row_box.set_margin_end(8)
+                row_box.set_margin_top(4)
+                row_box.set_margin_bottom(4)
+
+                title_prefix = f"{rm.room_number} · " if rm.room_number else ""
+                left_lbl = Gtk.Label()
+                left_lbl.set_markup(f"<b>{_escape(title_prefix + rm.name)}</b>")
+                left_lbl.set_xalign(0.0)
+                left_lbl.set_hexpand(True)
+                left_lbl.set_wrap(True)
+                row_box.append(left_lbl)
+
+                deduct_txt = (
+                    f" (-{rm.hole_deduction_sqft:,.1f})"
+                    if rm.hole_deduction_sqft > 0.05
+                    else ""
+                )
+                right_lbl = Gtk.Label(
+                    label=f"{rm.net_area_sqft:,.1f} sq ft{deduct_txt} · {rm.perimeter_ft:,.1f} ft"
+                )
+                right_lbl.set_xalign(1.0)
+                right_lbl.add_css_class("dim-label")
+                row_box.append(right_lbl)
+
+                row.set_child(row_box)
+                self._rooms_list.append(row)
+
+        self._refresh_units_breakdown()
+
+    def _refresh_units_breakdown(self) -> None:
+        while True:
+            child = self._units_list.get_first_child()
+            if child is None:
+                break
+            self._units_list.remove(child)
+
+        units = list(getattr(self.canvas, "building_units", []) or [])
+        if not units:
+            self._units_heading.set_visible(False)
+            self._units_list.set_visible(False)
             return
 
-        for rm in summary.rooms:
+        self._units_heading.set_visible(True)
+        self._units_list.set_visible(True)
+        takeoff = compute_multi_unit_takeoff(self.canvas, units)
+
+        def _append_row(title: str, detail: str, *, bold: bool = False) -> None:
             row = Gtk.ListBoxRow()
             row.set_activatable(False)
-            row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            row_box.set_margin_start(8)
-            row_box.set_margin_end(8)
-            row_box.set_margin_top(4)
-            row_box.set_margin_bottom(4)
+            box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            box.set_margin_start(8)
+            box.set_margin_end(8)
+            box.set_margin_top(4)
+            box.set_margin_bottom(4)
+            left = Gtk.Label()
+            left.set_markup(f"<b>{_escape(title)}</b>" if bold else _escape(title))
+            left.set_xalign(0.0)
+            left.set_hexpand(True)
+            box.append(left)
+            right = Gtk.Label()
+            right.set_markup(f"<b>{_escape(detail)}</b>" if bold else _escape(detail))
+            right.set_xalign(1.0)
+            if not bold:
+                right.add_css_class("dim-label")
+            box.append(right)
+            row.set_child(box)
+            self._units_list.append(row)
 
-            title_prefix = f"{rm.room_number} · " if rm.room_number else ""
-            left_lbl = Gtk.Label()
-            left_lbl.set_markup(f"<b>{_escape(title_prefix + rm.name)}</b>")
-            left_lbl.set_xalign(0.0)
-            left_lbl.set_hexpand(True)
-            left_lbl.set_wrap(True)
-            row_box.append(left_lbl)
-
-            deduct_txt = (
-                f" (-{rm.hole_deduction_sqft:,.1f})"
-                if rm.hole_deduction_sqft > 0.05
-                else ""
+        for item in takeoff.units:
+            _append_row(
+                item.name,
+                f"{item.net_floor_area_sqft:,.1f} sq ft · {item.total_wall_lf:,.1f} LF · "
+                f"~{item.estimated_studs} studs · {item.door_count}D/{item.window_count}W",
             )
-            right_lbl = Gtk.Label(
-                label=f"{rm.net_area_sqft:,.1f} sq ft{deduct_txt} · {rm.perimeter_ft:,.1f} ft"
-            )
-            right_lbl.set_xalign(1.0)
-            right_lbl.add_css_class("dim-label")
-            row_box.append(right_lbl)
-
-            row.set_child(row_box)
-            self._rooms_list.append(row)
+        _append_row(
+            "Combined",
+            f"{takeoff.total_net_floor_area_sqft:,.1f} sq ft · {takeoff.total_wall_lf:,.1f} LF · "
+            f"~{takeoff.total_estimated_studs} studs · "
+            f"{takeoff.total_door_count}D/{takeoff.total_window_count}W",
+            bold=True,
+        )
 
 
 def show_summary_dialog(

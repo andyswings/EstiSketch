@@ -63,6 +63,7 @@ class ParsedWall:
     footer_left_offset: float = 6.0  # inches
     footer_right_offset: float = 6.0  # inches
     footer_depth: float = 8.0  # inches
+    unit_id: str = ""
 
 
 @dataclass
@@ -88,6 +89,7 @@ class ParsedRoom:
     vault_direction: str = "auto"
     vault_flat_peak: float = 0.0  # inches
     tray_border_width: float = 24.0  # inches
+    unit_id: str = ""
 
 
 @dataclass
@@ -350,6 +352,8 @@ class ParsedProject:
     cut_lower_ceiling_under_stairs: bool = False
     north_angle: float = 0.0  # degrees
     skipped_openings: list[str] = field(default_factory=list)
+    unit_colors: dict[str, RgbColor] = field(default_factory=dict)
+    show_unit_overlay: bool = False
 
 
 def _attr_float(elem: ET.Element, name: str, default: float) -> float:
@@ -546,6 +550,15 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
             if lid:
                 layer_to_level[lid] = layer_el.get("level_id", "") or default_level_id
 
+    unit_colors: dict[str, RgbColor] = {}
+    units_elem = root.find("BuildingUnits")
+    if units_elem is not None:
+        for unit_el in units_elem.findall("BuildingUnit"):
+            uid = (unit_el.get("id") or "").strip()
+            rgb = _parse_hex_rgb(unit_el.get("color") or "")
+            if uid and rgb is not None:
+                unit_colors[uid] = rgb
+
     walls: list[ParsedWall] = []
     valid_wall_refs: set[tuple[int, int]] = set()
     wall_id_ref_map: dict[str, tuple[int, int]] = {}
@@ -609,6 +622,7 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                         footer_left_offset=_elem_float(wall_el, "FooterLeftOffset", 6.0),
                         footer_right_offset=_elem_float(wall_el, "FooterRightOffset", 6.0),
                         footer_depth=_elem_float(wall_el, "FooterDepth", 8.0),
+                        unit_id=(wall_el.get("unit_id") or "").strip(),
                     )
                 )
                 if not is_symbolic:
@@ -658,6 +672,7 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                     ),
                     vault_flat_peak=max(0.0, _elem_float(room_el, "VaultFlatPeak", 0.0)),
                     tray_border_width=max(1.0, _elem_float(room_el, "TrayBorderWidth", 24.0)),
+                    unit_id=(room_el.get("unit_id") or "").strip(),
                 )
             )
 
@@ -1037,6 +1052,7 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
 
     cut_lower = root.get("cut_lower_ceiling_under_stairs", "False").strip().lower() == "true"
     north_angle = _attr_float(root, "north_angle", 0.0)
+    show_unit_overlay = root.get("show_unit_overlay", "False").strip().lower() == "true"
 
     return ParsedProject(
         levels=levels,
@@ -1054,6 +1070,8 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
         cut_lower_ceiling_under_stairs=cut_lower,
         north_angle=north_angle,
         skipped_openings=skipped_openings,
+        unit_colors=unit_colors,
+        show_unit_overlay=show_unit_overlay,
     )
 
 
@@ -1090,6 +1108,13 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
         lid = _coerce_str(getattr(layer, "id", ""))
         if lid:
             layer_to_level[lid] = _coerce_str(getattr(layer, "level_id", "")) or default_level_id
+
+    unit_colors: dict[str, RgbColor] = {}
+    for unit in _iter_seq(getattr(canvas, "building_units", [])):
+        uid = _coerce_str(getattr(unit, "id", ""))
+        rgb = _coerce_rgb(getattr(unit, "color", None))
+        if uid and rgb is not None:
+            unit_colors[uid] = rgb
 
     walls: list[ParsedWall] = []
     valid_wall_refs: set[tuple[int, int]] = set()
@@ -1167,6 +1192,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                         getattr(wall, "footer_right_offset", 6.0), 6.0
                     ),
                     footer_depth=_coerce_float(getattr(wall, "footer_depth", 8.0), 8.0),
+                    unit_id=_coerce_str(getattr(wall, "unit_id", "")),
                 )
             )
             if not is_symbolic:
@@ -1214,6 +1240,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 tray_border_width=max(
                     1.0, _coerce_float(getattr(room, "tray_border_width", 24.0), 24.0)
                 ),
+                unit_id=_coerce_str(getattr(room, "unit_id", "")),
             )
         )
 
@@ -1578,6 +1605,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
 
     cut_lower = _coerce_bool(getattr(canvas, "cut_lower_ceiling_under_stairs", False), False)
     north_angle = _coerce_float(getattr(canvas, "north_angle", 0.0), 0.0)
+    show_unit_overlay = _coerce_bool(getattr(canvas, "show_unit_overlay", False), False)
 
     return ParsedProject(
         levels=levels,
@@ -1595,4 +1623,6 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
         cut_lower_ceiling_under_stairs=cut_lower,
         north_angle=north_angle,
         skipped_openings=skipped_openings,
+        unit_colors=unit_colors,
+        show_unit_overlay=show_unit_overlay,
     )

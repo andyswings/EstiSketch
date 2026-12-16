@@ -5,10 +5,12 @@ import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk, GObject, GLib
 from .layers_panel import LayersPanel
+from .building_units_dialog import show_building_units_dialog  # noqa: E402
 from .properties_beam import BeamPropertiesWidget
 from .properties_column import ColumnPropertiesWidget
 from .properties_stair import StairPropertiesWidget
 from .summary_panel import BasicSummaryPanel
+from ..models.building_units import assign_unit, unit_id_of  # noqa: E402
 from ..ui.properties_panel import bind_roof_overhang, bind_plane_pitch
 from ..Canvas.floor_patterns import FLOOR_PATTERNS
 from ..components import (
@@ -4620,10 +4622,33 @@ class PropertiesDock(Gtk.Box):
         # Label for Properties section
         props_label = Gtk.Label(label="Properties")
         props_label.set_xalign(0)
-        props_label.set_hexpand(False)
+        props_label.set_hexpand(True)
         properties_header.append(props_label)
-        
+
+        self.manage_units_btn = Gtk.Button(label="Units...")
+        self.manage_units_btn.set_tooltip_text("Manage Multi-Family Building Units (1-4)")
+        self.manage_units_btn.connect("clicked", self._on_manage_units_clicked)
+        properties_header.append(self.manage_units_btn)
+
         properties_box.append(properties_header)
+
+        self.unit_assign_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.unit_assign_bar.set_margin_start(4)
+        self.unit_assign_bar.set_margin_end(4)
+        self.unit_assign_bar.set_margin_bottom(4)
+        unit_lbl = Gtk.Label(label="Unit:")
+        unit_lbl.set_xalign(0.0)
+        unit_lbl.add_css_class("dim-label")
+        self.unit_assign_bar.append(unit_lbl)
+
+        self._block_unit_updates = False
+        self.unit_assign_combo = Gtk.ComboBoxText()
+        self.unit_assign_combo.set_hexpand(True)
+        self.unit_assign_combo.set_tooltip_text("Assign selected object(s) to a Building Unit")
+        self.unit_assign_combo.connect("changed", self._on_unit_assign_changed)
+        self.unit_assign_bar.append(self.unit_assign_combo)
+        self.unit_assign_bar.set_visible(False)
+        properties_box.append(self.unit_assign_bar)
         
         # Spacer to position tabs next to Properties section
         # Height is dynamically synced with paned split position
@@ -4692,6 +4717,7 @@ class PropertiesDock(Gtk.Box):
 
         if hasattr(canvas, "connect"):
             canvas.connect("content-changed", lambda _c: self.summary_panel.refresh())
+            canvas.connect("content-changed", lambda _c: self._sync_unit_assign_bar())
 
         self.stack.add_titled(empty_page, "empty", "Project Summary")
 
@@ -4845,6 +4871,7 @@ class PropertiesDock(Gtk.Box):
 
     def refresh_tabs(self, selected_items):
         """Update properties panel based on selection. Does NOT auto-open/close sidebar."""
+        self._sync_unit_assign_bar(selected_items)
         # Detect what types are selected
         wall_items = []
         text_items = []
@@ -5152,6 +5179,102 @@ class PropertiesDock(Gtk.Box):
                 if hasattr(self, "summary_panel"):
                     self.summary_panel.refresh()
                 self.stack.set_visible_child_name("empty")
+
+    def _selected_unit_taggable_objects(
+        self, selected_items=None
+    ) -> list[object]:
+        """Extract unique selected objects that can carry a ``unit_id`` tag."""
+        items = (
+            selected_items
+            if selected_items is not None
+            else getattr(self.canvas, "selected_items", []) or []
+        )
+        extract = getattr(self.canvas, "extract_selection_object", None)
+        objs: list[object] = []
+        seen: set[int] = set()
+        for item in items:
+            obj = None
+            if callable(extract):
+                ext = extract(item)
+                if ext is not None:
+                    obj = ext[1]
+            elif isinstance(item, dict):
+                raw = item.get("object")
+                if isinstance(raw, tuple) and len(raw) >= 2 and item.get("type") in (
+                    "door", "window"
+                ):
+                    obj = raw[1]
+                else:
+                    obj = raw
+            if obj is None or id(obj) in seen:
+                continue
+            seen.add(id(obj))
+            objs.append(obj)
+        return objs
+
+    def _sync_unit_assign_bar(self, selected_items=None) -> None:
+        """Synchronize the Building Unit assignment dropdown with current selection."""
+        units = list(getattr(self.canvas, "building_units", []) or [])
+        objs = self._selected_unit_taggable_objects(selected_items)
+        if not objs:
+            self.unit_assign_bar.set_visible(False)
+            return
+        self.unit_assign_bar.set_visible(True)
+
+        known_ids = {u.id for u in units}
+        tag_vals = {
+            uid if uid in known_ids else ""
+            for uid in (unit_id_of(o) for o in objs)
+        }
+        self._block_unit_updates = True
+        try:
+            self.unit_assign_combo.remove_all()
+            self.unit_assign_combo.append("", "Shared / Common")
+            for unit in units:
+                self.unit_assign_combo.append(unit.id, unit.name)
+            if len(tag_vals) == 1:
+                self.unit_assign_combo.set_active_id(next(iter(tag_vals)))
+            else:
+                self.unit_assign_combo.append("__mixed__", "— Mixed —")
+                self.unit_assign_combo.set_active_id("__mixed__")
+        finally:
+            self._block_unit_updates = False
+
+    def _on_unit_assign_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if getattr(self, "_block_unit_updates", False):
+            return
+        target_id = combo.get_active_id()
+        if target_id is None or target_id == "__mixed__":
+            return
+        objs = self._selected_unit_taggable_objects()
+        is_locked = getattr(self.canvas, "is_object_on_locked_layer", None)
+        unlocked = [
+            o for o in objs
+            if all((
+                not getattr(o, "locked", False),
+                not (callable(is_locked) and is_locked(o)),
+            ))
+        ]
+        if not unlocked:
+            self._sync_unit_assign_bar()
+            return
+        units = list(getattr(self.canvas, "building_units", []) or [])
+        if hasattr(self.canvas, "save_state") and not getattr(self.canvas, "undo_stack", None):
+            self.canvas.save_state()
+        assign_unit(unlocked, target_id, units)
+        if hasattr(self.canvas, "save_state"):
+            self.canvas.save_state()
+        if hasattr(self.canvas, "queue_draw"):
+            self.canvas.queue_draw()
+        if hasattr(self.canvas, "emit"):
+            self.canvas.emit("content-changed")
+        if hasattr(self, "layers_page") and hasattr(self.layers_page, "refresh_layer_contents"):
+            self.layers_page.refresh_layer_contents()
+
+    def _on_manage_units_clicked(self, _btn: Gtk.Button) -> None:
+        root = self.get_root() if hasattr(self, "get_root") else None
+        parent = root if isinstance(root, Gtk.Window) else None
+        show_building_units_dialog(parent, self.canvas)
 
     def _set_active_tab(self, active_name):
         """Set the active tab while blocking signal handlers to prevent recursion."""

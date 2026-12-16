@@ -148,6 +148,23 @@ def _resolve_exterior_finish_and_color(
     return (ext or fallback_finish, None)
 
 
+def _blend_unit_tint(
+    base_color: RgbColor | None,
+    unit_color: RgbColor | None,
+    strength: float = 0.45,
+) -> RgbColor | None:
+    """Blend ``base_color`` (or neutral drywall) toward ``unit_color`` for 3D unit overlay."""
+    if unit_color is None:
+        return base_color
+    br, bg, bb = base_color if base_color is not None else (0.88, 0.88, 0.86)
+    s = max(0.0, min(1.0, float(strength)))
+    return (
+        br * (1.0 - s) + unit_color[0] * s,
+        bg * (1.0 - s) + unit_color[1] * s,
+        bb * (1.0 - s) + unit_color[2] * s,
+    )
+
+
 def _resolve_countertop_mount_elevation_in(
     fx: ParsedFixture,
     fixtures: list[ParsedFixture],
@@ -274,6 +291,13 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
         h1_m = pw.height_at_end * INCH_TO_M
         num_segs = max(1, len(pts_m) - 1)
         miter_l, miter_r = wall_miters.get(wid, (0.0, 0.0))
+        unit_rgb = (
+            work.unit_colors.get(pw.unit_id)
+            if work.show_unit_overlay and pw.unit_id
+            else None
+        )
+        seg_left_color = _blend_unit_tint(pw.left_color, unit_rgb)
+        seg_right_color = _blend_unit_tint(pw.right_color, unit_rgb)
 
         seg_irs: list[WallSegmentIR] = []
         seg_lens: list[float] = []
@@ -299,8 +323,8 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                     exterior=pw.exterior_wall,
                     left_finish=pw.left_finish,
                     right_finish=pw.right_finish,
-                    left_color=pw.left_color,
-                    right_color=pw.right_color,
+                    left_color=seg_left_color,
+                    right_color=seg_right_color,
                     left_baseboard=pw.left_baseboard,
                     right_baseboard=pw.right_baseboard,
                     opening_cuts=[],

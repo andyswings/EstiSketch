@@ -14,7 +14,6 @@
 
 *Goal: Expand core 1–4 unit residential modeling, architectural/MEP elements, 3D Asset Library Phases A1–A3, local MCP integration, and the native Rust ray-tracing renderer (`estisketch_3d_rt`).*
 
-- [ ] Light Multi-Family Mode follow-ups (core model, `unit_id` tagging, XML and per-unit summaries done): Properties dock / Layers panel unit assignment UI, unit color overlay in 2D/3D, mirrored/linked unit duplication, combined multi-unit takeoffs, plugin API exposure.
 - [ ] Railings/Guardrails (standalone deck, porch, and balcony guardrails; all stair railings in 2D/3D already complete).
 - [ ] Electrical symbols (outlets, switches, lights, panels).
 - [ ] HVAC registers & controls (supply vents, returns, thermostats; major units `water_heater`, `furnace`, `air_conditioner` already exist).
@@ -135,6 +134,13 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Completed Light Multi-Family Mode (1–4 units: duplexes, triplexes, quadplexes)** across core modeling, mirrored/linked duplication, combined takeoffs, 2D/3D unit overlays, UI, persistence/undo, and the Plugin API (2026-12-16):
+  - Extended `src/EstiSketch/models/building_units.py` with `BuildingUnit` linking/mirroring metadata (`linked_source_id`, `mirror_axis`, `mirror_coord`, `linked`), door/window tuple unit resolution (explicit tag with host-wall fallback), `iter_unit_taggable_objects()`, `mirror_point`/`mirror_angle_deg`/`mirror_angle_rad`/`suggest_mirror_coord()`, `duplicate_unit_mirrored()`, `sync_linked_unit()`/`sync_linked_units()`, and combined framing/drywall/fixture takeoffs (`compute_multi_unit_takeoff()`, `UnitTakeoffItem`, `MultiUnitTakeoffSummary`).
+  - Wired `show_unit_overlay`, `building_units` undo/redo (`Canvas/canvas_state.py`), `File > New` reset (`Canvas/project_reset.py`), and backwards-compatible `<BuildingUnits>` / `show_unit_overlay` XML persistence (`project_io.py`).
+  - Added 2D Cairo unit color overlays on rooms, walls, and room tags (omitted on `printing=True` in `Canvas/wall_room_renderer.py` & `Canvas/canvas_draw.py`), plus 3D `SceneIR` `unit_id`/`unit_colors`/`show_unit_overlay` parsing and wall color tinting (`scene_ir/parsed.py`, `scene_ir/builder.py`).
+  - Built `Dialogs/building_units_dialog.py` (`Tools > Building Units (Multi-Family)...` in `file_menu.py` & `main.py`), added the Unit assignment bar in `Dialogs/properties_dock.py`, unit badges & popover assignment in `Dialogs/layers_panel.py`, and Multi-Unit Takeoff breakdowns in `Dialogs/summary_panel.py`.
+  - Exposed multi-family unit creation, tagging, mirrored duplication, linked syncing, summaries, takeoffs, and overlay toggling on `PluginContext` in `plugins/api.py`, with headless tests in `tests/test_building_units.py`.
 
 - [x] Light Multi-Family Mode core (`models/building_units.py`, `project_io.py`, `Canvas/canvas_area.py`): `BuildingUnit` model (max 4 units), `unit_id` tag persisted for every object through the shared object-metadata save/load, `<BuildingUnits>` XML block (omitted for older single-family files), and `compute_unit_summaries()` giving per-unit room area, wall LF, door/window/fixture counts plus a shared/common bucket; tests in `tests/test_building_units.py` (2026-12-16).
 

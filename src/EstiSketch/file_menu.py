@@ -117,6 +117,7 @@ def build_tools_menu_model(
 
     tools_sec = Gio.Menu()
     tools_sec.append("Project Summary...", "app.project_summary")
+    tools_sec.append("Building Units (Multi-Family)...", "app.building_units")
     tools_sec.append("Check Architectural Layout...", "app.layout_checks")
     for spec in by_section["tools"]:
         tools_sec.append(spec.label, f"app.{spec.action_name}")

@@ -121,6 +121,7 @@ class CanvasArea(Gtk.DrawingArea,
         self._compass_click_consumed = False
 
         self.building_units: list[BuildingUnit] = []
+        self.show_unit_overlay: bool = False
         self.layers = [Layer(
             id=default_layer_id,
             name="Layer 0",

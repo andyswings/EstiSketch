@@ -11,6 +11,8 @@ Provides UI for:
 
 from gi.repository import Gtk, GObject, Pango, GLib
 
+from ..models.building_units import assign_unit, unit_id_of
+
 
 class LayersPanel(Gtk.Box):
     """A panel widget for managing layers."""
@@ -1227,12 +1229,23 @@ class LayersPanel(Gtk.Box):
         label_text = display_name
         if grp is not None:
             label_text = f"🔗 {label_text}"
+        unit_name_map = {
+            u.id: u.name
+            for u in getattr(self.canvas, "building_units", []) or []
+            if getattr(u, "id", "")
+        }
+        obj_unit_id = unit_id_of(obj)
+        obj_unit_name = unit_name_map.get(obj_unit_id, "")
+        if obj_unit_name:
+            label_text = f"{label_text} [{obj_unit_name}]"
         if comment:
             label_text = f"{label_text} 💬"
 
         tooltip_parts = [display_name]
         if show_location:
             tooltip_parts.append(self._get_location_label(getattr(obj, "layer_id", "")))
+        if obj_unit_name:
+            tooltip_parts.append(f"Unit: {obj_unit_name}")
         if grp is not None:
             grp_name = getattr(grp, "custom_name", "") or getattr(grp, "name", "") or "Group"
             tooltip_parts.append(f"Group: {grp_name}")
@@ -1685,6 +1698,52 @@ class LayersPanel(Gtk.Box):
             )
             lvl_box.append(l_btn)
         vbox.append(lvl_box)
+
+        # ── Building Unit Section (when multi-family units exist) ──
+        units = list(getattr(self.canvas, "building_units", []) or [])
+        if units:
+            unit_hdr = Gtk.Label(label="Building Unit", xalign=0)
+            unit_hdr.add_css_class("heading")
+            vbox.append(unit_hdr)
+
+            unit_options = [("", "Shared / Common")] + [(u.id, u.name) for u in units]
+            cur_uid = unit_id_of(obj)
+            active_unit_idx = 0
+            for idx, (uid, _uname) in enumerate(unit_options):
+                if uid == cur_uid:
+                    active_unit_idx = idx
+                    break
+
+            unit_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            unit_dd = Gtk.DropDown.new_from_strings([lbl for _, lbl in unit_options])
+            unit_dd.set_selected(active_unit_idx)
+            unit_dd.set_hexpand(True)
+            unit_row.append(unit_dd)
+
+            def _apply_unit(_b: Gtk.Button) -> None:
+                is_locked = getattr(self.canvas, "is_object_on_locked_layer", None)
+                if getattr(obj, "locked", False) or (callable(is_locked) and is_locked(obj)):
+                    popover.popdown()
+                    return
+                chosen_id = unit_options[unit_dd.get_selected()][0]
+                if hasattr(self.canvas, "save_state") and not getattr(
+                    self.canvas, "undo_stack", None
+                ):
+                    self.canvas.save_state()
+                assign_unit([obj], chosen_id, units)
+                if hasattr(self.canvas, "save_state"):
+                    self.canvas.save_state()
+                popover.popdown()
+                self.refresh_layer_contents()
+                if hasattr(self.canvas, "queue_draw"):
+                    self.canvas.queue_draw()
+                if hasattr(self.canvas, "emit"):
+                    self.canvas.emit("content-changed")
+
+            apply_unit_btn = Gtk.Button(label="Apply")
+            apply_unit_btn.connect("clicked", _apply_unit)
+            unit_row.append(apply_unit_btn)
+            vbox.append(unit_row)
 
         # ── Group Section (if member of a group) ──
         grp = self.canvas.get_group_for_object(obj) if hasattr(self.canvas, "get_group_for_object") else None

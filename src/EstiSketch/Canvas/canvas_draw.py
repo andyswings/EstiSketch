@@ -230,11 +230,11 @@ class CanvasDrawMixin:
             self.temp_object = None
             self.selected_items = []
 
-            wr.draw_rooms(self, cr, zoom_transform)
+            wr.draw_rooms(self, cr, zoom_transform, printing=True)
             wr.draw_floor_openings(self, cr, zoom_transform, printing=True)
             rf.draw_fixtures(self, cr, zoom_transform, printing=True)
             wr.draw_footers(self, cr)
-            wr.draw_walls(self, cr)
+            wr.draw_walls(self, cr, printing=True)
             dwr.draw_doors(self, cr, pixels_per_inch)
             dwr.draw_windows(self, cr, pixels_per_inch)
             rcol.draw_columns(self, cr, zoom_transform, pixels_per_inch, printing=True)
@@ -343,7 +343,7 @@ class CanvasDrawMixin:
             self.draw_ghost_level(cr, zoom_transform, pixels_per_inch)
 
         # Draw rooms first (under walls)
-        wr.draw_rooms(self, cr, zoom_transform)
+        wr.draw_rooms(self, cr, zoom_transform, printing=printing)
 
         # Draw manual floor openings and cutouts
         wr.draw_floor_openings(self, cr, zoom_transform, printing=printing)
@@ -356,7 +356,7 @@ class CanvasDrawMixin:
         wr.draw_footers(self, cr)
 
         # Draw walls on top of rooms
-        wr.draw_walls(self, cr)
+        wr.draw_walls(self, cr, printing=printing)
 
         # Draw doors
         dwr.draw_doors(self, cr, pixels_per_inch)
