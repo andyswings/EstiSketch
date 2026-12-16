@@ -75,6 +75,19 @@ fi
 mkdir -p "$APPDIR/usr/share/applications"
 mkdir -p "$APPDIR/usr/share/icons/hicolor/128x128/apps"
 
+# Bundle a fallback Fontconfig tree (dereferencing symlinks) so conda-built
+# libfontconfig works even when host /etc/fonts/fonts.conf is absent.
+FONTCONFIG_SRC=""
+if [ -n "${CONDA_PREFIX:-}" ] && [ -f "$CONDA_PREFIX/etc/fonts/fonts.conf" ]; then
+    FONTCONFIG_SRC="$CONDA_PREFIX/etc/fonts"
+elif [ -f /etc/fonts/fonts.conf ]; then
+    FONTCONFIG_SRC="/etc/fonts"
+fi
+if [ -n "$FONTCONFIG_SRC" ]; then
+    mkdir -p "$APPDIR/etc/fonts"
+    cp -rL "$FONTCONFIG_SRC/." "$APPDIR/etc/fonts/"
+fi
+
 # Copy desktop file and icon
 cp "$SCRIPT_DIR/estisketch.desktop" "$APPDIR/usr/share/applications/"
 cp "$SCRIPT_DIR/estisketch_128.png" "$APPDIR/usr/share/icons/hicolor/128x128/apps/estisketch.png"
@@ -93,6 +106,23 @@ export LD_LIBRARY_PATH="$HERE/usr/bin/estisketch/_internal:$HERE/usr/lib${LD_LIB
 
 # Set up data directories
 export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+
+# Conda-built libfontconfig hardcodes its build-time prefix for fonts.conf;
+# point it at the host system fontconfig (or bundled fallback) when unset.
+if [ -z "${FONTCONFIG_FILE:-}" ]; then
+    if [ -f /etc/fonts/fonts.conf ]; then
+        export FONTCONFIG_FILE=/etc/fonts/fonts.conf
+    elif [ -f "$HERE/etc/fonts/fonts.conf" ]; then
+        export FONTCONFIG_FILE="$HERE/etc/fonts/fonts.conf"
+    fi
+fi
+if [ -z "${FONTCONFIG_PATH:-}" ]; then
+    if [ -d /etc/fonts ]; then
+        export FONTCONFIG_PATH=/etc/fonts
+    elif [ -d "$HERE/etc/fonts" ]; then
+        export FONTCONFIG_PATH="$HERE/etc/fonts"
+    fi
+fi
 
 # Run the PyInstaller executable
 if [ -f "$HERE/usr/bin/estisketch/estisketch" ]; then

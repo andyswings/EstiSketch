@@ -105,6 +105,11 @@ def test_verify_appimage_resolves_relative_path(
             (sq / "RELEASE_NOTES.md").write_text("# Notes", encoding="utf-8")
             (sq / "Resources" / "welcome_banner.jpeg").write_bytes(b"jpg")
             (sq / "examples" / "demo_houses" / "plan.esk").write_bytes(b"esk")
+            (sq / "AppRun").write_text(
+                "#!/bin/bash\nexport FONTCONFIG_FILE=/etc/fonts/fonts.conf\n"
+                "export FONTCONFIG_PATH=/etc/fonts\n",
+                encoding="utf-8",
+            )
             (sq / "_internal").mkdir()
             for lib in ("libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1"):
                 (sq / "_internal" / lib).write_bytes(b"so")
@@ -725,3 +730,60 @@ def test_check_glibc_ceiling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setattr(qa.subprocess, "run", _fake_run)
     errors = qa.check_glibc_ceiling(tmp_path)
     assert len(errors) == 1 and "bad.so.1" in errors[0] and "GLIBC_2.43" in errors[0]
+
+
+def test_check_apprun_fontconfig_and_stderr_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AppRun must configure Fontconfig and Fontconfig errors on stderr must fail QA."""
+    qa = _load_qa_module()
+    assert any("missing AppRun" in err for err in qa.check_apprun_fontconfig(tmp_path))
+
+    apprun = tmp_path / "AppRun"
+    apprun.write_text("#!/bin/bash\nexec estisketch\n", encoding="utf-8")
+    missing_env = qa.check_apprun_fontconfig(tmp_path)
+    assert any("FONTCONFIG_FILE" in err for err in missing_env)
+    assert any("FONTCONFIG_PATH" in err for err in missing_env)
+
+    apprun.write_text(
+        "#!/bin/bash\nexport FONTCONFIG_FILE=/etc/fonts/fonts.conf\n"
+        "export FONTCONFIG_PATH=/etc/fonts\n",
+        encoding="utf-8",
+    )
+    assert qa.check_apprun_fontconfig(tmp_path) == []
+
+    fake_appimage = tmp_path / "EstiSketch-1.0.3-x86_64.AppImage"
+    fake_appimage.write_bytes(b"fake")
+
+    def _fake_run_cmd(
+        cmd: list[str],
+        *,
+        cwd: Path = qa.REPO_ROOT,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if "--version" in cmd:
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout="EstiSketch 1.0.3\n",
+                stderr="Fontconfig error: Cannot load default config file: File not found\n",
+            )
+        sq = cwd / "squashfs-root"
+        (sq / "assets_3d").mkdir(parents=True)
+        (sq / "Resources").mkdir(parents=True)
+        (sq / "examples" / "demo_houses").mkdir(parents=True)
+        (sq / "_native_3d.abi3.so").write_bytes(b"so")
+        (sq / "assets_3d" / "manifest.json").write_text("{}", encoding="utf-8")
+        (sq / "RELEASE_NOTES.md").write_text("# Notes", encoding="utf-8")
+        (sq / "Resources" / "welcome_banner.jpeg").write_bytes(b"jpg")
+        (sq / "examples" / "demo_houses" / "plan.esk").write_bytes(b"esk")
+        (sq / "AppRun").write_text(apprun.read_text(encoding="utf-8"), encoding="utf-8")
+        (sq / "_internal").mkdir()
+        for lib in ("libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1"):
+            (sq / "_internal" / lib).write_bytes(b"so")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
+    errors = qa.verify_appimage_artifact(fake_appimage, "1.0.3")
+    assert any("Fontconfig error" in err for err in errors)

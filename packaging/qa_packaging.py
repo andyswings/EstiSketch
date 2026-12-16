@@ -519,6 +519,20 @@ def check_glibc_ceiling(
     return errors
 
 
+def check_apprun_fontconfig(sq_root: Path) -> list[str]:
+    """Check ``AppRun`` exists and exports ``FONTCONFIG_FILE`` and ``FONTCONFIG_PATH``."""
+    apprun = sq_root / "AppRun"
+    if not apprun.is_file():
+        return ["Extracted AppImage is missing AppRun launcher"]
+    text = apprun.read_text(encoding="utf-8", errors="replace")
+    errors: list[str] = []
+    if "FONTCONFIG_FILE" not in text:
+        errors.append("AppImage AppRun must configure FONTCONFIG_FILE for conda fontconfig")
+    if "FONTCONFIG_PATH" not in text:
+        errors.append("AppImage AppRun must configure FONTCONFIG_PATH for conda fontconfig")
+    return errors
+
+
 def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list[str]:
     """Validate a built Linux AppImage bundle (`--version` and internal payload)."""
     errors: list[str] = []
@@ -548,6 +562,8 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
             f"AppImage --version output '{ver_proc.stdout.strip()}' "
             f"does not match 'EstiSketch {expected_version}'"
         )
+    if "Fontconfig error" in (ver_proc.stderr or ""):
+        errors.append(f"AppImage emitted Fontconfig error on stderr: {ver_proc.stderr.strip()}")
 
     with tempfile.TemporaryDirectory(prefix="estisketch_appimage_qa_") as tmp:
         tmp_path = Path(tmp)
@@ -571,6 +587,7 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
                 errors.append("Extracted AppImage must not include examples/bathroom_remodel")
             errors.extend(check_bundled_runtime_libs(sq))
             errors.extend(check_glibc_ceiling(sq))
+            errors.extend(check_apprun_fontconfig(sq))
         else:
             errors.append(f"AppImage --appimage-extract failed: {ext.stderr.strip()}")
 

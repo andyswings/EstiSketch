@@ -132,6 +132,8 @@
 
 ## Done ✅ (latest first)
 
+- [x] **AppImage Fontconfig fix (`Fontconfig error: Cannot load default config file: File not found`) (2026-12-16)**: `packaging/build_pyinstaller_appimage.sh`, `packaging/AppRun`, and `packaging/AppRun.fat` now bundle a symlink-dereferenced `$APPDIR/etc/fonts` fallback and export `FONTCONFIG_FILE` / `FONTCONFIG_PATH` (preferring host `/etc/fonts/fonts.conf` when present) so conda-forge's `libfontconfig` does not look in its CI build prefix; `packaging/qa_packaging.py` (`check_apprun_fontconfig` + stderr check) and `tests/test_packaging_qa.py` verify this automatically.
+
 - [x] **Added end-to-end HVAC Registers, Diffusers, Return Grilles, Wall Thermostat & Mini-Split symbols across catalog, 2D AIA Cairo rendering, snapping/dragging, Fixture Browser, Blender bridge, SH3D importer, and Rust 3D meshing (2026-12-16)**:
   - Added 7 HVAC symbols under `"mechanical_utility"` in `src/EstiSketch/fixtures_catalog.py` (`hvac_supply_floor`, `hvac_supply_ceiling`, `hvac_supply_wall`, `hvac_return_wall`, `hvac_return_ceiling`, `thermostat_wall`, `mini_split_indoor`), expanding `FIXTURE_CATALOG` from 67 to 74 entries, and updated `fixture_skips_wall_snap()` so ceiling diffusers/returns and floor registers float freely while wall units snap flush to walls.
   - Built 2D AIA drafting symbols in `src/EstiSketch/Canvas/render_hvac.py` wired into Pass 3 of `src/EstiSketch/Canvas/render_fixtures.py` with upright labels across rotations; polished search placeholder & hints in `Dialogs/fixture_browser.py`, `toolbar.py`, and `Resources/tool_hints.py`.

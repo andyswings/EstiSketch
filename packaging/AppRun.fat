@@ -20,5 +20,22 @@ export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/sha
 # Set up PATH
 export PATH="$HERE/usr/bin:$PATH"
 
+# Conda-built libfontconfig hardcodes its build-time prefix for fonts.conf;
+# point it at the host system fontconfig (or bundled fallback) when unset.
+if [ -z "${FONTCONFIG_FILE:-}" ]; then
+    if [ -f /etc/fonts/fonts.conf ]; then
+        export FONTCONFIG_FILE=/etc/fonts/fonts.conf
+    elif [ -f "$HERE/etc/fonts/fonts.conf" ]; then
+        export FONTCONFIG_FILE="$HERE/etc/fonts/fonts.conf"
+    fi
+fi
+if [ -z "${FONTCONFIG_PATH:-}" ]; then
+    if [ -d /etc/fonts ]; then
+        export FONTCONFIG_PATH=/etc/fonts
+    elif [ -d "$HERE/etc/fonts" ]; then
+        export FONTCONFIG_PATH="$HERE/etc/fonts"
+    fi
+fi
+
 # Use bundled Python
 exec "$HERE/usr/bin/python3.11" -m EstiSketch.main "$@"

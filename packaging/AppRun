@@ -10,6 +10,23 @@ export LD_LIBRARY_PATH="$HERE/usr/bin/estisketch/_internal:$HERE/usr/lib${LD_LIB
 export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 export PATH="$HERE/usr/bin:$PATH"
 
+# Conda-built libfontconfig hardcodes its build-time prefix for fonts.conf;
+# point it at the host system fontconfig (or bundled fallback) when unset.
+if [ -z "${FONTCONFIG_FILE:-}" ]; then
+    if [ -f /etc/fonts/fonts.conf ]; then
+        export FONTCONFIG_FILE=/etc/fonts/fonts.conf
+    elif [ -f "$HERE/etc/fonts/fonts.conf" ]; then
+        export FONTCONFIG_FILE="$HERE/etc/fonts/fonts.conf"
+    fi
+fi
+if [ -z "${FONTCONFIG_PATH:-}" ]; then
+    if [ -d /etc/fonts ]; then
+        export FONTCONFIG_PATH=/etc/fonts
+    elif [ -d "$HERE/etc/fonts" ]; then
+        export FONTCONFIG_PATH="$HERE/etc/fonts"
+    fi
+fi
+
 # Use system Python and GTK libraries (AppImage doesn't bundle them)
 # This is intentional - we rely on the system having Python3 and GTK4 installed
 exec python3 -m EstiSketch.main "$@"
