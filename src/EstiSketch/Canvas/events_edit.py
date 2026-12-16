@@ -614,6 +614,19 @@ class EditEventsMixin:
                         wall_obj.arc_center = (new_cx, new_cy)
                         wall_obj.arc_radius = new_radius
 
+            if getattr(self, "column_constraints", None):
+                moved_ids = {
+                    getattr(w, "identifier", "")
+                    for w, _ in getattr(self, "connected_endpoints", [])
+                    if getattr(w, "identifier", "")
+                }
+                ew_id = getattr(self.editing_wall, "identifier", "")
+                if ew_id:
+                    moved_ids.add(ew_id)
+                if moved_ids:
+                    from ..geometry.columns import solve_column_constraints
+                    solve_column_constraints(self, moved_ids=moved_ids)
+
             self.queue_draw()
             return
 
@@ -1317,6 +1330,66 @@ class EditEventsMixin:
             self.queue_draw()
             return
 
+        if getattr(self, "rotating_column", None):
+            col = self.rotating_column
+            pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+            if hasattr(self, "drag_start_x") and hasattr(self, "drag_start_y"):
+                current_device_x = self.drag_start_x + offset_x
+                current_device_y = self.drag_start_y + offset_y
+            elif hasattr(self, "click_start"):
+                current_device_x = self.click_start[0] + offset_x
+                current_device_y = self.click_start[1] + offset_y
+            else:
+                current_device_x = self.mouse_x
+                current_device_y = self.mouse_y
+            mx, my = self.device_to_model(current_device_x, current_device_y, pixels_per_inch)
+            ang = math.degrees(math.atan2(my - col.y, mx - col.x)) - 90.0
+            col.rotation = (round(ang / 15.0) * 15.0) % 360.0
+            self.queue_draw()
+            return
+
+        if getattr(self, "dragging_columns", None):
+            pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+            current_device_x = self.drag_start_x + offset_x
+            current_device_y = self.drag_start_y + offset_y
+            current_model = self.device_to_model(current_device_x, current_device_y, pixels_per_inch)
+            dx = current_model[0] - self.column_drag_start_model[0]
+            dy = current_model[1] - self.column_drag_start_model[1]
+            moved_ids: set[str] = set()
+            for col, ox, oy, _orig_rot in self.dragging_columns:
+                col.x = ox + dx
+                col.y = oy + dy
+                cid = getattr(col, "identifier", "")
+                if cid:
+                    moved_ids.add(cid)
+            if moved_ids and getattr(self, "column_constraints", None):
+                from ..geometry.columns import solve_column_constraints
+                solve_column_constraints(self, moved_ids=moved_ids)
+            self.queue_draw()
+            return
+
+        if getattr(self, "dragging_column", None):
+            col = self.dragging_column
+            pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+            current_device_x = self.drag_start_x + offset_x
+            current_device_y = self.drag_start_y + offset_y
+            current_model = self.device_to_model(current_device_x, current_device_y, pixels_per_inch)
+            dx = current_model[0] - self.column_drag_start_model[0]
+            dy = current_model[1] - self.column_drag_start_model[1]
+            ox, oy, _orig_rot = self.dragging_column_start_pos
+            nx, ny = ox + dx, oy + dy
+            if hasattr(self, "_snap_column_point"):
+                sx, sy = self._snap_column_point(nx, ny)
+            else:
+                sx, sy = nx, ny
+            col.x, col.y = sx, sy
+            cid = getattr(col, "identifier", "")
+            if cid and getattr(self, "column_constraints", None):
+                from ..geometry.columns import solve_column_constraints
+                solve_column_constraints(self, moved_ids={cid})
+            self.queue_draw()
+            return
+
         # Handle polyline endpoint editing
         if getattr(
                 self,
@@ -1559,6 +1632,22 @@ class EditEventsMixin:
                 else:
                     wall_obj.end = new_end
 
+            if getattr(self, "column_constraints", None):
+                moved_ids = {
+                    getattr(w, "identifier", "")
+                    for w, _ in (
+                        getattr(self, "wall_drag_connected_start", [])
+                        + getattr(self, "wall_drag_connected_end", [])
+                    )
+                    if getattr(w, "identifier", "")
+                }
+                wid = getattr(wall, "identifier", "")
+                if wid:
+                    moved_ids.add(wid)
+                if moved_ids:
+                    from ..geometry.columns import solve_column_constraints
+                    solve_column_constraints(self, moved_ids=moved_ids)
+
             self.queue_draw()
             return
 
@@ -1664,6 +1753,11 @@ class EditEventsMixin:
                                 if sel_item["type"] == "window" and sel_item["object"][1] is obj:
                                     sel_item["object"] = new_tuple
                             break
+
+            oid = getattr(obj, "identifier", "")
+            if oid and getattr(self, "column_constraints", None):
+                from ..geometry.columns import solve_column_constraints
+                solve_column_constraints(self, moved_ids={oid})
 
             self.queue_draw()
             return

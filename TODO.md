@@ -10,14 +10,12 @@
 
 *Goal: Complete public website, checkout/licensing hooks, and walkthrough videos supporting the $99–$149 one-time `estisketch-pro` commercial add-on.*
 
-- [ ] Trade-focused YouTube walkthroughs and wiring the published channel/playlist URL into `VIDEO_TUTORIALS_URL` (`src/EstiSketch/version.py`).
-
 ## 🏗️ Stage 3 — v1.1 Core Builder Expansion & Native Ray Tracing
 
 *Goal: Expand core 1–4 unit residential modeling, architectural/MEP elements, 3D Asset Library Phases A1–A3, local MCP integration, and the native Rust ray-tracing renderer (`estisketch_3d_rt`).*
 
 - [ ] Light Multi-Family Mode (1–4 units: duplexes, triplexes, quadplexes with unit tagging and mirrored/linked unit layouts in core 2D/3D/plugin API).
-- [ ] Columns/Posts (rectangular, round, square) (Select an edge of a room and specify approximate spacing or number of posts/columns to auto-draw with even spacing; each post remains independently editable for location/size, plus constraints such as centering two posts on a door so moving one or the door moves the other automatically).
+- [x] Columns/Posts (rectangular, round, square) (Select an edge of a room and specify approximate spacing or number of posts/columns to auto-draw with even spacing; each post remains independently editable for location/size, plus constraints such as centering two posts on a door so moving one or the door moves the other automatically).
 - [ ] Beams (load bearing, decorative, cantilever, etc.; specify material and dimensions in 2D/3D).
 - [ ] Ceiling types (per-room dropped, vaulted, cathedral 3D geometry & UI; `cathedral` and angled walls already exist).
 - [ ] Railings/Guardrails (standalone deck, porch, and balcony guardrails; all stair railings in 2D/3D already complete).
@@ -74,6 +72,10 @@
 - [ ] Optional Intel Open Image Denoise (`oidn`) Integration: Wire `oidn` behind a Cargo feature flag (`--features denoiser`) to denoise low-sample renders in seconds.
 - [ ] Packaging & CI Verification: Bundle any required native denoiser libraries in `packaging/build_pyinstaller_appimage.sh`, `packaging/build_deb.py`, `packaging/build_windows_installer.ps1`, and `packaging/qa_packaging.py`.
 - [ ] Documentation & Release Notes: Document native rendering vs. Blender Cycles workflows in `help_content.py` and `README.md`.
+
+
+
+- [ ] Trade-focused YouTube walkthroughs and wiring the published channel/playlist URL into `VIDEO_TUTORIALS_URL` (`src/EstiSketch/version.py`).
 
 ## ✨ Stage 5 — v1.3 Asset Ecosystem & Presentation Polish
 
@@ -134,6 +136,15 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+### Stage 3 Feature: Columns / Posts, Edge Arrays & Door Symmetry Constraints (2026-12-16)
+
+- [x] **Added end-to-end 2D/3D Columns / Posts (`square`, `rectangular`, `round`), room-edge auto-spacing arrays, and door-centered symmetry constraints**:
+  - Added `Column`, `ColumnConstraint`, `COLUMN_SHAPES`, and `COLUMN_MATERIALS` in `src/EstiSketch/components.py`, plus headless room-edge detection, spacing/count array generation, and bidirectional door/wall/column symmetry solving (supporting straight walls, curved arc walls, and floating doors) in `src/EstiSketch/geometry/columns.py`.
+  - Added 2D Cairo column rendering, placement ghosts, edge-array previews, selection/rotation handles, and symmetry constraint overlays in `src/EstiSketch/Canvas/render_columns.py` and `src/EstiSketch/Canvas/canvas_draw.py`.
+  - Added interactive placement/array tools, drag/rotation editing, multi-move/group/undo-redo support, context menu actions (`Place Columns Along Edge...`, `Center Columns on Door/Window`, `Remove Symmetry Constraint`), and wall/door/column constraint propagation across `src/EstiSketch/Canvas/{events_column.py,events_selection.py,events_edit.py,canvas_area.py,canvas_events.py,canvas_state.py,canvas_tool.py,canvas_groups.py,multi_move.py,project_reset.py}`.
+  - Added `ColumnArrayDialog` (`src/EstiSketch/Dialogs/column_array_dialog.py`), `ColumnPropertiesWidget` (`src/EstiSketch/Dialogs/properties_column.py`), `"column"` tab & filter in `Dialogs/properties_dock.py` and `Dialogs/layers_panel.py`, 48×48 toolbar icons (`src/EstiSketch/Icons/{add_column,add_column_array}.png`), `"structural"` toolbar flyout (`src/EstiSketch/toolbar.py`), shortcuts (`Shift+P`, `Shift+E`), and hints (`src/EstiSketch/Resources/tool_hints.py`).
+  - Added XML save/load (`<Columns>`, `<ColumnConstraints>`) with legacy backwards compatibility in `src/EstiSketch/project_io.py`, diagnostics in `src/EstiSketch/bug_report.py`, `ParsedColumn`/`ColumnIR` extraction and diffing in `src/EstiSketch/scene_ir/{parsed.py,schema.py,solvers.py,builder.py}`, procedural 3D shaft + optional base trim/capital meshing and materials in `rust/crates/estisketch_3d_core/src/{scene_ir.rs,engine.rs,materials.rs,mesher.rs}`, and 3D picking/dragging/painting/constraint sync in `src/EstiSketch/View3D/editor.py` (`tests/test_columns.py`, `tests/test_properties_dock_tabs.py`).
 
 ### Bug Fix: Windows Add-on Error Reporting & Native Platform Compatibility (2026-12-13)
 

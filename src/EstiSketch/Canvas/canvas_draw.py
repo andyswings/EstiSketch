@@ -5,6 +5,7 @@ from gi.repository import Gtk, Pango, PangoCairo
 from . import door_window_renderer as dwr
 from . import wall_room_renderer as wr
 from . import render_fixtures as rf
+from . import render_columns as rcol
 from .label_utils import upright_angle
 from .compass import draw_north_arrow
 from .stroke_utils import resolve_stroke_width
@@ -234,6 +235,7 @@ class CanvasDrawMixin:
             wr.draw_walls(self, cr)
             dwr.draw_doors(self, cr, pixels_per_inch)
             dwr.draw_windows(self, cr, pixels_per_inch)
+            rcol.draw_columns(self, cr, zoom_transform, pixels_per_inch, printing=True)
             self.draw_roofs(cr)
             self.draw_stairs(cr)
 
@@ -358,6 +360,9 @@ class CanvasDrawMixin:
 
         # Draw windows
         dwr.draw_windows(self, cr, pixels_per_inch)
+
+        # Draw columns / posts
+        rcol.draw_columns(self, cr, zoom_transform, pixels_per_inch, printing=printing)
 
         # Door/window placement ghost (translucent preview of the click result)
         ghost = None if printing else getattr(self, "opening_ghost", None)
@@ -1029,6 +1034,11 @@ class CanvasDrawMixin:
                             cr.set_source_rgba(0, 0, 0, 1.0)
                             cr.set_line_width(1.0 / self.zoom)
                             cr.stroke()
+
+                elif item["type"] == "column":
+                    rcol.draw_column_selection_overlay(
+                        self, cr, item["object"], zoom_transform
+                    )
             cr.restore()
 
         self.draw_group_overlays(cr, pixels_per_inch)

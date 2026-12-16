@@ -1201,6 +1201,18 @@ class CanvasSelectionMixin:
                     self.update_hint("Click to select stair")
                     break
 
+        # Check for click inside columns / posts before fixtures and rooms
+        if selected_item is None:
+            model_pt = self.device_to_model(x, y, pixels_per_inch)
+            mx, my = model_pt
+            col_tol = 4.0 / max(0.1, T)
+            for col in getattr(self, "columns", []):
+                if self.is_object_on_locked_layer(col) or not self.is_object_on_visible_layer(col):
+                    continue
+                if hasattr(col, "point_inside") and col.point_inside(mx, my, tolerance=col_tol):
+                    selected_item = {"type": "column", "object": col}
+                    break
+
         # Check for click inside fixture / cabinet / appliance (upper/countertop first) before floor openings and rooms
         if selected_item is None:
             model_pt = self.device_to_model(x, y, pixels_per_inch)
@@ -1335,6 +1347,13 @@ class CanvasSelectionMixin:
                   self.update_hint(TOOL_HINTS["select_floor_opening"])
              elif selected_item["type"] == "fixture":
                   self.update_hint(TOOL_HINTS["select_fixture"])
+             elif selected_item["type"] == "column":
+                  self.update_hint(
+                      TOOL_HINTS.get(
+                          "select_column",
+                          "Drag to move column | R/handle to rotate | Delete to remove",
+                      )
+                  )
              else:
                   self.update_hint(TOOL_HINTS["select_object"])
         elif not selected_item:
@@ -1508,6 +1527,7 @@ class CanvasSelectionMixin:
                     {"leader_callout"},
                     {"polyline"},
                     {"fixture"},
+                    {"column"},
                 )
                 if len(self.selected_items) > 1 and sel_types not in homogeneous_existing:
                     from .multi_move import capture_multi_drag_snapshot
@@ -1847,8 +1867,33 @@ class CanvasSelectionMixin:
                         self.fixture_drag_start_model = self.device_to_model(start_x, start_y, pixels_per_inch)
                         self.box_selecting = False
 
+                elif item["type"] == "column" and not getattr(self, "dragging_door_window", None) and not getattr(self, "dragging_wall", None) and not getattr(self, "dragging_vertices", None) and not getattr(self, "dragging_room", None) and not getattr(self, "dragging_floor_opening", None) and not getattr(self, "dragging_opening_vertices", None) and not getattr(self, "dragging_fixture", None) and not getattr(self, "dragging_fixtures", None) and not getattr(self, "dragging_column", None) and not getattr(self, "dragging_columns", None):
+                    sel_columns = [
+                        it["object"]
+                        for it in self.selected_items
+                        if it.get("type") == "column" and not self.is_object_on_locked_layer(it["object"])
+                    ]
+                    if len(sel_columns) > 1:
+                        self.dragging_column = None
+                        self.dragging_columns = [(c, c.x, c.y, c.rotation) for c in sel_columns]
+                        self.drag_start_x = start_x
+                        self.drag_start_y = start_y
+                        pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+                        self.column_drag_start_model = self.device_to_model(start_x, start_y, pixels_per_inch)
+                        self.box_selecting = False
+                    elif len(sel_columns) == 1:
+                        col = sel_columns[0]
+                        self.dragging_column = col
+                        self.dragging_columns = None
+                        self.dragging_column_start_pos = (col.x, col.y, col.rotation)
+                        self.drag_start_x = start_x
+                        self.drag_start_y = start_y
+                        pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+                        self.column_drag_start_model = self.device_to_model(start_x, start_y, pixels_per_inch)
+                        self.box_selecting = False
+
                 # Check for circle dragging
-                elif item["type"] == "circle" and not getattr(self, "editing_circle", None) and not getattr(self, "dragging_door_window", None) and not getattr(self, "dragging_wall", None) and not getattr(self, "dragging_vertices", None) and not getattr(self, "dragging_dimensions", None) and not getattr(self, "dragging_polylines", None) and not getattr(self, "dragging_room", None) and not getattr(self, "dragging_floor_opening", None) and not getattr(self, "dragging_opening_vertices", None) and not getattr(self, "dragging_fixture", None):
+                elif item["type"] == "circle" and not getattr(self, "editing_circle", None) and not getattr(self, "dragging_door_window", None) and not getattr(self, "dragging_wall", None) and not getattr(self, "dragging_vertices", None) and not getattr(self, "dragging_dimensions", None) and not getattr(self, "dragging_polylines", None) and not getattr(self, "dragging_room", None) and not getattr(self, "dragging_floor_opening", None) and not getattr(self, "dragging_opening_vertices", None) and not getattr(self, "dragging_fixture", None) and not getattr(self, "dragging_column", None):
                     if not self.is_object_on_locked_layer(item["object"]):
                         self.dragging_circle = item["object"]
                         self.drag_start_x = start_x
@@ -2286,6 +2331,28 @@ class CanvasSelectionMixin:
             self.queue_draw()
             return
 
+        if getattr(self, "rotating_column", None):
+            self.rotating_column = None
+            self.dragging_column = None
+            self.dragging_columns = None
+            self.save_state()
+            self.emit("selection-changed", self.selected_items)
+            self.emit("content-changed")
+            self.queue_draw()
+            return
+
+        if getattr(self, "dragging_columns", None) or getattr(self, "dragging_column", None):
+            self.dragging_column = None
+            self.dragging_columns = None
+            self.dragging_column_start_pos = None
+            self.column_drag_start_model = None
+            if moved_drag:
+                self.save_state()
+                self.emit("selection-changed", self.selected_items)
+                self.emit("content-changed")
+            self.queue_draw()
+            return
+
         if getattr(self, "dragging_floor_opening", None):
             self.dragging_floor_opening = None
             self.dragging_floor_opening_original_points = None
@@ -2426,6 +2493,13 @@ class CanvasSelectionMixin:
                 if hasattr(fix, "world_corners"):
                     if any((x1 <= pt[0] <= x2) and (y1 <= pt[1] <= y2) for pt in fix.world_corners(include_overhang=True)):
                         new_selection.append({"type": "fixture", "object": fix})
+
+            for col in getattr(self, "columns", []):
+                if self.is_object_on_locked_layer(col) or not self.is_object_on_visible_layer(col):
+                    continue
+                if hasattr(col, "world_corners"):
+                    if any((x1 <= pt[0] <= x2) and (y1 <= pt[1] <= y2) for pt in col.world_corners()):
+                        new_selection.append({"type": "column", "object": col})
 
             for room in self.rooms:
                 if self.is_object_on_locked_layer(
@@ -2979,6 +3053,9 @@ class CanvasSelectionMixin:
         selected_fixtures = [
             item for item in self.selected_items
             if item.get("type") == "fixture" and not is_sel_grouped(item)]
+        selected_columns = [
+            item for item in self.selected_items
+            if item.get("type") == "column" and not is_sel_grouped(item)]
         selected_stairs = [
             item for item in self.selected_items
             if item.get("type") == "stair" and not is_sel_grouped(item)]
@@ -3523,19 +3600,39 @@ class CanvasSelectionMixin:
             box.append(mirror_offset_btn)
 
         # Room / Floor options
-        if selected_rooms and hasattr(self, "generate_shed_roof_from_room"):
+        if selected_rooms:
             room_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
             box.append(room_sep)
 
-            gen_shed_btn = Gtk.Button(label="Generate Shed Roof from Floor")
-            gen_shed_btn.connect(
-                "clicked",
-                lambda btn: (
-                    self.generate_shed_roof_from_room(selected_rooms[0]["object"]),
-                    parent_popover.popdown(),
-                ),
-            )
-            box.append(gen_shed_btn)
+            if hasattr(self, "open_column_array_for_edge"):
+                def _place_cols_along_room_edge(_btn):
+                    from ..geometry.columns import find_nearest_room_edge
+                    ppi = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+                    mx, my = self.device_to_model(x, y, ppi)
+                    edge_hit = find_nearest_room_edge(
+                        [selected_rooms[0]["object"]],
+                        mx,
+                        my,
+                        max_dist=float("inf"),
+                    )
+                    parent_popover.popdown()
+                    if edge_hit is not None:
+                        self.open_column_array_for_edge(edge_hit)
+
+                col_edge_btn = Gtk.Button(label="Place Columns Along Edge...")
+                col_edge_btn.connect("clicked", _place_cols_along_room_edge)
+                box.append(col_edge_btn)
+
+            if hasattr(self, "generate_shed_roof_from_room"):
+                gen_shed_btn = Gtk.Button(label="Generate Shed Roof from Floor")
+                gen_shed_btn.connect(
+                    "clicked",
+                    lambda btn: (
+                        self.generate_shed_roof_from_room(selected_rooms[0]["object"]),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(gen_shed_btn)
 
         # Roof line specific options
         if selected_roof_lines:
@@ -3671,6 +3768,73 @@ class CanvasSelectionMixin:
                     self.save_state(),
                     parent_popover.popdown()))
             box.append(del_fix_btn)
+
+        if selected_columns:
+            col_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            box.append(col_sep)
+
+            if len(selected_columns) == 2 and (len(selected_doors) == 1 or len(selected_windows) == 1):
+                anchor_item = selected_doors[0] if selected_doors else selected_windows[0]
+                anchor_obj = anchor_item["object"][1]
+                anchor_id = getattr(anchor_obj, "identifier", "")
+                anchor_lbl = "Center Columns on Door" if selected_doors else "Center Columns on Window"
+                if anchor_id and hasattr(self, "center_selected_columns_on_door"):
+                    center_btn = Gtk.Button(label=anchor_lbl)
+                    center_btn.connect(
+                        "clicked",
+                        lambda _b, aid=anchor_id: (
+                            self.center_selected_columns_on_door(
+                                aid,
+                                selected_columns[0]["object"],
+                                selected_columns[1]["object"],
+                            ),
+                            parent_popover.popdown(),
+                        ),
+                    )
+                    box.append(center_btn)
+
+            from ..geometry.columns import get_constraints_for_column
+            sel_col_ids = {
+                getattr(it["object"], "identifier", "")
+                for it in selected_columns
+                if getattr(it["object"], "identifier", "")
+            }
+            if any(get_constraints_for_column(self, cid) for cid in sel_col_ids):
+                unconstrain_btn = Gtk.Button(label="Remove Symmetry Constraint")
+                unconstrain_btn.connect(
+                    "clicked",
+                    lambda _b, ids=sel_col_ids: (
+                        self.remove_column_constraints_for(ids),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(unconstrain_btn)
+
+            def _rotate_sel_columns(delta_deg: float) -> None:
+                for it in selected_columns:
+                    col = it["object"]
+                    if not self.is_object_on_locked_layer(col):
+                        col.rotation = (float(col.rotation) + delta_deg) % 360.0
+                self.save_state()
+                self.emit("selection-changed", self.selected_items)
+                self.emit("content-changed")
+                self.queue_draw()
+                parent_popover.popdown()
+
+            rot_col_btn = Gtk.Button(label="Rotate 90° CW")
+            rot_col_btn.connect("clicked", lambda _b: _rotate_sel_columns(90.0))
+            box.append(rot_col_btn)
+
+            del_col_btn = Gtk.Button(label="Delete Selected")
+            del_col_btn.connect(
+                "clicked",
+                lambda _b: (
+                    self.delete_selected(),
+                    self.save_state(),
+                    parent_popover.popdown(),
+                ),
+            )
+            box.append(del_col_btn)
 
         if selected_stairs:
             stair_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
@@ -4376,7 +4540,14 @@ class CanvasSelectionMixin:
                 if math.hypot(click_pt[0] - wc[0], click_pt[1] - wc[1]) < fixed_threshold * 2:
                     _add_candidate({"type": "window", "object": window_item})
 
-        # 2. Fixtures (upper/countertop first)
+        # 2. Columns & Fixtures (upper/countertop first)
+        col_tol = 4.0 / max(0.1, T)
+        for col in getattr(self, "columns", []):
+            if self.is_object_on_locked_layer(col) or not self.is_object_on_visible_layer(col):
+                continue
+            if hasattr(col, "point_inside") and col.point_inside(mx, my, tolerance=col_tol):
+                _add_candidate({"type": "column", "object": col})
+
         ordered_fixtures = sorted(
             getattr(self, "fixtures", []),
             key=lambda f: (2 if getattr(f, "is_upper", False) else (1 if getattr(f, "mount_surface", "") == "countertop" else 0)),
@@ -4587,6 +4758,10 @@ class CanvasSelectionMixin:
         elif itype == "fixture":
             name = getattr(obj, "custom_name", "") or getattr(obj, "name", "") or getattr(obj, "symbol_type", "Fixture")
             label = f"Fixture: {name}"
+        elif itype == "column":
+            cname = getattr(obj, "custom_name", "") or ""
+            shape = getattr(obj, "shape", "square") or "square"
+            label = f"Column: {cname}" if cname else f'Column ({shape}, {float(getattr(obj, "width", 5.5)):.1f}")'
         elif itype == "stair":
             cname = getattr(obj, "custom_name", "") or ""
             stype = getattr(obj, "stair_type", "straight") or "straight"

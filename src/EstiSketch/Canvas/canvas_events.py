@@ -62,6 +62,7 @@ class CanvasEventsMixin:
             "add_polyline", "add_dimension", "add_dimension_chain", "add_leader", "add_text", 
             "add_circle", "add_arc", "add_stair", "design_roof", "add_roof_line",
             "add_fixture", "add_kitchen_layout", "draw_cabinet_run",
+            "add_column", "add_column_array",
         ]
         
         if self.tool_mode in creating_tools:
@@ -133,6 +134,10 @@ class CanvasEventsMixin:
             self._handle_kitchen_layout_click(n_press, x, y)
         elif self.tool_mode == "draw_cabinet_run":
             self._handle_cabinet_run_click(n_press, x, y)
+        elif self.tool_mode == "add_column":
+            self._handle_column_click(n_press, x, y)
+        elif self.tool_mode == "add_column_array":
+            self._handle_column_array_click(n_press, x, y)
         elif self.tool_mode == "calibrate_blueprint":
             self._handle_calibration_click(n_press, x, y)
 
@@ -454,6 +459,24 @@ class CanvasEventsMixin:
                         pass
                     return
 
+        if len(self.selected_items) == 1 and self.selected_items[0].get("type") == "column":
+            col = self.selected_items[0]["object"]
+            can_rotate = all((
+                not self.is_object_on_locked_layer(col),
+                not in_group_fn(col),
+                hasattr(self, "get_column_rotation_handle_device"),
+            ))
+            if can_rotate:
+                h_dev = self.get_column_rotation_handle_device(col)
+                if h_dev and math.hypot(x - h_dev[0], y - h_dev[1]) < max(self.handle_radius, 12):
+                    self.rotating_column = col
+                    self._rotating_column_start = col.rotation
+                    try:
+                        self.save_state()
+                    except Exception:
+                        pass
+                    return
+
         # If no handle was pressed, proceed with normal click selection
         self._handle_pointer_click(gesture, n_press, x, y)
 
@@ -753,6 +776,10 @@ class CanvasEventsMixin:
             self._handle_kitchen_layout_motion(x, y)
         elif self.tool_mode == "draw_cabinet_run":
             self._handle_cabinet_run_motion(x, y)
+        elif self.tool_mode == "add_column":
+            self._handle_column_motion(x, y)
+        elif self.tool_mode == "add_column_array":
+            self._handle_column_array_motion(x, y)
         elif self.tool_mode == "add_roof_line":
             self._handle_roof_line_motion(x, y)
         elif self.tool_mode == "calibrate_blueprint":

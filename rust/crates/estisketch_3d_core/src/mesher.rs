@@ -9,13 +9,14 @@ use crate::cabinets::{emit_cabinet_meshes, is_cabinet_like};
 use crate::engine::SceneState;
 use crate::fixtures::emit_procedural_fixture;
 use crate::materials::{
-    ceiling_material, concrete_material, floor_material, railing_material, roof_material,
-    stair_tread_material, trim_material, wall_finish_material,
+    ceiling_material, column_material, concrete_material, floor_material, railing_material,
+    roof_material, stair_tread_material, trim_material, wall_finish_material,
 };
 use crate::mesh::{BuiltSceneMesh, LevelBounds, MeshBuilder, MeshPart, PartFlags};
 use crate::openings::emit_opening_meshes;
 use crate::scene_ir::{
-    FixtureIR, FooterIR, LevelIR, RimBandIR, RoofIR, RoomIR, StairIR, WallIR, WallSegmentIR,
+    ColumnIR, FixtureIR, FooterIR, LevelIR, RimBandIR, RoofIR, RoomIR, StairIR, WallIR,
+    WallSegmentIR,
 };
 use crate::sinks::{fixture_sink_cuts, SinkCut};
 
@@ -124,6 +125,10 @@ pub fn build_scene_mesh_with_assets(
     emit_cabinet_meshes(&run_eligible_fixtures, &sink_cuts, &mut parts);
     for fx in non_cabinet_procedural {
         emit_procedural_fixture(fx, &mut parts);
+    }
+
+    for col in state.columns.values() {
+        emit_column_meshes(col, &mut parts);
     }
 
     // Custom `.glb` assets from Sketch / Blender sync (graceful beveled box fallback if missing)
@@ -1355,6 +1360,117 @@ fn emit_railing_paths(rail_mb: &mut MeshBuilder, paths: &[Vec<[f64; 3]>], rail_h
     }
 }
 
+/// Emit procedural 3D column shaft and optional base-trim / capital collars (meters).
+fn emit_column_meshes(col: &ColumnIR, parts: &mut Vec<MeshPart>) {
+    let h = (col.height_m as f32).max(0.05);
+    let w = (col.width_m as f32).max(0.02);
+    let shape = col.shape.as_str();
+    let d = if shape == "square" || shape == "round" {
+        w
+    } else {
+        (col.depth_m as f32).max(0.02)
+    };
+    let origin = Vec3::new(
+        col.loc_m[0] as f32,
+        col.loc_m[1] as f32,
+        col.loc_m[2] as f32,
+    );
+    let rot = col.rot_z_rad as f32;
+    let flags = PartFlags::default();
+
+    let mut shaft = MeshBuilder::new();
+    if shape == "round" {
+        let r = w * 0.5;
+        shaft.push_cylinder(origin, rot, Vec3::ZERO, [r, r], h, 24);
+    } else {
+        shaft.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, h * 0.5),
+            Vec3::new(w, d, h),
+            0.008,
+        );
+    }
+    if let Some(p) = shaft.into_part(
+        &col.id,
+        "column",
+        &col.level_id,
+        "Shaft",
+        flags,
+        column_material(&col.material, col.color),
+    ) {
+        parts.push(p);
+    }
+
+    if col.has_base_trim {
+        let plinth_h = (h * 0.08).clamp(0.06, 0.14);
+        let extra = 0.05_f32;
+        let mut base_mb = MeshBuilder::new();
+        if shape == "round" {
+            base_mb.push_cylinder(
+                origin,
+                rot,
+                Vec3::ZERO,
+                [w * 0.5 + extra * 0.5, w * 0.5 + extra * 0.35],
+                plinth_h,
+                24,
+            );
+        } else {
+            base_mb.push_beveled_box(
+                origin,
+                rot,
+                Vec3::new(0.0, 0.0, plinth_h * 0.5),
+                Vec3::new(w + extra, d + extra, plinth_h),
+                0.006,
+            );
+        }
+        if let Some(p) = base_mb.into_part(
+            &col.id,
+            "column",
+            &col.level_id,
+            "BaseTrim",
+            flags,
+            trim_material(),
+        ) {
+            parts.push(p);
+        }
+    }
+
+    if col.has_capital {
+        let cap_h = (h * 0.07).clamp(0.05, 0.12);
+        let extra = 0.06_f32;
+        let mut cap_mb = MeshBuilder::new();
+        if shape == "round" {
+            cap_mb.push_cylinder(
+                origin,
+                rot,
+                Vec3::new(0.0, 0.0, h - cap_h),
+                [w * 0.5 + extra * 0.35, w * 0.5 + extra * 0.5],
+                cap_h,
+                24,
+            );
+        } else {
+            cap_mb.push_beveled_box(
+                origin,
+                rot,
+                Vec3::new(0.0, 0.0, h - cap_h * 0.5),
+                Vec3::new(w + extra, d + extra, cap_h),
+                0.006,
+            );
+        }
+        if let Some(p) = cap_mb.into_part(
+            &col.id,
+            "column",
+            &col.level_id,
+            "Capital",
+            flags,
+            trim_material(),
+        ) {
+            parts.push(p);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1549,6 +1665,7 @@ mod tests {
                 fill_color: None,
                 countertop_color: None,
             }],
+            columns: vec![],
             custom_assets: vec![],
         }
     }
@@ -2396,6 +2513,7 @@ mod tests {
             rim_bands: vec![],
             stairs: vec![],
             fixtures: vec![],
+            columns: vec![],
             custom_assets: vec![],
         };
         let mut state = SceneState::new();
@@ -2478,6 +2596,7 @@ mod tests {
             rim_bands: vec![],
             stairs: vec![],
             fixtures: vec![],
+            columns: vec![],
             custom_assets: vec![],
         };
         let mut state = SceneState::new();
@@ -2773,5 +2892,95 @@ mod tests {
         assert_eq!(rim.material.name, "Hardie Lap Siding");
         assert!((rim.material.base_color[0] - 0.45).abs() < 1e-4);
         assert!((rim.material.base_color[2] - 0.88).abs() < 1e-4);
+    }
+
+    #[test]
+    fn emits_square_rectangular_and_round_columns_with_optional_trim() {
+        let mut scene = rich_scene();
+        scene.columns = vec![
+            ColumnIR {
+                id: "col_sq".into(),
+                level_id: "lvl_1".into(),
+                shape: "square".into(),
+                loc_m: [-1.0, 0.0, 0.0],
+                rot_z_rad: 0.0,
+                width_m: 0.14,
+                depth_m: 0.14,
+                height_m: 2.4384,
+                material: "wood".into(),
+                color: None,
+                has_base_trim: true,
+                has_capital: true,
+            },
+            ColumnIR {
+                id: "col_rect".into(),
+                level_id: "lvl_1".into(),
+                shape: "rectangular".into(),
+                loc_m: [0.0, 0.0, 0.0],
+                rot_z_rad: 0.25,
+                width_m: 0.25,
+                depth_m: 0.15,
+                height_m: 2.4384,
+                material: "steel".into(),
+                color: None,
+                has_base_trim: false,
+                has_capital: false,
+            },
+            ColumnIR {
+                id: "col_rnd".into(),
+                level_id: "lvl_1".into(),
+                shape: "round".into(),
+                loc_m: [1.0, 0.0, 0.0],
+                rot_z_rad: 0.0,
+                width_m: 0.20,
+                depth_m: 0.20,
+                height_m: 2.4384,
+                material: "painted_wood".into(),
+                color: Some([0.95, 0.95, 0.95]),
+                has_base_trim: true,
+                has_capital: true,
+            },
+        ];
+
+        let mut state = SceneState::new();
+        let summary = state.load_scene(scene).unwrap();
+        assert_eq!(summary.column_count, 3);
+        let built = build_scene_mesh(&state);
+
+        assert!(built.parts.iter().any(|p| p.entity_id == "col_sq"
+            && p.entity_kind == "column"
+            && p.sub_part == "Shaft"));
+        assert!(built
+            .parts
+            .iter()
+            .any(|p| p.entity_id == "col_sq" && p.sub_part == "BaseTrim"));
+        assert!(built
+            .parts
+            .iter()
+            .any(|p| p.entity_id == "col_sq" && p.sub_part == "Capital"));
+        let steel_shaft = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "col_rect" && p.sub_part == "Shaft")
+            .expect("rectangular steel shaft");
+        assert!((steel_shaft.material.metallic - 0.85).abs() < 1e-3);
+        assert!(built
+            .parts
+            .iter()
+            .any(|p| p.entity_id == "col_rnd" && p.sub_part == "Shaft"));
+        assert!(built
+            .parts
+            .iter()
+            .any(|p| p.entity_id == "col_rnd" && p.sub_part == "BaseTrim"));
+
+        let picker = crate::picking::ScenePicker::from_mesh(&built);
+        let hit = picker.pick_ray(
+            Vec3::new(1.0, -0.8, 1.2),
+            Vec3::new(0.0, 1.0, 0.0),
+            &crate::picking::PickFilter::default(),
+        );
+        let hit = hit.expect("should hit round column");
+        assert_eq!(hit.entity_id, "col_rnd");
+        assert_eq!(hit.entity_kind, "column");
     }
 }

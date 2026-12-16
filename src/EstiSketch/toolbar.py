@@ -91,6 +91,24 @@ def create_toolbar(
     # Secondary flyout groups: (key, icon_name, tooltip, menu_label)
     flyout_specs: list[tuple[str, str, list[tuple[str, str, str, str]]]] = [
         (
+            "structural",
+            "Structural Elements",
+            [
+                (
+                    "add_column",
+                    "add_column",
+                    "Place Column / Post (Shift+P)",
+                    "Column / Post (Shift+P)",
+                ),
+                (
+                    "add_column_array",
+                    "add_column_array",
+                    "Place Columns Along Room Edge (Shift+E)",
+                    "Columns Along Edge (Shift+E)",
+                ),
+            ],
+        ),
+        (
             "interior",
             "Interior & Cabinets Tools",
             [

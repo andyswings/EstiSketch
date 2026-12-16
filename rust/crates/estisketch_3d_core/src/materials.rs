@@ -636,6 +636,83 @@ pub fn wood_furniture_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
     }
 }
 
+/// Architectural / structural column material preset with optional RGB override.
+pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> MaterialDef {
+    let lower = material.trim().to_lowercase();
+    match lower.as_str() {
+        "steel" | "metal" | "iron" => MaterialDef {
+            name: "ColumnSteel".to_string(),
+            base_color: color3(rgb_override, [0.46, 0.51, 0.57]),
+            roughness: 0.32,
+            metallic: 0.85,
+            style: MaterialStyle::Solid,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "concrete" => MaterialDef {
+            name: "ColumnConcrete".to_string(),
+            base_color: color3(rgb_override, [0.66, 0.66, 0.64]),
+            roughness: 0.88,
+            metallic: 0.0,
+            style: MaterialStyle::Concrete,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "brick" => MaterialDef {
+            name: "ColumnBrick".to_string(),
+            base_color: color3(rgb_override, [0.58, 0.29, 0.23]),
+            roughness: 0.85,
+            metallic: 0.0,
+            style: MaterialStyle::Brick,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "stone" => MaterialDef {
+            name: "ColumnStone".to_string(),
+            base_color: color3(rgb_override, [0.58, 0.55, 0.51]),
+            roughness: 0.86,
+            metallic: 0.0,
+            style: MaterialStyle::Stone,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "painted_wood" | "painted" | "white" => MaterialDef {
+            name: "ColumnPaintedWood".to_string(),
+            base_color: color3(rgb_override, [0.93, 0.92, 0.89]),
+            roughness: 0.50,
+            metallic: 0.0,
+            style: MaterialStyle::Solid,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "cedar" => MaterialDef {
+            name: "ColumnCedar".to_string(),
+            base_color: color3(rgb_override, [0.64, 0.38, 0.22]),
+            roughness: 0.68,
+            metallic: 0.0,
+            style: MaterialStyle::Wood,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        _ => MaterialDef {
+            name: "ColumnWood".to_string(),
+            base_color: color3(rgb_override, [0.62, 0.45, 0.29]),
+            roughness: 0.65,
+            metallic: 0.0,
+            style: MaterialStyle::Wood,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
