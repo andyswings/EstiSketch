@@ -7,6 +7,7 @@ from .Canvas.utils import generate_identifier
 from .components import (
     Arc,
     BackgroundImage,
+    Beam,
     Circle,
     Column,
     ColumnConstraint,
@@ -387,6 +388,30 @@ def build_project_xml_tree(
         cc_elem.set("column_b_id", getattr(cc, "column_b_id", ""))
         cc_elem.set("along_offset", str(float(getattr(cc, "along_offset", 24.0))))
         cc_elem.set("perp_offset", str(float(getattr(cc, "perp_offset", 0.0))))
+
+    # Save Beams
+    beams_elem = ET.SubElement(root, "Beams")
+    for beam in getattr(canvas, "beams", []):
+        b_elem = ET.SubElement(beams_elem, "Beam")
+        b_elem.set("identifier", getattr(beam, "identifier", ""))
+        _save_obj_meta(b_elem, beam)
+        b_elem.set("start_x", str(float(beam.start[0])))
+        b_elem.set("start_y", str(float(beam.start[1])))
+        b_elem.set("end_x", str(float(beam.end[0])))
+        b_elem.set("end_y", str(float(beam.end[1])))
+        b_elem.set("width", str(float(getattr(beam, "width", 5.5))))
+        b_elem.set("depth", str(float(getattr(beam, "depth", 11.25))))
+        b_elem.set("elevation", str(float(getattr(beam, "elevation", 84.75))))
+        b_elem.set("beam_type", getattr(beam, "beam_type", "load_bearing"))
+        b_elem.set("material", getattr(beam, "material", "wood"))
+        b_elem.set("profile", getattr(beam, "profile", "rectangular"))
+        b_elem.set("cantilever_start", str(float(getattr(beam, "cantilever_start", 0.0))))
+        b_elem.set("cantilever_end", str(float(getattr(beam, "cantilever_end", 0.0))))
+        b_elem.set("show_label", str(bool(getattr(beam, "show_label", True))))
+        b_elem.set("layer_id", getattr(beam, "layer_id", "") or "")
+        beam_hex = _rgb_to_hex(getattr(beam, "color", None))
+        if beam_hex:
+            b_elem.set("color", beam_hex)
 
     # Save doors. In addition to their properties and attachment ratio, also
     # save a wall reference.
@@ -1821,6 +1846,39 @@ def load_project_xml_root(
             )
             canvas.column_constraints.append(cc)
 
+    # --- Restore Beams ---
+    if hasattr(canvas, "beams"):
+        canvas.beams.clear()
+    else:
+        canvas.beams = []
+    beams_root = root.find("Beams")
+    if beams_root is not None:
+        for b_elem in beams_root.findall("Beam"):
+            beam = Beam(
+                start=(
+                    _get_attr_float(b_elem, "start_x", 0.0),
+                    _get_attr_float(b_elem, "start_y", 0.0),
+                ),
+                end=(
+                    _get_attr_float(b_elem, "end_x", 120.0),
+                    _get_attr_float(b_elem, "end_y", 0.0),
+                ),
+                width=_get_attr_float(b_elem, "width", 5.5),
+                depth=_get_attr_float(b_elem, "depth", 11.25),
+                elevation=_get_attr_float(b_elem, "elevation", 84.75),
+                beam_type=b_elem.get("beam_type", "load_bearing"),
+                material=b_elem.get("material", "wood"),
+                profile=b_elem.get("profile", "rectangular"),
+                cantilever_start=_get_attr_float(b_elem, "cantilever_start", 0.0),
+                cantilever_end=_get_attr_float(b_elem, "cantilever_end", 0.0),
+                color=_hex_to_rgb(b_elem.get("color", "")),
+                show_label=b_elem.get("show_label", "True") == "True",
+                identifier=b_elem.get("identifier", ""),
+                layer_id=b_elem.get("layer_id", "") or "",
+            )
+            _load_obj_meta(b_elem, beam)
+            canvas.beams.append(beam)
+
     # --- Restore Custom 3D Assets ---
     ca_root = root.find("CustomAssets")
     if ca_root is not None:
@@ -1900,6 +1958,7 @@ def load_project_xml_root(
         "fixtures",
         "columns",
         "column_constraints",
+        "beams",
         "custom_assets",
         "blueprints",
         "groups",

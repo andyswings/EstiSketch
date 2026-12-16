@@ -86,6 +86,9 @@ class CanvasGroupMixin:
         for col in getattr(self, "columns", []):
             objects.append(("column", col))
 
+        for beam in getattr(self, "beams", []):
+            objects.append(("beam", beam))
+
         for item in getattr(self, "doors", []):
             objects.append(("door", item[1]))
 
@@ -339,6 +342,11 @@ class CanvasGroupMixin:
             columns = getattr(self, "columns", [])
             if obj in columns:
                 columns.remove(obj)
+                removed = True
+        elif type_name == "beam":
+            beams = getattr(self, "beams", [])
+            if obj in beams:
+                beams.remove(obj)
                 removed = True
 
         return removed
@@ -777,6 +785,11 @@ class CanvasGroupMixin:
                 pts.extend(obj.world_corners())
             else:
                 pts.append((obj.x, obj.y))
+        elif type_name == "beam":
+            if hasattr(obj, "world_corners"):
+                pts.extend(obj.world_corners())
+            else:
+                pts.extend([obj.start, obj.end])
         elif type_name == "polyline":
             pts.extend([obj.start, obj.end])
         elif type_name in ("door", "window"):
@@ -951,6 +964,9 @@ class CanvasGroupMixin:
         elif type_name == "column":
             obj.x += dx
             obj.y += dy
+        elif type_name == "beam":
+            obj.start = (obj.start[0] + dx, obj.start[1] + dy)
+            obj.end = (obj.end[0] + dx, obj.end[1] + dy)
         elif type_name == "polyline":
             obj.start = (obj.start[0] + dx, obj.start[1] + dy)
             obj.end = (obj.end[0] + dx, obj.end[1] + dy)
@@ -1063,6 +1079,9 @@ class CanvasGroupMixin:
         elif type_name == "column":
             obj.x, obj.y = _rotate_point((obj.x, obj.y), cx, cy, cos_a, sin_a)
             obj.rotation = (getattr(obj, "rotation", 0.0) + angle_deg) % 360.0
+        elif type_name == "beam":
+            obj.start = _rotate_point(obj.start, cx, cy, cos_a, sin_a)
+            obj.end = _rotate_point(obj.end, cx, cy, cos_a, sin_a)
         elif type_name == "polyline":
             obj.start = _rotate_point(obj.start, cx, cy, cos_a, sin_a)
             obj.end = _rotate_point(obj.end, cx, cy, cos_a, sin_a)
@@ -1229,6 +1248,19 @@ class CanvasGroupMixin:
                 s_local_y = math.hypot(math.sin(rad) * scale_x, math.cos(rad) * scale_y)
                 obj.width = max(0.5, float(getattr(obj, "width", 5.5)) * s_local_x)
                 obj.depth = max(0.5, float(getattr(obj, "depth", 5.5)) * s_local_y)
+        elif type_name == "beam":
+            obj.start = _scale_point(obj.start, cx, cy, scale_x, scale_y)
+            obj.end = _scale_point(obj.end, cx, cy, scale_x, scale_y)
+            if hasattr(obj, "width"):
+                obj.width = max(1.0, float(getattr(obj, "width", 5.5)) * s_avg)
+            if hasattr(obj, "cantilever_start"):
+                obj.cantilever_start = max(
+                    0.0, float(getattr(obj, "cantilever_start", 0.0)) * s_avg
+                )
+            if hasattr(obj, "cantilever_end"):
+                obj.cantilever_end = max(
+                    0.0, float(getattr(obj, "cantilever_end", 0.0)) * s_avg
+                )
         elif type_name == "polyline":
             obj.start = _scale_point(obj.start, cx, cy, scale_x, scale_y)
             obj.end = _scale_point(obj.end, cx, cy, scale_x, scale_y)

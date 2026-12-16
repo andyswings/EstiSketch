@@ -23,6 +23,8 @@ TOOL_HINTS = {
     "add_column_array": "Click a room edge to place evenly spaced columns | Esc to cancel",
     "select_column": "Drag to move column | Drag rotation handle to rotate | Select 2 columns + door & right-click to center | Delete to remove",
     "column_constraint_created": "Columns linked symmetrically to door — moving either updates the other",
+    "add_beam": "Click beam start support (snaps to columns/walls), then end support | Esc to cancel",
+    "select_beam": "Drag beam to move | Drag endpoint handle to resize/snap | Right-click for cantilever & ceiling options | Delete to remove",
     "add_polyline": "Click to start drawing polyline",
     "add_polyline_active": "Click to add point | Double click or Esc to finish",
     "add_dimension": "Click to start dimension | Double click object to auto-dimension",

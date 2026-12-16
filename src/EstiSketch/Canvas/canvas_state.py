@@ -44,6 +44,7 @@ class CanvasStateMixin:
             "fixtures": getattr(self, "fixtures", []),
             "columns": getattr(self, "columns", []),
             "column_constraints": getattr(self, "column_constraints", []),
+            "beams": getattr(self, "beams", []),
             "polylines": self.polylines,
             "polyline_sets": self.polyline_sets,
             "doors": self.doors,
@@ -91,6 +92,9 @@ class CanvasStateMixin:
         self.fixtures = restored.get("fixtures", [])
         self.columns = restored.get("columns", [])
         self.column_constraints = restored.get("column_constraints", [])
+        self.beams = restored.get("beams", [])
+        if hasattr(self, "_reset_beam_interaction_state"):
+            self._reset_beam_interaction_state()
         self.polylines = restored.get("polylines", [])
         self.polyline_sets = restored.get("polyline_sets", [])
         self.doors = restored.get("doors", [])

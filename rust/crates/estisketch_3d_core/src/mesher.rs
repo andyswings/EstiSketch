@@ -9,13 +9,13 @@ use crate::cabinets::{emit_cabinet_meshes, is_cabinet_like};
 use crate::engine::SceneState;
 use crate::fixtures::emit_procedural_fixture;
 use crate::materials::{
-    ceiling_material, column_material, concrete_material, floor_material, railing_material,
-    roof_material, stair_tread_material, trim_material, wall_finish_material,
+    beam_material, ceiling_material, column_material, concrete_material, floor_material,
+    railing_material, roof_material, stair_tread_material, trim_material, wall_finish_material,
 };
 use crate::mesh::{BuiltSceneMesh, LevelBounds, MeshBuilder, MeshPart, PartFlags};
 use crate::openings::emit_opening_meshes;
 use crate::scene_ir::{
-    ColumnIR, FixtureIR, FooterIR, LevelIR, RimBandIR, RoofIR, RoomIR, StairIR, WallIR,
+    BeamIR, ColumnIR, FixtureIR, FooterIR, LevelIR, RimBandIR, RoofIR, RoomIR, StairIR, WallIR,
     WallSegmentIR,
 };
 use crate::sinks::{fixture_sink_cuts, SinkCut};
@@ -129,6 +129,10 @@ pub fn build_scene_mesh_with_assets(
 
     for col in state.columns.values() {
         emit_column_meshes(col, &mut parts);
+    }
+
+    for beam in state.beams.values() {
+        emit_beam_meshes(beam, &mut parts);
     }
 
     // Custom `.glb` assets from Sketch / Blender sync (graceful beveled box fallback if missing)
@@ -1471,6 +1475,100 @@ fn emit_column_meshes(col: &ColumnIR, parts: &mut Vec<MeshPart>) {
     }
 }
 
+/// Emit procedural 3D beam geometry (rectangular, wide-flange I-beam, or cased box in meters).
+fn emit_beam_meshes(beam: &BeamIR, parts: &mut Vec<MeshPart>) {
+    let p0 = Vec2::new(beam.start_m[0] as f32, beam.start_m[1] as f32);
+    let p1 = Vec2::new(beam.end_m[0] as f32, beam.end_m[1] as f32);
+    let delta = p1 - p0;
+    let span = delta.length();
+    if span <= 1e-4 {
+        return;
+    }
+    let dir = delta / span;
+    let cs = (beam.cantilever_start_m as f32).max(0.0);
+    let ce = (beam.cantilever_end_m as f32).max(0.0);
+    let eff_p0 = p0 - dir * cs;
+    let eff_p1 = p1 + dir * ce;
+    let total_len = (eff_p1 - eff_p0).length();
+    if total_len <= 1e-4 {
+        return;
+    }
+
+    let mid = (eff_p0 + eff_p1) * 0.5;
+    let rot = dir.y.atan2(dir.x);
+    let origin = Vec3::new(mid.x, mid.y, beam.elevation_m as f32);
+    let w = (beam.width_m as f32).max(0.02);
+    let d = (beam.depth_m as f32).max(0.02);
+    let flags = PartFlags::default();
+    let mat = beam_material(&beam.material, beam.color);
+    let profile = beam.profile.as_str();
+
+    let mut body = MeshBuilder::new();
+    if profile == "i_beam" {
+        let flange_t = (d * 0.14).clamp(0.012, 0.035).min(d * 0.4);
+        let web_t = (w * 0.22).clamp(0.010, 0.035).min(w * 0.6);
+        let web_h = (d - 2.0 * flange_t).max(0.01);
+        // Bottom flange
+        body.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, flange_t * 0.5),
+            Vec3::new(total_len, w, flange_t),
+            0.002,
+        );
+        // Top flange
+        body.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, d - flange_t * 0.5),
+            Vec3::new(total_len, w, flange_t),
+            0.002,
+        );
+        // Central web
+        body.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, d * 0.5),
+            Vec3::new(total_len, web_t, web_h),
+            0.001,
+        );
+    } else {
+        body.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, d * 0.5),
+            Vec3::new(total_len, w, d),
+            0.004,
+        );
+    }
+
+    if let Some(p) = body.into_part(&beam.id, "beam", &beam.level_id, "Body", flags, mat) {
+        parts.push(p);
+    }
+
+    if profile == "box" {
+        let mut trim_mb = MeshBuilder::new();
+        let trim_h = (d * 0.08).clamp(0.014, 0.030);
+        trim_mb.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, trim_h * 0.5),
+            Vec3::new(total_len + 0.02, w + 0.024, trim_h),
+            0.003,
+        );
+        if let Some(p) = trim_mb.into_part(
+            &beam.id,
+            "beam",
+            &beam.level_id,
+            "Trim",
+            flags,
+            trim_material(),
+        ) {
+            parts.push(p);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1666,6 +1764,7 @@ mod tests {
                 countertop_color: None,
             }],
             columns: vec![],
+            beams: vec![],
             custom_assets: vec![],
         }
     }
@@ -2514,6 +2613,7 @@ mod tests {
             stairs: vec![],
             fixtures: vec![],
             columns: vec![],
+            beams: vec![],
             custom_assets: vec![],
         };
         let mut state = SceneState::new();
@@ -2597,6 +2697,7 @@ mod tests {
             stairs: vec![],
             fixtures: vec![],
             columns: vec![],
+            beams: vec![],
             custom_assets: vec![],
         };
         let mut state = SceneState::new();
@@ -2982,5 +3083,93 @@ mod tests {
         let hit = hit.expect("should hit round column");
         assert_eq!(hit.entity_id, "col_rnd");
         assert_eq!(hit.entity_kind, "column");
+    }
+
+    #[test]
+    fn emits_rectangular_cantilever_and_steel_i_beams() {
+        let mut scene = rich_scene();
+        scene.walls.clear();
+        scene.openings.clear();
+        scene.rooms.clear();
+        scene.roofs.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.stairs.clear();
+        scene.fixtures.clear();
+        scene.beams = vec![
+            BeamIR {
+                id: "beam_cant".into(),
+                level_id: "lvl_1".into(),
+                start_m: [-1.0, 0.0],
+                end_m: [1.0, 0.0],
+                width_m: 0.14,
+                depth_m: 0.28575,
+                elevation_m: 2.15,
+                beam_type: "cantilever".into(),
+                material: "lvl".into(),
+                profile: "rectangular".into(),
+                cantilever_start_m: 0.25,
+                cantilever_end_m: 0.50,
+                color: None,
+            },
+            BeamIR {
+                id: "beam_steel".into(),
+                level_id: "lvl_1".into(),
+                start_m: [-1.5, 1.5],
+                end_m: [1.5, 1.5],
+                width_m: 0.16,
+                depth_m: 0.30,
+                elevation_m: 2.10,
+                beam_type: "load_bearing".into(),
+                material: "steel".into(),
+                profile: "i_beam".into(),
+                cantilever_start_m: 0.0,
+                cantilever_end_m: 0.0,
+                color: None,
+            },
+        ];
+
+        let mut state = SceneState::new();
+        let summary = state.load_scene(scene).unwrap();
+        assert_eq!(summary.beam_count, 2);
+        let built = build_scene_mesh(&state);
+
+        let cant_part = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "beam_cant" && p.sub_part == "Body")
+            .expect("cantilever beam part");
+        assert_eq!(cant_part.entity_kind, "beam");
+        let min_x = cant_part
+            .vertices
+            .iter()
+            .map(|v| v.pos[0])
+            .fold(f32::INFINITY, f32::min);
+        let max_x = cant_part
+            .vertices
+            .iter()
+            .map(|v| v.pos[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!((min_x - (-1.25)).abs() < 1e-3, "min_x={min_x}");
+        assert!((max_x - 1.50).abs() < 1e-3, "max_x={max_x}");
+
+        let steel_part = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "beam_steel" && p.sub_part == "Body")
+            .expect("steel I-beam part");
+        assert!((steel_part.material.metallic - 0.85).abs() < 1e-3);
+        assert!(steel_part.indices.len() / 3 >= 36);
+
+        let picker = crate::picking::ScenePicker::from_mesh(&built);
+        let hit = picker
+            .pick_ray(
+                Vec3::new(0.0, 0.0, 1.5),
+                Vec3::new(0.0, 0.0, 1.0),
+                &crate::picking::PickFilter::default(),
+            )
+            .expect("should hit beam_cant from below");
+        assert_eq!(hit.entity_id, "beam_cant");
+        assert_eq!(hit.entity_kind, "beam");
     }
 }

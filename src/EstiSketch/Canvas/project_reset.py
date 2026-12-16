@@ -14,7 +14,7 @@ from .utils import generate_identifier
 CONTENT_LIST_ATTRS: tuple[str, ...] = (
     "wall_sets", "walls", "rooms", "doors", "windows", "texts", "dimensions",
     "dimension_chains", "leader_callouts", "polylines", "polyline_sets",
-    "circles", "arcs", "roofs", "stairs", "fixtures", "columns", "column_constraints",
+    "circles", "arcs", "roofs", "stairs", "fixtures", "columns", "column_constraints", "beams",
     "floor_openings", "groups",
     "blueprints", "selected_items", "clipboard", "undo_stack", "redo_stack",
     "current_room_points", "current_opening_points", "dimension_chain_points",
@@ -34,12 +34,15 @@ TRANSIENT_NONE_ATTRS: tuple[str, ...] = (
     "edit_face_guide", "wall_hover_measurements", "active_blueprint",
     "calibrating_blueprint", "column_ghost", "column_array_hover_edge",
     "dragging_column", "dragging_columns", "rotating_column",
+    "beam_start", "beam_preview_end", "beam_snap_label",
+    "editing_beam", "editing_beam_handle",
+    "dragging_beam", "dragging_beams", "beam_drag_start_model",
 )
 
 TRANSIENT_FALSE_ATTRS: tuple[str, ...] = (
     "drawing_wall", "wall_curve_mode", "drawing_polyline", "drawing_dimension",
     "drawing_dimension_chain", "drawing_leader", "drawing_circle", "drawing_arc",
-    "box_selecting",
+    "box_selecting", "drawing_beam",
 )
 
 

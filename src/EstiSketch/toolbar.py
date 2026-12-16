@@ -106,6 +106,12 @@ def create_toolbar(
                     "Place Columns Along Room Edge (Shift+E)",
                     "Columns Along Edge (Shift+E)",
                 ),
+                (
+                    "add_beam",
+                    "add_beam",
+                    "Draw Beam (Shift+B)",
+                    "Beam (Shift+B)",
+                ),
             ],
         ),
         (

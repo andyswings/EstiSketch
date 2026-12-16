@@ -26,6 +26,7 @@ class MultiDragSnapshot:
     opening_vertices: list[tuple[Any, int, Point]] = field(default_factory=list)
     fixtures: list[tuple[Any, float, float]] = field(default_factory=list)
     columns: list[tuple[Any, float, float]] = field(default_factory=list)
+    beams: list[tuple[Any, Point, Point]] = field(default_factory=list)
     polylines: list[tuple[Any, Point, Point]] = field(default_factory=list)
     dimensions: list[tuple[Any, Point, Point]] = field(default_factory=list)
     dimension_chains: list[tuple[Any, list[Point]]] = field(default_factory=list)
@@ -48,6 +49,7 @@ class MultiDragSnapshot:
             self.opening_vertices,
             self.fixtures,
             self.columns,
+            self.beams,
             self.polylines,
             self.dimensions,
             self.dimension_chains,
@@ -216,6 +218,12 @@ def capture_multi_drag_snapshot(
             snap.fixtures.append((obj, float(obj.x), float(obj.y)))
         elif itype == "column":
             snap.columns.append((obj, float(obj.x), float(obj.y)))
+        elif itype == "beam":
+            snap.beams.append((
+                obj,
+                (float(obj.start[0]), float(obj.start[1])),
+                (float(obj.end[0]), float(obj.end[1])),
+            ))
         elif itype == "polyline":
             snap.polylines.append((
                 obj,
@@ -391,6 +399,10 @@ def apply_multi_drag_delta(
     for col, orig_x, orig_y in snapshot.columns:
         col.x = orig_x + dx
         col.y = orig_y + dy
+
+    for beam, orig_start, orig_end in snapshot.beams:
+        beam.start = (orig_start[0] + dx, orig_start[1] + dy)
+        beam.end = (orig_end[0] + dx, orig_end[1] + dy)
 
     if getattr(canvas, "column_constraints", None):
         moved_ids: set[str] = set()

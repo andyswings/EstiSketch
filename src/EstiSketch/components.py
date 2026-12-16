@@ -1045,3 +1045,151 @@ class ColumnConstraint:
     def __post_init__(self) -> None:
         if not self.identifier:
             self.identifier = generate_identifier("col_constraint")
+
+
+BEAM_TYPES: Tuple[Tuple[str, str], ...] = (
+    ("load_bearing", "Load-Bearing"),
+    ("decorative", "Decorative / Faux"),
+    ("cantilever", "Cantilever"),
+    ("header", "Header / Girder"),
+    ("ridge", "Ridge Beam"),
+)
+
+BEAM_MATERIALS: Tuple[Tuple[str, str], ...] = (
+    ("wood", "Timber / Wood"),
+    ("lvl", "LVL / Engineered Wood"),
+    ("glulam", "Glulam"),
+    ("cedar", "Cedar"),
+    ("painted_wood", "Painted Wood"),
+    ("steel", "Steel I-Beam"),
+    ("concrete", "Concrete"),
+)
+
+BEAM_PROFILES: Tuple[Tuple[str, str], ...] = (
+    ("rectangular", "Rectangular"),
+    ("i_beam", "I-Beam / Wide Flange"),
+    ("box", "Box / Cased"),
+)
+
+_VALID_BEAM_TYPES = {key for key, _ in BEAM_TYPES}
+_VALID_BEAM_PROFILES = {key for key, _ in BEAM_PROFILES}
+
+
+@dataclass(eq=False)
+class Beam:
+    """Architectural or structural beam spanning two bearing points in 2D and 3D.
+
+    All dimensional fields (`start`, `end`, `width`, `depth`, `elevation`,
+    `cantilever_start`, `cantilever_end`) are in **inches** in Y-down 2D
+    model coordinates and vertical elevation above the owning level floor.
+    """
+
+    start: Tuple[float, float] = (0.0, 0.0)
+    end: Tuple[float, float] = (120.0, 0.0)
+    width: float = 5.5
+    depth: float = 11.25
+    elevation: float = 84.75
+    beam_type: str = "load_bearing"
+    material: str = "wood"
+    profile: str = "rectangular"
+    cantilever_start: float = 0.0
+    cantilever_end: float = 0.0
+    color: Optional[Tuple[float, float, float]] = None
+    show_label: bool = True
+    identifier: str = ""
+    layer_id: str = ""
+    visible: bool = True
+    locked: bool = False
+    custom_name: str = ""
+    comment: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.identifier:
+            self.identifier = generate_identifier("beam")
+        self.start = (float(self.start[0]), float(self.start[1]))
+        self.end = (float(self.end[0]), float(self.end[1]))
+        self.width = max(1.0, float(self.width))
+        self.depth = max(1.0, float(self.depth))
+        self.elevation = float(self.elevation)
+        norm_type = str(self.beam_type or "load_bearing").strip().lower()
+        self.beam_type = norm_type if norm_type in _VALID_BEAM_TYPES else "load_bearing"
+        self.material = str(self.material or "wood").strip().lower() or "wood"
+        norm_profile = str(self.profile or "rectangular").strip().lower()
+        self.profile = norm_profile if norm_profile in _VALID_BEAM_PROFILES else "rectangular"
+        self.cantilever_start = max(0.0, float(self.cantilever_start))
+        self.cantilever_end = max(0.0, float(self.cantilever_end))
+        self.show_label = bool(self.show_label)
+
+    @property
+    def span_length(self) -> float:
+        """Return distance between bearing ``start`` and ``end`` points in inches."""
+        return math.hypot(self.end[0] - self.start[0], self.end[1] - self.start[1])
+
+    @property
+    def total_length(self) -> float:
+        """Return total length including start and end cantilevers in inches."""
+        return (
+            self.span_length
+            + max(0.0, float(self.cantilever_start))
+            + max(0.0, float(self.cantilever_end))
+        )
+
+    @property
+    def top_elevation(self) -> float:
+        """Return top-of-beam elevation above level floor in inches."""
+        return float(self.elevation) + float(self.depth)
+
+    def effective_endpoints(self) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+        """Return ``(eff_start, eff_end)`` extended by cantilevers in inches."""
+        dx = self.end[0] - self.start[0]
+        dy = self.end[1] - self.start[1]
+        span = math.hypot(dx, dy)
+        if span <= 1e-6:
+            return (self.start, self.end)
+        ux = dx / span
+        uy = dy / span
+        cs = max(0.0, float(self.cantilever_start))
+        ce = max(0.0, float(self.cantilever_end))
+        eff_start = (self.start[0] - ux * cs, self.start[1] - uy * cs)
+        eff_end = (self.end[0] + ux * ce, self.end[1] + uy * ce)
+        return (eff_start, eff_end)
+
+    def world_corners(self) -> List[Tuple[float, float]]:
+        """Return 4 bounding corners ``(x, y)`` of the effective beam in inches."""
+        eff_start, eff_end = self.effective_endpoints()
+        dx = self.end[0] - self.start[0]
+        dy = self.end[1] - self.start[1]
+        span = math.hypot(dx, dy)
+        if span <= 1e-6:
+            ux, uy = 1.0, 0.0
+        else:
+            ux, uy = dx / span, dy / span
+        nx, ny = -uy, ux
+        hw = float(self.width) / 2.0
+        return [
+            (eff_start[0] + nx * hw, eff_start[1] + ny * hw),
+            (eff_end[0] + nx * hw, eff_end[1] + ny * hw),
+            (eff_end[0] - nx * hw, eff_end[1] - ny * hw),
+            (eff_start[0] - nx * hw, eff_start[1] - ny * hw),
+        ]
+
+    def point_inside(self, px: float, py: float, tolerance: float = 0.0) -> bool:
+        """Return True if model point ``(px, py)`` falls inside this beam's footprint."""
+        dx = self.end[0] - self.start[0]
+        dy = self.end[1] - self.start[1]
+        span = math.hypot(dx, dy)
+        if span <= 1e-6:
+            return math.hypot(px - self.start[0], py - self.start[1]) <= (
+                float(self.width) / 2.0 + float(tolerance)
+            )
+        ux, uy = dx / span, dy / span
+        nx, ny = -uy, ux
+        rx = float(px) - self.start[0]
+        ry = float(py) - self.start[1]
+        u = rx * ux + ry * uy
+        v = rx * nx + ry * ny
+        tol = float(tolerance)
+        u_min = -max(0.0, float(self.cantilever_start)) - tol
+        u_max = span + max(0.0, float(self.cantilever_end)) + tol
+        hw = float(self.width) / 2.0 + tol
+        return u_min <= u <= u_max and -hw <= v <= hw

@@ -21,6 +21,7 @@ EXPECTED_TABS = [
     "floor_opening",
     "fixture",
     "column",
+    "beam",
     "text",
     "dimension",
     "dimension_chain",

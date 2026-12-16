@@ -1390,6 +1390,36 @@ class EditEventsMixin:
             self.queue_draw()
             return
 
+        if getattr(self, "editing_beam", None) and getattr(self, "editing_beam_handle", None):
+            beam = self.editing_beam
+            pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+            cur_x = self.drag_start_x + offset_x if hasattr(self, "drag_start_x") else offset_x
+            cur_y = self.drag_start_y + offset_y if hasattr(self, "drag_start_y") else offset_y
+            new_x, new_y = self.device_to_model(cur_x, cur_y, pixels_per_inch)
+            other_pt = beam.end if self.editing_beam_handle == "start" else beam.start
+            if hasattr(self, "_snap_beam_point"):
+                (new_x, new_y), _ = self._snap_beam_point(new_x, new_y, ref_start=other_pt)
+            if math.hypot(new_x - other_pt[0], new_y - other_pt[1]) >= 1.0:
+                if self.editing_beam_handle == "start":
+                    beam.start = (new_x, new_y)
+                else:
+                    beam.end = (new_x, new_y)
+            self.queue_draw()
+            return
+
+        if getattr(self, "dragging_beams", None) and getattr(self, "beam_drag_start_model", None):
+            pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+            cur_x = self.drag_start_x + offset_x
+            cur_y = self.drag_start_y + offset_y
+            cur_model = self.device_to_model(cur_x, cur_y, pixels_per_inch)
+            dx = cur_model[0] - self.beam_drag_start_model[0]
+            dy = cur_model[1] - self.beam_drag_start_model[1]
+            for beam, orig_start, orig_end in self.dragging_beams:
+                beam.start = (orig_start[0] + dx, orig_start[1] + dy)
+                beam.end = (orig_end[0] + dx, orig_end[1] + dy)
+            self.queue_draw()
+            return
+
         # Handle polyline endpoint editing
         if getattr(
                 self,

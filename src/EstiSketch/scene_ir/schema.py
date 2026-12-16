@@ -269,6 +269,25 @@ class ColumnIR:
 
 
 @dataclass
+class BeamIR:
+    """3D architectural or structural beam (meters, world Z-up elevation)."""
+
+    id: str
+    level_id: str
+    start_m: Point2D
+    end_m: Point2D
+    width_m: float
+    depth_m: float
+    elevation_m: float
+    beam_type: str
+    material: str
+    profile: str
+    cantilever_start_m: float = 0.0
+    cantilever_end_m: float = 0.0
+    color: RgbColor | None = None
+
+
+@dataclass
 class CustomAssetIR:
     """Reference to an external custom 3D asset (meters/radians)."""
 
@@ -296,6 +315,7 @@ class SceneIR:
     stairs: list[StairIR] = field(default_factory=list)
     fixtures: list[FixtureIR] = field(default_factory=list)
     columns: list[ColumnIR] = field(default_factory=list)
+    beams: list[BeamIR] = field(default_factory=list)
     custom_assets: list[CustomAssetIR] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
@@ -325,6 +345,7 @@ class SceneDeltaIR:
     stairs: list[StairIR] = field(default_factory=list)
     fixtures: list[FixtureIR] = field(default_factory=list)
     columns: list[ColumnIR] = field(default_factory=list)
+    beams: list[BeamIR] = field(default_factory=list)
     custom_assets: list[CustomAssetIR] = field(default_factory=list)
     removed_ids: list[str] = field(default_factory=list)
 

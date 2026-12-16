@@ -291,6 +291,26 @@ class ParsedColumn:
 
 
 @dataclass
+class ParsedBeam:
+    """Architectural or structural beam parsed from an EstiSketch project."""
+
+    identifier: str
+    level_id: str
+    layer_id: str
+    start: Point2D  # inches
+    end: Point2D  # inches
+    width: float  # inches
+    depth: float  # inches
+    elevation: float  # inches above level floor
+    beam_type: str
+    material: str
+    profile: str
+    cantilever_start: float = 0.0  # inches
+    cantilever_end: float = 0.0  # inches
+    color: RgbColor | None = None
+
+
+@dataclass
 class ParsedCustomAsset:
     """Pure-Python representation of a custom `.glb` asset placed in inches."""
 
@@ -319,6 +339,7 @@ class ParsedProject:
     floor_openings: list[ParsedFloorOpening] = field(default_factory=list)
     fixtures: list[ParsedFixture] = field(default_factory=list)
     columns: list[ParsedColumn] = field(default_factory=list)
+    beams: list[ParsedBeam] = field(default_factory=list)
     custom_assets: list[ParsedCustomAsset] = field(default_factory=list)
     cut_lower_ceiling_under_stairs: bool = False
     north_angle: float = 0.0  # degrees
@@ -946,6 +967,34 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                 )
             )
 
+    beams: list[ParsedBeam] = []
+    beams_elem = root.find("Beams")
+    if beams_elem is not None:
+        for b_idx, b_el in enumerate(beams_elem.findall("Beam")):
+            if not _is_visible(b_el):
+                continue
+            layer_id = b_el.get("layer_id", "") or ""
+            beams.append(
+                ParsedBeam(
+                    identifier=b_el.get("identifier", "") or f"beam_{b_idx}",
+                    level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                    layer_id=layer_id,
+                    start=(_attr_float(b_el, "start_x", 0.0), _attr_float(b_el, "start_y", 0.0)),
+                    end=(_attr_float(b_el, "end_x", 120.0), _attr_float(b_el, "end_y", 0.0)),
+                    width=max(1.0, _attr_float(b_el, "width", 5.5)),
+                    depth=max(1.0, _attr_float(b_el, "depth", 11.25)),
+                    elevation=_attr_float(b_el, "elevation", 84.75),
+                    beam_type=(
+                        b_el.get("beam_type", "load_bearing") or "load_bearing"
+                    ).strip().lower(),
+                    material=(b_el.get("material", "wood") or "wood").strip().lower(),
+                    profile=(b_el.get("profile", "rectangular") or "rectangular").strip().lower(),
+                    cantilever_start=max(0.0, _attr_float(b_el, "cantilever_start", 0.0)),
+                    cantilever_end=max(0.0, _attr_float(b_el, "cantilever_end", 0.0)),
+                    color=_parse_hex_rgb(b_el.get("color", "")),
+                )
+            )
+
     custom_assets_el = root.find("CustomAssets")
     custom_assets: list[ParsedCustomAsset] = []
     if custom_assets_el is not None:
@@ -986,6 +1035,7 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
         floor_openings=floor_openings,
         fixtures=fixtures,
         columns=columns,
+        beams=beams,
         custom_assets=custom_assets,
         cut_lower_ceiling_under_stairs=cut_lower,
         north_angle=north_angle,
@@ -1431,6 +1481,38 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
             )
         )
 
+    beams: list[ParsedBeam] = []
+    for b_idx, beam in enumerate(_iter_seq(getattr(canvas, "beams", []))):
+        if not _coerce_bool(getattr(beam, "visible", True), True):
+            continue
+        layer_id = _coerce_str(getattr(beam, "layer_id", ""))
+        b_start = getattr(beam, "start", (0.0, 0.0))
+        b_end = getattr(beam, "end", (120.0, 0.0))
+        beams.append(
+            ParsedBeam(
+                identifier=_coerce_str(getattr(beam, "identifier", "")) or f"beam_{b_idx}",
+                level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                layer_id=layer_id,
+                start=(_coerce_float(b_start[0], 0.0), _coerce_float(b_start[1], 0.0)),
+                end=(_coerce_float(b_end[0], 120.0), _coerce_float(b_end[1], 0.0)),
+                width=max(1.0, _coerce_float(getattr(beam, "width", 5.5), 5.5)),
+                depth=max(1.0, _coerce_float(getattr(beam, "depth", 11.25), 11.25)),
+                elevation=_coerce_float(getattr(beam, "elevation", 84.75), 84.75),
+                beam_type=(
+                    _coerce_str(getattr(beam, "beam_type", "load_bearing")) or "load_bearing"
+                ).lower(),
+                material=(_coerce_str(getattr(beam, "material", "wood")) or "wood").lower(),
+                profile=(
+                    _coerce_str(getattr(beam, "profile", "rectangular")) or "rectangular"
+                ).lower(),
+                cantilever_start=max(
+                    0.0, _coerce_float(getattr(beam, "cantilever_start", 0.0), 0.0)
+                ),
+                cantilever_end=max(0.0, _coerce_float(getattr(beam, "cantilever_end", 0.0), 0.0)),
+                color=_coerce_rgb(getattr(beam, "color", None)),
+            )
+        )
+
     raw_custom = _iter_seq(getattr(canvas, "custom_assets", []))
     custom_assets: list[ParsedCustomAsset] = []
     if raw_custom:
@@ -1482,6 +1564,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
         floor_openings=floor_openings,
         fixtures=fixtures,
         columns=columns,
+        beams=beams,
         custom_assets=custom_assets,
         cut_lower_ceiling_under_stairs=cut_lower,
         north_angle=north_angle,

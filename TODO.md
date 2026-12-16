@@ -16,7 +16,7 @@
 
 - [ ] Light Multi-Family Mode (1–4 units: duplexes, triplexes, quadplexes with unit tagging and mirrored/linked unit layouts in core 2D/3D/plugin API).
 - [x] Columns/Posts (rectangular, round, square) (Select an edge of a room and specify approximate spacing or number of posts/columns to auto-draw with even spacing; each post remains independently editable for location/size, plus constraints such as centering two posts on a door so moving one or the door moves the other automatically).
-- [ ] Beams (load bearing, decorative, cantilever, etc.; specify material and dimensions in 2D/3D).
+- [x] Beams (load bearing, decorative, cantilever, etc.; specify material and dimensions in 2D/3D).
 - [ ] Ceiling types (per-room dropped, vaulted, cathedral 3D geometry & UI; `cathedral` and angled walls already exist).
 - [ ] Railings/Guardrails (standalone deck, porch, and balcony guardrails; all stair railings in 2D/3D already complete).
 - [ ] Electrical symbols (outlets, switches, lights, panels).
@@ -136,6 +136,15 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+### Stage 3 Feature: Structural & Decorative Beams (2026-12-16)
+
+- [x] **Added end-to-end 2D/3D Beams (`load_bearing`, `decorative`, `cantilever`, `header`, `ridge`) across canvas, UI, XML persistence, SceneIR, Rust 3D meshing, and 3D editor**:
+  - Added `Beam`, `BEAM_TYPES`, `BEAM_MATERIALS` (`wood`, `lvl`, `glulam`, `cedar`, `painted_wood`, `steel`, `concrete`), and `BEAM_PROFILES` (`rectangular`, `i_beam`, `box`) in `src/EstiSketch/components.py`, plus headless span/cantilever/hit-test, column/wall support snapping, and callout formatting in `src/EstiSketch/geometry/beams.py`.
+  - Added 2D architectural dashed beam rendering, centerlines, cantilever bearing ticks, upright callouts, live placement previews, and endpoint selection handles in `src/EstiSketch/Canvas/render_beams.py` and `src/EstiSketch/Canvas/canvas_draw.py`.
+  - Added 2-click `add_beam` drawing tool, endpoint handle drag-resizing with column/wall snapping, body drag, undo/redo, multi-move, object groups, and context actions (`Flip Cantilevers / Ends`, `Flush Beam to Ceiling`) across `src/EstiSketch/Canvas/{events_beam.py,canvas_area.py,canvas_events.py,canvas_state.py,canvas_tool.py,canvas_groups.py,events_edit.py,events_selection.py,multi_move.py,project_reset.py}`.
+  - Added `BeamPropertiesWidget` (`src/EstiSketch/Dialogs/properties_beam.py`), `"beam"` tab & filter in `Dialogs/properties_dock.py` and `Dialogs/layers_panel.py`, 48×48 icon `src/EstiSketch/Icons/add_beam.png`, `"structural"` toolbar flyout item (`src/EstiSketch/toolbar.py`), shortcut `Shift+B` and `Esc` cancel in `src/EstiSketch/main.py`, and hints in `src/EstiSketch/Resources/tool_hints.py`.
+  - Added backwards-compatible XML `<Beams>` persistence in `src/EstiSketch/project_io.py`, diagnostics in `src/EstiSketch/bug_report.py`, `ParsedBeam`/`BeamIR` conversion and delta diffing in `src/EstiSketch/scene_ir/{parsed.py,schema.py,solvers.py,builder.py}`, Rust procedural 3D rectangular, cantilever, cased box, and wide-flange steel I-beam meshing in `rust/crates/estisketch_3d_core/src/{scene_ir.rs,engine.rs,materials.rs,mesher.rs,assets.rs}`, and 3D drag/elevation/paint/eyedropper support in `src/EstiSketch/View3D/editor.py` (`tests/test_beams.py`, `tests/test_properties_dock_tabs.py`).
 
 ### Bug Fix: Portable Linux AppImage & `.deb` GLIBC Compatibility (2026-12-16)
 

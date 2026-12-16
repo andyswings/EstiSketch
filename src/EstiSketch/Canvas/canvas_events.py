@@ -62,7 +62,7 @@ class CanvasEventsMixin:
             "add_polyline", "add_dimension", "add_dimension_chain", "add_leader", "add_text", 
             "add_circle", "add_arc", "add_stair", "design_roof", "add_roof_line",
             "add_fixture", "add_kitchen_layout", "draw_cabinet_run",
-            "add_column", "add_column_array",
+            "add_column", "add_column_array", "add_beam",
         ]
         
         if self.tool_mode in creating_tools:
@@ -138,6 +138,8 @@ class CanvasEventsMixin:
             self._handle_column_click(n_press, x, y)
         elif self.tool_mode == "add_column_array":
             self._handle_column_array_click(n_press, x, y)
+        elif self.tool_mode == "add_beam":
+            self._handle_beam_click(n_press, x, y)
         elif self.tool_mode == "calibrate_blueprint":
             self._handle_calibration_click(n_press, x, y)
 
@@ -477,6 +479,21 @@ class CanvasEventsMixin:
                         pass
                     return
 
+        if len(self.selected_items) == 1 and self.selected_items[0].get("type") == "beam":
+            beam = self.selected_items[0]["object"]
+            can_edit_beam = all((
+                not self.is_object_on_locked_layer(beam),
+                not in_group_fn(beam),
+                hasattr(self, "_hit_test_beam_handle"),
+            ))
+            if can_edit_beam:
+                handle_name = self._hit_test_beam_handle(beam, x, y, T)
+                if handle_name is not None:
+                    self.editing_beam = beam
+                    self.editing_beam_handle = handle_name
+                    self.box_select_start = beam.start if handle_name == "start" else beam.end
+                    return
+
         # If no handle was pressed, proceed with normal click selection
         self._handle_pointer_click(gesture, n_press, x, y)
 
@@ -780,6 +797,8 @@ class CanvasEventsMixin:
             self._handle_column_motion(x, y)
         elif self.tool_mode == "add_column_array":
             self._handle_column_array_motion(x, y)
+        elif self.tool_mode == "add_beam":
+            self._handle_beam_motion(x, y)
         elif self.tool_mode == "add_roof_line":
             self._handle_roof_line_motion(x, y)
         elif self.tool_mode == "calibrate_blueprint":

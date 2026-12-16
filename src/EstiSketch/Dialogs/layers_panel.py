@@ -163,6 +163,7 @@ class LayersPanel(Gtk.Box):
             ("Floor Openings", "floor_opening"),
             ("Fixtures & Cabinets", "fixture"),
             ("Columns / Posts", "column"),
+            ("Beams", "beam"),
             ("Doors", "door"),
             ("Windows", "window"),
             ("Stairs", "stair"),
@@ -1448,6 +1449,10 @@ class LayersPanel(Gtk.Box):
             if shape == "round":
                 return f'Column (Round {w:.1f}"Ø)'
             return f'Column ({shape.title()} {w:.1f}"×{d:.1f}")'
+
+        elif type_name == "beam":
+            from ..geometry.beams import format_beam_callout
+            return f"Beam - {format_beam_callout(obj)}"
 
         elif type_name == "door":
             width = getattr(obj, 'width', 36)

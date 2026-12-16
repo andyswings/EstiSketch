@@ -20,6 +20,7 @@ from .parsed import (
     parse_estisketch_xml,
 )
 from .schema import (
+    BeamIR,
     ColumnIR,
     CustomAssetIR,
     FixtureIR,
@@ -777,6 +778,29 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             )
         )
 
+    beams_ir: list[BeamIR] = []
+    for beam in getattr(work, "beams", []):
+        lvl = level_by_id.get(beam.level_id, default_level)
+        sx_m, sy_m = inches_to_blender_xy(beam.start[0], beam.start[1], cx, cy)
+        ex_m, ey_m = inches_to_blender_xy(beam.end[0], beam.end[1], cx, cy)
+        beams_ir.append(
+            BeamIR(
+                id=beam.identifier,
+                level_id=lvl.id,
+                start_m=(sx_m, sy_m),
+                end_m=(ex_m, ey_m),
+                width_m=beam.width * INCH_TO_M,
+                depth_m=beam.depth * INCH_TO_M,
+                elevation_m=(lvl.elevation + beam.elevation) * INCH_TO_M,
+                beam_type=beam.beam_type,
+                material=beam.material,
+                profile=beam.profile,
+                cantilever_start_m=beam.cantilever_start * INCH_TO_M,
+                cantilever_end_m=beam.cantilever_end * INCH_TO_M,
+                color=beam.color,
+            )
+        )
+
     custom_assets_ir: list[CustomAssetIR] = []
     for ca in work.custom_assets:
         xm, ym = inches_to_blender_xy(ca.x, ca.y, cx, cy)
@@ -804,6 +828,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
         stairs=stairs_ir,
         fixtures=fixtures_ir,
         columns=columns_ir,
+        beams=beams_ir,
         custom_assets=custom_assets_ir,
     )
 
@@ -844,6 +869,7 @@ def diff_scene_ir(prev: SceneIR, curr: SceneIR) -> SceneDeltaIR:
         stairs=_diff_entity_list(prev.stairs, curr.stairs, removed_ids),
         fixtures=_diff_entity_list(prev.fixtures, curr.fixtures, removed_ids),
         columns=_diff_entity_list(prev.columns, curr.columns, removed_ids),
+        beams=_diff_entity_list(prev.beams, curr.beams, removed_ids),
         custom_assets=_diff_entity_list(prev.custom_assets, curr.custom_assets, removed_ids),
         removed_ids=sorted(set(removed_ids)),
     )

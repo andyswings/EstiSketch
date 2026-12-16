@@ -650,7 +650,7 @@ class EstimatorApp(Gtk.Application):
             "pointer", "draw_walls", "draw_rooms", "add_floor_opening",
             "add_doors", "add_windows", "add_polyline", "add_dimension",
             "add_text", "add_stair", "add_fixture", "add_kitchen_layout",
-            "draw_cabinet_run", "add_column", "add_column_array",
+            "draw_cabinet_run", "add_column", "add_column_array", "add_beam",
             "panning", "add_dimension_chain",
             "add_leader", "design_roof", "add_roof_line", "add_arc", "add_circle",
         ]
@@ -770,6 +770,9 @@ class EstimatorApp(Gtk.Application):
         def on_add_column_array_toggled(toggle_button):
             on_btn_toggled("add_column_array", toggle_button, TOGGLE_BTNS)
 
+        def on_add_beam_toggled(toggle_button):
+            on_btn_toggled("add_beam", toggle_button, TOGGLE_BTNS)
+
         def on_add_roof_line_toggled(toggle_button):
             on_btn_toggled("add_roof_line", toggle_button, TOGGLE_BTNS)
 
@@ -801,6 +804,7 @@ class EstimatorApp(Gtk.Application):
             "draw_cabinet_run": on_draw_cabinet_run_toggled,
             "add_column": on_add_column_toggled,
             "add_column_array": on_add_column_array_toggled,
+            "add_beam": on_add_beam_toggled,
             "add_roof_line": on_add_roof_line_toggled,
         }
 
@@ -1295,6 +1299,13 @@ class EstimatorApp(Gtk.Application):
                     self.canvas.update_hint(TOOL_HINTS.get(self.canvas.tool_mode, ""))
                     self.canvas.queue_draw()
                     return True
+                elif self.canvas.tool_mode == "add_beam" and getattr(self.canvas, "drawing_beam", False):
+                    if hasattr(self.canvas, "_reset_beam_interaction_state"):
+                        self.canvas._reset_beam_interaction_state()
+                    from EstiSketch.Resources.tool_hints import TOOL_HINTS
+                    self.canvas.update_hint(TOOL_HINTS.get("add_beam", ""))
+                    self.canvas.queue_draw()
+                    return True
                 elif self.canvas.tool_mode == "add_stair" and getattr(self.canvas, "action_state", "idle") != "idle":
                     self.canvas.temp_object = None
                     self.canvas.temp_start_point = None
@@ -1406,6 +1417,9 @@ class EstimatorApp(Gtk.Application):
                  return True
             elif keyname == "e":
                  self.tool_buttons["add_column_array"].set_active(True)
+                 return True
+            elif keyname == "b":
+                 self.tool_buttons["add_beam"].set_active(True)
                  return True
             elif keyname == "c":
                 if self.canvas.tool_mode == "draw_walls" and self.canvas.drawing_wall and self.canvas.walls:

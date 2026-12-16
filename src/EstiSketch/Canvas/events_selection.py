@@ -1201,7 +1201,7 @@ class CanvasSelectionMixin:
                     self.update_hint("Click to select stair")
                     break
 
-        # Check for click inside columns / posts before fixtures and rooms
+        # Check for click inside columns / posts before beams, fixtures, and rooms
         if selected_item is None:
             model_pt = self.device_to_model(x, y, pixels_per_inch)
             mx, my = model_pt
@@ -1211,6 +1211,18 @@ class CanvasSelectionMixin:
                     continue
                 if hasattr(col, "point_inside") and col.point_inside(mx, my, tolerance=col_tol):
                     selected_item = {"type": "column", "object": col}
+                    break
+
+        # Check for click inside beams before fixtures and rooms
+        if selected_item is None:
+            model_pt = self.device_to_model(x, y, pixels_per_inch)
+            mx, my = model_pt
+            beam_tol = max(3.0, 6.0 / max(0.1, T))
+            for beam in getattr(self, "beams", []):
+                if self.is_object_on_locked_layer(beam) or not self.is_object_on_visible_layer(beam):
+                    continue
+                if hasattr(beam, "point_inside") and beam.point_inside(mx, my, tolerance=beam_tol):
+                    selected_item = {"type": "beam", "object": beam}
                     break
 
         # Check for click inside fixture / cabinet / appliance (upper/countertop first) before floor openings and rooms
@@ -1354,6 +1366,13 @@ class CanvasSelectionMixin:
                           "Drag to move column | R/handle to rotate | Delete to remove",
                       )
                   )
+             elif selected_item["type"] == "beam":
+                  self.update_hint(
+                      TOOL_HINTS.get(
+                          "select_beam",
+                          "Drag beam to move | Drag endpoint handle to resize/snap | Delete to remove",
+                      )
+                  )
              else:
                   self.update_hint(TOOL_HINTS["select_object"])
         elif not selected_item:
@@ -1429,6 +1448,7 @@ class CanvasSelectionMixin:
            (getattr(self, "editing_arc", None) and getattr(self, "editing_arc_handle", None)) or \
            (getattr(self, "editing_roof_line", None) and getattr(self, "editing_roof_line_handle", None)) or \
            (getattr(self, "editing_polyline", None) and getattr(self, "editing_polyline_handle", None)) or \
+           (getattr(self, "editing_beam", None) and getattr(self, "editing_beam_handle", None)) or \
            (getattr(self, "editing_stair", None) and getattr(self, "editing_stair_handle", None)) or \
            (getattr(self, "editing_dimension_chain", None) and getattr(self, "editing_dimension_chain_handle", None)) or \
            (getattr(self, "editing_leader", None) and getattr(self, "editing_leader_handle", None)):
@@ -1528,6 +1548,7 @@ class CanvasSelectionMixin:
                     {"polyline"},
                     {"fixture"},
                     {"column"},
+                    {"beam"},
                 )
                 if len(self.selected_items) > 1 and sel_types not in homogeneous_existing:
                     from .multi_move import capture_multi_drag_snapshot
@@ -1890,6 +1911,23 @@ class CanvasSelectionMixin:
                         self.drag_start_y = start_y
                         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
                         self.column_drag_start_model = self.device_to_model(start_x, start_y, pixels_per_inch)
+                        self.box_selecting = False
+
+                elif item["type"] == "beam" and not getattr(self, "dragging_door_window", None) and not getattr(self, "dragging_wall", None) and not getattr(self, "dragging_vertices", None) and not getattr(self, "dragging_room", None) and not getattr(self, "dragging_floor_opening", None) and not getattr(self, "dragging_opening_vertices", None) and not getattr(self, "dragging_fixture", None) and not getattr(self, "dragging_fixtures", None) and not getattr(self, "dragging_column", None) and not getattr(self, "dragging_columns", None) and not getattr(self, "dragging_beams", None) and not getattr(self, "editing_beam", None):
+                    sel_beams = [
+                        it["object"]
+                        for it in self.selected_items
+                        if it.get("type") == "beam" and not self.is_object_on_locked_layer(it["object"])
+                    ]
+                    if sel_beams:
+                        self.dragging_beams = [
+                            (b, (float(b.start[0]), float(b.start[1])), (float(b.end[0]), float(b.end[1])))
+                            for b in sel_beams
+                        ]
+                        self.drag_start_x = start_x
+                        self.drag_start_y = start_y
+                        pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+                        self.beam_drag_start_model = self.device_to_model(start_x, start_y, pixels_per_inch)
                         self.box_selecting = False
 
                 # Check for circle dragging
@@ -2353,6 +2391,19 @@ class CanvasSelectionMixin:
             self.queue_draw()
             return
 
+        if getattr(self, "editing_beam", None) or getattr(self, "dragging_beams", None):
+            self.editing_beam = None
+            self.editing_beam_handle = None
+            self.dragging_beam = None
+            self.dragging_beams = None
+            self.beam_drag_start_model = None
+            if moved_drag:
+                self.save_state()
+                self.emit("selection-changed", self.selected_items)
+                self.emit("content-changed")
+            self.queue_draw()
+            return
+
         if getattr(self, "dragging_floor_opening", None):
             self.dragging_floor_opening = None
             self.dragging_floor_opening_original_points = None
@@ -2500,6 +2551,14 @@ class CanvasSelectionMixin:
                 if hasattr(col, "world_corners"):
                     if any((x1 <= pt[0] <= x2) and (y1 <= pt[1] <= y2) for pt in col.world_corners()):
                         new_selection.append({"type": "column", "object": col})
+
+            for beam in getattr(self, "beams", []):
+                if self.is_object_on_locked_layer(beam) or not self.is_object_on_visible_layer(beam):
+                    continue
+                if hasattr(beam, "world_corners"):
+                    pts_to_check = list(beam.world_corners()) + [beam.start, beam.end]
+                    if any((x1 <= pt[0] <= x2) and (y1 <= pt[1] <= y2) for pt in pts_to_check):
+                        new_selection.append({"type": "beam", "object": beam})
 
             for room in self.rooms:
                 if self.is_object_on_locked_layer(
@@ -3056,6 +3115,9 @@ class CanvasSelectionMixin:
         selected_columns = [
             item for item in self.selected_items
             if item.get("type") == "column" and not is_sel_grouped(item)]
+        selected_beams = [
+            item for item in self.selected_items
+            if item.get("type") == "beam" and not is_sel_grouped(item)]
         selected_stairs = [
             item for item in self.selected_items
             if item.get("type") == "stair" and not is_sel_grouped(item)]
@@ -3836,6 +3898,43 @@ class CanvasSelectionMixin:
             )
             box.append(del_col_btn)
 
+        if selected_beams:
+            beam_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            box.append(beam_sep)
+
+            if hasattr(self, "flip_selected_beam_cantilevers"):
+                flip_beam_btn = Gtk.Button(label="Flip Cantilevers / Ends")
+                flip_beam_btn.connect(
+                    "clicked",
+                    lambda _b: (
+                        self.flip_selected_beam_cantilevers(),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(flip_beam_btn)
+
+            if hasattr(self, "align_selected_beams_to_ceiling"):
+                ceil_beam_btn = Gtk.Button(label="Flush Beam to Ceiling")
+                ceil_beam_btn.connect(
+                    "clicked",
+                    lambda _b: (
+                        self.align_selected_beams_to_ceiling(),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(ceil_beam_btn)
+
+            del_beam_btn = Gtk.Button(label="Delete Selected")
+            del_beam_btn.connect(
+                "clicked",
+                lambda _b: (
+                    self.delete_selected(),
+                    self.save_state(),
+                    parent_popover.popdown(),
+                ),
+            )
+            box.append(del_beam_btn)
+
         if selected_stairs:
             stair_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
             box.append(stair_sep)
@@ -4540,13 +4639,20 @@ class CanvasSelectionMixin:
                 if math.hypot(click_pt[0] - wc[0], click_pt[1] - wc[1]) < fixed_threshold * 2:
                     _add_candidate({"type": "window", "object": window_item})
 
-        # 2. Columns & Fixtures (upper/countertop first)
+        # 2. Columns, Beams & Fixtures (upper/countertop first)
         col_tol = 4.0 / max(0.1, T)
         for col in getattr(self, "columns", []):
             if self.is_object_on_locked_layer(col) or not self.is_object_on_visible_layer(col):
                 continue
             if hasattr(col, "point_inside") and col.point_inside(mx, my, tolerance=col_tol):
                 _add_candidate({"type": "column", "object": col})
+
+        beam_tol = max(3.0, 6.0 / max(0.1, T))
+        for beam in getattr(self, "beams", []):
+            if self.is_object_on_locked_layer(beam) or not self.is_object_on_visible_layer(beam):
+                continue
+            if hasattr(beam, "point_inside") and beam.point_inside(mx, my, tolerance=beam_tol):
+                _add_candidate({"type": "beam", "object": beam})
 
         ordered_fixtures = sorted(
             getattr(self, "fixtures", []),
@@ -4762,6 +4868,9 @@ class CanvasSelectionMixin:
             cname = getattr(obj, "custom_name", "") or ""
             shape = getattr(obj, "shape", "square") or "square"
             label = f"Column: {cname}" if cname else f'Column ({shape}, {float(getattr(obj, "width", 5.5)):.1f}")'
+        elif itype == "beam":
+            from ..geometry.beams import format_beam_callout
+            label = f"Beam: {format_beam_callout(obj)}"
         elif itype == "stair":
             cname = getattr(obj, "custom_name", "") or ""
             stype = getattr(obj, "stair_type", "straight") or "straight"

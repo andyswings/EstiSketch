@@ -106,6 +106,20 @@ class _ColumnLike(Protocol):
     color: tuple[float, float, float] | None
 
 
+class _BeamLike(Protocol):
+    identifier: str
+    layer_id: str
+    visible: bool
+    locked: bool
+    start: Point2D
+    end: Point2D
+    width: float
+    depth: float
+    elevation: float
+    material: str
+    color: tuple[float, float, float] | None
+
+
 class _LevelLike(Protocol):
     id: str
     elevation: float
@@ -147,6 +161,8 @@ class _ActiveDrag:
         "fixture_rotate",
         "column_move",
         "column_rotate",
+        "beam_move",
+        "beam_elev",
         "wall_height",
         "roof_pitch",
     ]
@@ -167,6 +183,11 @@ class _ActiveDrag:
     # Column fields
     column_obj: _ColumnLike | None = None
     column_constrained: bool = False
+    # Beam fields
+    beam_obj: _BeamLike | None = None
+    orig_beam_start: Point2D = (0.0, 0.0)
+    orig_beam_end: Point2D = (0.0, 0.0)
+    orig_beam_elev: float = 84.75
     orig_fx_x: float = 0.0
     orig_fx_y: float = 0.0
     prev_fx_x: float = 0.0
@@ -356,6 +377,10 @@ def resolve_canvas_object(
         for col in getattr(canvas, "columns", []) or []:
             if getattr(col, "identifier", "") == entity_id:
                 return ("column", col, col)
+    if entity_kind in ("", "beam"):
+        for beam in getattr(canvas, "beams", []) or []:
+            if getattr(beam, "identifier", "") == entity_id:
+                return ("beam", beam, beam)
     return None
 
 
@@ -369,7 +394,7 @@ def selected_entity_ids_from_canvas(canvas: object) -> list[str]:
         itype = item.get("type")
         obj = item.get("object")
         ident = ""
-        if itype in ("wall", "room", "roof", "stair", "fixture", "column"):
+        if itype in ("wall", "room", "roof", "stair", "fixture", "column", "beam"):
             ident = str(getattr(obj, "identifier", "") or "")
         elif itype in ("door", "window") and isinstance(obj, tuple) and len(obj) >= 2:
             ident = str(getattr(obj[1], "identifier", "") or "")
@@ -756,6 +781,17 @@ class Editor3DController:
                 alt=alt,
                 ids=ids,
             )
+        if hit.entity_kind == "beam" and sel_type == "beam":
+            return self._begin_beam_drag(
+                canvas,
+                cast(_BeamLike, primary),
+                hit,
+                ray_origin,
+                ray_dir,
+                plan_center_in,
+                alt=alt,
+                ids=ids,
+            )
         if hit.entity_kind == "wall" and sel_type == "wall":
             return self._begin_wall_height_drag(
                 canvas,
@@ -808,6 +844,14 @@ class Editor3DController:
         if drag.kind == "column_rotate":
             return self._update_column_rotate(
                 drag, ray_origin, ray_dir, plan_center_in, shift=shift
+            )
+        if drag.kind == "beam_move":
+            return self._update_beam_move(
+                canvas, drag, ray_origin, ray_dir, plan_center_in
+            )
+        if drag.kind == "beam_elev":
+            return self._update_beam_elev(
+                canvas, drag, ray_origin, ray_dir, shift=shift
             )
         if drag.kind == "wall_height":
             return self._update_wall_height_drag(
@@ -869,6 +913,10 @@ class Editor3DController:
                 drag.column_obj.rotation = drag.orig_fx_rot
                 if drag.column_constrained:
                     solve_column_constraints(canvas, moved_ids={drag.column_obj.identifier})
+            elif drag.kind in ("beam_move", "beam_elev") and drag.beam_obj is not None:
+                drag.beam_obj.start = drag.orig_beam_start
+                drag.beam_obj.end = drag.orig_beam_end
+                drag.beam_obj.elevation = drag.orig_beam_elev
             elif drag.kind == "wall_height" and drag.wall_obj is not None:
                 drag.wall_obj.height = drag.orig_wall_h0
                 drag.wall_obj.height_at_end = drag.orig_wall_h1
@@ -1027,6 +1075,14 @@ class Editor3DController:
                 brush_sampled=True,
                 hud_message=f"Sampled column color: {self.brush.fixture_color}",
             )
+        if sel_type == "beam":
+            beam = cast(_BeamLike, primary)
+            self.brush.fixture_color = _rgb_to_hex(beam.color, "#A67B51")
+            return EditActionResult(
+                handled=True,
+                brush_sampled=True,
+                hud_message=f"Sampled beam color: {self.brush.fixture_color}",
+            )
         return EditActionResult(handled=True)
 
     def _apply_paint(
@@ -1129,6 +1185,19 @@ class Editor3DController:
                 needs_mesh_sync=True,
                 needs_render=True,
                 hud_message=f"Painted column: {self.brush.fixture_color}",
+            )
+
+        if sel_type == "beam":
+            beam = cast(_BeamLike, primary)
+            beam.color = _hex_to_rgb(self.brush.fixture_color)
+            commit_canvas_mutation(canvas)
+            return EditActionResult(
+                handled=True,
+                mutated=True,
+                commit_undo=True,
+                needs_mesh_sync=True,
+                needs_render=True,
+                hud_message=f"Painted beam: {self.brush.fixture_color}",
             )
 
         return EditActionResult(handled=True)
@@ -1612,6 +1681,124 @@ class Editor3DController:
                 -math.radians(snapped_delta),
             ),
             hud_message=f"Rotation: {float(col.rotation):.0f}°",
+        )
+
+    def _begin_beam_drag(
+        self,
+        canvas: object,
+        beam: _BeamLike,
+        hit: PickHit,
+        ray_origin: Point3D,
+        ray_dir: Point3D,
+        plan_center_in: Point2D,
+        alt: bool,
+        ids: list[str],
+    ) -> EditActionResult:
+        lvl_id = _level_id_for_obj(canvas, beam)
+        lvl_elev_in = _level_elevation_in(canvas, lvl_id)
+        mid_x = 0.5 * (float(beam.start[0]) + float(beam.end[0]))
+        mid_y = 0.5 * (float(beam.start[1]) + float(beam.end[1]))
+        beam_z_in = lvl_elev_in + float(getattr(beam, "elevation", 84.75) or 84.75)
+        pivot_m = canvas_in_to_world_m((mid_x, mid_y, beam_z_in), plan_center_in)
+
+        if alt:
+            horiz = math.hypot(ray_dir[0], ray_dir[1])
+            plane_n = (
+                (-ray_dir[0] / horiz, -ray_dir[1] / horiz, 0.0)
+                if horiz > 1e-4
+                else (1.0, 0.0, 0.0)
+            )
+            init_plane_hit = hit.world_pos_m
+        else:
+            plane_n = (0.0, 0.0, 1.0)
+            plane_hit = ray_intersect_plane(ray_origin, ray_dir, hit.world_pos_m, plane_n)
+            init_plane_hit = plane_hit if plane_hit is not None else hit.world_pos_m
+        init_in = world_m_to_canvas_in(init_plane_hit, plan_center_in)
+
+        self.active_drag = _ActiveDrag(
+            kind="beam_elev" if alt else "beam_move",
+            entity_id=hit.entity_id,
+            plane_pt_m=hit.world_pos_m,
+            plane_normal_m=plane_n,
+            start_hit_m=hit.world_pos_m,
+            beam_obj=beam,
+            orig_beam_start=(float(beam.start[0]), float(beam.start[1])),
+            orig_beam_end=(float(beam.end[0]), float(beam.end[1])),
+            orig_beam_elev=float(beam.elevation),
+            fx_grab_dx_in=mid_x - init_in[0],
+            fx_grab_dy_in=mid_y - init_in[1],
+            pivot_m=pivot_m,
+        )
+        msg = "Adjust beam elevation (Shift: 0.5\")" if alt else "Drag beam (Alt+Drag: Elevation)"
+        return EditActionResult(
+            handled=True,
+            needs_render=True,
+            selected_ids=ids,
+            hud_message=msg,
+        )
+
+    def _update_beam_move(
+        self,
+        canvas: object,
+        drag: _ActiveDrag,
+        ray_origin: Point3D,
+        ray_dir: Point3D,
+        plan_center_in: Point2D,
+    ) -> EditActionResult:
+        hit_m = ray_intersect_plane(ray_origin, ray_dir, drag.plane_pt_m, drag.plane_normal_m)
+        if hit_m is None or drag.beam_obj is None:
+            return EditActionResult(handled=True)
+
+        beam = drag.beam_obj
+        pt_in = world_m_to_canvas_in(hit_m, plan_center_in)
+        orig_mid_x = 0.5 * (drag.orig_beam_start[0] + drag.orig_beam_end[0])
+        orig_mid_y = 0.5 * (drag.orig_beam_start[1] + drag.orig_beam_end[1])
+        new_mid_x = pt_in[0] + drag.fx_grab_dx_in
+        new_mid_y = pt_in[1] + drag.fx_grab_dy_in
+        dx_in = new_mid_x - orig_mid_x
+        dy_in = new_mid_y - orig_mid_y
+        beam.start = (drag.orig_beam_start[0] + dx_in, drag.orig_beam_start[1] + dy_in)
+        beam.end = (drag.orig_beam_end[0] + dx_in, drag.orig_beam_end[1] + dy_in)
+        drag.changed = True
+
+        delta_m = (dx_in * INCH_TO_M, -dy_in * INCH_TO_M, 0.0)
+        dist_in = math.hypot(dx_in, dy_in)
+        return EditActionResult(
+            handled=True,
+            mutated=True,
+            needs_mesh_sync=False,
+            needs_render=True,
+            preview_transform=(drag.entity_id, drag.pivot_m, delta_m, 0.0),
+            hud_message=f"Move beam: {_format_inches(canvas, dist_in)}",
+        )
+
+    def _update_beam_elev(
+        self,
+        canvas: object,
+        drag: _ActiveDrag,
+        ray_origin: Point3D,
+        ray_dir: Point3D,
+        shift: bool = False,
+    ) -> EditActionResult:
+        hit_m = ray_intersect_plane(ray_origin, ray_dir, drag.plane_pt_m, drag.plane_normal_m)
+        if hit_m is None or drag.beam_obj is None:
+            return EditActionResult(handled=True)
+
+        beam = drag.beam_obj
+        dz_in = (hit_m[2] - drag.start_hit_m[2]) / INCH_TO_M
+        step = 0.5 if shift else 1.0
+        new_elev = round((drag.orig_beam_elev + dz_in) / step) * step
+        new_elev = max(-120.0, min(360.0, new_elev))
+        beam.elevation = new_elev
+        drag.changed = abs(new_elev - drag.orig_beam_elev) > 1e-4
+        delta_z_m = (new_elev - drag.orig_beam_elev) * INCH_TO_M
+        return EditActionResult(
+            handled=True,
+            mutated=drag.changed,
+            needs_mesh_sync=False,
+            needs_render=True,
+            preview_transform=(drag.entity_id, drag.pivot_m, (0.0, 0.0, delta_z_m), 0.0),
+            hud_message=f"Beam bottom elev: {_format_inches(canvas, new_elev)}",
         )
 
     def _begin_wall_height_drag(

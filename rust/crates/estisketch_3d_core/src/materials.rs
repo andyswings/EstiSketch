@@ -713,6 +713,83 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
     }
 }
 
+/// Architectural / structural beam material preset with optional RGB override.
+pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> MaterialDef {
+    let lower = material.trim().to_lowercase();
+    match lower.as_str() {
+        "steel" | "metal" | "iron" => MaterialDef {
+            name: "BeamSteel".to_string(),
+            base_color: color3(rgb_override, [0.36, 0.42, 0.49]),
+            roughness: 0.35,
+            metallic: 0.85,
+            style: MaterialStyle::Solid,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "concrete" => MaterialDef {
+            name: "BeamConcrete".to_string(),
+            base_color: color3(rgb_override, [0.66, 0.66, 0.64]),
+            roughness: 0.85,
+            metallic: 0.0,
+            style: MaterialStyle::Concrete,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "lvl" => MaterialDef {
+            name: "BeamLVL".to_string(),
+            base_color: color3(rgb_override, [0.78, 0.60, 0.33]),
+            roughness: 0.65,
+            metallic: 0.0,
+            style: MaterialStyle::Wood,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "glulam" => MaterialDef {
+            name: "BeamGlulam".to_string(),
+            base_color: color3(rgb_override, [0.68, 0.45, 0.23]),
+            roughness: 0.60,
+            metallic: 0.0,
+            style: MaterialStyle::Wood,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "cedar" => MaterialDef {
+            name: "BeamCedar".to_string(),
+            base_color: color3(rgb_override, [0.64, 0.38, 0.22]),
+            roughness: 0.75,
+            metallic: 0.0,
+            style: MaterialStyle::Wood,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "painted_wood" | "painted" | "white" => MaterialDef {
+            name: "BeamPaintedWood".to_string(),
+            base_color: color3(rgb_override, [0.92, 0.91, 0.88]),
+            roughness: 0.45,
+            metallic: 0.0,
+            style: MaterialStyle::Solid,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        _ => MaterialDef {
+            name: "BeamWood".to_string(),
+            base_color: color3(rgb_override, [0.65, 0.48, 0.31]),
+            roughness: 0.72,
+            metallic: 0.0,
+            style: MaterialStyle::Wood,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

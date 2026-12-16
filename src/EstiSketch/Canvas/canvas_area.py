@@ -13,6 +13,7 @@ from .events_roof import CanvasRoofEventsMixin
 from .events_selection import CanvasSelectionMixin
 from .events_stair import CanvasStairEventsMixin
 from .events_fixture import CanvasFixtureMixin
+from .events_beam import CanvasBeamMixin
 from .events_column import CanvasColumnMixin
 from .render_stair import CanvasStairRendererMixin
 from .canvas_tool import CanvasToolMixin
@@ -24,7 +25,10 @@ from .canvas_groups import CanvasGroupMixin
 from .blueprint import CanvasBlueprintMixin
 from .blueprint_straighten import CanvasBlueprintStraightenMixin
 from ..snapping_manager import SnappingManager
-from ..components import Wall, Room, FloorOpening, Fixture, Column, ColumnConstraint, Text, Dimension, Layer, Level, DimensionChain, LeaderCallout, ObjectGroup
+from ..components import (
+    Wall, Room, FloorOpening, Fixture, Column, ColumnConstraint, Beam,
+    Text, Dimension, Layer, Level, DimensionChain, LeaderCallout, ObjectGroup,
+)
 from ..measurement_utils import MeasurementConverter
 from gi.repository import Gtk, Gdk, GObject
 import gi
@@ -47,6 +51,7 @@ class CanvasArea(Gtk.DrawingArea,
                  CanvasStairRendererMixin,
                  CanvasFixtureMixin,
                  CanvasColumnMixin,
+                 CanvasBeamMixin,
                  CanvasRoomMixin,
                  CanvasToolsMixin,
                  EditEventsMixin,
@@ -273,6 +278,9 @@ class CanvasArea(Gtk.DrawingArea,
         # Columns / Posts & symmetry constraints
         self._init_column_state()
 
+        # Structural & decorative beams
+        self._init_beam_state()
+
         # Object groups state
         self.groups = []  # List of ObjectGroup objects
         self.ObjectGroup = ObjectGroup
@@ -396,6 +404,9 @@ class CanvasArea(Gtk.DrawingArea,
         self.column_constraints = []
         if hasattr(self, "_reset_column_interaction_state"):
             self._reset_column_interaction_state()
+        self.beams = []
+        if hasattr(self, "_reset_beam_interaction_state"):
+            self._reset_beam_interaction_state()
         self.groups = []
         self.dragging_group = None
         self.rotating_group = None
@@ -704,6 +715,11 @@ class CanvasArea(Gtk.DrawingArea,
         for col in getattr(self, "columns", []):
             if getattr(col, "layer_id", "") == layer_id:
                 objects.append(("column", col))
+
+        # Beams
+        for beam in getattr(self, "beams", []):
+            if getattr(beam, "layer_id", "") == layer_id:
+                objects.append(("beam", beam))
 
         return objects
 
@@ -1071,6 +1087,11 @@ class CanvasArea(Gtk.DrawingArea,
                 if target_col in getattr(self, "columns", []):
                     self.columns.remove(target_col)
 
+            elif item_type == "beam":
+                target_beam = item["object"]
+                if target_beam in getattr(self, "beams", []):
+                    self.beams.remove(target_beam)
+
 
         # Process room vertex deletions
         for room_id, indices in room_vertices_to_delete.items():
@@ -1230,6 +1251,11 @@ class CanvasArea(Gtk.DrawingArea,
         for col in getattr(self, 'columns', []):
             if not self.is_object_on_locked_layer(col) and self.is_object_on_visible_layer(col):
                 self.selected_items.append({"type": "column", "object": col})
+
+        # Select all beams
+        for beam in getattr(self, 'beams', []):
+            if not self.is_object_on_locked_layer(beam) and self.is_object_on_visible_layer(beam):
+                self.selected_items.append({"type": "beam", "object": beam})
 
         self.queue_draw()
 
@@ -1590,6 +1616,27 @@ class CanvasArea(Gtk.DrawingArea,
                 self.columns.append(new_col)
                 self.selected_items.append(
                     {"type": "column", "object": new_col})
+
+            elif item_type == "beam":
+                beam = item["object"]
+                new_beam = copy_module.deepcopy(beam)
+                new_beam.start = (
+                    beam.start[0] + offset[0],
+                    beam.start[1] + offset[1],
+                )
+                new_beam.end = (
+                    beam.end[0] + offset[0],
+                    beam.end[1] + offset[1],
+                )
+                new_beam.identifier = self.generate_identifier(
+                    "beam", self.existing_ids)
+                new_beam.layer_id = self.active_layer_id
+                self.existing_ids.append(new_beam.identifier)
+                if not hasattr(self, "beams"):
+                    self.beams = []
+                self.beams.append(new_beam)
+                self.selected_items.append(
+                    {"type": "beam", "object": new_beam})
 
             elif item_type == "polyline":
                 poly = item["object"]

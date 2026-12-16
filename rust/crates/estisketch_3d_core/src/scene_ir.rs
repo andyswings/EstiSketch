@@ -273,6 +273,26 @@ pub struct ColumnIR {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BeamIR {
+    pub id: String,
+    pub level_id: String,
+    pub start_m: Point2D,
+    pub end_m: Point2D,
+    pub width_m: f64,
+    pub depth_m: f64,
+    pub elevation_m: f64,
+    pub beam_type: String,
+    pub material: String,
+    pub profile: String,
+    #[serde(default)]
+    pub cantilever_start_m: f64,
+    #[serde(default)]
+    pub cantilever_end_m: f64,
+    #[serde(default)]
+    pub color: Option<RgbColor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CustomAssetIR {
     pub id: String,
     pub path: String,
@@ -309,6 +329,8 @@ pub struct SceneIR {
     #[serde(default)]
     pub columns: Vec<ColumnIR>,
     #[serde(default)]
+    pub beams: Vec<BeamIR>,
+    #[serde(default)]
     pub custom_assets: Vec<CustomAssetIR>,
 }
 
@@ -339,6 +361,8 @@ pub struct SceneDeltaIR {
     pub fixtures: Vec<FixtureIR>,
     #[serde(default)]
     pub columns: Vec<ColumnIR>,
+    #[serde(default)]
+    pub beams: Vec<BeamIR>,
     #[serde(default)]
     pub custom_assets: Vec<CustomAssetIR>,
     #[serde(default)]

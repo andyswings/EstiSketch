@@ -50,6 +50,9 @@ def compute_plan_center(project: ParsedProject) -> Point2D:
         for col in getattr(project, "columns", ()):
             xs.append(col.x)
             ys.append(col.y)
+        for beam in getattr(project, "beams", ()):
+            xs.extend((beam.start[0], beam.end[0]))
+            ys.extend((beam.start[1], beam.end[1]))
     if not xs:
         return (0.0, 0.0)
     return ((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0)
