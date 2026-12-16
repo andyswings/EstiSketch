@@ -971,6 +971,7 @@ mod tests {
                 rim_bands: vec![],
                 stairs: vec![],
                 fixtures: vec![fx],
+                columns: vec![],
                 custom_assets: vec![],
             })
             .unwrap();
@@ -1089,6 +1090,7 @@ mod tests {
                 rim_bands: vec![],
                 stairs: vec![],
                 fixtures: vec![range_fx, cab_fx],
+                columns: vec![],
                 custom_assets: vec![],
             })
             .unwrap();

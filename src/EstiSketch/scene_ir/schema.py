@@ -251,6 +251,24 @@ class FixtureIR:
 
 
 @dataclass
+class ColumnIR:
+    """3D architectural or structural column / post (meters/radians)."""
+
+    id: str
+    level_id: str
+    shape: str
+    loc_m: Point3D
+    rot_z_rad: float
+    width_m: float
+    depth_m: float
+    height_m: float
+    material: str
+    color: RgbColor | None = None
+    has_base_trim: bool = False
+    has_capital: bool = False
+
+
+@dataclass
 class CustomAssetIR:
     """Reference to an external custom 3D asset (meters/radians)."""
 
@@ -277,6 +295,7 @@ class SceneIR:
     rim_bands: list[RimBandIR] = field(default_factory=list)
     stairs: list[StairIR] = field(default_factory=list)
     fixtures: list[FixtureIR] = field(default_factory=list)
+    columns: list[ColumnIR] = field(default_factory=list)
     custom_assets: list[CustomAssetIR] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
@@ -305,6 +324,7 @@ class SceneDeltaIR:
     rim_bands: list[RimBandIR] = field(default_factory=list)
     stairs: list[StairIR] = field(default_factory=list)
     fixtures: list[FixtureIR] = field(default_factory=list)
+    columns: list[ColumnIR] = field(default_factory=list)
     custom_assets: list[CustomAssetIR] = field(default_factory=list)
     removed_ids: list[str] = field(default_factory=list)
 

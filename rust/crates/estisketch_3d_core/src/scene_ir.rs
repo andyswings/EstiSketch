@@ -254,6 +254,25 @@ pub struct FixtureIR {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColumnIR {
+    pub id: String,
+    pub level_id: String,
+    pub shape: String,
+    pub loc_m: Point3D,
+    pub rot_z_rad: f64,
+    pub width_m: f64,
+    pub depth_m: f64,
+    pub height_m: f64,
+    pub material: String,
+    #[serde(default)]
+    pub color: Option<RgbColor>,
+    #[serde(default)]
+    pub has_base_trim: bool,
+    #[serde(default)]
+    pub has_capital: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CustomAssetIR {
     pub id: String,
     pub path: String,
@@ -288,6 +307,8 @@ pub struct SceneIR {
     #[serde(default)]
     pub fixtures: Vec<FixtureIR>,
     #[serde(default)]
+    pub columns: Vec<ColumnIR>,
+    #[serde(default)]
     pub custom_assets: Vec<CustomAssetIR>,
 }
 
@@ -316,6 +337,8 @@ pub struct SceneDeltaIR {
     pub stairs: Vec<StairIR>,
     #[serde(default)]
     pub fixtures: Vec<FixtureIR>,
+    #[serde(default)]
+    pub columns: Vec<ColumnIR>,
     #[serde(default)]
     pub custom_assets: Vec<CustomAssetIR>,
     #[serde(default)]

@@ -14,6 +14,7 @@ import math
 from typing import Literal, Protocol, cast
 
 from ..fixtures_catalog import snap_fixture_to_fixtures
+from ..geometry.columns import get_constraints_for_column, solve_column_constraints
 from ..geometry.design_checks import clamp_fixture_out_of_walls
 from ..geometry.wall_chain import (
     collinear_chain,
@@ -91,6 +92,20 @@ class _FixtureLike(Protocol):
     countertop_color: tuple[float, float, float] | None
 
 
+class _ColumnLike(Protocol):
+    identifier: str
+    layer_id: str
+    visible: bool
+    locked: bool
+    shape: str
+    x: float
+    y: float
+    base_elevation: float
+    rotation: float
+    material: str
+    color: tuple[float, float, float] | None
+
+
 class _LevelLike(Protocol):
     id: str
     elevation: float
@@ -126,7 +141,15 @@ class EditActionResult:
 
 @dataclass
 class _ActiveDrag:
-    kind: Literal["opening", "fixture_move", "fixture_rotate", "wall_height", "roof_pitch"]
+    kind: Literal[
+        "opening",
+        "fixture_move",
+        "fixture_rotate",
+        "column_move",
+        "column_rotate",
+        "wall_height",
+        "roof_pitch",
+    ]
     entity_id: str
     plane_pt_m: Point3D
     plane_normal_m: Point3D
@@ -141,6 +164,9 @@ class _ActiveDrag:
     grab_offset_in: float = 0.0
     # Fixture fields
     fixture_obj: _FixtureLike | None = None
+    # Column fields
+    column_obj: _ColumnLike | None = None
+    column_constrained: bool = False
     orig_fx_x: float = 0.0
     orig_fx_y: float = 0.0
     prev_fx_x: float = 0.0
@@ -326,6 +352,10 @@ def resolve_canvas_object(
         for fx in getattr(canvas, "fixtures", []) or []:
             if getattr(fx, "identifier", "") == entity_id:
                 return ("fixture", fx, fx)
+    if entity_kind in ("", "column"):
+        for col in getattr(canvas, "columns", []) or []:
+            if getattr(col, "identifier", "") == entity_id:
+                return ("column", col, col)
     return None
 
 
@@ -339,7 +369,7 @@ def selected_entity_ids_from_canvas(canvas: object) -> list[str]:
         itype = item.get("type")
         obj = item.get("object")
         ident = ""
-        if itype in ("wall", "room", "roof", "stair", "fixture"):
+        if itype in ("wall", "room", "roof", "stair", "fixture", "column"):
             ident = str(getattr(obj, "identifier", "") or "")
         elif itype in ("door", "window") and isinstance(obj, tuple) and len(obj) >= 2:
             ident = str(getattr(obj[1], "identifier", "") or "")
@@ -715,6 +745,17 @@ class Editor3DController:
                 alt=alt,
                 ids=ids,
             )
+        if hit.entity_kind == "column" and sel_type == "column":
+            return self._begin_column_drag(
+                canvas,
+                cast(_ColumnLike, primary),
+                hit,
+                ray_origin,
+                ray_dir,
+                plan_center_in,
+                alt=alt,
+                ids=ids,
+            )
         if hit.entity_kind == "wall" and sel_type == "wall":
             return self._begin_wall_height_drag(
                 canvas,
@@ -758,6 +799,14 @@ class Editor3DController:
             )
         if drag.kind == "fixture_rotate":
             return self._update_fixture_rotate(
+                drag, ray_origin, ray_dir, plan_center_in, shift=shift
+            )
+        if drag.kind == "column_move":
+            return self._update_column_move(
+                canvas, drag, ray_origin, ray_dir, plan_center_in
+            )
+        if drag.kind == "column_rotate":
+            return self._update_column_rotate(
                 drag, ray_origin, ray_dir, plan_center_in, shift=shift
             )
         if drag.kind == "wall_height":
@@ -807,10 +856,19 @@ class Editor3DController:
                 _replace_opening_in_list_and_selection(
                     canvas, drag.opening_kind, drag.opening_index, entry, drag.opening_obj
                 )
+                oid = str(getattr(drag.opening_obj, "identifier", "") or "")
+                if oid:
+                    solve_column_constraints(canvas, moved_ids={oid})
             elif drag.kind in ("fixture_move", "fixture_rotate") and drag.fixture_obj is not None:
                 drag.fixture_obj.x = drag.orig_fx_x
                 drag.fixture_obj.y = drag.orig_fx_y
                 drag.fixture_obj.rotation = drag.orig_fx_rot
+            elif drag.kind in ("column_move", "column_rotate") and drag.column_obj is not None:
+                drag.column_obj.x = drag.orig_fx_x
+                drag.column_obj.y = drag.orig_fx_y
+                drag.column_obj.rotation = drag.orig_fx_rot
+                if drag.column_constrained:
+                    solve_column_constraints(canvas, moved_ids={drag.column_obj.identifier})
             elif drag.kind == "wall_height" and drag.wall_obj is not None:
                 drag.wall_obj.height = drag.orig_wall_h0
                 drag.wall_obj.height_at_end = drag.orig_wall_h1
@@ -839,13 +897,22 @@ class Editor3DController:
         locked_hit = False
         last_angle = 0.0
         for item in getattr(canvas, "selected_items", []) or []:
-            if not isinstance(item, dict) or item.get("type") != "fixture":
+            if not isinstance(item, dict):
+                continue
+            itype = item.get("type")
+            if itype not in ("fixture", "column"):
                 continue
             fx_obj = item.get("object")
             if fx_obj is None:
                 continue
             if not is_object_editable(canvas, fx_obj):
                 locked_hit = True
+                continue
+            if itype == "column":
+                col = cast(_ColumnLike, fx_obj)
+                col.rotation = (float(col.rotation) + float(step_deg)) % 360.0
+                last_angle = float(col.rotation)
+                mutated = True
                 continue
             fx = cast(_FixtureLike, fx_obj)
             orig_xy = (float(fx.x), float(fx.y))
@@ -952,6 +1019,14 @@ class Editor3DController:
                 brush_sampled=True,
                 hud_message=f"Sampled fixture color: {self.brush.fixture_color}",
             )
+        if sel_type == "column":
+            col = cast(_ColumnLike, primary)
+            self.brush.fixture_color = _rgb_to_hex(col.color, "#C2945C")
+            return EditActionResult(
+                handled=True,
+                brush_sampled=True,
+                hud_message=f"Sampled column color: {self.brush.fixture_color}",
+            )
         return EditActionResult(handled=True)
 
     def _apply_paint(
@@ -1041,6 +1116,19 @@ class Editor3DController:
                 needs_mesh_sync=True,
                 needs_render=True,
                 hud_message=msg,
+            )
+
+        if sel_type == "column":
+            col = cast(_ColumnLike, primary)
+            col.color = _hex_to_rgb(self.brush.fixture_color)
+            commit_canvas_mutation(canvas)
+            return EditActionResult(
+                handled=True,
+                mutated=True,
+                commit_undo=True,
+                needs_mesh_sync=True,
+                needs_render=True,
+                hud_message=f"Painted column: {self.brush.fixture_color}",
             )
 
         return EditActionResult(handled=True)
@@ -1229,6 +1317,9 @@ class Editor3DController:
         _replace_opening_in_list_and_selection(
             canvas, drag.opening_kind, drag.opening_index, new_entry, drag.opening_obj
         )
+        oid = str(getattr(opening, "identifier", "") or "")
+        if oid:
+            solve_column_constraints(canvas, moved_ids={oid})
         drag.changed = True
         left_txt = _format_inches(canvas, left_in)
         right_txt = _format_inches(canvas, right_in)
@@ -1399,6 +1490,128 @@ class Editor3DController:
                 -math.radians(snapped_delta),
             ),
             hud_message=f"Rotation: {float(fx.rotation):.0f}°",
+        )
+
+    def _begin_column_drag(
+        self,
+        canvas: object,
+        col: _ColumnLike,
+        hit: PickHit,
+        ray_origin: Point3D,
+        ray_dir: Point3D,
+        plan_center_in: Point2D,
+        alt: bool,
+        ids: list[str],
+    ) -> EditActionResult:
+        lvl_id = _level_id_for_obj(canvas, col)
+        lvl_elev_in = _level_elevation_in(canvas, lvl_id)
+        col_base_z_in = lvl_elev_in + float(getattr(col, "base_elevation", 0.0) or 0.0)
+        pivot_m = canvas_in_to_world_m((float(col.x), float(col.y), col_base_z_in), plan_center_in)
+        plane_pt = hit.world_pos_m
+        plane_n = (0.0, 0.0, 1.0)
+        init_plane_hit = ray_intersect_plane(ray_origin, ray_dir, plane_pt, plane_n) or hit.world_pos_m
+        init_in = world_m_to_canvas_in(init_plane_hit, plan_center_in)
+        start_ang = math.degrees(math.atan2(init_in[1] - float(col.y), init_in[0] - float(col.x)))
+        constrained = bool(get_constraints_for_column(canvas, col.identifier))
+
+        self.active_drag = _ActiveDrag(
+            kind="column_rotate" if alt else "column_move",
+            entity_id=hit.entity_id,
+            plane_pt_m=plane_pt,
+            plane_normal_m=plane_n,
+            start_hit_m=hit.world_pos_m,
+            column_obj=col,
+            column_constrained=constrained,
+            orig_fx_x=float(col.x),
+            orig_fx_y=float(col.y),
+            prev_fx_x=float(col.x),
+            prev_fx_y=float(col.y),
+            orig_fx_rot=float(col.rotation),
+            fx_grab_dx_in=float(col.x) - init_in[0],
+            fx_grab_dy_in=float(col.y) - init_in[1],
+            fx_start_angle_deg=start_ang,
+            pivot_m=pivot_m,
+        )
+        msg = "Rotate column (Shift: 1°)" if alt else "Drag column (Alt+Drag/R: Rotate)"
+        return EditActionResult(
+            handled=True,
+            needs_render=True,
+            selected_ids=ids,
+            hud_message=msg,
+        )
+
+    def _update_column_move(
+        self,
+        canvas: object,
+        drag: _ActiveDrag,
+        ray_origin: Point3D,
+        ray_dir: Point3D,
+        plan_center_in: Point2D,
+    ) -> EditActionResult:
+        hit_m = ray_intersect_plane(ray_origin, ray_dir, drag.plane_pt_m, drag.plane_normal_m)
+        if hit_m is None or drag.column_obj is None:
+            return EditActionResult(handled=True)
+
+        col = drag.column_obj
+        pt_in = world_m_to_canvas_in(hit_m, plan_center_in)
+        col.x = pt_in[0] + drag.fx_grab_dx_in
+        col.y = pt_in[1] + drag.fx_grab_dy_in
+        drag.prev_fx_x = float(col.x)
+        drag.prev_fx_y = float(col.y)
+        drag.changed = True
+
+        synced_twins = False
+        if drag.column_constrained:
+            synced_twins = bool(solve_column_constraints(canvas, moved_ids={col.identifier}))
+
+        dx_in = float(col.x) - drag.orig_fx_x
+        dy_in = float(col.y) - drag.orig_fx_y
+        delta_m = (dx_in * INCH_TO_M, -dy_in * INCH_TO_M, 0.0)
+        dist_in = math.hypot(dx_in, dy_in)
+        return EditActionResult(
+            handled=True,
+            mutated=True,
+            needs_mesh_sync=synced_twins,
+            needs_render=True,
+            preview_transform=(
+                None if synced_twins else (drag.entity_id, drag.pivot_m, delta_m, 0.0)
+            ),
+            hud_message=f"Move: {_format_inches(canvas, dist_in)}",
+        )
+
+    def _update_column_rotate(
+        self,
+        drag: _ActiveDrag,
+        ray_origin: Point3D,
+        ray_dir: Point3D,
+        plan_center_in: Point2D,
+        shift: bool = False,
+    ) -> EditActionResult:
+        hit_m = ray_intersect_plane(ray_origin, ray_dir, drag.plane_pt_m, drag.plane_normal_m)
+        if hit_m is None or drag.column_obj is None:
+            return EditActionResult(handled=True)
+
+        col = drag.column_obj
+        pt_in = world_m_to_canvas_in(hit_m, plan_center_in)
+        cur_ang = math.degrees(math.atan2(pt_in[1] - float(col.y), pt_in[0] - float(col.x)))
+        delta_deg = cur_ang - drag.fx_start_angle_deg
+        snap = 1.0 if shift else 15.0
+        snapped_delta = round(delta_deg / snap) * snap
+        col.rotation = (drag.orig_fx_rot + snapped_delta) % 360.0
+        drag.changed = abs(snapped_delta) > 1e-4
+
+        return EditActionResult(
+            handled=True,
+            mutated=drag.changed,
+            needs_mesh_sync=False,
+            needs_render=True,
+            preview_transform=(
+                drag.entity_id,
+                drag.pivot_m,
+                (0.0, 0.0, 0.0),
+                -math.radians(snapped_delta),
+            ),
+            hud_message=f"Rotation: {float(col.rotation):.0f}°",
         )
 
     def _begin_wall_height_drag(

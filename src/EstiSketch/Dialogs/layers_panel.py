@@ -162,6 +162,7 @@ class LayersPanel(Gtk.Box):
             ("Rooms", "room"),
             ("Floor Openings", "floor_opening"),
             ("Fixtures & Cabinets", "fixture"),
+            ("Columns / Posts", "column"),
             ("Doors", "door"),
             ("Windows", "window"),
             ("Stairs", "stair"),
@@ -1439,6 +1440,14 @@ class LayersPanel(Gtk.Box):
             w = round(getattr(obj, 'width', 0))
             d = round(getattr(obj, 'depth', 0))
             return f"{spec['label']} - {w}\"×{d}\""
+
+        elif type_name == "column":
+            shape = getattr(obj, "shape", "square")
+            w = float(getattr(obj, "width", 5.5))
+            d = float(getattr(obj, "depth", 5.5))
+            if shape == "round":
+                return f'Column (Round {w:.1f}"Ø)'
+            return f'Column ({shape.title()} {w:.1f}"×{d:.1f}")'
 
         elif type_name == "door":
             width = getattr(obj, 'width', 36)

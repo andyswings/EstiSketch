@@ -83,6 +83,9 @@ class CanvasGroupMixin:
         for fixture in getattr(self, "fixtures", []):
             objects.append(("fixture", fixture))
 
+        for col in getattr(self, "columns", []):
+            objects.append(("column", col))
+
         for item in getattr(self, "doors", []):
             objects.append(("door", item[1]))
 
@@ -332,6 +335,11 @@ class CanvasGroupMixin:
             if obj in fixtures:
                 fixtures.remove(obj)
                 removed = True
+        elif type_name == "column":
+            columns = getattr(self, "columns", [])
+            if obj in columns:
+                columns.remove(obj)
+                removed = True
 
         return removed
 
@@ -342,6 +350,8 @@ class CanvasGroupMixin:
 
         self._remove_object_from_selection(obj)
         self.prune_groups()
+        from ..geometry.columns import prune_column_constraints
+        prune_column_constraints(self)
 
         if save_undo and hasattr(self, "save_state"):
             self.save_state()
@@ -762,6 +772,11 @@ class CanvasGroupMixin:
                 pts.extend(obj.world_corners(include_overhang=True))
             else:
                 pts.append((obj.x, obj.y))
+        elif type_name == "column":
+            if hasattr(obj, "world_corners"):
+                pts.extend(obj.world_corners())
+            else:
+                pts.append((obj.x, obj.y))
         elif type_name == "polyline":
             pts.extend([obj.start, obj.end])
         elif type_name in ("door", "window"):
@@ -933,6 +948,9 @@ class CanvasGroupMixin:
             obj.y += dy
             from ..fixtures_catalog import resolve_fixture_surface
             resolve_fixture_surface(obj, getattr(self, "rooms", []))
+        elif type_name == "column":
+            obj.x += dx
+            obj.y += dy
         elif type_name == "polyline":
             obj.start = (obj.start[0] + dx, obj.start[1] + dy)
             obj.end = (obj.end[0] + dx, obj.end[1] + dy)
@@ -999,6 +1017,16 @@ class CanvasGroupMixin:
         for type_name, obj in members:
             self.translate_object(type_name, obj, dx, dy, moving_wall_ids=moving_wall_ids)
 
+        if getattr(self, "column_constraints", None):
+            moved_ids = {
+                getattr(obj, "identifier", "")
+                for t, obj in members
+                if t in ("wall", "door", "window", "column") and getattr(obj, "identifier", "")
+            }
+            if moved_ids:
+                from ..geometry.columns import solve_column_constraints
+                solve_column_constraints(self, moved_ids=moved_ids)
+
         if save_undo and hasattr(self, "save_state"):
             self.save_state()
         self.queue_draw()
@@ -1030,6 +1058,9 @@ class CanvasGroupMixin:
             from ..geometry.room_holes import sync_stair_holes
             sync_stair_holes(self)
         elif type_name == "fixture":
+            obj.x, obj.y = _rotate_point((obj.x, obj.y), cx, cy, cos_a, sin_a)
+            obj.rotation = (getattr(obj, "rotation", 0.0) + angle_deg) % 360.0
+        elif type_name == "column":
             obj.x, obj.y = _rotate_point((obj.x, obj.y), cx, cy, cos_a, sin_a)
             obj.rotation = (getattr(obj, "rotation", 0.0) + angle_deg) % 360.0
         elif type_name == "polyline":
@@ -1187,6 +1218,17 @@ class CanvasGroupMixin:
             obj.depth = max(1.0, float(getattr(obj, "depth", 24.0)) * s_local_y)
             from ..fixtures_catalog import resolve_fixture_surface
             resolve_fixture_surface(obj, getattr(self, "rooms", []))
+        elif type_name == "column":
+            obj.x, obj.y = _scale_point((obj.x, obj.y), cx, cy, scale_x, scale_y)
+            if getattr(obj, "shape", "square") in ("square", "round"):
+                obj.width = max(0.5, float(getattr(obj, "width", 5.5)) * s_avg)
+                obj.depth = obj.width
+            else:
+                rad = math.radians(getattr(obj, "rotation", 0.0))
+                s_local_x = math.hypot(math.cos(rad) * scale_x, math.sin(rad) * scale_y)
+                s_local_y = math.hypot(math.sin(rad) * scale_x, math.cos(rad) * scale_y)
+                obj.width = max(0.5, float(getattr(obj, "width", 5.5)) * s_local_x)
+                obj.depth = max(0.5, float(getattr(obj, "depth", 5.5)) * s_local_y)
         elif type_name == "polyline":
             obj.start = _scale_point(obj.start, cx, cy, scale_x, scale_y)
             obj.end = _scale_point(obj.end, cx, cy, scale_x, scale_y)

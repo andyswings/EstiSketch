@@ -932,3 +932,116 @@ class CustomAsset:
         return out
 
 
+COLUMN_SHAPES: Tuple[str, ...] = ("square", "rectangular", "round")
+
+COLUMN_MATERIALS: Tuple[Tuple[str, str], ...] = (
+    ("wood", "Wood / Timber"),
+    ("painted_wood", "Painted Wood"),
+    ("cedar", "Cedar"),
+    ("steel", "Steel"),
+    ("concrete", "Concrete"),
+    ("brick", "Brick"),
+    ("stone", "Stone"),
+)
+
+
+@dataclass(eq=False)
+class Column:
+    """Architectural or structural column / post in 2D and 3D.
+
+    All dimensional fields (`x`, `y`, `width`, `depth`, `height`,
+    `base_elevation`) are in **inches**; `rotation` is in **degrees**
+    counter-clockwise in 2D Y-down model space.
+    """
+
+    x: float = 0.0
+    y: float = 0.0
+    shape: str = "square"
+    width: float = 5.5
+    depth: float = 5.5
+    height: float = 96.0
+    base_elevation: float = 0.0
+    rotation: float = 0.0
+    material: str = "wood"
+    color: Optional[Tuple[float, float, float]] = None
+    has_base_trim: bool = False
+    has_capital: bool = False
+    identifier: str = ""
+    layer_id: str = ""
+    visible: bool = True
+    locked: bool = False
+    custom_name: str = ""
+    comment: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.identifier:
+            self.identifier = generate_identifier("column")
+        norm_shape = str(self.shape or "square").strip().lower()
+        self.shape = norm_shape if norm_shape in COLUMN_SHAPES else "square"
+        self.x = float(self.x)
+        self.y = float(self.y)
+        self.width = max(0.5, float(self.width))
+        self.depth = (
+            self.width
+            if self.shape in ("square", "round")
+            else max(0.5, float(self.depth))
+        )
+        self.height = max(0.5, float(self.height))
+        self.base_elevation = float(self.base_elevation)
+        self.rotation = float(self.rotation) % 360.0
+        self.material = str(self.material or "wood").strip().lower() or "wood"
+        self.has_base_trim = bool(self.has_base_trim)
+        self.has_capital = bool(self.has_capital)
+
+    @property
+    def effective_depth(self) -> float:
+        """Return active Y-dimension in inches (equals ``width`` for square/round)."""
+        if self.shape in ("square", "round"):
+            return float(self.width)
+        return float(self.depth)
+
+    def world_corners(self) -> List[Tuple[float, float]]:
+        """Return 4 world-coordinate bounding corners ``(x, y)`` in inches."""
+        hw = float(self.width) / 2.0
+        hd = self.effective_depth / 2.0
+        rad = math.radians(float(self.rotation))
+        ca, sa = math.cos(rad), math.sin(rad)
+        local_pts = [(-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)]
+        return [
+            (self.x + lx * ca - ly * sa, self.y + lx * sa + ly * ca)
+            for lx, ly in local_pts
+        ]
+
+    def point_inside(self, px: float, py: float, tolerance: float = 0.0) -> bool:
+        """Return True if model point ``(px, py)`` falls inside this column's footprint."""
+        dx = float(px) - float(self.x)
+        dy = float(py) - float(self.y)
+        if self.shape == "round":
+            return math.hypot(dx, dy) <= float(self.width) / 2.0 + float(tolerance)
+        rad = math.radians(-float(self.rotation))
+        ca, sa = math.cos(rad), math.sin(rad)
+        lx = dx * ca - dy * sa
+        ly = dx * sa + dy * ca
+        hw = float(self.width) / 2.0 + float(tolerance)
+        hd = self.effective_depth / 2.0 + float(tolerance)
+        return -hw <= lx <= hw and -hd <= ly <= hd
+
+
+@dataclass(eq=False)
+class ColumnConstraint:
+    """Parametric symmetry constraint linking two columns to a door/window anchor.
+
+    All offset distances (`along_offset`, `perp_offset`) are in **inches**.
+    """
+
+    constraint_type: str = "center_on_door"
+    anchor_id: str = ""
+    column_a_id: str = ""
+    column_b_id: str = ""
+    along_offset: float = 24.0
+    perp_offset: float = 0.0
+    identifier: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.identifier:
+            self.identifier = generate_identifier("col_constraint")

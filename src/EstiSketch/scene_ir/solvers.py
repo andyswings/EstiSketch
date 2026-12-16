@@ -47,6 +47,10 @@ def compute_plan_center(project: ParsedProject) -> Point2D:
             xs.append(x)
             ys.append(y)
     if not xs:
+        for col in getattr(project, "columns", ()):
+            xs.append(col.x)
+            ys.append(col.y)
+    if not xs:
         return (0.0, 0.0)
     return ((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0)
 

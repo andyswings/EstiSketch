@@ -42,6 +42,8 @@ class CanvasStateMixin:
             "floor_openings": getattr(self, "floor_openings", []),
             "current_opening_points": getattr(self, "current_opening_points", []),
             "fixtures": getattr(self, "fixtures", []),
+            "columns": getattr(self, "columns", []),
+            "column_constraints": getattr(self, "column_constraints", []),
             "polylines": self.polylines,
             "polyline_sets": self.polyline_sets,
             "doors": self.doors,
@@ -87,6 +89,8 @@ class CanvasStateMixin:
         self.current_opening_points = restored.get("current_opening_points", [])
         self.current_opening_preview = None
         self.fixtures = restored.get("fixtures", [])
+        self.columns = restored.get("columns", [])
+        self.column_constraints = restored.get("column_constraints", [])
         self.polylines = restored.get("polylines", [])
         self.polyline_sets = restored.get("polyline_sets", [])
         self.doors = restored.get("doors", [])

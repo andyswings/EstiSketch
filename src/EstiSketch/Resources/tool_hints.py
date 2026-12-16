@@ -19,6 +19,10 @@ TOOL_HINTS = {
     "add_kitchen_layout": "Move near corner/wall to align layout & click to place | R to rotate 90° | Esc to cancel",
     "draw_cabinet_run": "Click start point along wall face to begin custom single/multi cabinet run | R to flip facing side",
     "draw_cabinet_run_active": "Click end point to generate cabinet run flush to wall | R to flip side | Esc to cancel",
+    "add_column": "Click to place column / post (auto-snaps) | R to rotate 90° | Esc to cancel",
+    "add_column_array": "Click a room edge to place evenly spaced columns | Esc to cancel",
+    "select_column": "Drag to move column | Drag rotation handle to rotate | Select 2 columns + door & right-click to center | Delete to remove",
+    "column_constraint_created": "Columns linked symmetrically to door — moving either updates the other",
     "add_polyline": "Click to start drawing polyline",
     "add_polyline_active": "Click to add point | Double click or Esc to finish",
     "add_dimension": "Click to start dimension | Double click object to auto-dimension",
@@ -49,4 +53,3 @@ TOOL_HINTS = {
     "straighten_blueprint": "Straighten: drag corners onto the plan's corners, drag edge handles to bend | Enter to apply | Esc to cancel",
     "move_blueprint": "Drag to move the blueprint | Esc when done",
 }
-

@@ -270,6 +270,27 @@ class ParsedFixture:
 
 
 @dataclass
+class ParsedColumn:
+    """Architectural or structural column / post parsed from an EstiSketch project."""
+
+    identifier: str
+    level_id: str
+    layer_id: str
+    x: float  # inches
+    y: float  # inches
+    shape: str  # "square" | "rectangular" | "round"
+    width: float  # inches
+    depth: float  # inches
+    height: float  # inches
+    base_elevation: float  # inches
+    rotation: float  # degrees
+    material: str
+    color: RgbColor | None = None
+    has_base_trim: bool = False
+    has_capital: bool = False
+
+
+@dataclass
 class ParsedCustomAsset:
     """Pure-Python representation of a custom `.glb` asset placed in inches."""
 
@@ -297,6 +318,7 @@ class ParsedProject:
     stairs: list[ParsedStair] = field(default_factory=list)
     floor_openings: list[ParsedFloorOpening] = field(default_factory=list)
     fixtures: list[ParsedFixture] = field(default_factory=list)
+    columns: list[ParsedColumn] = field(default_factory=list)
     custom_assets: list[ParsedCustomAsset] = field(default_factory=list)
     cut_lower_ceiling_under_stairs: bool = False
     north_angle: float = 0.0  # degrees
@@ -888,6 +910,42 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                 )
             )
 
+    columns: list[ParsedColumn] = []
+    cols_elem = root.find("Columns")
+    if cols_elem is not None:
+        for col_idx, c_el in enumerate(cols_elem.findall("Column")):
+            if not _is_visible(c_el):
+                continue
+            layer_id = c_el.get("layer_id", "") or ""
+            shape = (c_el.get("shape", "square") or "square").strip().lower()
+            if shape not in ("square", "rectangular", "round"):
+                shape = "square"
+            width = max(0.5, _attr_float(c_el, "width", 5.5))
+            depth = (
+                width
+                if shape in ("square", "round")
+                else max(0.5, _attr_float(c_el, "depth", 5.5))
+            )
+            columns.append(
+                ParsedColumn(
+                    identifier=c_el.get("identifier", "") or f"column_{col_idx}",
+                    level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                    layer_id=layer_id,
+                    x=_attr_float(c_el, "x", 0.0),
+                    y=_attr_float(c_el, "y", 0.0),
+                    shape=shape,
+                    width=width,
+                    depth=depth,
+                    height=max(0.5, _attr_float(c_el, "height", 96.0)),
+                    base_elevation=_attr_float(c_el, "base_elevation", 0.0),
+                    rotation=_attr_float(c_el, "rotation", 0.0) % 360.0,
+                    material=(c_el.get("material", "wood") or "wood").strip().lower(),
+                    color=_parse_hex_rgb(c_el.get("color", "")),
+                    has_base_trim=(c_el.get("has_base_trim", "False").strip().lower() == "true"),
+                    has_capital=(c_el.get("has_capital", "False").strip().lower() == "true"),
+                )
+            )
+
     custom_assets_el = root.find("CustomAssets")
     custom_assets: list[ParsedCustomAsset] = []
     if custom_assets_el is not None:
@@ -927,6 +985,7 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
         stairs=stairs,
         floor_openings=floor_openings,
         fixtures=fixtures,
+        columns=columns,
         custom_assets=custom_assets,
         cut_lower_ceiling_under_stairs=cut_lower,
         north_angle=north_angle,
@@ -1338,6 +1397,40 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
             )
         )
 
+    columns: list[ParsedColumn] = []
+    for col_idx, col in enumerate(_iter_seq(getattr(canvas, "columns", []))):
+        if not _coerce_bool(getattr(col, "visible", True), True):
+            continue
+        layer_id = _coerce_str(getattr(col, "layer_id", ""))
+        shape = (_coerce_str(getattr(col, "shape", "square")) or "square").lower()
+        if shape not in ("square", "rectangular", "round"):
+            shape = "square"
+        width = max(0.5, _coerce_float(getattr(col, "width", 5.5), 5.5))
+        depth = (
+            width
+            if shape in ("square", "round")
+            else max(0.5, _coerce_float(getattr(col, "depth", 5.5), 5.5))
+        )
+        columns.append(
+            ParsedColumn(
+                identifier=_coerce_str(getattr(col, "identifier", "")) or f"column_{col_idx}",
+                level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                layer_id=layer_id,
+                x=_coerce_float(getattr(col, "x", 0.0), 0.0),
+                y=_coerce_float(getattr(col, "y", 0.0), 0.0),
+                shape=shape,
+                width=width,
+                depth=depth,
+                height=max(0.5, _coerce_float(getattr(col, "height", 96.0), 96.0)),
+                base_elevation=_coerce_float(getattr(col, "base_elevation", 0.0), 0.0),
+                rotation=_coerce_float(getattr(col, "rotation", 0.0), 0.0) % 360.0,
+                material=(_coerce_str(getattr(col, "material", "wood")) or "wood").lower(),
+                color=_coerce_rgb(getattr(col, "color", None)),
+                has_base_trim=_coerce_bool(getattr(col, "has_base_trim", False), False),
+                has_capital=_coerce_bool(getattr(col, "has_capital", False), False),
+            )
+        )
+
     raw_custom = _iter_seq(getattr(canvas, "custom_assets", []))
     custom_assets: list[ParsedCustomAsset] = []
     if raw_custom:
@@ -1388,6 +1481,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
         stairs=stairs,
         floor_openings=floor_openings,
         fixtures=fixtures,
+        columns=columns,
         custom_assets=custom_assets,
         cut_lower_ceiling_under_stairs=cut_lower,
         north_angle=north_angle,

@@ -4,7 +4,29 @@ from pathlib import Path
 from typing import Callable
 import xml.etree.ElementTree as ET
 from .Canvas.utils import generate_identifier
-from .components import Wall, Room, FloorOpening, Fixture, CustomAsset, Door, Window, Text, Dimension, Layer, Level, Polyline, Circle, Arc, Stair, BackgroundImage, DimensionChain, LeaderCallout, ObjectGroup
+from .components import (
+    Arc,
+    BackgroundImage,
+    Circle,
+    Column,
+    ColumnConstraint,
+    CustomAsset,
+    Dimension,
+    DimensionChain,
+    Door,
+    Fixture,
+    FloorOpening,
+    Layer,
+    LeaderCallout,
+    Level,
+    ObjectGroup,
+    Polyline,
+    Room,
+    Stair,
+    Text,
+    Wall,
+    Window,
+)
 from . import esk_archive
 from .geometry.room_holes import sync_stair_holes
 from .roof_components import Roof, RoofEdge, RoofLine
@@ -332,6 +354,39 @@ def build_project_xml_tree(
         ct_hex = _rgb_to_hex(getattr(fx, "countertop_color", None))
         if ct_hex:
             fx_elem.set("countertop_color", ct_hex)
+
+    # Save Columns / Posts & Symmetry Constraints
+    columns_elem = ET.SubElement(root, "Columns")
+    for col in getattr(canvas, "columns", []):
+        col_elem = ET.SubElement(columns_elem, "Column")
+        col_elem.set("identifier", getattr(col, "identifier", ""))
+        _save_obj_meta(col_elem, col)
+        col_elem.set("x", str(float(getattr(col, "x", 0.0))))
+        col_elem.set("y", str(float(getattr(col, "y", 0.0))))
+        col_elem.set("shape", getattr(col, "shape", "square"))
+        col_elem.set("width", str(float(getattr(col, "width", 5.5))))
+        col_elem.set("depth", str(float(getattr(col, "depth", 5.5))))
+        col_elem.set("height", str(float(getattr(col, "height", 96.0))))
+        col_elem.set("base_elevation", str(float(getattr(col, "base_elevation", 0.0))))
+        col_elem.set("rotation", str(float(getattr(col, "rotation", 0.0))))
+        col_elem.set("material", getattr(col, "material", "wood"))
+        col_elem.set("has_base_trim", str(bool(getattr(col, "has_base_trim", False))))
+        col_elem.set("has_capital", str(bool(getattr(col, "has_capital", False))))
+        col_elem.set("layer_id", getattr(col, "layer_id", "") or "")
+        col_hex = _rgb_to_hex(getattr(col, "color", None))
+        if col_hex:
+            col_elem.set("color", col_hex)
+
+    constraints_elem = ET.SubElement(root, "ColumnConstraints")
+    for cc in getattr(canvas, "column_constraints", []):
+        cc_elem = ET.SubElement(constraints_elem, "ColumnConstraint")
+        cc_elem.set("identifier", getattr(cc, "identifier", ""))
+        cc_elem.set("constraint_type", getattr(cc, "constraint_type", "center_on_door"))
+        cc_elem.set("anchor_id", getattr(cc, "anchor_id", ""))
+        cc_elem.set("column_a_id", getattr(cc, "column_a_id", ""))
+        cc_elem.set("column_b_id", getattr(cc, "column_b_id", ""))
+        cc_elem.set("along_offset", str(float(getattr(cc, "along_offset", 24.0))))
+        cc_elem.set("perp_offset", str(float(getattr(cc, "perp_offset", 0.0))))
 
     # Save doors. In addition to their properties and attachment ratio, also
     # save a wall reference.
@@ -1721,6 +1776,51 @@ def load_project_xml_root(
             _load_obj_meta(fx_elem, fx)
             canvas.fixtures.append(fx)
 
+    # --- Restore Columns / Posts & Symmetry Constraints ---
+    if hasattr(canvas, "columns"):
+        canvas.columns.clear()
+    else:
+        canvas.columns = []
+    cols_root = root.find("Columns")
+    if cols_root is not None:
+        for col_elem in cols_root.findall("Column"):
+            col = Column(
+                x=_get_attr_float(col_elem, "x", 0.0),
+                y=_get_attr_float(col_elem, "y", 0.0),
+                shape=col_elem.get("shape", "square"),
+                width=_get_attr_float(col_elem, "width", 5.5),
+                depth=_get_attr_float(col_elem, "depth", 5.5),
+                height=_get_attr_float(col_elem, "height", 96.0),
+                base_elevation=_get_attr_float(col_elem, "base_elevation", 0.0),
+                rotation=_get_attr_float(col_elem, "rotation", 0.0),
+                material=col_elem.get("material", "wood"),
+                color=_hex_to_rgb(col_elem.get("color", "")),
+                has_base_trim=col_elem.get("has_base_trim", "False") == "True",
+                has_capital=col_elem.get("has_capital", "False") == "True",
+                identifier=col_elem.get("identifier", ""),
+                layer_id=col_elem.get("layer_id", "") or "",
+            )
+            _load_obj_meta(col_elem, col)
+            canvas.columns.append(col)
+
+    if hasattr(canvas, "column_constraints"):
+        canvas.column_constraints.clear()
+    else:
+        canvas.column_constraints = []
+    cc_root = root.find("ColumnConstraints")
+    if cc_root is not None:
+        for cc_elem in cc_root.findall("ColumnConstraint"):
+            cc = ColumnConstraint(
+                constraint_type=cc_elem.get("constraint_type", "center_on_door"),
+                anchor_id=cc_elem.get("anchor_id", ""),
+                column_a_id=cc_elem.get("column_a_id", ""),
+                column_b_id=cc_elem.get("column_b_id", ""),
+                along_offset=_get_attr_float(cc_elem, "along_offset", 24.0),
+                perp_offset=_get_attr_float(cc_elem, "perp_offset", 0.0),
+                identifier=cc_elem.get("identifier", ""),
+            )
+            canvas.column_constraints.append(cc)
+
     # --- Restore Custom 3D Assets ---
     ca_root = root.find("CustomAssets")
     if ca_root is not None:
@@ -1798,6 +1898,8 @@ def load_project_xml_root(
         "stairs",
         "floor_openings",
         "fixtures",
+        "columns",
+        "column_constraints",
         "custom_assets",
         "blueprints",
         "groups",

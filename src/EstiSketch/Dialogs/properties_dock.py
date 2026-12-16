@@ -5,6 +5,7 @@ import gi
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk, GObject, GLib
 from .layers_panel import LayersPanel
+from .properties_column import ColumnPropertiesWidget
 from .properties_stair import StairPropertiesWidget
 from .summary_panel import BasicSummaryPanel
 from ..ui.properties_panel import bind_roof_overhang, bind_plane_pitch
@@ -4589,6 +4590,14 @@ class PropertiesDock(Gtk.Box):
         self.tab_bar.append(fixture_btn)
         self.tabs["fixture"] = fixture_btn
 
+        self.column_page = ColumnPropertiesWidget()
+        self.column_page.canvas = canvas
+        self.stack.add_titled(self.column_page, "column", "Column / Post Properties")
+        column_btn = self._make_tab_button("column", icon_dir, "add_column")
+        column_btn.set_tooltip_text("Columns / Posts")
+        self.tab_bar.append(column_btn)
+        self.tabs["column"] = column_btn
+
         self.text_page = TextPropertiesWidget()
         self.text_page.canvas = canvas
         self.stack.add_titled(self.text_page, "text", "Text Properties")
@@ -4710,6 +4719,7 @@ class PropertiesDock(Gtk.Box):
         room_items = []
         opening_items = []
         fixture_items = []
+        column_items = []
 
         selected_groups = []
         seen_group_ids = set()
@@ -4760,6 +4770,8 @@ class PropertiesDock(Gtk.Box):
                 opening_items.append(item)
             elif item_type == "fixture":
                 fixture_items.append(item)
+            elif item_type == "column":
+                column_items.append(item)
             elif item_type == "opening_vertex":
                 obj = item["object"]
                 if isinstance(obj, tuple) and len(obj) == 2:
@@ -4790,6 +4802,7 @@ class PropertiesDock(Gtk.Box):
         wants_room = len(room_items) > 0
         wants_opening = len(opening_items) > 0
         wants_fixture = len(fixture_items) > 0
+        wants_column = len(column_items) > 0
 
         # Enable/disable tabs based on selection
         self.tabs["wall"].set_sensitive(wants_wall)
@@ -4807,6 +4820,7 @@ class PropertiesDock(Gtk.Box):
         self.tabs["room"].set_sensitive(wants_room)
         self.tabs["floor_opening"].set_sensitive(wants_opening)
         self.tabs["fixture"].set_sensitive(wants_fixture)
+        self.tabs["column"].set_sensitive(wants_column)
 
         # Update content for each type
         if wants_wall:
@@ -4887,6 +4901,16 @@ class PropertiesDock(Gtk.Box):
                     idx_seen.add(id(fx))
             self.fixture_page.set_fixtures(unique_fixtures)
 
+        if wants_column:
+            idx_seen = set()
+            unique_columns = []
+            for item in column_items:
+                col = item["object"]
+                if id(col) not in idx_seen:
+                    unique_columns.append(col)
+                    idx_seen.add(id(col))
+            self.column_page.set_columns(unique_columns)
+
         from_layers_panel = getattr(self.canvas, '_selection_from_layers_panel', False)
         has_selection = any((
             wants_wall,
@@ -4904,6 +4928,7 @@ class PropertiesDock(Gtk.Box):
             wants_room,
             wants_opening,
             wants_fixture,
+            wants_column,
         ))
 
         if has_selection:
@@ -4929,6 +4954,7 @@ class PropertiesDock(Gtk.Box):
             elif current_tab == "room" and wants_room: keep_current = True
             elif current_tab == "floor_opening" and wants_opening: keep_current = True
             elif current_tab == "fixture" and wants_fixture: keep_current = True
+            elif current_tab == "column" and wants_column: keep_current = True
             
             if not keep_current:
                 # Switch to first available type
@@ -4945,6 +4971,7 @@ class PropertiesDock(Gtk.Box):
                 elif wants_roof: self._set_active_tab("roof"); self.stack.set_visible_child_name("roof")
                 elif wants_stair: self._set_active_tab("stair"); self.stack.set_visible_child_name("stair")
                 elif wants_fixture: self._set_active_tab("fixture"); self.stack.set_visible_child_name("fixture")
+                elif wants_column: self._set_active_tab("column"); self.stack.set_visible_child_name("column")
                 elif wants_opening: self._set_active_tab("floor_opening"); self.stack.set_visible_child_name("floor_opening")
                 elif wants_room: self._set_active_tab("room"); self.stack.set_visible_child_name("room")
             else:

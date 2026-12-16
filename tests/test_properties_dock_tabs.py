@@ -20,6 +20,7 @@ EXPECTED_TABS = [
     "room",
     "floor_opening",
     "fixture",
+    "column",
     "text",
     "dimension",
     "dimension_chain",

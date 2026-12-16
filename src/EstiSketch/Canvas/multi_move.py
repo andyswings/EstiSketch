@@ -25,6 +25,7 @@ class MultiDragSnapshot:
     floor_openings: list[tuple[Any, list[Point]]] = field(default_factory=list)
     opening_vertices: list[tuple[Any, int, Point]] = field(default_factory=list)
     fixtures: list[tuple[Any, float, float]] = field(default_factory=list)
+    columns: list[tuple[Any, float, float]] = field(default_factory=list)
     polylines: list[tuple[Any, Point, Point]] = field(default_factory=list)
     dimensions: list[tuple[Any, Point, Point]] = field(default_factory=list)
     dimension_chains: list[tuple[Any, list[Point]]] = field(default_factory=list)
@@ -46,6 +47,7 @@ class MultiDragSnapshot:
             self.floor_openings,
             self.opening_vertices,
             self.fixtures,
+            self.columns,
             self.polylines,
             self.dimensions,
             self.dimension_chains,
@@ -212,6 +214,8 @@ def capture_multi_drag_snapshot(
             ))
         elif itype == "fixture":
             snap.fixtures.append((obj, float(obj.x), float(obj.y)))
+        elif itype == "column":
+            snap.columns.append((obj, float(obj.x), float(obj.y)))
         elif itype == "polyline":
             snap.polylines.append((
                 obj,
@@ -383,6 +387,32 @@ def apply_multi_drag_delta(
             if stationary_walls and not getattr(fix, "is_upper", False):
                 clamp_fixture_out_of_walls(fix, stationary_walls)
             resolve_fixture_surface(fix, rooms)
+
+    for col, orig_x, orig_y in snapshot.columns:
+        col.x = orig_x + dx
+        col.y = orig_y + dy
+
+    if getattr(canvas, "column_constraints", None):
+        moved_ids: set[str] = set()
+        for wall, _, _, _ in snapshot.walls:
+            wid = getattr(wall, "identifier", "")
+            if wid:
+                moved_ids.add(wid)
+        for wall, _, _ in snapshot.connected_wall_endpoints:
+            wid = getattr(wall, "identifier", "")
+            if wid:
+                moved_ids.add(wid)
+        for op_obj, _ in snapshot.floating_openings:
+            oid = getattr(op_obj, "identifier", "")
+            if oid:
+                moved_ids.add(oid)
+        for col, _, _ in snapshot.columns:
+            cid = getattr(col, "identifier", "")
+            if cid:
+                moved_ids.add(cid)
+        if moved_ids:
+            from ..geometry.columns import solve_column_constraints
+            solve_column_constraints(canvas, moved_ids=moved_ids)
 
     if _needs_hole_sync(snapshot) and hasattr(canvas, "rooms") and hasattr(canvas, "stairs"):
         from ..geometry.room_holes import sync_stair_holes

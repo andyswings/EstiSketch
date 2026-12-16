@@ -650,7 +650,8 @@ class EstimatorApp(Gtk.Application):
             "pointer", "draw_walls", "draw_rooms", "add_floor_opening",
             "add_doors", "add_windows", "add_polyline", "add_dimension",
             "add_text", "add_stair", "add_fixture", "add_kitchen_layout",
-            "draw_cabinet_run", "panning", "add_dimension_chain",
+            "draw_cabinet_run", "add_column", "add_column_array",
+            "panning", "add_dimension_chain",
             "add_leader", "design_roof", "add_roof_line", "add_arc", "add_circle",
         ]
 
@@ -763,6 +764,12 @@ class EstimatorApp(Gtk.Application):
         def on_draw_cabinet_run_toggled(toggle_button):
             on_btn_toggled("draw_cabinet_run", toggle_button, TOGGLE_BTNS)
 
+        def on_add_column_toggled(toggle_button):
+            on_btn_toggled("add_column", toggle_button, TOGGLE_BTNS)
+
+        def on_add_column_array_toggled(toggle_button):
+            on_btn_toggled("add_column_array", toggle_button, TOGGLE_BTNS)
+
         def on_add_roof_line_toggled(toggle_button):
             on_btn_toggled("add_roof_line", toggle_button, TOGGLE_BTNS)
 
@@ -792,6 +799,8 @@ class EstimatorApp(Gtk.Application):
             "add_fixture": on_add_fixture_toggled,
             "add_kitchen_layout": on_add_kitchen_layout_toggled,
             "draw_cabinet_run": on_draw_cabinet_run_toggled,
+            "add_column": on_add_column_toggled,
+            "add_column_array": on_add_column_array_toggled,
             "add_roof_line": on_add_roof_line_toggled,
         }
 
@@ -1195,6 +1204,9 @@ class EstimatorApp(Gtk.Application):
                     self.canvas._cabinet_run_manual_side = True
                     self.canvas.queue_draw()
                     return True
+                elif self.canvas.tool_mode == "add_column":
+                    self.canvas.rotate_active_column_preview(90.0)
+                    return True
                 self.tool_buttons["draw_rooms"].set_active(True)
                 return True
             elif keyname == "f":
@@ -1272,6 +1284,13 @@ class EstimatorApp(Gtk.Application):
                 elif self.canvas.tool_mode in ("add_fixture", "add_kitchen_layout", "draw_cabinet_run"):
                     if hasattr(self.canvas, "_reset_fixture_interaction_state"):
                         self.canvas._reset_fixture_interaction_state()
+                    from EstiSketch.Resources.tool_hints import TOOL_HINTS
+                    self.canvas.update_hint(TOOL_HINTS.get(self.canvas.tool_mode, ""))
+                    self.canvas.queue_draw()
+                    return True
+                elif self.canvas.tool_mode in ("add_column", "add_column_array"):
+                    if hasattr(self.canvas, "_reset_column_interaction_state"):
+                        self.canvas._reset_column_interaction_state()
                     from EstiSketch.Resources.tool_hints import TOOL_HINTS
                     self.canvas.update_hint(TOOL_HINTS.get(self.canvas.tool_mode, ""))
                     self.canvas.queue_draw()
@@ -1381,6 +1400,12 @@ class EstimatorApp(Gtk.Application):
                  return True
             elif keyname == "t":
                  self.tool_buttons["add_leader"].set_active(True)
+                 return True
+            elif keyname == "p":
+                 self.tool_buttons["add_column"].set_active(True)
+                 return True
+            elif keyname == "e":
+                 self.tool_buttons["add_column_array"].set_active(True)
                  return True
             elif keyname == "c":
                 if self.canvas.tool_mode == "draw_walls" and self.canvas.drawing_wall and self.canvas.walls:

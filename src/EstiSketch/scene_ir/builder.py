@@ -20,6 +20,7 @@ from .parsed import (
     parse_estisketch_xml,
 )
 from .schema import (
+    ColumnIR,
     CustomAssetIR,
     FixtureIR,
     FooterIR,
@@ -755,6 +756,27 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             )
         )
 
+    columns_ir: list[ColumnIR] = []
+    for col in getattr(work, "columns", []):
+        lvl = level_by_id.get(col.level_id, default_level)
+        xm, ym = inches_to_blender_xy(col.x, col.y, cx, cy)
+        columns_ir.append(
+            ColumnIR(
+                id=col.identifier,
+                level_id=lvl.id,
+                shape=col.shape,
+                loc_m=(xm, ym, (lvl.elevation + col.base_elevation) * INCH_TO_M),
+                rot_z_rad=-math.radians(col.rotation),
+                width_m=col.width * INCH_TO_M,
+                depth_m=col.depth * INCH_TO_M,
+                height_m=col.height * INCH_TO_M,
+                material=col.material,
+                color=col.color,
+                has_base_trim=col.has_base_trim,
+                has_capital=col.has_capital,
+            )
+        )
+
     custom_assets_ir: list[CustomAssetIR] = []
     for ca in work.custom_assets:
         xm, ym = inches_to_blender_xy(ca.x, ca.y, cx, cy)
@@ -781,6 +803,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
         rim_bands=rim_bands_ir,
         stairs=stairs_ir,
         fixtures=fixtures_ir,
+        columns=columns_ir,
         custom_assets=custom_assets_ir,
     )
 
@@ -820,6 +843,7 @@ def diff_scene_ir(prev: SceneIR, curr: SceneIR) -> SceneDeltaIR:
         rim_bands=_diff_entity_list(prev.rim_bands, curr.rim_bands, removed_ids),
         stairs=_diff_entity_list(prev.stairs, curr.stairs, removed_ids),
         fixtures=_diff_entity_list(prev.fixtures, curr.fixtures, removed_ids),
+        columns=_diff_entity_list(prev.columns, curr.columns, removed_ids),
         custom_assets=_diff_entity_list(prev.custom_assets, curr.custom_assets, removed_ids),
         removed_ids=sorted(set(removed_ids)),
     )

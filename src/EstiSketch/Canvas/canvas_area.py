@@ -13,6 +13,7 @@ from .events_roof import CanvasRoofEventsMixin
 from .events_selection import CanvasSelectionMixin
 from .events_stair import CanvasStairEventsMixin
 from .events_fixture import CanvasFixtureMixin
+from .events_column import CanvasColumnMixin
 from .render_stair import CanvasStairRendererMixin
 from .canvas_tool import CanvasToolMixin
 from .canvas_geometry import CanvasGeometryMixin
@@ -23,7 +24,7 @@ from .canvas_groups import CanvasGroupMixin
 from .blueprint import CanvasBlueprintMixin
 from .blueprint_straighten import CanvasBlueprintStraightenMixin
 from ..snapping_manager import SnappingManager
-from ..components import Wall, Room, FloorOpening, Fixture, Text, Dimension, Layer, Level, DimensionChain, LeaderCallout, ObjectGroup
+from ..components import Wall, Room, FloorOpening, Fixture, Column, ColumnConstraint, Text, Dimension, Layer, Level, DimensionChain, LeaderCallout, ObjectGroup
 from ..measurement_utils import MeasurementConverter
 from gi.repository import Gtk, Gdk, GObject
 import gi
@@ -45,6 +46,7 @@ class CanvasArea(Gtk.DrawingArea,
                  CanvasStairEventsMixin,
                  CanvasStairRendererMixin,
                  CanvasFixtureMixin,
+                 CanvasColumnMixin,
                  CanvasRoomMixin,
                  CanvasToolsMixin,
                  EditEventsMixin,
@@ -233,6 +235,8 @@ class CanvasArea(Gtk.DrawingArea,
         self.Room = Room
         self.FloorOpening = FloorOpening
         self.Fixture = Fixture
+        self.Column = Column
+        self.ColumnConstraint = ColumnConstraint
         self.Text = Text
         self.Dimension = Dimension
         self.DimensionChain = DimensionChain
@@ -265,6 +269,9 @@ class CanvasArea(Gtk.DrawingArea,
         # Architectural fixtures, cabinetry & appliances state
         self.fixtures = []
         self._init_fixture_state()
+
+        # Columns / Posts & symmetry constraints
+        self._init_column_state()
 
         # Object groups state
         self.groups = []  # List of ObjectGroup objects
@@ -385,6 +392,10 @@ class CanvasArea(Gtk.DrawingArea,
         self.fixtures = []
         if hasattr(self, "_reset_fixture_interaction_state"):
             self._reset_fixture_interaction_state()
+        self.columns = []
+        self.column_constraints = []
+        if hasattr(self, "_reset_column_interaction_state"):
+            self._reset_column_interaction_state()
         self.groups = []
         self.dragging_group = None
         self.rotating_group = None
@@ -688,6 +699,11 @@ class CanvasArea(Gtk.DrawingArea,
         for fix in getattr(self, "fixtures", []):
             if getattr(fix, "layer_id", "") == layer_id:
                 objects.append(("fixture", fix))
+
+        # Columns
+        for col in getattr(self, "columns", []):
+            if getattr(col, "layer_id", "") == layer_id:
+                objects.append(("column", col))
 
         return objects
 
@@ -1050,6 +1066,11 @@ class CanvasArea(Gtk.DrawingArea,
                 if target_fix in getattr(self, "fixtures", []):
                     self.fixtures.remove(target_fix)
 
+            elif item_type == "column":
+                target_col = item["object"]
+                if target_col in getattr(self, "columns", []):
+                    self.columns.remove(target_col)
+
 
         # Process room vertex deletions
         for room_id, indices in room_vertices_to_delete.items():
@@ -1089,6 +1110,9 @@ class CanvasArea(Gtk.DrawingArea,
 
         from ..geometry.room_holes import sync_stair_holes
         sync_stair_holes(self)
+
+        from ..geometry.columns import prune_column_constraints
+        prune_column_constraints(self)
 
         if hasattr(self, "prune_groups"):
             self.prune_groups()
@@ -1201,6 +1225,11 @@ class CanvasArea(Gtk.DrawingArea,
         for fix in getattr(self, 'fixtures', []):
             if not self.is_object_on_locked_layer(fix) and self.is_object_on_visible_layer(fix):
                 self.selected_items.append({"type": "fixture", "object": fix})
+
+        # Select all columns / posts
+        for col in getattr(self, 'columns', []):
+            if not self.is_object_on_locked_layer(col) and self.is_object_on_visible_layer(col):
+                self.selected_items.append({"type": "column", "object": col})
 
         self.queue_draw()
 
@@ -1546,6 +1575,21 @@ class CanvasArea(Gtk.DrawingArea,
                 self.fixtures.append(new_fix)
                 self.selected_items.append(
                     {"type": "fixture", "object": new_fix})
+
+            elif item_type == "column":
+                col = item["object"]
+                new_col = copy_module.deepcopy(col)
+                new_col.x = col.x + offset[0]
+                new_col.y = col.y + offset[1]
+                new_col.identifier = self.generate_identifier(
+                    "column", self.existing_ids)
+                new_col.layer_id = self.active_layer_id
+                self.existing_ids.append(new_col.identifier)
+                if not hasattr(self, "columns"):
+                    self.columns = []
+                self.columns.append(new_col)
+                self.selected_items.append(
+                    {"type": "column", "object": new_col})
 
             elif item_type == "polyline":
                 poly = item["object"]
