@@ -137,6 +137,15 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         ),
                     ),
                     SettingField(
+                        key="CHECK_FOR_UPDATES",
+                        label="Check for updates on startup",
+                        kind="bool",
+                        tooltip=(
+                            "Notify when a newer EstiSketch release is available "
+                            "(never downloads automatically)."
+                        ),
+                    ),
+                    SettingField(
                         key="LAYER_FOCUS_MODE",
                         label="Layer focus mode",
                         kind="bool",

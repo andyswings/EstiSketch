@@ -68,7 +68,14 @@ try {
     $ChannelUri = ([System.Uri]$env:CONDA_BLD_PATH).AbsoluteUri
     Write-Host "Staging Constructor config with local channel $ChannelUri..."
     Copy-Item (Join-Path $ProjectRoot "LICENSE.txt") (Join-Path $ConstructorDir "LICENSE.txt")
+    $NsisTemplateName = "estisketch_nsis.tmpl"
+    $NsisTemplatePath = Join-Path $ConstructorDir $NsisTemplateName
+    python (Join-Path $ProjectRoot "packaging\patch_constructor_upgrade.py") --generate-nsis-template "$NsisTemplatePath"
+    if ($LASTEXITCODE -ne 0) {
+        throw "patch_constructor_upgrade.py failed with exit code $LASTEXITCODE"
+    }
     $ConstructYaml = (Get-Content -Raw (Join-Path $ProjectRoot "construct.yaml")).Replace("../estisketch-conda-bld", $ChannelUri)
+    $ConstructYaml = $ConstructYaml.TrimEnd() + "`nnsis_template: $NsisTemplateName`n"
     [System.IO.File]::WriteAllText((Join-Path $ConstructorDir "construct.yaml"), $ConstructYaml, (New-Object System.Text.UTF8Encoding($false)))
 
     Write-Host "Building Windows installer (.exe) into $DistDir..."

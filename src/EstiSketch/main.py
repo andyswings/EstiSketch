@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import threading
 from typing import Callable, Optional
 import warnings
 import webbrowser
@@ -32,6 +33,10 @@ from .Dialogs.splash_screen import SplashScreen  # noqa: E402
 from .Dialogs.welcome_panel import WelcomePanel  # noqa: E402
 from .welcome_content import WelcomeTemplateItem  # noqa: E402
 from .Dialogs import recovery_dialog  # noqa: E402
+from .Dialogs.update_dialog import (  # noqa: E402
+    UpdateNotificationDialog,
+    show_update_status_dialog,
+)
 from .Dialogs import bug_report_dialog  # noqa: E402
 from .Dialogs import image_export_dialog  # noqa: E402
 from .Dialogs import summary_panel  # noqa: E402
@@ -49,6 +54,11 @@ from . import blender_bridge
 from .blender_bridge.live_delta import DeltaWatcher, apply_live_delta
 from . import esk_archive
 from . import native_3d
+from .update_checker import (  # noqa: E402
+    UpdateCheckResult,
+    check_for_update,
+    should_notify_update,
+)
 from .plugins import (  # noqa: E402
     BrandingSpec,
     PluginContext,
@@ -195,6 +205,8 @@ class EstimatorApp(Gtk.Application):
         self._wall_cleanup_window: Optional[Gtk.Window] = None
         self._welcome_panel: Optional[WelcomePanel] = None
         self._addon_manager_dialog: Optional[AddonManagerDialog] = None
+        self._update_dialog: Optional[Gtk.Window] = None
+        self._update_check_inflight: bool = False
         self.plugin_manager: Optional[PluginManager] = None
         self.plugin_context: Optional[PluginContext] = None
         self._plugin_action_names: list[str] = []
@@ -276,6 +288,11 @@ class EstimatorApp(Gtk.Application):
         report_bug_action = Gio.SimpleAction.new("report_bug", None)
         report_bug_action.connect("activate", self.on_report_bug)
         self.add_action(report_bug_action)
+
+        # Manual release update check
+        check_updates_action = Gio.SimpleAction.new("check_updates", None)
+        check_updates_action.connect("activate", self.on_check_updates)
+        self.add_action(check_updates_action)
 
         # About EstiSketch dialog
         about_action = Gio.SimpleAction.new("about", None)
@@ -1117,14 +1134,16 @@ class EstimatorApp(Gtk.Application):
         return True
 
     def _run_startup_dialogs(self) -> bool:
-        """Present crash recovery if needed, otherwise show the startup Welcome Panel."""
+        """Present crash recovery if needed, welcome panel, and background update check."""
         is_demo_fn = getattr(self, "_is_demo_active", None)
         if callable(is_demo_fn) and is_demo_fn():
             return False
         if self._check_crash_recovery():
+            self._schedule_startup_update_check()
             return False
         if bool(getattr(self.config, "SHOW_WELCOME_PANEL", True)):
             self.show_welcome_panel()
+        self._schedule_startup_update_check()
         return False
 
     def _check_crash_recovery(self) -> bool:
@@ -2129,6 +2148,93 @@ class EstimatorApp(Gtk.Application):
         """Open the modal About EstiSketch dialog displaying version info."""
         dlg = about_dialog.create_about_dialog(self.window)
         dlg.present()
+
+    def on_check_updates(self, *_args: object) -> None:
+        """Handle Help -> Check for Updates... menu action."""
+        self._start_update_check(manual=True)
+
+    def _schedule_startup_update_check(self) -> None:
+        """Schedule a non-blocking update check shortly after window launch."""
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        if not bool(getattr(self.config, "CHECK_FOR_UPDATES", True)):
+            return
+        GLib.timeout_add(
+            1500,
+            lambda: (self._start_update_check(manual=False), False)[1],
+        )
+
+    def _start_update_check(self, manual: bool = False) -> None:
+        """Check GitHub Releases in a daemon thread and notify on the GTK main loop."""
+        if self._update_check_inflight:
+            return
+        self._update_check_inflight = True
+
+        def _worker() -> None:
+            result = check_for_update(__version__)
+            GLib.idle_add(self._on_update_check_complete, result, manual)
+
+        thread = threading.Thread(
+            target=_worker,
+            name="estisketch-update-check",
+            daemon=True,
+        )
+        thread.start()
+
+    def _on_update_check_complete(
+        self,
+        result: UpdateCheckResult,
+        manual: bool,
+    ) -> bool:
+        """Handle update check results on the GTK main thread."""
+        self._update_check_inflight = False
+        parent = getattr(self, "window", None)
+        if manual:
+            if result.update_available and result.latest is not None:
+                self._present_update_notification(result)
+            else:
+                self._update_dialog = show_update_status_dialog(parent, result)
+            return False
+
+        skipped = str(getattr(self.config, "SKIPPED_UPDATE_VERSION", "") or "")
+        if should_notify_update(result, skipped_version=skipped):
+            self._present_update_notification(result)
+        return False
+
+    def _present_update_notification(self, result: UpdateCheckResult) -> None:
+        """Show or focus the update notification dialog for a newer release."""
+        if result.latest is None:
+            return
+        if self._update_dialog is not None:
+            self._update_dialog.close()
+            self._update_dialog = None
+        parent = getattr(self, "window", None)
+        dlg = UpdateNotificationDialog(
+            parent,
+            result.current_version,
+            result.latest,
+            on_skip_version=self._skip_update_version,
+        )
+
+        def _clear_update_ref(*_args: object) -> bool:
+            if self._update_dialog is dlg:
+                self._update_dialog = None
+            return False
+
+        dlg.connect("close-request", _clear_update_ref)
+        dlg.connect("destroy", lambda *_a: _clear_update_ref())
+        self._update_dialog = dlg
+        dlg.present()
+
+    def _skip_update_version(self, version_str: str) -> None:
+        """Persist a skipped release version so automatic checks do not re-prompt."""
+        self.config.SKIPPED_UPDATE_VERSION = version_str
+        try:
+            saved = config.load_config()
+            saved["SKIPPED_UPDATE_VERSION"] = version_str
+            config.save_config(saved)
+        except OSError as exc:
+            warnings.warn(f"Failed saving skipped update version: {exc}", UserWarning)
 
     def _get_active_branding(self) -> BrandingSpec | None:
         """Return the highest-priority plugin branding spec, if any."""

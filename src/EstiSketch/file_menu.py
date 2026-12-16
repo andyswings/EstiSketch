@@ -154,6 +154,7 @@ def build_app_menu_model() -> Gio.Menu:
     help_sec.append("Help Center", "app.help")
     help_sec.append("Visit estisketch.com", "app.open_website")
     help_sec.append("Report a Bug...", "app.report_bug")
+    help_sec.append("Check for Updates...", "app.check_updates")
     help_sec.append("About EstiSketch", "app.about")
     menu_model.append_section("Help", help_sec)
 

@@ -202,7 +202,12 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
         errors.append("packaging/estisketch.spec must not bundle 'bathroom_remodel'")
 
     deb_text = (repo_root / "packaging" / "build_deb.py").read_text(encoding="utf-8")
-    for token in ("build_native_3d.py", "estisketch.desktop", "demo_houses"):
+    for token in (
+        "build_native_3d.py",
+        "estisketch.desktop",
+        "demo_houses",
+        'APP_NAME = "estisketch"',
+    ):
         if token not in deb_text:
             errors.append(f"packaging/build_deb.py is missing '{token}'")
     if "bathroom_remodel" in deb_text:
@@ -211,7 +216,14 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
     ps1_text = (repo_root / "packaging" / "build_windows_installer.ps1").read_text(
         encoding="utf-8"
     )
-    for token in ("rust", "crates", "conda-recipe", "RELEASE_NOTES.md", "demo_houses"):
+    for token in (
+        "rust",
+        "crates",
+        "conda-recipe",
+        "RELEASE_NOTES.md",
+        "demo_houses",
+        "patch_constructor_upgrade.py",
+    ):
         if token not in ps1_text:
             errors.append(f"packaging/build_windows_installer.ps1 is missing '{token}' staging")
     if "bathroom_remodel" in ps1_text:
@@ -225,7 +237,14 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
         errors.append("conda-recipe/bld.bat must not bundle 'bathroom_remodel'")
 
     mac_sh = (repo_root / "packaging" / "build_macos_installer.sh").read_text(encoding="utf-8")
-    for token in ("rust", "crates", "conda-recipe", "RELEASE_NOTES.md", "demo_houses"):
+    for token in (
+        "rust",
+        "crates",
+        "conda-recipe",
+        "RELEASE_NOTES.md",
+        "demo_houses",
+        "patch_constructor_upgrade.py",
+    ):
         if token not in mac_sh:
             errors.append(f"packaging/build_macos_installer.sh is missing '{token}' staging")
     if "bathroom_remodel" in mac_sh:
@@ -239,9 +258,9 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
         errors.append("conda-recipe/build.sh must not bundle 'bathroom_remodel'")
 
     ctor_text = (repo_root / "construct.yaml").read_text(encoding="utf-8")
-    for token in ("installer_type: pkg", "reverse_domain_identifier"):
+    for token in ("installer_type: pkg", "reverse_domain_identifier", "uninstall_name: EstiSketch"):
         if token not in ctor_text:
-            errors.append(f"construct.yaml is missing macOS key '{token}'")
+            errors.append(f"construct.yaml is missing key '{token}'")
 
     menu_path = repo_root / "menu" / "estisketch-menu.json"
     if menu_path.is_file():
@@ -1029,11 +1048,14 @@ def run_preflight(
                     "packaging/build_deb.py",
                     "packaging/build_flatpak.py",
                     "packaging/build_native_3d.py",
+                    "packaging/patch_constructor_upgrade.py",
                     "packaging/make_icns.py",
                     "src/EstiSketch/bug_report.py",
                     "src/EstiSketch/bug_report_capture.py",
                     "src/EstiSketch/Dialogs/bug_report_dialog.py",
+                    "src/EstiSketch/Dialogs/update_dialog.py",
                     "src/EstiSketch/sample_projects.py",
+                    "src/EstiSketch/update_checker.py",
                     "src/EstiSketch/file_menu.py",
                 ],
                 cwd=repo_root,

@@ -3,6 +3,7 @@ version: 1.0.3
 license_file: LICENSE.txt
 installer_type: pkg  # [osx]
 reverse_domain_identifier: io.github.andyswings.EstiSketch  # [osx]
+uninstall_name: EstiSketch  # [win]
 initialize_conda: false  # [osx]
 initialize_by_default: false  # [osx]
 channels:

@@ -8,7 +8,7 @@
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch (Host & Website Hooks)
 
-*Goal: Complete public website, checkout/licensing hooks, and walkthrough videos supporting the $99–$149 one-time `estisketch-pro` commercial add-on.*
+*Goal: Complete public website, checkout/licensing hooks, and walkthrough videos supporting the $129 one-time `estisketch-pro` commercial add-on.*
 
 ## 🏗️ Stage 3 — v1.1 Core Builder Expansion & Native Ray Tracing
 
@@ -130,6 +130,11 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Added Release Update Notification Popup & In-Place Installer Replacement Support (2026-12-16)**:
+  - Added headless GitHub Releases checker (`src/EstiSketch/update_checker.py` and release URL constants in `src/EstiSketch/version.py`) with SemVer/pre-release comparison, `ESTISKETCH_DISABLE_UPDATE_CHECK` opt-out, package format detection, and `CHECK_FOR_UPDATES` / `SKIPPED_UPDATE_VERSION` settings (`config.py`, `settings_schema.py`).
+  - Added `UpdateNotificationDialog` & `show_update_status_dialog()` (`src/EstiSketch/Dialogs/update_dialog.py`) wired into non-blocking background startup checks (`main.py`), `Help -> Check for Updates...` (`file_menu.py`), clickable download/release-notes links (`estisketch.com/#download` & GitHub Releases), and `Skip This Version` persistence.
+  - Updated non-portable installers so running a new installer replaces the prior installed version in-place instead of leaving duplicate installs: set fixed `uninstall_name: EstiSketch` in `construct.yaml` and created `packaging/patch_constructor_upgrade.py` wired into `packaging/build_windows_installer.ps1` (NSIS previous-uninstaller cleanup & EstiSketch directory verification while blocking non-EstiSketch folders) and `packaging/build_macos_installer.sh` (`preinstall` replacement of existing EstiSketch prefixes while preserving unrelated directories), with manifest checks in `packaging/qa_packaging.py` and unit tests in `tests/test_update_checker.py`.
 
 - [x] **Completed Stage 3 — 3D Asset Library Phases A1–A3, Realistic PBR Materials & Editable OBJ/GLB Fixture Import (2026-12-16)**:
   - Built `tools/asset_pipeline/` generating 87 sculpted Blender 5.3 `.glb` models, 18 new Tier 1 parametric builders in `rust/crates/estisketch_3d_core/src/fixtures.rs`, 147 `manifest.json` v2 entries (3.74 MB total, `< 10 MB`), 128×128 3D thumbnails, and auto-projected `[-0.5, 0.5]` `"polylines"` 2D symbols rendered in `Canvas/render_fixtures.py` with new `decor_plants` and `outdoor_site` categories in `fixtures_catalog.py`.

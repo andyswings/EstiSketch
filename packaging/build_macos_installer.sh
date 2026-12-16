@@ -102,6 +102,16 @@ if [ "${#PKGS[@]}" -eq 0 ]; then
     exit 1
 fi
 
+for pkg in "${PKGS[@]}"; do
+    PKG_EXPANDED="$BUILD_ROOT/pkg_expanded"
+    rm -rf "$PKG_EXPANDED"
+    echo "Patching macOS pkg preinstall for in-place upgrade replacement: $pkg"
+    pkgutil --expand-full "$pkg" "$PKG_EXPANDED"
+    python3 "$PROJECT_ROOT/packaging/patch_constructor_upgrade.py" --patch-macos-pkg-dir "$PKG_EXPANDED"
+    pkgutil --flatten-full "$PKG_EXPANDED" "${pkg}.tmp"
+    mv -f "${pkg}.tmp" "$pkg"
+done
+
 echo "macOS installer build complete:"
 for pkg in "${PKGS[@]}"; do
     ls -lh "$pkg"
