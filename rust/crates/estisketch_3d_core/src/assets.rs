@@ -973,6 +973,7 @@ mod tests {
                 fixtures: vec![fx],
                 columns: vec![],
                 beams: vec![],
+                railings: vec![],
                 custom_assets: vec![],
             })
             .unwrap();
@@ -1093,6 +1094,7 @@ mod tests {
                 fixtures: vec![range_fx, cab_fx],
                 columns: vec![],
                 beams: vec![],
+                railings: vec![],
                 custom_assets: vec![],
             })
             .unwrap();

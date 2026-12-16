@@ -9,14 +9,15 @@ use crate::cabinets::{emit_cabinet_meshes, is_cabinet_like};
 use crate::engine::SceneState;
 use crate::fixtures::emit_procedural_fixture;
 use crate::materials::{
-    beam_material, ceiling_material, column_material, concrete_material, floor_material,
-    railing_material, roof_material, stair_tread_material, trim_material, wall_finish_material,
+    beam_material, cable_metal_material, ceiling_material, column_material, concrete_material,
+    floor_material, glass_material, railing_custom_material, railing_material, roof_material,
+    stair_tread_material, trim_material, wall_finish_material,
 };
 use crate::mesh::{BuiltSceneMesh, LevelBounds, MeshBuilder, MeshPart, PartFlags};
 use crate::openings::emit_opening_meshes;
 use crate::scene_ir::{
-    BeamIR, ColumnIR, FixtureIR, FooterIR, LevelIR, RimBandIR, RoofIR, RoomIR, StairIR, WallIR,
-    WallSegmentIR,
+    BeamIR, ColumnIR, FixtureIR, FooterIR, LevelIR, RailingIR, RimBandIR, RoofIR, RoomIR, StairIR,
+    WallIR, WallSegmentIR,
 };
 use crate::sinks::{fixture_sink_cuts, SinkCut};
 
@@ -133,6 +134,10 @@ pub fn build_scene_mesh_with_assets(
 
     for beam in state.beams.values() {
         emit_beam_meshes(beam, &mut parts);
+    }
+
+    for rail in state.railings.values() {
+        emit_railing_meshes(rail, &mut parts);
     }
 
     // Custom `.glb` assets from Sketch / Blender sync (graceful beveled box fallback if missing)
@@ -1607,6 +1612,205 @@ fn emit_beam_meshes(beam: &BeamIR, parts: &mut Vec<MeshPart>) {
     }
 }
 
+/// Emit procedural 3D guardrail/railing posts, rails, and style-specific infill (meters).
+fn emit_railing_meshes(rail: &RailingIR, parts: &mut Vec<MeshPart>) {
+    let p0 = Vec2::new(rail.start_m[0] as f32, rail.start_m[1] as f32);
+    let p1 = Vec2::new(rail.end_m[0] as f32, rail.end_m[1] as f32);
+    let delta = p1 - p0;
+    let span = delta.length();
+    if span <= 1e-4 {
+        return;
+    }
+
+    let rot = delta.y.atan2(delta.x);
+    let mid = (p0 + p1) * 0.5;
+    let z0 = rail.elevation_m as f32;
+    let h = (rail.height_m as f32).clamp(0.30, 2.20);
+    let rw = (rail.rail_width_m as f32).max(0.035);
+    let ps = (rail.post_size_m as f32).max(0.035);
+    let post_step = (rail.post_spacing_m as f32).max(0.30);
+    let infill_step = (rail.baluster_spacing_m as f32).max(0.038);
+    let bottom_gap = (rail.bottom_clearance_m as f32).clamp(0.0, h * 0.4);
+    let style = rail.style.trim().to_lowercase();
+    let flags = PartFlags::default();
+    let mat = railing_custom_material(&rail.material, rail.color);
+
+    let mut body = MeshBuilder::new();
+
+    if style == "solid_half_wall" {
+        // Solid framed guard wall with overhanging top cap rail
+        let cap_h = 0.045f32.min(h * 0.15);
+        let wall_h = (h - cap_h).max(0.10);
+        let origin = Vec3::new(mid.x, mid.y, z0);
+        body.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, wall_h * 0.5),
+            Vec3::new(span, rw, wall_h),
+            0.004,
+        );
+        body.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, h - cap_h * 0.5),
+            Vec3::new(span + 0.02, rw + 0.03, cap_h),
+            0.004,
+        );
+        if let Some(p) = body.into_part(&rail.id, "railing", &rail.level_id, "Body", flags, mat) {
+            parts.push(p);
+        }
+        return;
+    }
+
+    // Structural posts + caps
+    let num_bays = ((span / post_step).ceil() as usize).max(1);
+    let post_h = h + 0.02;
+    let cap_h = 0.024f32;
+    for idx in 0..=num_bays {
+        if idx == 0 && !rail.include_start_post {
+            continue;
+        }
+        if idx == num_bays && !rail.include_end_post {
+            continue;
+        }
+        let t = (idx as f32) / (num_bays as f32);
+        let pt = p0.lerp(p1, t);
+        let post_origin = Vec3::new(pt.x, pt.y, z0);
+        body.push_beveled_box(
+            post_origin,
+            rot,
+            Vec3::new(0.0, 0.0, post_h * 0.5),
+            Vec3::new(ps, ps, post_h),
+            0.003,
+        );
+        body.push_beveled_box(
+            post_origin,
+            rot,
+            Vec3::new(0.0, 0.0, post_h + cap_h * 0.45),
+            Vec3::new(ps + 0.02, ps + 0.02, cap_h),
+            0.003,
+        );
+    }
+
+    // Top handrail + bottom rail
+    let top_rail_h = 0.042f32.min(h * 0.15);
+    let bot_rail_h = 0.034f32.min(h * 0.12);
+    let top_z = h - top_rail_h * 0.5;
+    let bot_z = bottom_gap + bot_rail_h * 0.5;
+    let mid_origin = Vec3::new(mid.x, mid.y, z0);
+
+    body.push_beveled_box(
+        mid_origin,
+        rot,
+        Vec3::new(0.0, 0.0, top_z),
+        Vec3::new(span, rw, top_rail_h),
+        0.004,
+    );
+    if style != "cable" {
+        body.push_beveled_box(
+            mid_origin,
+            rot,
+            Vec3::new(0.0, 0.0, bot_z),
+            Vec3::new(span, rw * 0.78, bot_rail_h),
+            0.003,
+        );
+    }
+
+    let clear_bot = if style == "cable" {
+        bottom_gap.max(0.06)
+    } else {
+        bot_z + bot_rail_h * 0.5
+    };
+    let clear_top = top_z - top_rail_h * 0.5;
+    let infill_h = (clear_top - clear_bot).max(0.05);
+
+    if style == "horizontal_slat" {
+        let slat_step = infill_step.max(0.09);
+        let slat_count = ((infill_h / slat_step).floor() as usize).max(1);
+        for si in 1..=slat_count {
+            let frac = (si as f32) / ((slat_count + 1) as f32);
+            let sz = clear_bot + infill_h * frac;
+            body.push_beveled_box(
+                mid_origin,
+                rot,
+                Vec3::new(0.0, 0.0, sz),
+                Vec3::new(span, (rw * 0.35).max(0.018), 0.024),
+                0.002,
+            );
+        }
+    } else if style == "baluster" {
+        let dir = delta / span;
+        let bal_step = infill_step.max(0.06);
+        let bal_w = (rw * 0.36).clamp(0.018, 0.032);
+        let count = (span / bal_step).floor() as usize;
+        for bi in 1..count {
+            let dist = (bi as f32) * bal_step;
+            if dist <= ps * 0.6 || (span - dist) <= ps * 0.6 {
+                continue;
+            }
+            let bp = p0 + dir * dist;
+            body.push_beveled_box(
+                Vec3::new(bp.x, bp.y, z0),
+                rot,
+                Vec3::new(0.0, 0.0, clear_bot + infill_h * 0.5),
+                Vec3::new(bal_w, bal_w, infill_h),
+                0.001,
+            );
+        }
+    }
+
+    if let Some(p) = body.into_part(&rail.id, "railing", &rail.level_id, "Body", flags, mat) {
+        parts.push(p);
+    }
+
+    if style == "cable" {
+        let mut cable_mb = MeshBuilder::new();
+        let cable_step = infill_step.max(0.075);
+        let cable_count = ((infill_h / cable_step).floor() as usize).max(3);
+        for ci in 0..cable_count {
+            let frac = (ci as f32 + 0.5) / (cable_count as f32);
+            let cz = clear_bot + infill_h * frac;
+            cable_mb.push_oriented_box(
+                mid_origin,
+                rot,
+                Vec3::new(0.0, 0.0, cz),
+                Vec3::new(span, 0.010, 0.010),
+            );
+        }
+        if let Some(p) = cable_mb.into_part(
+            &rail.id,
+            "railing",
+            &rail.level_id,
+            "Cables",
+            flags,
+            cable_metal_material(),
+        ) {
+            parts.push(p);
+        }
+    } else if style == "glass" {
+        let mut glass_mb = MeshBuilder::new();
+        let glass_t = 0.016f32;
+        let glass_len = (span - ps).max(span * 0.85);
+        glass_mb.push_beveled_box(
+            mid_origin,
+            rot,
+            Vec3::new(0.0, 0.0, clear_bot + infill_h * 0.5),
+            Vec3::new(glass_len, glass_t, infill_h),
+            0.001,
+        );
+        if let Some(p) = glass_mb.into_part(
+            &rail.id,
+            "railing",
+            &rail.level_id,
+            "Glass",
+            flags,
+            glass_material(),
+        ) {
+            parts.push(p);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1806,6 +2010,7 @@ mod tests {
             }],
             columns: vec![],
             beams: vec![],
+            railings: vec![],
             custom_assets: vec![],
         }
     }
@@ -2658,6 +2863,7 @@ mod tests {
             fixtures: vec![],
             columns: vec![],
             beams: vec![],
+            railings: vec![],
             custom_assets: vec![],
         };
         let mut state = SceneState::new();
@@ -2742,6 +2948,7 @@ mod tests {
             fixtures: vec![],
             columns: vec![],
             beams: vec![],
+            railings: vec![],
             custom_assets: vec![],
         };
         let mut state = SceneState::new();
@@ -3350,5 +3557,79 @@ mod tests {
             .find(|p| p.entity_id == "rm_vault" && p.sub_part == "Ceiling")
             .expect("vault ceiling");
         assert!(vault_ceil.indices.len() >= 18);
+    }
+
+    #[test]
+    fn emits_all_five_standalone_railing_styles() {
+        let mut scene = rich_scene();
+        scene.walls.clear();
+        scene.openings.clear();
+        scene.rooms.clear();
+        scene.roofs.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.stairs.clear();
+        scene.fixtures.clear();
+        scene.columns.clear();
+        scene.beams.clear();
+
+        let styles = [
+            ("r_bal", "baluster", "wood"),
+            ("r_cab", "cable", "metal"),
+            ("r_gls", "glass", "aluminum"),
+            ("r_slt", "horizontal_slat", "cedar"),
+            ("r_sld", "solid_half_wall", "painted_wood"),
+        ];
+        scene.railings = styles
+            .iter()
+            .enumerate()
+            .map(|(i, (id, style, mat))| RailingIR {
+                id: (*id).into(),
+                level_id: "lvl_1".into(),
+                start_m: [-1.5, (i as f64) * 1.2],
+                end_m: [1.5, (i as f64) * 1.2],
+                height_m: 0.9144,
+                elevation_m: 0.0,
+                rail_width_m: 0.0889,
+                post_size_m: 0.0889,
+                post_spacing_m: 1.8288,
+                baluster_spacing_m: 0.1016,
+                bottom_clearance_m: 0.0889,
+                style: (*style).into(),
+                material: (*mat).into(),
+                include_start_post: true,
+                include_end_post: true,
+                color: None,
+            })
+            .collect();
+
+        let mut state = SceneState::new();
+        let summary = state.load_scene(scene).unwrap();
+        assert_eq!(summary.railing_count, 5);
+        let built = build_scene_mesh(&state);
+
+        for (id, _style, _mat) in styles {
+            let body = built
+                .parts
+                .iter()
+                .find(|p| p.entity_id == id && p.sub_part == "Body")
+                .expect("railing body part");
+            assert_eq!(body.entity_kind, "railing");
+            assert!(!body.indices.is_empty());
+        }
+
+        let cables = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "r_cab" && p.sub_part == "Cables")
+            .expect("cable sub-part");
+        assert!(cables.material.metallic >= 0.85);
+
+        let glass = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "r_gls" && p.sub_part == "Glass")
+            .expect("glass sub-part");
+        assert!(glass.material.transparent);
     }
 }

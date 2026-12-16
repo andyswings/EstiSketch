@@ -166,6 +166,7 @@ class LayersPanel(Gtk.Box):
             ("Fixtures & Cabinets", "fixture"),
             ("Columns / Posts", "column"),
             ("Beams", "beam"),
+            ("Railings / Guardrails", "railing"),
             ("Doors", "door"),
             ("Windows", "window"),
             ("Stairs", "stair"),
@@ -1466,6 +1467,13 @@ class LayersPanel(Gtk.Box):
         elif type_name == "beam":
             from ..geometry.beams import format_beam_callout
             return f"Beam - {format_beam_callout(obj)}"
+
+        elif type_name == "railing":
+            from ..geometry.railings import format_railing_callout
+            length_str = self.canvas.converter.format_measurement(
+                getattr(obj, "length", 0.0), use_fraction=False
+            )
+            return f"Railing - {format_railing_callout(obj)} ({length_str})"
 
         elif type_name == "door":
             width = getattr(obj, 'width', 36)

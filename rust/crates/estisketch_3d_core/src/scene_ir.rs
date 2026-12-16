@@ -298,6 +298,30 @@ pub struct BeamIR {
     pub color: Option<RgbColor>,
 }
 
+/// Standalone architectural guardrail/railing segment (meters).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RailingIR {
+    pub id: String,
+    pub level_id: String,
+    pub start_m: Point2D,
+    pub end_m: Point2D,
+    pub height_m: f64,
+    pub elevation_m: f64,
+    pub rail_width_m: f64,
+    pub post_size_m: f64,
+    pub post_spacing_m: f64,
+    pub baluster_spacing_m: f64,
+    pub bottom_clearance_m: f64,
+    pub style: String,
+    pub material: String,
+    #[serde(default = "default_true")]
+    pub include_start_post: bool,
+    #[serde(default = "default_true")]
+    pub include_end_post: bool,
+    #[serde(default)]
+    pub color: Option<RgbColor>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CustomAssetIR {
     pub id: String,
@@ -337,6 +361,8 @@ pub struct SceneIR {
     #[serde(default)]
     pub beams: Vec<BeamIR>,
     #[serde(default)]
+    pub railings: Vec<RailingIR>,
+    #[serde(default)]
     pub custom_assets: Vec<CustomAssetIR>,
 }
 
@@ -369,6 +395,8 @@ pub struct SceneDeltaIR {
     pub columns: Vec<ColumnIR>,
     #[serde(default)]
     pub beams: Vec<BeamIR>,
+    #[serde(default)]
+    pub railings: Vec<RailingIR>,
     #[serde(default)]
     pub custom_assets: Vec<CustomAssetIR>,
     #[serde(default)]

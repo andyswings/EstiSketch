@@ -14,7 +14,6 @@
 
 *Goal: Expand core 1–4 unit residential modeling, architectural/MEP elements, 3D Asset Library Phases A1–A3, local MCP integration, and the native Rust ray-tracing renderer (`estisketch_3d_rt`).*
 
-- [ ] Railings/Guardrails (standalone deck, porch, and balcony guardrails; all stair railings in 2D/3D already complete).
 - [ ] Electrical symbols (outlets, switches, lights, panels).
 - [ ] HVAC registers & controls (supply vents, returns, thermostats; major units `water_heater`, `furnace`, `air_conditioner` already exist).
 - [ ] Wall cleanup (detect and merge/clean overlapping collinear walls).
@@ -134,6 +133,11 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Added end-to-end standalone Railings / Guardrails (`baluster`, `cable`, `glass`, `horizontal_slat`, `solid_half_wall`) across 2D plan view, Properties Dock, Layers Panel, XML persistence, Multi-Family mirroring, SceneIR, Rust 3D meshing, and 3D viewport editing (2026-12-16)**:
+  - Added `RAILING_STYLES`, `RAILING_MATERIALS`, and `Railing` in `src/EstiSketch/components.py`, headless geometry/post-layout/snapping helpers in `src/EstiSketch/geometry/railings.py`, and multi-family unit mirroring support in `src/EstiSketch/models/building_units.py`.
+  - Added 2D architectural Cairo rendering (`src/EstiSketch/Canvas/render_railings.py`), chained placement & endpoint/body editing (`src/EstiSketch/Canvas/events_railing.py`), selection/grouping/multi-move/undo/reset wiring, `RailingPropertiesWidget` (`src/EstiSketch/Dialogs/properties_railing.py`), `add_railing.png` icon, `Shift+G` toolbar shortcut, and `<Railings>` XML persistence (`src/EstiSketch/project_io.py`).
+  - Added `ParsedRailing`, `RailingIR`, procedural 3D post/rail/baluster/cable/glass/slat/half-wall meshing in `rust/crates/estisketch_3d_core/src/{scene_ir.rs,engine.rs,materials.rs,mesher.rs}`, and 3D viewport drag/elevation/paint support (`src/EstiSketch/View3D/editor.py`); verified with `tests/test_railings.py` and `cargo test`.
 
 - [x] **Completed Light Multi-Family Mode (1–4 units: duplexes, triplexes, quadplexes)** across core modeling, mirrored/linked duplication, combined takeoffs, 2D/3D unit overlays, UI, persistence/undo, and the Plugin API (2026-12-16):
   - Extended `src/EstiSketch/models/building_units.py` with `BuildingUnit` linking/mirroring metadata (`linked_source_id`, `mirror_axis`, `mirror_coord`, `linked`), door/window tuple unit resolution (explicit tag with host-wall fallback), `iter_unit_taggable_objects()`, `mirror_point`/`mirror_angle_deg`/`mirror_angle_rad`/`suggest_mirror_coord()`, `duplicate_unit_mirrored()`, `sync_linked_unit()`/`sync_linked_units()`, and combined framing/drywall/fixture takeoffs (`compute_multi_unit_takeoff()`, `UnitTakeoffItem`, `MultiUnitTakeoffSummary`).

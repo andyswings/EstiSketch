@@ -319,6 +319,29 @@ class ParsedBeam:
 
 
 @dataclass
+class ParsedRailing:
+    """Standalone architectural guardrail/railing parsed from an EstiSketch project."""
+
+    identifier: str
+    level_id: str
+    layer_id: str
+    start: Point2D  # inches
+    end: Point2D  # inches
+    height: float = 36.0  # inches
+    elevation: float = 0.0  # inches above level floor
+    rail_width: float = 3.5  # inches
+    post_size: float = 3.5  # inches
+    post_spacing: float = 72.0  # inches
+    baluster_spacing: float = 4.0  # inches
+    bottom_clearance: float = 3.5  # inches
+    style: str = "baluster"
+    material: str = "wood"
+    include_start_post: bool = True
+    include_end_post: bool = True
+    color: RgbColor | None = None
+
+
+@dataclass
 class ParsedCustomAsset:
     """Pure-Python representation of a custom `.glb` asset placed in inches."""
 
@@ -348,6 +371,7 @@ class ParsedProject:
     fixtures: list[ParsedFixture] = field(default_factory=list)
     columns: list[ParsedColumn] = field(default_factory=list)
     beams: list[ParsedBeam] = field(default_factory=list)
+    railings: list[ParsedRailing] = field(default_factory=list)
     custom_assets: list[ParsedCustomAsset] = field(default_factory=list)
     cut_lower_ceiling_under_stairs: bool = False
     north_angle: float = 0.0  # degrees
@@ -1024,6 +1048,39 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                 )
             )
 
+    railings: list[ParsedRailing] = []
+    railings_elem = root.find("Railings")
+    if railings_elem is not None:
+        for r_idx, r_el in enumerate(railings_elem.findall("Railing")):
+            if not _is_visible(r_el):
+                continue
+            layer_id = r_el.get("layer_id", "") or ""
+            railings.append(
+                ParsedRailing(
+                    identifier=r_el.get("identifier", "") or f"railing_{r_idx}",
+                    level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                    layer_id=layer_id,
+                    start=(_attr_float(r_el, "start_x", 0.0), _attr_float(r_el, "start_y", 0.0)),
+                    end=(_attr_float(r_el, "end_x", 120.0), _attr_float(r_el, "end_y", 0.0)),
+                    height=max(12.0, _attr_float(r_el, "height", 36.0)),
+                    elevation=_attr_float(r_el, "elevation", 0.0),
+                    rail_width=max(1.5, _attr_float(r_el, "rail_width", 3.5)),
+                    post_size=max(1.5, _attr_float(r_el, "post_size", 3.5)),
+                    post_spacing=max(12.0, _attr_float(r_el, "post_spacing", 72.0)),
+                    baluster_spacing=max(1.5, _attr_float(r_el, "baluster_spacing", 4.0)),
+                    bottom_clearance=max(0.0, _attr_float(r_el, "bottom_clearance", 3.5)),
+                    style=(r_el.get("style", "baluster") or "baluster").strip().lower(),
+                    material=(r_el.get("material", "wood") or "wood").strip().lower(),
+                    include_start_post=(
+                        r_el.get("include_start_post", "True").strip().lower() == "true"
+                    ),
+                    include_end_post=(
+                        r_el.get("include_end_post", "True").strip().lower() == "true"
+                    ),
+                    color=_parse_hex_rgb(r_el.get("color", "")),
+                )
+            )
+
     custom_assets_el = root.find("CustomAssets")
     custom_assets: list[ParsedCustomAsset] = []
     if custom_assets_el is not None:
@@ -1066,6 +1123,7 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
         fixtures=fixtures,
         columns=columns,
         beams=beams,
+        railings=railings,
         custom_assets=custom_assets,
         cut_lower_ceiling_under_stairs=cut_lower,
         north_angle=north_angle,
@@ -1566,6 +1624,41 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
             )
         )
 
+    railings: list[ParsedRailing] = []
+    for r_idx, rail in enumerate(_iter_seq(getattr(canvas, "railings", []))):
+        if not _coerce_bool(getattr(rail, "visible", True), True):
+            continue
+        layer_id = _coerce_str(getattr(rail, "layer_id", ""))
+        r_start = getattr(rail, "start", (0.0, 0.0))
+        r_end = getattr(rail, "end", (120.0, 0.0))
+        railings.append(
+            ParsedRailing(
+                identifier=_coerce_str(getattr(rail, "identifier", "")) or f"railing_{r_idx}",
+                level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                layer_id=layer_id,
+                start=(_coerce_float(r_start[0], 0.0), _coerce_float(r_start[1], 0.0)),
+                end=(_coerce_float(r_end[0], 120.0), _coerce_float(r_end[1], 0.0)),
+                height=max(12.0, _coerce_float(getattr(rail, "height", 36.0), 36.0)),
+                elevation=_coerce_float(getattr(rail, "elevation", 0.0), 0.0),
+                rail_width=max(1.5, _coerce_float(getattr(rail, "rail_width", 3.5), 3.5)),
+                post_size=max(1.5, _coerce_float(getattr(rail, "post_size", 3.5), 3.5)),
+                post_spacing=max(12.0, _coerce_float(getattr(rail, "post_spacing", 72.0), 72.0)),
+                baluster_spacing=max(
+                    1.5, _coerce_float(getattr(rail, "baluster_spacing", 4.0), 4.0)
+                ),
+                bottom_clearance=max(
+                    0.0, _coerce_float(getattr(rail, "bottom_clearance", 3.5), 3.5)
+                ),
+                style=(_coerce_str(getattr(rail, "style", "baluster")) or "baluster").lower(),
+                material=(_coerce_str(getattr(rail, "material", "wood")) or "wood").lower(),
+                include_start_post=_coerce_bool(
+                    getattr(rail, "include_start_post", True), True
+                ),
+                include_end_post=_coerce_bool(getattr(rail, "include_end_post", True), True),
+                color=_coerce_rgb(getattr(rail, "color", None)),
+            )
+        )
+
     raw_custom = _iter_seq(getattr(canvas, "custom_assets", []))
     custom_assets: list[ParsedCustomAsset] = []
     if raw_custom:
@@ -1619,6 +1712,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
         fixtures=fixtures,
         columns=columns,
         beams=beams,
+        railings=railings,
         custom_assets=custom_assets,
         cut_lower_ceiling_under_stairs=cut_lower,
         north_angle=north_angle,

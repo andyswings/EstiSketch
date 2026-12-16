@@ -34,6 +34,7 @@ from .schema import (
     LevelIR,
     OpeningCutIR,
     OpeningIR,
+    RailingIR,
     RimBandIR,
     RoofFacetIR,
     RoofIR,
@@ -867,6 +868,32 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             )
         )
 
+    railings_ir: list[RailingIR] = []
+    for rail in getattr(work, "railings", []):
+        lvl = level_by_id.get(rail.level_id, default_level)
+        sx_m, sy_m = inches_to_blender_xy(rail.start[0], rail.start[1], cx, cy)
+        ex_m, ey_m = inches_to_blender_xy(rail.end[0], rail.end[1], cx, cy)
+        railings_ir.append(
+            RailingIR(
+                id=rail.identifier,
+                level_id=lvl.id,
+                start_m=(sx_m, sy_m),
+                end_m=(ex_m, ey_m),
+                height_m=rail.height * INCH_TO_M,
+                elevation_m=(lvl.elevation + rail.elevation) * INCH_TO_M,
+                rail_width_m=rail.rail_width * INCH_TO_M,
+                post_size_m=rail.post_size * INCH_TO_M,
+                post_spacing_m=rail.post_spacing * INCH_TO_M,
+                baluster_spacing_m=rail.baluster_spacing * INCH_TO_M,
+                bottom_clearance_m=rail.bottom_clearance * INCH_TO_M,
+                style=rail.style,
+                material=rail.material,
+                include_start_post=rail.include_start_post,
+                include_end_post=rail.include_end_post,
+                color=rail.color,
+            )
+        )
+
     custom_assets_ir: list[CustomAssetIR] = []
     for ca in work.custom_assets:
         xm, ym = inches_to_blender_xy(ca.x, ca.y, cx, cy)
@@ -895,6 +922,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
         fixtures=fixtures_ir,
         columns=columns_ir,
         beams=beams_ir,
+        railings=railings_ir,
         custom_assets=custom_assets_ir,
     )
 
@@ -936,6 +964,7 @@ def diff_scene_ir(prev: SceneIR, curr: SceneIR) -> SceneDeltaIR:
         fixtures=_diff_entity_list(prev.fixtures, curr.fixtures, removed_ids),
         columns=_diff_entity_list(prev.columns, curr.columns, removed_ids),
         beams=_diff_entity_list(prev.beams, curr.beams, removed_ids),
+        railings=_diff_entity_list(prev.railings, curr.railings, removed_ids),
         custom_assets=_diff_entity_list(prev.custom_assets, curr.custom_assets, removed_ids),
         removed_ids=sorted(set(removed_ids)),
     )

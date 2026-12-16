@@ -6,6 +6,7 @@ from . import door_window_renderer as dwr
 from . import wall_room_renderer as wr
 from . import render_fixtures as rf
 from . import render_beams as rbeam
+from . import render_railings as rrail
 from . import render_columns as rcol
 from .label_utils import upright_angle
 from .compass import draw_north_arrow
@@ -239,6 +240,7 @@ class CanvasDrawMixin:
             dwr.draw_windows(self, cr, pixels_per_inch)
             rcol.draw_columns(self, cr, zoom_transform, pixels_per_inch, printing=True)
             rbeam.draw_beams(self, cr, zoom_transform, pixels_per_inch, printing=True)
+            rrail.draw_railings(self, cr, zoom_transform, pixels_per_inch, printing=True)
             self.draw_roofs(cr)
             self.draw_stairs(cr)
 
@@ -369,6 +371,9 @@ class CanvasDrawMixin:
 
         # Draw overhead structural / decorative beams
         rbeam.draw_beams(self, cr, zoom_transform, pixels_per_inch, printing=printing)
+
+        # Draw standalone railings / guardrails
+        rrail.draw_railings(self, cr, zoom_transform, pixels_per_inch, printing=printing)
 
         # Door/window placement ghost (translucent preview of the click result)
         ghost = None if printing else getattr(self, "opening_ghost", None)
@@ -1047,6 +1052,10 @@ class CanvasDrawMixin:
                     )
                 elif item["type"] == "beam":
                     rbeam.draw_beam_selection_overlay(
+                        self, cr, item["object"], zoom_transform
+                    )
+                elif item["type"] == "railing":
+                    rrail.draw_railing_selection_overlay(
                         self, cr, item["object"], zoom_transform
                     )
             cr.restore()

@@ -6,7 +6,8 @@ gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk, GObject, GLib
 from .layers_panel import LayersPanel
 from .building_units_dialog import show_building_units_dialog  # noqa: E402
-from .properties_beam import BeamPropertiesWidget
+from .properties_beam import BeamPropertiesWidget  # noqa: E402
+from .properties_railing import RailingPropertiesWidget  # noqa: E402
 from .properties_column import ColumnPropertiesWidget
 from .properties_stair import StairPropertiesWidget
 from .summary_panel import BasicSummaryPanel
@@ -4768,6 +4769,14 @@ class PropertiesDock(Gtk.Box):
         self.tab_bar.append(beam_btn)
         self.tabs["beam"] = beam_btn
 
+        self.railing_page = RailingPropertiesWidget()
+        self.railing_page.canvas = canvas
+        self.stack.add_titled(self.railing_page, "railing", "Railing Properties")
+        railing_btn = self._make_tab_button("railing", icon_dir, "add_railing")
+        railing_btn.set_tooltip_text("Railings / Guardrails")
+        self.tab_bar.append(railing_btn)
+        self.tabs["railing"] = railing_btn
+
         self.text_page = TextPropertiesWidget()
         self.text_page.canvas = canvas
         self.stack.add_titled(self.text_page, "text", "Text Properties")
@@ -4892,6 +4901,7 @@ class PropertiesDock(Gtk.Box):
         fixture_items = []
         column_items = []
         beam_items = []
+        railing_items = []
 
         selected_groups = []
         seen_group_ids = set()
@@ -4946,6 +4956,8 @@ class PropertiesDock(Gtk.Box):
                 column_items.append(item)
             elif item_type == "beam":
                 beam_items.append(item)
+            elif item_type == "railing":
+                railing_items.append(item)
             elif item_type == "opening_vertex":
                 obj = item["object"]
                 if isinstance(obj, tuple) and len(obj) == 2:
@@ -4978,6 +4990,7 @@ class PropertiesDock(Gtk.Box):
         wants_fixture = len(fixture_items) > 0
         wants_column = len(column_items) > 0
         wants_beam = len(beam_items) > 0
+        wants_railing = len(railing_items) > 0
 
         # Enable/disable tabs based on selection
         self.tabs["wall"].set_sensitive(wants_wall)
@@ -4997,6 +5010,7 @@ class PropertiesDock(Gtk.Box):
         self.tabs["fixture"].set_sensitive(wants_fixture)
         self.tabs["column"].set_sensitive(wants_column)
         self.tabs["beam"].set_sensitive(wants_beam)
+        self.tabs["railing"].set_sensitive(wants_railing)
 
         # Update content for each type
         if wants_wall:
@@ -5097,6 +5111,16 @@ class PropertiesDock(Gtk.Box):
                     idx_seen.add(id(beam))
             self.beam_page.set_beams(unique_beams)
 
+        if wants_railing:
+            idx_seen = set()
+            unique_railings = []
+            for item in railing_items:
+                rail = item["object"]
+                if id(rail) not in idx_seen:
+                    unique_railings.append(rail)
+                    idx_seen.add(id(rail))
+            self.railing_page.set_railings(unique_railings)
+
         from_layers_panel = getattr(self.canvas, '_selection_from_layers_panel', False)
         has_selection = any((
             wants_wall,
@@ -5116,6 +5140,7 @@ class PropertiesDock(Gtk.Box):
             wants_fixture,
             wants_column,
             wants_beam,
+            wants_railing,
         ))
 
         if has_selection:
@@ -5143,6 +5168,8 @@ class PropertiesDock(Gtk.Box):
             elif current_tab == "fixture" and wants_fixture: keep_current = True
             elif current_tab == "column" and wants_column: keep_current = True
             elif current_tab == "beam" and wants_beam: keep_current = True
+            elif current_tab == "railing" and wants_railing:
+                keep_current = True
             
             if not keep_current:
                 # Switch to first available type
@@ -5161,6 +5188,9 @@ class PropertiesDock(Gtk.Box):
                 elif wants_fixture: self._set_active_tab("fixture"); self.stack.set_visible_child_name("fixture")
                 elif wants_column: self._set_active_tab("column"); self.stack.set_visible_child_name("column")
                 elif wants_beam: self._set_active_tab("beam"); self.stack.set_visible_child_name("beam")
+                elif wants_railing:
+                    self._set_active_tab("railing")
+                    self.stack.set_visible_child_name("railing")
                 elif wants_opening: self._set_active_tab("floor_opening"); self.stack.set_visible_child_name("floor_opening")
                 elif wants_room: self._set_active_tab("room"); self.stack.set_visible_child_name("room")
             else:

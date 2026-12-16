@@ -790,6 +790,87 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
     }
 }
 
+/// Architectural guardrail/railing material preset with optional RGB override.
+pub fn railing_custom_material(material: &str, rgb_override: Option<[f64; 3]>) -> MaterialDef {
+    let lower = material.trim().to_lowercase();
+    match lower.as_str() {
+        "metal" | "iron" | "steel" => MaterialDef {
+            name: "RailingMetalCustom".to_string(),
+            base_color: color3(rgb_override, [0.20, 0.21, 0.24]),
+            roughness: 0.35,
+            metallic: 0.80,
+            style: MaterialStyle::Solid,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "aluminum" => MaterialDef {
+            name: "RailingAluminum".to_string(),
+            base_color: color3(rgb_override, [0.62, 0.65, 0.70]),
+            roughness: 0.30,
+            metallic: 0.85,
+            style: MaterialStyle::Solid,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "vinyl" | "composite" => MaterialDef {
+            name: "RailingVinyl".to_string(),
+            base_color: color3(rgb_override, [0.93, 0.93, 0.91]),
+            roughness: 0.40,
+            metallic: 0.0,
+            style: MaterialStyle::Solid,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "cedar" => MaterialDef {
+            name: "RailingCedar".to_string(),
+            base_color: color3(rgb_override, [0.64, 0.38, 0.22]),
+            roughness: 0.75,
+            metallic: 0.0,
+            style: MaterialStyle::Wood,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        "painted_wood" | "painted" | "white" => MaterialDef {
+            name: "RailingPaintedWood".to_string(),
+            base_color: color3(rgb_override, [0.92, 0.91, 0.88]),
+            roughness: 0.45,
+            metallic: 0.0,
+            style: MaterialStyle::Solid,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+        _ => MaterialDef {
+            name: "RailingWood".to_string(),
+            base_color: color3(rgb_override, [0.68, 0.50, 0.32]),
+            roughness: 0.72,
+            metallic: 0.0,
+            style: MaterialStyle::Wood,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+        },
+    }
+}
+
+/// Stainless steel wire cable material for horizontal cable guardrails.
+pub fn cable_metal_material() -> MaterialDef {
+    MaterialDef {
+        name: "RailingCableSteel".to_string(),
+        base_color: [0.70, 0.73, 0.76, 1.0],
+        roughness: 0.25,
+        metallic: 0.90,
+        style: MaterialStyle::Solid,
+        pattern_scale: 1.0,
+        pattern_rotation_deg: 0.0,
+        transparent: false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

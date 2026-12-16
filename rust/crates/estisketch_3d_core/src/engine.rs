@@ -3,8 +3,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::scene_ir::{
-    BeamIR, ColumnIR, CustomAssetIR, FixtureIR, FooterIR, LevelIR, OpeningIR, Point2D, RimBandIR,
-    RoofIR, RoomIR, SceneDeltaIR, SceneIR, StairIR, SunIR, WallIR, SCENE_IR_SCHEMA_VERSION,
+    BeamIR, ColumnIR, CustomAssetIR, FixtureIR, FooterIR, LevelIR, OpeningIR, Point2D, RailingIR,
+    RimBandIR, RoofIR, RoomIR, SceneDeltaIR, SceneIR, StairIR, SunIR, WallIR,
+    SCENE_IR_SCHEMA_VERSION,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +23,7 @@ pub struct SceneSummary {
     pub fixture_count: usize,
     pub column_count: usize,
     pub beam_count: usize,
+    pub railing_count: usize,
     pub custom_asset_count: usize,
     pub total_entities: usize,
 }
@@ -42,6 +44,7 @@ pub struct SceneState {
     pub fixtures: BTreeMap<String, FixtureIR>,
     pub columns: BTreeMap<String, ColumnIR>,
     pub beams: BTreeMap<String, BeamIR>,
+    pub railings: BTreeMap<String, RailingIR>,
     pub custom_assets: BTreeMap<String, CustomAssetIR>,
 }
 
@@ -62,6 +65,7 @@ impl Default for SceneState {
             fixtures: BTreeMap::new(),
             columns: BTreeMap::new(),
             beams: BTreeMap::new(),
+            railings: BTreeMap::new(),
             custom_assets: BTreeMap::new(),
         }
     }
@@ -120,6 +124,9 @@ impl SceneState {
         for item in scene.beams {
             self.beams.insert(item.id.clone(), item);
         }
+        for item in scene.railings {
+            self.railings.insert(item.id.clone(), item);
+        }
         for item in scene.custom_assets {
             self.custom_assets.insert(item.id.clone(), item);
         }
@@ -167,6 +174,9 @@ impl SceneState {
         for item in delta.beams {
             self.beams.insert(item.id.clone(), item);
         }
+        for item in delta.railings {
+            self.railings.insert(item.id.clone(), item);
+        }
         for item in delta.custom_assets {
             self.custom_assets.insert(item.id.clone(), item);
         }
@@ -191,6 +201,7 @@ impl SceneState {
             self.fixtures.remove(id);
             self.columns.remove(id);
             self.beams.remove(id);
+            self.railings.remove(id);
             self.custom_assets.remove(id);
         }
     }
@@ -207,6 +218,7 @@ impl SceneState {
         self.fixtures.clear();
         self.columns.clear();
         self.beams.clear();
+        self.railings.clear();
         self.custom_assets.clear();
     }
 
@@ -221,6 +233,7 @@ impl SceneState {
             + self.fixtures.len()
             + self.columns.len()
             + self.beams.len()
+            + self.railings.len()
             + self.custom_assets.len()
     }
 
@@ -240,6 +253,7 @@ impl SceneState {
             fixture_count: self.fixtures.len(),
             column_count: self.columns.len(),
             beam_count: self.beams.len(),
+            railing_count: self.railings.len(),
             custom_asset_count: self.custom_assets.len(),
             total_entities: self.entity_count(),
         }
@@ -298,6 +312,7 @@ mod tests {
             fixtures: Vec::new(),
             columns: Vec::new(),
             beams: Vec::new(),
+            railings: Vec::new(),
             custom_assets: Vec::new(),
         }
     }
@@ -351,6 +366,7 @@ mod tests {
             fixtures: Vec::new(),
             columns: Vec::new(),
             beams: Vec::new(),
+            railings: Vec::new(),
             custom_assets: Vec::new(),
             removed_ids: vec!["wall_1".into()],
         };

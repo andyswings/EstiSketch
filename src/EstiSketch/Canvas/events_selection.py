@@ -1225,6 +1225,20 @@ class CanvasSelectionMixin:
                     selected_item = {"type": "beam", "object": beam}
                     break
 
+        # Check for click inside railings before fixtures and rooms
+        if selected_item is None:
+            model_pt = self.device_to_model(x, y, pixels_per_inch)
+            mx, my = model_pt
+            rail_tol = max(3.0, 6.0 / max(0.1, T))
+            for rail in getattr(self, "railings", []):
+                is_locked = self.is_object_on_locked_layer(rail)
+                is_vis = self.is_object_on_visible_layer(rail)
+                if is_locked or not is_vis:
+                    continue
+                if hasattr(rail, "point_inside") and rail.point_inside(mx, my, tolerance=rail_tol):
+                    selected_item = {"type": "railing", "object": rail}
+                    break
+
         # Check for click inside fixture / cabinet / appliance (upper/countertop first) before floor openings and rooms
         if selected_item is None:
             model_pt = self.device_to_model(x, y, pixels_per_inch)
@@ -1380,6 +1394,20 @@ class CanvasSelectionMixin:
              from ..Resources.tool_hints import TOOL_HINTS
              self.update_hint(TOOL_HINTS["pointer"])
 
+        if all((
+            self.tool_mode != "design_roof",
+            selected_item,
+            not shift_pressed,
+            isinstance(selected_item, dict) and selected_item.get("type") == "railing",
+        )):
+            from ..Resources.tool_hints import TOOL_HINTS
+            self.update_hint(
+                TOOL_HINTS.get(
+                    "select_railing",
+                    "Drag railing to move | Drag endpoint handle to resize/snap | Delete to remove",
+                )
+            )
+
         self.emit('selection-changed', self.selected_items)
         self.queue_draw()
 
@@ -1449,6 +1477,7 @@ class CanvasSelectionMixin:
            (getattr(self, "editing_roof_line", None) and getattr(self, "editing_roof_line_handle", None)) or \
            (getattr(self, "editing_polyline", None) and getattr(self, "editing_polyline_handle", None)) or \
            (getattr(self, "editing_beam", None) and getattr(self, "editing_beam_handle", None)) or \
+           (getattr(self, "editing_railing", None) and getattr(self, "editing_railing_handle", None)) or \
            (getattr(self, "editing_stair", None) and getattr(self, "editing_stair_handle", None)) or \
            (getattr(self, "editing_dimension_chain", None) and getattr(self, "editing_dimension_chain_handle", None)) or \
            (getattr(self, "editing_leader", None) and getattr(self, "editing_leader_handle", None)):
@@ -1549,6 +1578,7 @@ class CanvasSelectionMixin:
                     {"fixture"},
                     {"column"},
                     {"beam"},
+                    {"railing"},
                 )
                 if len(self.selected_items) > 1 and sel_types not in homogeneous_existing:
                     from .multi_move import capture_multi_drag_snapshot
@@ -1928,6 +1958,44 @@ class CanvasSelectionMixin:
                         self.drag_start_y = start_y
                         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
                         self.beam_drag_start_model = self.device_to_model(start_x, start_y, pixels_per_inch)
+                        self.box_selecting = False
+
+                elif item["type"] == "railing" and all((
+                    not getattr(self, "dragging_door_window", None),
+                    not getattr(self, "dragging_wall", None),
+                    not getattr(self, "dragging_vertices", None),
+                    not getattr(self, "dragging_room", None),
+                    not getattr(self, "dragging_floor_opening", None),
+                    not getattr(self, "dragging_opening_vertices", None),
+                    not getattr(self, "dragging_fixture", None),
+                    not getattr(self, "dragging_fixtures", None),
+                    not getattr(self, "dragging_column", None),
+                    not getattr(self, "dragging_columns", None),
+                    not getattr(self, "dragging_beams", None),
+                    not getattr(self, "editing_beam", None),
+                    not getattr(self, "dragging_railings", None),
+                    not getattr(self, "editing_railing", None),
+                )):
+                    sel_rails = [
+                        it["object"]
+                        for it in self.selected_items
+                        if all((
+                            it.get("type") == "railing",
+                            not self.is_object_on_locked_layer(it["object"]),
+                        ))
+                    ]
+                    if sel_rails:
+                        self.dragging_railings = [
+                            (r, (float(r.start[0]), float(r.start[1])),
+                             (float(r.end[0]), float(r.end[1])))
+                            for r in sel_rails
+                        ]
+                        self.drag_start_x = start_x
+                        self.drag_start_y = start_y
+                        pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+                        self.railing_drag_start_model = self.device_to_model(
+                            start_x, start_y, pixels_per_inch
+                        )
                         self.box_selecting = False
 
                 # Check for circle dragging
@@ -2404,6 +2472,19 @@ class CanvasSelectionMixin:
             self.queue_draw()
             return
 
+        if getattr(self, "editing_railing", None) or getattr(self, "dragging_railings", None):
+            self.editing_railing = None
+            self.editing_railing_handle = None
+            self.dragging_railing = None
+            self.dragging_railings = None
+            self.railing_drag_start_model = None
+            if moved_drag:
+                self.save_state()
+                self.emit("selection-changed", self.selected_items)
+                self.emit("content-changed")
+            self.queue_draw()
+            return
+
         if getattr(self, "dragging_floor_opening", None):
             self.dragging_floor_opening = None
             self.dragging_floor_opening_original_points = None
@@ -2559,6 +2640,14 @@ class CanvasSelectionMixin:
                     pts_to_check = list(beam.world_corners()) + [beam.start, beam.end]
                     if any((x1 <= pt[0] <= x2) and (y1 <= pt[1] <= y2) for pt in pts_to_check):
                         new_selection.append({"type": "beam", "object": beam})
+
+            for rail in getattr(self, "railings", []):
+                if self.is_object_on_locked_layer(rail) or not self.is_object_on_visible_layer(rail):
+                    continue
+                if hasattr(rail, "world_corners"):
+                    pts_to_check = list(rail.world_corners()) + [rail.start, rail.end]
+                    if any((x1 <= pt[0] <= x2) and (y1 <= pt[1] <= y2) for pt in pts_to_check):
+                        new_selection.append({"type": "railing", "object": rail})
 
             for room in self.rooms:
                 if self.is_object_on_locked_layer(
@@ -3038,6 +3127,16 @@ class CanvasSelectionMixin:
             self.queue_draw()
             return
 
+        if self.tool_mode == "add_railing" and getattr(self, "drawing_railing", False):
+            if hasattr(self, "_finish_railing_chain"):
+                self._finish_railing_chain()
+            else:
+                self.drawing_railing = False
+                self.railing_start = None
+                self.railing_preview_end = None
+                self.queue_draw()
+            return
+
         # Invoke the existing right-click handler.
         self._handle_pointer_right_click(gesture, n_press, x, y)
 
@@ -3118,6 +3217,9 @@ class CanvasSelectionMixin:
         selected_beams = [
             item for item in self.selected_items
             if item.get("type") == "beam" and not is_sel_grouped(item)]
+        selected_railings = [
+            item for item in self.selected_items
+            if item.get("type") == "railing" and not is_sel_grouped(item)]
         selected_stairs = [
             item for item in self.selected_items
             if item.get("type") == "stair" and not is_sel_grouped(item)]
@@ -3935,6 +4037,32 @@ class CanvasSelectionMixin:
             )
             box.append(del_beam_btn)
 
+        if selected_railings:
+            rail_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            box.append(rail_sep)
+
+            if hasattr(self, "flip_selected_railings"):
+                flip_rail_btn = Gtk.Button(label="Flip Railing Ends")
+                flip_rail_btn.connect(
+                    "clicked",
+                    lambda _b: (
+                        self.flip_selected_railings(),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(flip_rail_btn)
+
+            del_rail_btn = Gtk.Button(label="Delete Selected")
+            del_rail_btn.connect(
+                "clicked",
+                lambda _b: (
+                    self.delete_selected(),
+                    self.save_state(),
+                    parent_popover.popdown(),
+                ),
+            )
+            box.append(del_rail_btn)
+
         if selected_stairs:
             stair_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
             box.append(stair_sep)
@@ -4654,6 +4782,13 @@ class CanvasSelectionMixin:
             if hasattr(beam, "point_inside") and beam.point_inside(mx, my, tolerance=beam_tol):
                 _add_candidate({"type": "beam", "object": beam})
 
+        rail_tol = max(3.0, 6.0 / max(0.1, T))
+        for rail in getattr(self, "railings", []):
+            if self.is_object_on_locked_layer(rail) or not self.is_object_on_visible_layer(rail):
+                continue
+            if hasattr(rail, "point_inside") and rail.point_inside(mx, my, tolerance=rail_tol):
+                _add_candidate({"type": "railing", "object": rail})
+
         ordered_fixtures = sorted(
             getattr(self, "fixtures", []),
             key=lambda f: (2 if getattr(f, "is_upper", False) else (1 if getattr(f, "mount_surface", "") == "countertop" else 0)),
@@ -4871,6 +5006,9 @@ class CanvasSelectionMixin:
         elif itype == "beam":
             from ..geometry.beams import format_beam_callout
             label = f"Beam: {format_beam_callout(obj)}"
+        elif itype == "railing":
+            from ..geometry.railings import format_railing_callout
+            label = f"Railing: {format_railing_callout(obj)}"
         elif itype == "stair":
             cname = getattr(obj, "custom_name", "") or ""
             stype = getattr(obj, "stair_type", "straight") or "straight"

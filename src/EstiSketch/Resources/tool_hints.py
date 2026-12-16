@@ -25,6 +25,8 @@ TOOL_HINTS = {
     "column_constraint_created": "Columns linked symmetrically to door — moving either updates the other",
     "add_beam": "Click beam start support (snaps to columns/walls), then end support | Esc to cancel",
     "select_beam": "Drag beam to move | Drag endpoint handle to resize/snap | Right-click for cantilever & ceiling options | Delete to remove",
+    "add_railing": "Click railing start (snaps to deck/slab edges, columns, walls), then corners | Right-click / Esc to finish",
+    "select_railing": "Drag railing to move | Drag endpoint handle to resize/snap | Right-click to flip ends | Delete to remove",
     "add_polyline": "Click to start drawing polyline",
     "add_polyline_active": "Click to add point | Double click or Esc to finish",
     "add_dimension": "Click to start dimension | Double click object to auto-dimension",

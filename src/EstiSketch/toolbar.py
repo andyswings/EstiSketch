@@ -112,6 +112,12 @@ def create_toolbar(
                     "Draw Beam (Shift+B)",
                     "Beam (Shift+B)",
                 ),
+                (
+                    "add_railing",
+                    "add_railing",
+                    "Draw Railing / Guardrail (Shift+G)",
+                    "Railing (Shift+G)",
+                ),
             ],
         ),
         (

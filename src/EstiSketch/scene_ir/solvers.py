@@ -62,6 +62,9 @@ def compute_plan_center(project: ParsedProject) -> Point2D:
         for beam in getattr(project, "beams", ()):
             xs.extend((beam.start[0], beam.end[0]))
             ys.extend((beam.start[1], beam.end[1]))
+        for rail in getattr(project, "railings", ()):
+            xs.extend((rail.start[0], rail.end[0]))
+            ys.extend((rail.start[1], rail.end[1]))
     if not xs:
         return (0.0, 0.0)
     return ((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0)

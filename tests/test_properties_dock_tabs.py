@@ -22,6 +22,7 @@ EXPECTED_TABS = [
     "fixture",
     "column",
     "beam",
+    "railing",
     "text",
     "dimension",
     "dimension_chain",

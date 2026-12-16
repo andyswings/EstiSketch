@@ -120,6 +120,19 @@ class _BeamLike(Protocol):
     color: tuple[float, float, float] | None
 
 
+class _RailingLike(Protocol):
+    identifier: str
+    layer_id: str
+    visible: bool
+    locked: bool
+    start: Point2D
+    end: Point2D
+    height: float
+    elevation: float
+    material: str
+    color: tuple[float, float, float] | None
+
+
 class _LevelLike(Protocol):
     id: str
     elevation: float
@@ -163,6 +176,8 @@ class _ActiveDrag:
         "column_rotate",
         "beam_move",
         "beam_elev",
+        "railing_move",
+        "railing_elev",
         "wall_height",
         "roof_pitch",
     ]
@@ -188,6 +203,11 @@ class _ActiveDrag:
     orig_beam_start: Point2D = (0.0, 0.0)
     orig_beam_end: Point2D = (0.0, 0.0)
     orig_beam_elev: float = 84.75
+    # Railing fields
+    railing_obj: _RailingLike | None = None
+    orig_railing_start: Point2D = (0.0, 0.0)
+    orig_railing_end: Point2D = (0.0, 0.0)
+    orig_railing_elev: float = 0.0
     orig_fx_x: float = 0.0
     orig_fx_y: float = 0.0
     prev_fx_x: float = 0.0
@@ -381,6 +401,10 @@ def resolve_canvas_object(
         for beam in getattr(canvas, "beams", []) or []:
             if getattr(beam, "identifier", "") == entity_id:
                 return ("beam", beam, beam)
+    if entity_kind in ("", "railing"):
+        for rail in getattr(canvas, "railings", []) or []:
+            if getattr(rail, "identifier", "") == entity_id:
+                return ("railing", rail, rail)
     return None
 
 
@@ -394,7 +418,7 @@ def selected_entity_ids_from_canvas(canvas: object) -> list[str]:
         itype = item.get("type")
         obj = item.get("object")
         ident = ""
-        if itype in ("wall", "room", "roof", "stair", "fixture", "column", "beam"):
+        if itype in ("wall", "room", "roof", "stair", "fixture", "column", "beam", "railing"):
             ident = str(getattr(obj, "identifier", "") or "")
         elif itype in ("door", "window") and isinstance(obj, tuple) and len(obj) >= 2:
             ident = str(getattr(obj[1], "identifier", "") or "")
@@ -792,6 +816,17 @@ class Editor3DController:
                 alt=alt,
                 ids=ids,
             )
+        if hit.entity_kind == "railing" and sel_type == "railing":
+            return self._begin_railing_drag(
+                canvas,
+                cast(_RailingLike, primary),
+                hit,
+                ray_origin,
+                ray_dir,
+                plan_center_in,
+                alt=alt,
+                ids=ids,
+            )
         if hit.entity_kind == "wall" and sel_type == "wall":
             return self._begin_wall_height_drag(
                 canvas,
@@ -851,6 +886,14 @@ class Editor3DController:
             )
         if drag.kind == "beam_elev":
             return self._update_beam_elev(
+                canvas, drag, ray_origin, ray_dir, shift=shift
+            )
+        if drag.kind == "railing_move":
+            return self._update_railing_move(
+                canvas, drag, ray_origin, ray_dir, plan_center_in
+            )
+        if drag.kind == "railing_elev":
+            return self._update_railing_elev(
                 canvas, drag, ray_origin, ray_dir, shift=shift
             )
         if drag.kind == "wall_height":
@@ -917,6 +960,10 @@ class Editor3DController:
                 drag.beam_obj.start = drag.orig_beam_start
                 drag.beam_obj.end = drag.orig_beam_end
                 drag.beam_obj.elevation = drag.orig_beam_elev
+            elif drag.kind in ("railing_move", "railing_elev") and drag.railing_obj is not None:
+                drag.railing_obj.start = drag.orig_railing_start
+                drag.railing_obj.end = drag.orig_railing_end
+                drag.railing_obj.elevation = drag.orig_railing_elev
             elif drag.kind == "wall_height" and drag.wall_obj is not None:
                 drag.wall_obj.height = drag.orig_wall_h0
                 drag.wall_obj.height_at_end = drag.orig_wall_h1
@@ -1083,6 +1130,14 @@ class Editor3DController:
                 brush_sampled=True,
                 hud_message=f"Sampled beam color: {self.brush.fixture_color}",
             )
+        if sel_type == "railing":
+            rail = cast(_RailingLike, primary)
+            self.brush.fixture_color = _rgb_to_hex(rail.color, "#AD8052")
+            return EditActionResult(
+                handled=True,
+                brush_sampled=True,
+                hud_message=f"Sampled railing color: {self.brush.fixture_color}",
+            )
         return EditActionResult(handled=True)
 
     def _apply_paint(
@@ -1198,6 +1253,19 @@ class Editor3DController:
                 needs_mesh_sync=True,
                 needs_render=True,
                 hud_message=f"Painted beam: {self.brush.fixture_color}",
+            )
+
+        if sel_type == "railing":
+            rail = cast(_RailingLike, primary)
+            rail.color = _hex_to_rgb(self.brush.fixture_color)
+            commit_canvas_mutation(canvas)
+            return EditActionResult(
+                handled=True,
+                mutated=True,
+                commit_undo=True,
+                needs_mesh_sync=True,
+                needs_render=True,
+                hud_message=f"Painted railing: {self.brush.fixture_color}",
             )
 
         return EditActionResult(handled=True)
@@ -1799,6 +1867,126 @@ class Editor3DController:
             needs_render=True,
             preview_transform=(drag.entity_id, drag.pivot_m, (0.0, 0.0, delta_z_m), 0.0),
             hud_message=f"Beam bottom elev: {_format_inches(canvas, new_elev)}",
+        )
+
+    def _begin_railing_drag(
+        self,
+        canvas: object,
+        rail: _RailingLike,
+        hit: PickHit,
+        ray_origin: Point3D,
+        ray_dir: Point3D,
+        plan_center_in: Point2D,
+        alt: bool,
+        ids: list[str],
+    ) -> EditActionResult:
+        lvl_id = _level_id_for_obj(canvas, rail)
+        lvl_elev_in = _level_elevation_in(canvas, lvl_id)
+        mid_x = 0.5 * (float(rail.start[0]) + float(rail.end[0]))
+        mid_y = 0.5 * (float(rail.start[1]) + float(rail.end[1]))
+        rail_z_in = lvl_elev_in + float(getattr(rail, "elevation", 0.0) or 0.0)
+        pivot_m = canvas_in_to_world_m((mid_x, mid_y, rail_z_in), plan_center_in)
+
+        if alt:
+            horiz = math.hypot(ray_dir[0], ray_dir[1])
+            plane_n = (
+                (-ray_dir[0] / horiz, -ray_dir[1] / horiz, 0.0)
+                if horiz > 1e-4
+                else (1.0, 0.0, 0.0)
+            )
+            init_plane_hit = hit.world_pos_m
+        else:
+            plane_n = (0.0, 0.0, 1.0)
+            plane_hit = ray_intersect_plane(ray_origin, ray_dir, hit.world_pos_m, plane_n)
+            init_plane_hit = plane_hit if plane_hit is not None else hit.world_pos_m
+        init_in = world_m_to_canvas_in(init_plane_hit, plan_center_in)
+
+        self.active_drag = _ActiveDrag(
+            kind="railing_elev" if alt else "railing_move",
+            entity_id=hit.entity_id,
+            plane_pt_m=hit.world_pos_m,
+            plane_normal_m=plane_n,
+            start_hit_m=hit.world_pos_m,
+            railing_obj=rail,
+            orig_railing_start=(float(rail.start[0]), float(rail.start[1])),
+            orig_railing_end=(float(rail.end[0]), float(rail.end[1])),
+            orig_railing_elev=float(getattr(rail, "elevation", 0.0) or 0.0),
+            fx_grab_dx_in=mid_x - init_in[0],
+            fx_grab_dy_in=mid_y - init_in[1],
+            pivot_m=pivot_m,
+        )
+        msg = (
+            "Adjust railing elevation (Shift: 0.5\")"
+            if alt
+            else "Drag railing (Alt+Drag: Elevation)"
+        )
+        return EditActionResult(
+            handled=True,
+            needs_render=True,
+            selected_ids=ids,
+            hud_message=msg,
+        )
+
+    def _update_railing_move(
+        self,
+        canvas: object,
+        drag: _ActiveDrag,
+        ray_origin: Point3D,
+        ray_dir: Point3D,
+        plan_center_in: Point2D,
+    ) -> EditActionResult:
+        hit_m = ray_intersect_plane(ray_origin, ray_dir, drag.plane_pt_m, drag.plane_normal_m)
+        if hit_m is None or drag.railing_obj is None:
+            return EditActionResult(handled=True)
+
+        rail = drag.railing_obj
+        pt_in = world_m_to_canvas_in(hit_m, plan_center_in)
+        orig_mid_x = 0.5 * (drag.orig_railing_start[0] + drag.orig_railing_end[0])
+        orig_mid_y = 0.5 * (drag.orig_railing_start[1] + drag.orig_railing_end[1])
+        dx_in = (pt_in[0] + drag.fx_grab_dx_in) - orig_mid_x
+        dy_in = (pt_in[1] + drag.fx_grab_dy_in) - orig_mid_y
+        rail.start = (drag.orig_railing_start[0] + dx_in, drag.orig_railing_start[1] + dy_in)
+        rail.end = (drag.orig_railing_end[0] + dx_in, drag.orig_railing_end[1] + dy_in)
+        drag.changed = True
+
+        delta_m = (dx_in * INCH_TO_M, -dy_in * INCH_TO_M, 0.0)
+        dist_in = math.hypot(dx_in, dy_in)
+        return EditActionResult(
+            handled=True,
+            mutated=True,
+            needs_mesh_sync=False,
+            needs_render=True,
+            preview_transform=(drag.entity_id, drag.pivot_m, delta_m, 0.0),
+            hud_message=f"Move railing: {_format_inches(canvas, dist_in)}",
+        )
+
+    def _update_railing_elev(
+        self,
+        canvas: object,
+        drag: _ActiveDrag,
+        ray_origin: Point3D,
+        ray_dir: Point3D,
+        shift: bool = False,
+    ) -> EditActionResult:
+        hit_m = ray_intersect_plane(ray_origin, ray_dir, drag.plane_pt_m, drag.plane_normal_m)
+        if hit_m is None or drag.railing_obj is None:
+            return EditActionResult(handled=True)
+
+        rail = drag.railing_obj
+        dz_in = (hit_m[2] - drag.start_hit_m[2]) / INCH_TO_M
+        step = 0.5 if shift else 1.0
+        new_elev = round((drag.orig_railing_elev + dz_in) / step) * step
+        new_elev = max(-120.0, min(360.0, new_elev))
+        rail.elevation = new_elev
+        drag.changed = abs(new_elev - drag.orig_railing_elev) > 1e-4
+        delta_z_m = (new_elev - drag.orig_railing_elev) * INCH_TO_M
+        return EditActionResult(
+            handled=True,
+            mutated=drag.changed,
+            needs_mesh_sync=False,
+            needs_render=True,
+            preview_transform=(drag.entity_id, drag.pivot_m, (0.0, 0.0, delta_z_m), 0.0),
+            hud_message=f"Railing base elev: {_format_inches(canvas, new_elev)}",
         )
 
     def _begin_wall_height_drag(

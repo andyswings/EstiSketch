@@ -22,6 +22,7 @@ from .components import (
     Level,
     ObjectGroup,
     Polyline,
+    Railing,
     Room,
     Stair,
     Text,
@@ -458,6 +459,35 @@ def build_project_xml_tree(
         beam_hex = _rgb_to_hex(getattr(beam, "color", None))
         if beam_hex:
             b_elem.set("color", beam_hex)
+
+    # Save Railings / Guardrails
+    railings_elem = ET.SubElement(root, "Railings")
+    for rail in getattr(canvas, "railings", []):
+        r_elem = ET.SubElement(railings_elem, "Railing")
+        r_elem.set("identifier", getattr(rail, "identifier", ""))
+        _save_obj_meta(r_elem, rail)
+        r_elem.set("start_x", str(float(rail.start[0])))
+        r_elem.set("start_y", str(float(rail.start[1])))
+        r_elem.set("end_x", str(float(rail.end[0])))
+        r_elem.set("end_y", str(float(rail.end[1])))
+        r_elem.set("height", str(float(getattr(rail, "height", 36.0))))
+        r_elem.set("elevation", str(float(getattr(rail, "elevation", 0.0))))
+        r_elem.set("rail_width", str(float(getattr(rail, "rail_width", 3.5))))
+        r_elem.set("post_size", str(float(getattr(rail, "post_size", 3.5))))
+        r_elem.set("post_spacing", str(float(getattr(rail, "post_spacing", 72.0))))
+        r_elem.set("baluster_spacing", str(float(getattr(rail, "baluster_spacing", 4.0))))
+        r_elem.set("bottom_clearance", str(float(getattr(rail, "bottom_clearance", 3.5))))
+        r_elem.set("style", getattr(rail, "style", "baluster"))
+        r_elem.set("material", getattr(rail, "material", "wood"))
+        r_elem.set(
+            "include_start_post", str(bool(getattr(rail, "include_start_post", True)))
+        )
+        r_elem.set("include_end_post", str(bool(getattr(rail, "include_end_post", True))))
+        r_elem.set("show_label", str(bool(getattr(rail, "show_label", False))))
+        r_elem.set("layer_id", getattr(rail, "layer_id", "") or "")
+        rail_hex = _rgb_to_hex(getattr(rail, "color", None))
+        if rail_hex:
+            r_elem.set("color", rail_hex)
 
     # Save doors. In addition to their properties and attachment ratio, also
     # save a wall reference.
@@ -1953,6 +1983,42 @@ def load_project_xml_root(
             )
             _load_obj_meta(b_elem, beam)
             canvas.beams.append(beam)
+
+    # --- Restore Railings / Guardrails ---
+    if hasattr(canvas, "railings"):
+        canvas.railings.clear()
+    else:
+        canvas.railings = []
+    railings_root = root.find("Railings")
+    if railings_root is not None:
+        for r_elem in railings_root.findall("Railing"):
+            rail = Railing(
+                start=(
+                    _get_attr_float(r_elem, "start_x", 0.0),
+                    _get_attr_float(r_elem, "start_y", 0.0),
+                ),
+                end=(
+                    _get_attr_float(r_elem, "end_x", 120.0),
+                    _get_attr_float(r_elem, "end_y", 0.0),
+                ),
+                height=_get_attr_float(r_elem, "height", 36.0),
+                elevation=_get_attr_float(r_elem, "elevation", 0.0),
+                rail_width=_get_attr_float(r_elem, "rail_width", 3.5),
+                post_size=_get_attr_float(r_elem, "post_size", 3.5),
+                post_spacing=_get_attr_float(r_elem, "post_spacing", 72.0),
+                baluster_spacing=_get_attr_float(r_elem, "baluster_spacing", 4.0),
+                bottom_clearance=_get_attr_float(r_elem, "bottom_clearance", 3.5),
+                style=r_elem.get("style", "baluster"),
+                material=r_elem.get("material", "wood"),
+                include_start_post=r_elem.get("include_start_post", "True") == "True",
+                include_end_post=r_elem.get("include_end_post", "True") == "True",
+                color=_hex_to_rgb(r_elem.get("color", "")),
+                show_label=r_elem.get("show_label", "False") == "True",
+                identifier=r_elem.get("identifier", ""),
+                layer_id=r_elem.get("layer_id", "") or "",
+            )
+            _load_obj_meta(r_elem, rail)
+            canvas.railings.append(rail)
 
     # --- Restore Custom 3D Assets ---
     ca_root = root.find("CustomAssets")

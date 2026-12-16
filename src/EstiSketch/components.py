@@ -1217,3 +1217,116 @@ class Beam:
         u_max = span + max(0.0, float(self.cantilever_end)) + tol
         hw = float(self.width) / 2.0 + tol
         return u_min <= u <= u_max and -hw <= v <= hw
+
+
+RAILING_STYLES: Tuple[Tuple[str, str], ...] = (
+    ("baluster", "Vertical Balusters"),
+    ("cable", "Horizontal Cable"),
+    ("glass", "Glass Panel"),
+    ("horizontal_slat", "Horizontal Slats"),
+    ("solid_half_wall", "Solid Half-Wall"),
+)
+
+RAILING_MATERIALS: Tuple[Tuple[str, str], ...] = (
+    ("wood", "Wood"),
+    ("cedar", "Cedar"),
+    ("painted_wood", "Painted Wood"),
+    ("metal", "Metal (Iron)"),
+    ("aluminum", "Aluminum"),
+    ("vinyl", "Vinyl / Composite"),
+)
+
+_VALID_RAILING_STYLES = {key for key, _ in RAILING_STYLES}
+
+
+@dataclass(eq=False)
+class Railing:
+    """Standalone architectural guardrail/railing for decks, porches, and balconies.
+
+    All dimensional fields (``start``, ``end``, ``height``, ``elevation``, ``rail_width``,
+    ``post_size``, ``post_spacing``, ``baluster_spacing``, ``bottom_clearance``) are in
+    **inches** in Y-down 2D model coordinates and vertical elevation above the owning
+    level floor.
+    """
+
+    start: Tuple[float, float] = (0.0, 0.0)
+    end: Tuple[float, float] = (120.0, 0.0)
+    height: float = 36.0
+    elevation: float = 0.0
+    rail_width: float = 3.5
+    post_size: float = 3.5
+    post_spacing: float = 72.0
+    baluster_spacing: float = 4.0
+    bottom_clearance: float = 3.5
+    style: str = "baluster"
+    material: str = "wood"
+    include_start_post: bool = True
+    include_end_post: bool = True
+    color: Optional[Tuple[float, float, float]] = None
+    show_label: bool = False
+    identifier: str = ""
+    layer_id: str = ""
+    visible: bool = True
+    locked: bool = False
+    custom_name: str = ""
+    comment: str = ""
+    unit_id: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.identifier:
+            self.identifier = generate_identifier("railing")
+        self.start = (float(self.start[0]), float(self.start[1]))
+        self.end = (float(self.end[0]), float(self.end[1]))
+        self.height = max(12.0, min(84.0, float(self.height)))
+        self.elevation = float(self.elevation)
+        self.rail_width = max(1.5, float(self.rail_width))
+        self.post_size = max(1.5, float(self.post_size))
+        self.post_spacing = max(12.0, float(self.post_spacing))
+        self.baluster_spacing = max(1.5, float(self.baluster_spacing))
+        self.bottom_clearance = max(0.0, float(self.bottom_clearance))
+        norm_style = str(self.style or "baluster").strip().lower()
+        self.style = norm_style if norm_style in _VALID_RAILING_STYLES else "baluster"
+        self.material = str(self.material or "wood").strip().lower() or "wood"
+        self.include_start_post = bool(self.include_start_post)
+        self.include_end_post = bool(self.include_end_post)
+        self.show_label = bool(self.show_label)
+
+    @property
+    def length(self) -> float:
+        """Return horizontal run length between ``start`` and ``end`` in inches."""
+        return math.hypot(self.end[0] - self.start[0], self.end[1] - self.start[1])
+
+    def world_corners(self) -> List[Tuple[float, float]]:
+        """Return 4 bounding corners ``(x, y)`` of the railing footprint in inches."""
+        dx = self.end[0] - self.start[0]
+        dy = self.end[1] - self.start[1]
+        span = math.hypot(dx, dy)
+        if span <= 1e-6:
+            ux, uy = 1.0, 0.0
+        else:
+            ux, uy = dx / span, dy / span
+        nx, ny = -uy, ux
+        hw = max(float(self.rail_width), float(self.post_size)) * 0.5
+        return [
+            (self.start[0] + nx * hw, self.start[1] + ny * hw),
+            (self.end[0] + nx * hw, self.end[1] + ny * hw),
+            (self.end[0] - nx * hw, self.end[1] - ny * hw),
+            (self.start[0] - nx * hw, self.start[1] - ny * hw),
+        ]
+
+    def point_inside(self, px: float, py: float, tolerance: float = 0.0) -> bool:
+        """Return True if model point ``(px, py)`` falls inside this railing's footprint."""
+        dx = self.end[0] - self.start[0]
+        dy = self.end[1] - self.start[1]
+        span = math.hypot(dx, dy)
+        hw = max(float(self.rail_width), float(self.post_size)) * 0.5 + float(tolerance)
+        if span <= 1e-6:
+            return math.hypot(px - self.start[0], py - self.start[1]) <= hw
+        ux, uy = dx / span, dy / span
+        nx, ny = -uy, ux
+        rx = float(px) - self.start[0]
+        ry = float(py) - self.start[1]
+        u = rx * ux + ry * uy
+        v = rx * nx + ry * ny
+        tol = float(tolerance)
+        return -tol <= u <= span + tol and -hw <= v <= hw

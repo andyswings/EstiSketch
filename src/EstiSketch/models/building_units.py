@@ -221,7 +221,7 @@ def iter_unit_taggable_objects(canvas: object) -> Iterator[object]:
     for win_entry in getattr(canvas, "windows", []) or []:
         _host, win_obj = _unpack_opening(win_entry)
         yield win_obj
-    for attr in ("fixtures", "stairs", "columns", "beams", "floor_openings", "roofs"):
+    for attr in ("fixtures", "stairs", "columns", "beams", "railings", "floor_openings", "roofs"):
         for obj in getattr(canvas, attr, []) or []:
             yield obj
 
@@ -367,6 +367,11 @@ def suggest_mirror_coord(canvas: object, source_unit_id: str, axis: str = "x") -
         if unit_id_of(beam) == source_unit_id:
             coords.append(float(beam.start[idx]))
             coords.append(float(beam.end[idx]))
+
+    for rail in getattr(canvas, "railings", []) or []:
+        if unit_id_of(rail) == source_unit_id:
+            coords.append(float(rail.start[idx]))
+            coords.append(float(rail.end[idx]))
 
     for stair in getattr(canvas, "stairs", []) or []:
         if unit_id_of(stair) == source_unit_id:
@@ -575,6 +580,21 @@ def _clone_mirrored_unit_objects(
             cloned_count += 1
         beams.extend(new_beams)
 
+    railings = getattr(canvas, "railings", None)
+    if isinstance(railings, list):
+        new_railings: list[object] = []
+        for rail in list(railings):
+            if unit_id_of(rail) != source_unit_id:
+                continue
+            new_rail = copy.deepcopy(rail)
+            new_rail.identifier = _alloc_id(canvas, "railing")
+            new_rail.start = mirror_point(rail.start, axis, coord)
+            new_rail.end = mirror_point(rail.end, axis, coord)
+            new_rail.unit_id = target_unit_id
+            new_railings.append(new_rail)
+            cloned_count += 1
+        railings.extend(new_railings)
+
     stairs = getattr(canvas, "stairs", None)
     if isinstance(stairs, list):
         new_stairs: list[object] = []
@@ -710,7 +730,7 @@ def sync_linked_unit(canvas: object, target_unit_id: str) -> int:
                 kept_entries.append(entry)
             entries[:] = kept_entries
 
-    for attr in ("rooms", "floor_openings", "fixtures", "columns", "beams", "stairs"):
+    for attr in ("rooms", "floor_openings", "fixtures", "columns", "beams", "railings", "stairs"):
         items = getattr(canvas, attr, None)
         if isinstance(items, list):
             items[:] = [

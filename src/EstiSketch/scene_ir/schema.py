@@ -291,6 +291,28 @@ class BeamIR:
 
 
 @dataclass
+class RailingIR:
+    """Standalone architectural guardrail/railing segment (meters)."""
+
+    id: str
+    level_id: str
+    start_m: Point2D
+    end_m: Point2D
+    height_m: float
+    elevation_m: float
+    rail_width_m: float
+    post_size_m: float
+    post_spacing_m: float
+    baluster_spacing_m: float
+    bottom_clearance_m: float
+    style: str
+    material: str
+    include_start_post: bool = True
+    include_end_post: bool = True
+    color: RgbColor | None = None
+
+
+@dataclass
 class CustomAssetIR:
     """Reference to an external custom 3D asset (meters/radians)."""
 
@@ -319,6 +341,7 @@ class SceneIR:
     fixtures: list[FixtureIR] = field(default_factory=list)
     columns: list[ColumnIR] = field(default_factory=list)
     beams: list[BeamIR] = field(default_factory=list)
+    railings: list[RailingIR] = field(default_factory=list)
     custom_assets: list[CustomAssetIR] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
@@ -349,6 +372,7 @@ class SceneDeltaIR:
     fixtures: list[FixtureIR] = field(default_factory=list)
     columns: list[ColumnIR] = field(default_factory=list)
     beams: list[BeamIR] = field(default_factory=list)
+    railings: list[RailingIR] = field(default_factory=list)
     custom_assets: list[CustomAssetIR] = field(default_factory=list)
     removed_ids: list[str] = field(default_factory=list)
 

@@ -48,6 +48,8 @@ class CanvasToolMixin:
             self._reset_column_interaction_state()
         if hasattr(self, "_reset_beam_interaction_state"):
             self._reset_beam_interaction_state()
+        if hasattr(self, "_reset_railing_interaction_state"):
+            self._reset_railing_interaction_state()
 
         # Reset polyline, circle, and arc tool state
         self.drawing_polyline = False
@@ -66,7 +68,7 @@ class CanvasToolMixin:
             "add_dimension_chain", "add_dimension", "add_leader",
             "draw_walls", "draw_rooms", "add_polyline", "add_doors",
             "add_windows", "add_circle", "add_arc", "add_stair", "add_roof_line",
-            "add_column", "add_column_array", "add_beam",
+            "add_column", "add_column_array", "add_beam", "add_railing",
         )
         if mode in creation_tools and getattr(self, "selected_items", None):
             self.selected_items = []

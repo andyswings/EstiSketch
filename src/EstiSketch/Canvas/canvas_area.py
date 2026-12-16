@@ -15,6 +15,7 @@ from .events_selection import CanvasSelectionMixin
 from .events_stair import CanvasStairEventsMixin
 from .events_fixture import CanvasFixtureMixin
 from .events_beam import CanvasBeamMixin
+from .events_railing import CanvasRailingMixin
 from .events_column import CanvasColumnMixin
 from .render_stair import CanvasStairRendererMixin
 from .canvas_tool import CanvasToolMixin
@@ -27,7 +28,7 @@ from .blueprint import CanvasBlueprintMixin
 from .blueprint_straighten import CanvasBlueprintStraightenMixin
 from ..snapping_manager import SnappingManager
 from ..components import (
-    Wall, Room, FloorOpening, Fixture, Column, ColumnConstraint, Beam,
+    Wall, Room, FloorOpening, Fixture, Column, ColumnConstraint, Beam, Railing,
     Text, Dimension, Layer, Level, DimensionChain, LeaderCallout, ObjectGroup,
 )
 from ..measurement_utils import MeasurementConverter
@@ -53,6 +54,7 @@ class CanvasArea(Gtk.DrawingArea,
                  CanvasFixtureMixin,
                  CanvasColumnMixin,
                  CanvasBeamMixin,
+                 CanvasRailingMixin,
                  CanvasRoomMixin,
                  CanvasToolsMixin,
                  EditEventsMixin,
@@ -284,6 +286,9 @@ class CanvasArea(Gtk.DrawingArea,
         # Structural & decorative beams
         self._init_beam_state()
 
+        # Standalone railings / guardrails
+        self._init_railing_state()
+
         # Object groups state
         self.groups = []  # List of ObjectGroup objects
         self.ObjectGroup = ObjectGroup
@@ -410,6 +415,9 @@ class CanvasArea(Gtk.DrawingArea,
         self.beams = []
         if hasattr(self, "_reset_beam_interaction_state"):
             self._reset_beam_interaction_state()
+        self.railings = []
+        if hasattr(self, "_reset_railing_interaction_state"):
+            self._reset_railing_interaction_state()
         self.groups = []
         self.dragging_group = None
         self.rotating_group = None
@@ -723,6 +731,11 @@ class CanvasArea(Gtk.DrawingArea,
         for beam in getattr(self, "beams", []):
             if getattr(beam, "layer_id", "") == layer_id:
                 objects.append(("beam", beam))
+
+        # Railings
+        for rail in getattr(self, "railings", []):
+            if getattr(rail, "layer_id", "") == layer_id:
+                objects.append(("railing", rail))
 
         return objects
 
@@ -1095,6 +1108,11 @@ class CanvasArea(Gtk.DrawingArea,
                 if target_beam in getattr(self, "beams", []):
                     self.beams.remove(target_beam)
 
+            elif item_type == "railing":
+                target_rail = item["object"]
+                if target_rail in getattr(self, "railings", []):
+                    self.railings.remove(target_rail)
+
 
         # Process room vertex deletions
         for room_id, indices in room_vertices_to_delete.items():
@@ -1259,6 +1277,11 @@ class CanvasArea(Gtk.DrawingArea,
         for beam in getattr(self, 'beams', []):
             if not self.is_object_on_locked_layer(beam) and self.is_object_on_visible_layer(beam):
                 self.selected_items.append({"type": "beam", "object": beam})
+
+        # Select all railings
+        for rail in getattr(self, 'railings', []):
+            if not self.is_object_on_locked_layer(rail) and self.is_object_on_visible_layer(rail):
+                self.selected_items.append({"type": "railing", "object": rail})
 
         self.queue_draw()
 
@@ -1640,6 +1663,27 @@ class CanvasArea(Gtk.DrawingArea,
                 self.beams.append(new_beam)
                 self.selected_items.append(
                     {"type": "beam", "object": new_beam})
+
+            elif item_type == "railing":
+                rail = item["object"]
+                new_rail = copy_module.deepcopy(rail)
+                new_rail.start = (
+                    rail.start[0] + offset[0],
+                    rail.start[1] + offset[1],
+                )
+                new_rail.end = (
+                    rail.end[0] + offset[0],
+                    rail.end[1] + offset[1],
+                )
+                new_rail.identifier = self.generate_identifier(
+                    "railing", self.existing_ids)
+                new_rail.layer_id = self.active_layer_id
+                self.existing_ids.append(new_rail.identifier)
+                if not hasattr(self, "railings"):
+                    self.railings = []
+                self.railings.append(new_rail)
+                self.selected_items.append(
+                    {"type": "railing", "object": new_rail})
 
             elif item_type == "polyline":
                 poly = item["object"]
