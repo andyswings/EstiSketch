@@ -136,6 +136,8 @@
 
 ## Done ✅ (latest first)
 
+- [x] Fixed 3 environment-dependent test failures (`test_face_flush_editing.py`, `test_wall_length_snapping.py`): tests loaded the developer's real `~/.config/estisketch/settings.json` (custom `SNAP_THRESHOLD` of 2.0). Added autouse `tests/conftest.py` fixture that isolates `config.CONFIG_FILE` to a temp path so tests use `DEFAULT_SETTINGS` (2026-12-16).
+
 - [x] Added metric units (`measurement_utils.py`, `settings_schema.py`, `Dialogs/settings_ui.py`, `main.py`, `Canvas/canvas_draw.py`): new Settings > Measurement units choice (imperial, meters, centimeters, millimeters) drives all `MeasurementConverter` labels, typed-length parsing (unit-less numbers use the selected metric unit; `ft/in`, `m`, `cm`, `mm` suffixes always accepted) and 2D ruler labels; model data stays in inches. Tests in `tests/test_metric_units.py` (2026-12-16). Note: spin-button fields in the Properties dock still show inches.
 
 - [x] AppImage smoke-test fix (`libtiff.so.6: undefined symbol: jpeg12_write_raw_data` breaking `import Gtk`): `build_pyinstaller_appimage.sh` now force-bundles conda's libjpeg-turbo 3.x `libjpeg.so.8` over any older host copy PyInstaller resolved, and fails the build if the symbol is missing (2026-12-16).
