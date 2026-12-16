@@ -67,6 +67,22 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                 title="Display",
                 fields=(
                     SettingField(
+                        key="UNITS",
+                        label="Measurement units",
+                        kind="choice",
+                        tooltip=(
+                            "Unit system for measurement labels and typed lengths. Unit-less "
+                            "numbers typed in metric modes use the selected unit; explicit "
+                            "suffixes (ft/in, m, cm, mm) are always accepted."
+                        ),
+                        choices=(
+                            ("feet_inches", "Imperial (feet & inches)"),
+                            ("meters", "Metric (meters)"),
+                            ("centimeters", "Metric (centimeters)"),
+                            ("millimeters", "Metric (millimeters)"),
+                        ),
+                    ),
+                    SettingField(
                         key="SHOW_GRID",
                         label="Show grid",
                         kind="bool",

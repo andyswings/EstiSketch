@@ -26,7 +26,6 @@ def test_settings_schema_keys_exist_and_dead_keys_excluded() -> None:
         assert key in config.DEFAULT_SETTINGS, f"{key} missing from DEFAULT_SETTINGS"
 
     removed_dead_keys = {
-        "UNITS",
         "DEFAULT_ROOM_HEIGHT",
         "WALL_DISPLAY_PATTERN",
         "CONSTRUCTION_TYPE",

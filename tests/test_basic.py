@@ -37,12 +37,12 @@ def test_config_load_merges_defaults(tmp_path, monkeypatch):
 
     cfg_file = tmp_path / "nested" / "settings.json"
     cfg_file.parent.mkdir(parents=True)
-    cfg_file.write_text(json.dumps({"UNITS": "metric", "WINDOW_WIDTH": 1280}), encoding="utf-8")
+    cfg_file.write_text(json.dumps({"UNITS": "meters", "WINDOW_WIDTH": 1280}), encoding="utf-8")
 
     monkeypatch.setattr(config, "CONFIG_FILE", str(cfg_file))
     loaded = config.load_config()
 
-    assert loaded["UNITS"] == "metric"
+    assert loaded["UNITS"] == "meters"
     assert loaded["WINDOW_WIDTH"] == 1280
     assert loaded["AUTO_SAVE_INTERVAL"] == config.DEFAULT_SETTINGS["AUTO_SAVE_INTERVAL"]
 

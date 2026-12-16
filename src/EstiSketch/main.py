@@ -11,6 +11,7 @@ import zipfile
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, GObject
 from .version import VIDEO_TUTORIALS_URL, WEBSITE_URL, __version__  # noqa: E402
+from .measurement_utils import set_unit_system  # noqa: E402
 from .autosave import AutoSaveManager, RecoveryEntry  # noqa: E402
 from .project_io import save_project, open_project
 from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
@@ -166,6 +167,7 @@ class EstimatorApp(Gtk.Application):
         """
         super().__init__(application_id=APP_ID)
         self.config = config_constants
+        set_unit_system(str(getattr(config_constants, "UNITS", "feet_inches")))
         self._demo_replay_path: Optional[str] = demo_replay_path
         self._demo_speed: float = float(demo_speed)
         self._demo_exit_on_finish: bool = bool(demo_exit_on_finish)

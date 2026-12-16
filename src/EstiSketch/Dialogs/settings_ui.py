@@ -11,6 +11,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from .. import config as app_config  # noqa: E402
+from ..measurement_utils import set_unit_system  # noqa: E402
 from ..settings_schema import (  # noqa: E402
     SETTINGS_PAGES,
     SettingField,
@@ -437,6 +438,8 @@ def create_settings_dialog(
             raw_val = getter()
             coerced = coerce_setting_value(field, raw_val, defaults.get(field.key))
             setattr(config_constants, field.key, coerced)
+
+        set_unit_system(str(getattr(config_constants, "UNITS", "feet_inches")))
 
         new_cut = cut_ceiling_switch.get_active()
         if new_cut != bool(getattr(canvas, "cut_lower_ceiling_under_stairs", False)):

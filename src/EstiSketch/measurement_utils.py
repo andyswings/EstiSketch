@@ -1,12 +1,111 @@
+"""Length parsing and formatting for imperial and metric unit systems.
+
+All model lengths are stored in inches; the active unit system only affects how
+lengths are displayed and how unit-less typed numbers are interpreted.
+"""
+
+from __future__ import annotations
+
 import re
+
+UNITS_FEET_INCHES = "feet_inches"
+UNITS_METERS = "meters"
+UNITS_CENTIMETERS = "centimeters"
+UNITS_MILLIMETERS = "millimeters"
+
+UNIT_SYSTEMS: tuple[str, ...] = (
+    UNITS_FEET_INCHES,
+    UNITS_METERS,
+    UNITS_CENTIMETERS,
+    UNITS_MILLIMETERS,
+)
+
+# Inches per metric unit (exact: 1 in == 25.4 mm).
+_INCHES_PER_METRIC: dict[str, float] = {"mm": 1 / 25.4, "cm": 1 / 2.54, "m": 100 / 2.54}
+# unit system -> (suffix, decimals shown)
+_METRIC_SYSTEMS: dict[str, tuple[str, int]] = {
+    UNITS_METERS: ("m", 3),
+    UNITS_CENTIMETERS: ("cm", 1),
+    UNITS_MILLIMETERS: ("mm", 0),
+}
+_METRIC_RE = re.compile(r"\s*(-?\d+(?:\.\d+)?)\s*(mm|cm|m)\s*")
+
+_active_unit_system: str = UNITS_FEET_INCHES
+
+
+def set_unit_system(unit_system: str) -> None:
+    """Set the process-wide display unit system.
+
+    Args:
+        unit_system: One of ``UNIT_SYSTEMS``; unknown values raise ``ValueError``.
+    """
+    global _active_unit_system
+    if unit_system not in UNIT_SYSTEMS:
+        raise ValueError(f"Unknown unit system: {unit_system!r}")
+    _active_unit_system = unit_system
+
+
+def get_unit_system() -> str:
+    """Return the active display unit system identifier."""
+    return _active_unit_system
+
+
+def is_metric() -> bool:
+    """Return True when the active unit system is metric."""
+    return _active_unit_system in _METRIC_SYSTEMS
+
+
+def format_metric(inches: float, unit_system: str | None = None) -> str:
+    """Format a length in inches in the given (or active) metric unit.
+
+    Args:
+        inches: Length in inches.
+        unit_system: ``meters``/``centimeters``/``millimeters``; defaults to the active system.
+    """
+    system = unit_system or _active_unit_system
+    suffix, decimals = _METRIC_SYSTEMS[system]
+    value = float(inches) / _INCHES_PER_METRIC[suffix]
+    text = f"{value:.{decimals}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    if text in ("-0", ""):
+        text = "0"
+    return f"{text} {suffix}"
+
+
+def format_ruler_label(inches: float) -> str:
+    """Return a compact ruler tick label for a length in inches in the active unit system."""
+    if is_metric():
+        suffix, _decimals = _METRIC_SYSTEMS[_active_unit_system]
+        value = float(inches) / _INCHES_PER_METRIC[suffix]
+        return f"{value:.{2 if suffix == 'm' else 0}f} {suffix}"
+    return f"{int(inches / 12)} ft"
+
+
+def format_length(inches: float) -> str:
+    """Format a length in inches using the active unit system (no fractions)."""
+    if is_metric():
+        return format_metric(inches)
+    return MeasurementConverter.format_measurement(inches, use_fraction=False)
 
 
 class MeasurementConverter:
+    """Parse and format lengths (inches internally) in the active unit system."""
+
     @staticmethod
     def parse_measurement(input_val):
         if isinstance(input_val, (int, float)):
             return float(input_val)
         if isinstance(input_val, str):
+            metric = _METRIC_RE.fullmatch(input_val.lower())
+            if metric:
+                return float(metric.group(1)) * _INCHES_PER_METRIC[metric.group(2)]
+            if is_metric() and "'" not in input_val:
+                suffix = _METRIC_SYSTEMS[_active_unit_system][0]
+                try:
+                    return float(input_val) * _INCHES_PER_METRIC[suffix]
+                except ValueError:
+                    raise ValueError("Invalid measurement format.") from None
             if "'" in input_val:
                 pattern = r"^\s*(\d+)\s*'\s*(?:(\d+(?:\.\d+)?)(?:\s*(\d+/\d+))?)?\s*(?:\"|$)"
                 m = re.match(pattern, input_val)
@@ -31,6 +130,8 @@ class MeasurementConverter:
 
     @staticmethod
     def format_measurement(inches, use_fraction=False):
+        if is_metric():
+            return format_metric(inches)
         feet = int(inches // 12)
         remaining_inches = inches - (feet * 12)
         if use_fraction:
@@ -57,9 +158,6 @@ class MeasurementConverter:
             return f"{feet}' {rounded_inches}\""
 
 
-_METRIC_UNITS = {"mm": 1 / 25.4, "cm": 1 / 2.54, "m": 100 / 2.54}
-
-
 def parse_distance(text: str) -> float:
     """Parse a user-typed distance into inches.
 
@@ -72,7 +170,7 @@ def parse_distance(text: str) -> float:
     s = text.strip().lower()
     m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(mm|cm|m)", s)
     if m:
-        value = float(m.group(1)) * _METRIC_UNITS[m.group(2)]
+        value = float(m.group(1)) * _INCHES_PER_METRIC[m.group(2)]
     else:
         if s.endswith('"') and "'" not in s:
             s = s[:-1].strip()

@@ -14,7 +14,6 @@
 
 *Goal: Expand core 1–4 unit residential modeling, architectural/MEP elements, 3D Asset Library Phases A1–A3, local MCP integration, and the native Rust ray-tracing renderer (`estisketch_3d_rt`).*
 
-- [ ] Add support for metric measurements (including meters, centimeters, and millimeters) in addition to imperial (feet and inches). Users should be able to switch between metric and imperial units in the settings menu (Settings > Units).
 - [ ] Light Multi-Family Mode (1–4 units: duplexes, triplexes, quadplexes with unit tagging and mirrored/linked unit layouts in core 2D/3D/plugin API).
 - [ ] Railings/Guardrails (standalone deck, porch, and balcony guardrails; all stair railings in 2D/3D already complete).
 - [ ] Electrical symbols (outlets, switches, lights, panels).
@@ -136,6 +135,8 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] Added metric units (`measurement_utils.py`, `settings_schema.py`, `Dialogs/settings_ui.py`, `main.py`, `Canvas/canvas_draw.py`): new Settings > Measurement units choice (imperial, meters, centimeters, millimeters) drives all `MeasurementConverter` labels, typed-length parsing (unit-less numbers use the selected metric unit; `ft/in`, `m`, `cm`, `mm` suffixes always accepted) and 2D ruler labels; model data stays in inches. Tests in `tests/test_metric_units.py` (2026-12-16). Note: spin-button fields in the Properties dock still show inches.
 
 - [x] AppImage smoke-test fix (`libtiff.so.6: undefined symbol: jpeg12_write_raw_data` breaking `import Gtk`): `build_pyinstaller_appimage.sh` now force-bundles conda's libjpeg-turbo 3.x `libjpeg.so.8` over any older host copy PyInstaller resolved, and fails the build if the symbol is missing (2026-12-16).
 

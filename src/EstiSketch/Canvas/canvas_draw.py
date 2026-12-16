@@ -10,6 +10,7 @@ from . import render_columns as rcol
 from .label_utils import upright_angle
 from .compass import draw_north_arrow
 from .stroke_utils import resolve_stroke_width
+from ..measurement_utils import format_ruler_label
 
 
 class CanvasDrawMixin:
@@ -1861,11 +1862,10 @@ class CanvasDrawMixin:
                 cr.move_to(device_x, ruler_thickness)
                 cr.line_to(device_x, ruler_thickness - tick_length)
                 cr.stroke()
-                feet = int(x / 12)
                 cr.select_font_face("Sans", 0, 0)
                 cr.set_font_size(10)
                 cr.move_to(device_x + 2, ruler_thickness - tick_length - 2)
-                cr.show_text(f"{feet} ft")
+                cr.show_text(format_ruler_label(x))
         # Draw ticks and labels on the left ruler using the same positions as
         # the major grid lines.
         for y in y_positions:
@@ -1875,11 +1875,10 @@ class CanvasDrawMixin:
                 cr.move_to(ruler_thickness, device_y)
                 cr.line_to(ruler_thickness - tick_length, device_y)
                 cr.stroke()
-                feet = int(y / 12)
                 cr.select_font_face("Sans", 0, 0)
                 cr.set_font_size(10)
                 cr.move_to(2, device_y - 2)
-                cr.show_text(f"{feet} ft")
+                cr.show_text(format_ruler_label(y))
         cr.restore()
 
     def draw_texts(self, cr):
