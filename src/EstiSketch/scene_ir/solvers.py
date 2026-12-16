@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Sequence
 
 from ..geometry.arc_wall import arc_wall_params, normalize_signed_angle
+from ..geometry.beams import point_in_beam
 from ..geometry.room_holes import (
     clip_polygon_convex,
     is_convex_polygon,
@@ -19,6 +21,8 @@ from ..geometry.room_holes import (
 from .parsed import (
     INCH_TO_M,
     Line2D,
+    ParsedBeam,
+    ParsedColumn,
     ParsedFixture,
     ParsedProject,
     ParsedRoof,
@@ -2024,6 +2028,103 @@ def solve_room_ceiling_facets_3d(
         if len(flat_poly) >= 3 and polygon_area(flat_poly) > 1.0:
             result.append([(x, y, z_flat) for x, y in flat_poly])
     return result
+
+
+def solve_column_roof_top_z(
+    col: ParsedColumn,
+    level_elevation: float,
+    solved_roofs: Sequence[SolvedRoofGeometry],
+    rooms: Sequence[ParsedRoom],
+    beams: Sequence[ParsedBeam] = (),
+    roof_thickness_in: float = 8.0,
+) -> float | None:
+    """Compute world top Z (inches) so a supporting post seats flush under overlying roofs.
+
+    Returns ``None`` when ``col.fit_to_roof`` is disabled, no same-level solved roof
+    covers the post footprint, or the post is inside a flat-ceilinged room below an
+    attic cavity without reaching down into the living space.
+    """
+    if not getattr(col, "fit_to_roof", True):
+        return None
+    level_roofs = [sr for sr in solved_roofs if sr.level_id == col.level_id and sr.facets]
+    if not level_roofs:
+        return None
+
+    facet_planes: list[tuple[list[Point2D], tuple[float, float, float]]] = []
+    for sr in level_roofs:
+        for facet in sr.facets:
+            plane = _facet_plane_equation(facet.vertices_3d)
+            if plane is None:
+                continue
+            f_2d = _clean_polygon_pts([(v[0], v[1]) for v in facet.vertices_3d], tol=0.25)
+            if len(f_2d) >= 3:
+                facet_planes.append((f_2d, plane))
+    if not facet_planes:
+        return None
+
+    z_base = float(level_elevation) + float(col.base_elevation)
+    shape = str(col.shape or "square").lower()
+    w = max(0.5, float(col.width))
+    d = w if shape in ("square", "round") else max(0.5, float(col.depth))
+    samples: list[Point2D] = [(col.x, col.y)]
+    if shape == "round":
+        rad = 0.5 * w
+        samples.extend([
+            (col.x + rad, col.y),
+            (col.x - rad, col.y),
+            (col.x, col.y + rad),
+            (col.x, col.y - rad),
+        ])
+    else:
+        hw, hd = 0.5 * w, 0.5 * d
+        ang = math.radians(float(col.rotation))
+        ca, sa = math.cos(ang), math.sin(ang)
+        for lx, ly in ((-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)):
+            samples.append((col.x + lx * ca - ly * sa, col.y + lx * sa + ly * ca))
+
+    sample_zs: list[float] = []
+    for sx, sy in samples:
+        covering_zs = []
+        for f_poly, (a, b, c) in facet_planes:
+            if _facet_contains_2d(sx, sy, f_poly, tol_in=1.0):
+                z_val = a * sx + b * sy + c
+                if z_val > z_base + 6.0:
+                    covering_zs.append(z_val)
+        if covering_zs:
+            sample_zs.append(min(covering_zs))
+    if not sample_zs:
+        return None
+
+    z_min = min(sample_zs)
+    z_max = max(sample_zs)
+    roof_target = min(z_max + 0.5, z_min + max(1.0, float(roof_thickness_in) - 1.5))
+
+    for room in rooms:
+        if room.level_id != col.level_id:
+            continue
+        if (room.ceiling_type or "flat").strip().lower() != "flat":
+            continue
+        if len(room.points) < 3 or not _pt_in_poly_2d(col.x, col.y, room.points):
+            continue
+        in_hole = any(
+            len(hole) >= 3 and _pt_in_poly_2d(col.x, col.y, hole)
+            for hole in getattr(room, "holes", ())
+        )
+        if in_hole:
+            continue
+        z_ceil = float(level_elevation) + float(room.height)
+        if z_ceil > z_base + 6.0 and roof_target > z_ceil + 0.5:
+            return None
+
+    for beam in beams:
+        if beam.level_id != col.level_id:
+            continue
+        if point_in_beam(beam, col.x, col.y, tolerance=0.5):
+            beam_bot_z = float(level_elevation) + float(beam.elevation)
+            if z_base + 6.0 < beam_bot_z < roof_target:
+                roof_target = min(roof_target, beam_bot_z + 0.25)
+
+    return roof_target
 
 
 def _l_stair_layout_in(

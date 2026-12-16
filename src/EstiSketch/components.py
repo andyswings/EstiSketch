@@ -966,6 +966,7 @@ class Column:
     color: Optional[Tuple[float, float, float]] = None
     has_base_trim: bool = False
     has_capital: bool = False
+    fit_to_roof: bool = True
     identifier: str = ""
     layer_id: str = ""
     visible: bool = True
@@ -992,6 +993,7 @@ class Column:
         self.material = str(self.material or "wood").strip().lower() or "wood"
         self.has_base_trim = bool(self.has_base_trim)
         self.has_capital = bool(self.has_capital)
+        self.fit_to_roof = bool(self.fit_to_roof)
 
     @property
     def effective_depth(self) -> float:

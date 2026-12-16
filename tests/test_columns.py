@@ -13,8 +13,9 @@ from EstiSketch import config, native_3d
 from EstiSketch.Canvas.canvas_state import CanvasStateMixin
 from EstiSketch.Canvas.multi_move import apply_multi_drag_delta, capture_multi_drag_snapshot
 from EstiSketch.Canvas.project_reset import reset_canvas_content
-from EstiSketch.components import Column, ColumnConstraint, Door, Layer, Level, Room, Wall
+from EstiSketch.components import Beam, Column, ColumnConstraint, Door, Layer, Level, Room, Wall
 from EstiSketch.geometry.columns import (
+    clamp_column_onto_slab,
     compute_edge_column_positions,
     create_door_centered_constraint,
     find_nearest_room_edge,
@@ -23,7 +24,9 @@ from EstiSketch.geometry.columns import (
     prune_column_constraints,
     solve_column_constraints,
 )
+from EstiSketch.geometry.shed_roof import compute_shed_roof_geometry
 from EstiSketch.project_io import open_project, save_project
+from EstiSketch.roof_components import Roof
 from EstiSketch.scene_ir import (
     INCH_TO_M,
     build_scene_ir_from_canvas,
@@ -55,6 +58,7 @@ class _FakeCanvas(CanvasStateMixin):
         self.fixtures: list[object] = []
         self.columns: list[Column] = []
         self.column_constraints: list[ColumnConstraint] = []
+        self.beams: list[Beam] = []
         self.polylines: list[object] = []
         self.polyline_sets: list[list[object]] = []
         self.doors: list[tuple[object, Door, float]] = []
@@ -485,3 +489,167 @@ def test_scene_ir_native_3d_pick_glb_and_editor(tmp_path: Path) -> None:
     paint_res = editor.handle_click(canvas, hit)
     assert paint_res.mutated is True
     assert c1.color is not None
+
+
+def test_clamp_column_onto_slab_keeps_full_post_footprint_inside() -> None:
+    porch = Room(points=[(0.0, 0.0), (240.0, 0.0), (240.0, 120.0), (0.0, 120.0)])
+
+    # Post placed right on corner (0, 0) would hang halfway off X and Y without clamping
+    corner_post = Column(x=0.0, y=0.0, shape="square", width=6.0, depth=6.0)
+    assert clamp_column_onto_slab(corner_post, [porch]) is True
+    assert corner_post.x == pytest.approx(3.0)
+    assert corner_post.y == pytest.approx(3.0)
+    for cx, cy in corner_post.world_corners():
+        assert -1e-4 <= cx <= 240.0 + 1e-4
+        assert -1e-4 <= cy <= 120.0 + 1e-4
+
+    # Round post overhanging slightly outside bottom edge
+    round_post = Column(x=120.0, y=121.0, shape="round", width=8.0)
+    assert clamp_column_onto_slab(round_post, [porch]) is True
+    assert round_post.x == pytest.approx(120.0)
+    assert round_post.y == pytest.approx(116.0)
+
+    # Rotated rectangular post seated at corner
+    rect_post = Column(x=240.0, y=120.0, shape="rectangular", width=10.0, depth=4.0, rotation=45.0)
+    assert clamp_column_onto_slab(rect_post, [porch]) is True
+    for cx, cy in rect_post.world_corners():
+        assert -1e-4 <= cx <= 240.0 + 1e-4
+        assert -1e-4 <= cy <= 120.0 + 1e-4
+
+    # Standalone yard post far outside any slab stays untouched
+    yard_post = Column(x=-48.0, y=-48.0, shape="square", width=6.0)
+    assert clamp_column_onto_slab(yard_post, [porch]) is False
+    assert (yard_post.x, yard_post.y) == pytest.approx((-48.0, -48.0))
+
+
+def test_columns_fit_flush_to_shed_and_gable_roofs_without_gaps(tmp_path: Path) -> None:
+    canvas = _FakeCanvas()
+    # Open porch slab (240" x 120") with shed roof sloping down toward y=120
+    porch = Room(
+        points=[(0.0, 0.0), (240.0, 0.0), (240.0, 120.0), (0.0, 120.0)],
+        height=96.0,
+        layer_id="layer_0",
+        identifier="porch_room",
+    )
+    porch.ceiling_type = "none"
+    canvas.rooms.append(porch)
+    shed_geom = compute_shed_roof_geometry(
+        porch.points,
+        eave_edge_index=2,  # y=120 bottom edge is low eave
+        pitch_rise=4.0,
+        pitch_run=12.0,
+        overhang=12.0,
+        zero_overhang_edges={0},
+    )
+    shed_roof = Roof(
+        identifier="roof_shed",
+        layer_id="layer_0",
+        roof_type="shed",
+        pitch_rise=4.0,
+        pitch_run=12.0,
+        overhang=12.0,
+        eave_height=96.0,
+        eave_lines=list(shed_geom.eave_lines),
+        rake_lines=list(shed_geom.rake_lines),
+        tie_in_lines=list(shed_geom.tie_in_lines),
+        outline_points=list(shed_geom.outline_points),
+    )
+    canvas.roofs.append(shed_roof)
+
+    # Low eave post at y=117 (inside porch edge y=120, eave overhang line is at y=132 ->
+    # roof plane at y=117 is HIGHER than eave_height=96 by (132 - 117) * (4/12) = 5.0",
+    # so without fit_to_roof there used to be a 5"+ gap!)
+    low_post = Column(
+        x=60.0,
+        y=117.0,
+        width=6.0,
+        depth=6.0,
+        height=96.0,
+        identifier="post_low",
+        layer_id="layer_0",
+    )
+    # Mid-span post at y=60 -> roof is 24" above eave -> post must extend cleanly to meet it
+    mid_post = Column(
+        x=180.0,
+        y=60.0,
+        width=6.0,
+        depth=6.0,
+        height=96.0,
+        identifier="post_mid",
+        layer_id="layer_0",
+    )
+    # Manual post with fit_to_roof=False keeps exact height
+    manual_post = Column(
+        x=120.0,
+        y=117.0,
+        width=6.0,
+        depth=6.0,
+        height=90.0,
+        fit_to_roof=False,
+        identifier="post_manual",
+        layer_id="layer_0",
+    )
+    canvas.columns.extend([low_post, mid_post, manual_post])
+
+    ir = build_scene_ir_from_canvas(canvas)
+    by_id = {c.id: c for c in ir.columns}
+    # At y=117 (upslope edge y=114 is highest on post: (132-114)*(4/12) + 96 = 102.0")
+    assert by_id["post_low"].height_m / INCH_TO_M == pytest.approx(102.5, abs=0.2)
+    # At y=60 (upslope edge y=57: (132-57)*(4/12) + 96 = 121.0")
+    assert by_id["post_mid"].height_m / INCH_TO_M == pytest.approx(121.5, abs=0.2)
+    # fit_to_roof=False keeps user's 90.0"
+    assert by_id["post_manual"].height_m / INCH_TO_M == pytest.approx(90.0, abs=1e-4)
+
+    # Beam over a post under the roof stops the post cleanly at beam bottom
+    beam = Beam(
+        start=(30.0, 117.0),
+        end=(90.0, 117.0),
+        width=6.0,
+        depth=10.0,
+        elevation=92.0,
+        layer_id="layer_0",
+    )
+    canvas.beams.append(beam)
+    ir_beam = build_scene_ir_from_canvas(canvas)
+    by_id_beam = {c.id: c for c in ir_beam.columns}
+    assert by_id_beam["post_low"].height_m / INCH_TO_M == pytest.approx(92.25, abs=0.1)
+
+    # Flat-ceiling interior room under a gable roof does NOT push interior columns into attic
+    canvas.beams.clear()
+    canvas.roofs.clear()
+    canvas.columns.clear()
+    porch.ceiling_type = "flat"
+    gable_roof = Roof(
+        identifier="roof_gable",
+        layer_id="layer_0",
+        roof_type="gable",
+        pitch_rise=6.0,
+        pitch_run=12.0,
+        overhang=12.0,
+        eave_height=96.0,
+        eave_lines=[((-12.0, -12.0), (252.0, -12.0)), ((252.0, 132.0), (-12.0, 132.0))],
+        ridge_lines=[((-12.0, 60.0), (252.0, 60.0))],
+        outline_points=[(-12.0, -12.0), (252.0, -12.0), (252.0, 132.0), (-12.0, 132.0)],
+    )
+    canvas.roofs.append(gable_roof)
+    interior_col = Column(
+        x=120.0, y=60.0, width=6.0, height=96.0, identifier="col_int", layer_id="layer_0"
+    )
+    canvas.columns.append(interior_col)
+    ir_flat = build_scene_ir_from_canvas(canvas)
+    assert ir_flat.columns[0].height_m / INCH_TO_M == pytest.approx(96.0, abs=1e-4)
+
+    # When ceiling is cathedral / none, gable ridge post extends to meet the gable peak!
+    porch.ceiling_type = "none"
+    ir_gable = build_scene_ir_from_canvas(canvas)
+    assert ir_gable.columns[0].height_m / INCH_TO_M > 125.0
+
+    # XML round-trip preserves fit_to_roof=False
+    canvas.columns.append(manual_post)
+    xml_path = tmp_path / "fit_to_roof.xml"
+    save_project(canvas, 800, 600, str(xml_path))
+    reloaded = _FakeCanvas()
+    open_project(reloaded, str(xml_path))
+    by_id_xml = {c.identifier: c for c in reloaded.columns}
+    assert by_id_xml["col_int"].fit_to_roof is True
+    assert by_id_xml["post_manual"].fit_to_roof is False

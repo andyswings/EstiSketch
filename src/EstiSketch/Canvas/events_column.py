@@ -8,6 +8,7 @@ from typing import Any, Optional, Tuple
 from ..components import Column
 from ..geometry.columns import (
     EdgeHit,
+    clamp_column_onto_slab,
     create_door_centered_constraint,
     find_nearest_room_edge,
     generate_columns_along_edge,
@@ -82,7 +83,7 @@ class CanvasColumnMixin:
     def _build_column_preview(self, model_x: float, model_y: float) -> Column:
         """Build a preview :class:`Column` at ``(model_x, model_y)`` in model inches."""
         sx, sy = self._snap_column_point(model_x, model_y)
-        return Column(
+        col = Column(
             x=sx,
             y=sy,
             shape=getattr(self, "active_column_shape", "square"),
@@ -95,6 +96,15 @@ class CanvasColumnMixin:
             has_capital=bool(getattr(self, "active_column_capital", False)),
             layer_id=getattr(self, "active_layer_id", ""),
         )
+        sm = getattr(self, "snap_manager", None)
+        if sm is None or getattr(sm, "snap_enabled", True):
+            vis_fn = getattr(self, "is_object_on_visible_layer", None)
+            clamp_column_onto_slab(
+                col,
+                getattr(self, "rooms", []) or [],
+                visible_filter=vis_fn if callable(vis_fn) else None,
+            )
+        return col
 
     def _update_column_array_preview(self, model_x: float, model_y: float) -> None:
         """Update hovered room edge highlight and preview posts for ``add_column_array``."""
@@ -110,6 +120,10 @@ class CanvasColumnMixin:
         if hit is None:
             self.column_array_preview = []
             return
+        shape = str(getattr(self, "active_column_shape", "square") or "square")
+        width = float(getattr(self, "active_column_width", 5.5) or 5.5)
+        raw_depth = float(getattr(self, "active_column_depth", 5.5) or 5.5)
+        depth = width if shape in ("square", "round") else raw_depth
         self.column_array_preview = generate_columns_along_edge(
             hit.start,
             hit.end,
@@ -117,9 +131,11 @@ class CanvasColumnMixin:
             mode="spacing",
             spacing=72.0,
             include_ends=True,
-            shape=getattr(self, "active_column_shape", "square"),
-            width=float(getattr(self, "active_column_width", 5.5) or 5.5),
-            depth=float(getattr(self, "active_column_depth", 5.5) or 5.5),
+            end_inset=0.5 * width,
+            edge_offset=0.5 * depth,
+            shape=shape,
+            width=width,
+            depth=depth,
             height=self._default_column_height(),
             material=getattr(self, "active_column_material", "wood"),
             layer_id=getattr(self, "active_layer_id", ""),

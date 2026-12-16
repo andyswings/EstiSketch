@@ -60,6 +60,7 @@ from .solvers import (
     resolve_curved_wall_segment,
     resolve_opening_chain_placement,
     solve_project_roofs_3d,
+    solve_column_roof_top_z,
     solve_room_ceiling_facets_3d,
     tessellate_curved_wall_points,
 )
@@ -761,6 +762,17 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
     for col in getattr(work, "columns", []):
         lvl = level_by_id.get(col.level_id, default_level)
         xm, ym = inches_to_blender_xy(col.x, col.y, cx, cy)
+        roof_top_z = solve_column_roof_top_z(
+            col,
+            lvl.elevation,
+            solved_roofs,
+            work.rooms,
+            getattr(work, "beams", ()),
+        )
+        if roof_top_z is not None:
+            eff_height_in = max(6.0, roof_top_z - (lvl.elevation + col.base_elevation))
+        else:
+            eff_height_in = col.height
         columns_ir.append(
             ColumnIR(
                 id=col.identifier,
@@ -770,7 +782,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 rot_z_rad=-math.radians(col.rotation),
                 width_m=col.width * INCH_TO_M,
                 depth_m=col.depth * INCH_TO_M,
-                height_m=col.height * INCH_TO_M,
+                height_m=eff_height_in * INCH_TO_M,
                 material=col.material,
                 color=col.color,
                 has_base_trim=col.has_base_trim,

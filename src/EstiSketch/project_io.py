@@ -373,6 +373,7 @@ def build_project_xml_tree(
         col_elem.set("material", getattr(col, "material", "wood"))
         col_elem.set("has_base_trim", str(bool(getattr(col, "has_base_trim", False))))
         col_elem.set("has_capital", str(bool(getattr(col, "has_capital", False))))
+        col_elem.set("fit_to_roof", str(bool(getattr(col, "fit_to_roof", True))))
         col_elem.set("layer_id", getattr(col, "layer_id", "") or "")
         col_hex = _rgb_to_hex(getattr(col, "color", None))
         if col_hex:
@@ -1822,6 +1823,7 @@ def load_project_xml_root(
                 color=_hex_to_rgb(col_elem.get("color", "")),
                 has_base_trim=col_elem.get("has_base_trim", "False") == "True",
                 has_capital=col_elem.get("has_capital", "False") == "True",
+                fit_to_roof=col_elem.get("fit_to_roof", "True") == "True",
                 identifier=col_elem.get("identifier", ""),
                 layer_id=col_elem.get("layer_id", "") or "",
             )

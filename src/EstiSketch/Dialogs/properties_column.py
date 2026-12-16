@@ -131,8 +131,11 @@ class ColumnPropertiesWidget(Gtk.Box):
         self.base_trim_check.connect("toggled", self._on_trim_changed)
         self.capital_check = Gtk.CheckButton(label="Capital")
         self.capital_check.connect("toggled", self._on_trim_changed)
+        self.fit_to_roof_check = Gtk.CheckButton(label="Fit Top to Roof")
+        self.fit_to_roof_check.connect("toggled", self._on_trim_changed)
         trim_row.append(self.base_trim_check)
         trim_row.append(self.capital_check)
+        trim_row.append(self.fit_to_roof_check)
         app_box.append(trim_row)
 
         # --- Symmetry Constraint ---
@@ -332,6 +335,7 @@ class ColumnPropertiesWidget(Gtk.Box):
 
             self.base_trim_check.set_active(bool(first.has_base_trim))
             self.capital_check.set_active(bool(first.has_capital))
+            self.fit_to_roof_check.set_active(bool(getattr(first, "fit_to_roof", True)))
             self.name_entry.set_text(str(getattr(first, "custom_name", "") or ""))
             self.comment_entry.set_text(str(getattr(first, "comment", "") or ""))
             self.visible_check.set_active(bool(getattr(first, "visible", True)))
@@ -416,9 +420,11 @@ class ColumnPropertiesWidget(Gtk.Box):
             return
         bt = bool(self.base_trim_check.get_active())
         cap = bool(self.capital_check.get_active())
+        ftr = bool(self.fit_to_roof_check.get_active())
         for col in self.current_columns:
             col.has_base_trim = bt
             col.has_capital = cap
+            col.fit_to_roof = ftr
         self._commit()
 
     def _on_constraint_offsets_changed(self, _spin: Gtk.SpinButton) -> None:

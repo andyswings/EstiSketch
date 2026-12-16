@@ -61,6 +61,124 @@ def _point_to_segment_distance(px: float, py: float, a: Point, b: Point) -> floa
     return math.hypot(px - proj_x, py - proj_y)
 
 
+def _point_in_polygon(px: float, py: float, poly: Sequence[Point]) -> bool:
+    """Return True if ``(px, py)`` lies inside ``poly`` using even-odd ray casting."""
+    n = len(poly)
+    if n < 3:
+        return False
+    inside = False
+    x1, y1 = float(poly[-1][0]), float(poly[-1][1])
+    for pt in poly:
+        x2, y2 = float(pt[0]), float(pt[1])
+        if (y1 > py) != (y2 > py):
+            denom = y2 - y1
+            if abs(denom) > 1e-12:
+                x_int = x1 + (py - y1) * (x2 - x1) / denom
+                if px < x_int:
+                    inside = not inside
+        x1, y1 = x2, y2
+    return inside
+
+
+def _column_footprint_samples(col: Any) -> list[Point]:
+    """Return perimeter sample points ``(x, y)`` in inches for ``col``."""
+    shape = str(getattr(col, "shape", "square") or "square").lower()
+    cx = float(getattr(col, "x", 0.0))
+    cy = float(getattr(col, "y", 0.0))
+    w = max(0.5, float(getattr(col, "width", 5.5) or 5.5))
+    if shape == "round":
+        rad = 0.5 * w
+        return [
+            (cx + rad * math.cos(i * math.pi / 4.0), cy + rad * math.sin(i * math.pi / 4.0))
+            for i in range(8)
+        ]
+    d = w if shape == "square" else max(0.5, float(getattr(col, "depth", 5.5) or 5.5))
+    hw = 0.5 * w
+    hd = 0.5 * d
+    ang = math.radians(float(getattr(col, "rotation", 0.0) or 0.0))
+    ca, sa = math.cos(ang), math.sin(ang)
+    return [
+        (cx + lx * ca - ly * sa, cy + lx * sa + ly * ca)
+        for lx, ly in ((-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd))
+    ]
+
+
+def clamp_column_onto_slab(
+    col: Any,
+    rooms: Iterable[Any],
+    *,
+    edge_tolerance: float = 6.0,
+    visible_filter: Callable[[Any], bool] | None = None,
+) -> bool:
+    """Shift ``col`` inward when needed so its full footprint rests on a nearby floor/slab.
+
+    Standalone posts placed well outside any room/slab (beyond ``half_diag + edge_tolerance``
+    inches from all visible room boundaries) are left untouched. Returns ``True`` if
+    ``(col.x, col.y)`` was adjusted.
+    """
+    shape = str(getattr(col, "shape", "square") or "square").lower()
+    w = max(0.5, float(getattr(col, "width", 5.5) or 5.5))
+    d = w if shape in ("square", "round") else max(0.5, float(getattr(col, "depth", 5.5) or 5.5))
+    max_extent = (0.5 * w) if shape == "round" else (0.5 * math.hypot(w, d))
+    reach = max_extent + max(0.0, float(edge_tolerance))
+
+    cx = float(getattr(col, "x", 0.0))
+    cy = float(getattr(col, "y", 0.0))
+    best_room_pts: list[Point] | None = None
+    best_edge_dist = float("inf")
+
+    for room in rooms:
+        if getattr(room, "visible", True) is False:
+            continue
+        if visible_filter is not None and not visible_filter(room):
+            continue
+        raw_pts = list(getattr(room, "points", []) or [])
+        if len(raw_pts) < 3:
+            continue
+        pts = [(float(p[0]), float(p[1])) for p in raw_pts]
+        edge_dist = min(
+            _point_to_segment_distance(cx, cy, pts[i], pts[(i + 1) % len(pts)])
+            for i in range(len(pts))
+        )
+        inside = _point_in_polygon(cx, cy, pts)
+        if not inside and edge_dist > reach:
+            continue
+        if edge_dist < best_edge_dist:
+            best_edge_dist = edge_dist
+            best_room_pts = pts
+
+    if best_room_pts is None:
+        return False
+
+    area = _signed_polygon_area(best_room_pts)
+    inward_sign = 1.0 if area >= 0.0 else -1.0
+    edges: list[tuple[Point, Point, Point]] = []
+    n_pts = len(best_room_pts)
+    for i in range(n_pts):
+        p0 = best_room_pts[i]
+        p1 = best_room_pts[(i + 1) % n_pts]
+        elen = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
+        if elen <= 1e-6:
+            continue
+        ux = (p1[0] - p0[0]) / elen
+        uy = (p1[1] - p0[1]) / elen
+        edges.append((p0, p1, (-uy * inward_sign, ux * inward_sign)))
+
+    adjusted = False
+    for _pass in range(2):
+        for p0, p1, (nx, ny) in edges:
+            dist = _point_to_segment_distance(float(col.x), float(col.y), p0, p1)
+            if dist > reach:
+                continue
+            samples = _column_footprint_samples(col)
+            min_sd = min((sx - p0[0]) * nx + (sy - p0[1]) * ny for sx, sy in samples)
+            if min_sd < -1e-4:
+                col.x = float(col.x) + nx * (-min_sd)
+                col.y = float(col.y) + ny * (-min_sd)
+                adjusted = True
+    return adjusted
+
+
 def find_nearest_room_edge(
     rooms: Iterable[Any],
     px: float,

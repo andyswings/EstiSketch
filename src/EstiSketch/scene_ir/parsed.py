@@ -288,6 +288,7 @@ class ParsedColumn:
     color: RgbColor | None = None
     has_base_trim: bool = False
     has_capital: bool = False
+    fit_to_roof: bool = True
 
 
 @dataclass
@@ -964,6 +965,7 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                     color=_parse_hex_rgb(c_el.get("color", "")),
                     has_base_trim=(c_el.get("has_base_trim", "False").strip().lower() == "true"),
                     has_capital=(c_el.get("has_capital", "False").strip().lower() == "true"),
+                    fit_to_roof=(c_el.get("fit_to_roof", "True").strip().lower() == "true"),
                 )
             )
 
@@ -1478,6 +1480,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 color=_coerce_rgb(getattr(col, "color", None)),
                 has_base_trim=_coerce_bool(getattr(col, "has_base_trim", False), False),
                 has_capital=_coerce_bool(getattr(col, "has_capital", False), False),
+                fit_to_roof=_coerce_bool(getattr(col, "fit_to_roof", True), True),
             )
         )
 

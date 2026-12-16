@@ -1383,6 +1383,16 @@ class EditEventsMixin:
             else:
                 sx, sy = nx, ny
             col.x, col.y = sx, sy
+            sm = getattr(self, "snap_manager", None)
+            if sm is None or getattr(sm, "snap_enabled", True):
+                from ..geometry.columns import clamp_column_onto_slab
+
+                vis_fn = getattr(self, "is_object_on_visible_layer", None)
+                clamp_column_onto_slab(
+                    col,
+                    getattr(self, "rooms", []) or [],
+                    visible_filter=vis_fn if callable(vis_fn) else None,
+                )
             cid = getattr(col, "identifier", "")
             if cid and getattr(self, "column_constraints", None):
                 from ..geometry.columns import solve_column_constraints

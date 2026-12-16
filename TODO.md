@@ -137,6 +137,12 @@
 
 ## Done ✅ (latest first)
 
+### Bug Fix: Column Slab Seating & Automatic Roof-Bearing Height Fit (2026-12-16)
+
+- [x] **Kept placed/dragged posts resting completely on floor slabs and seated post tops cleanly against overlying roofs with zero gap**:
+  - Added `clamp_column_onto_slab()` in `src/EstiSketch/geometry/columns.py` and wired it into single-column previews/placement (`Canvas/events_column.py`) and drag-snapping (`Canvas/events_edit.py`), plus defaulted `ColumnArrayDialog` and `add_column_array` edge arrays to inset `0.5 * width` from corners and `0.5 * depth` inward from slab edges so posts never hang half off a slab.
+  - Added `Column.fit_to_roof` (default `True`, serialized in XML `project_io.py`, parsed in `scene_ir/parsed.py`, toggleable in `Dialogs/properties_column.py`) and `solve_column_roof_top_z()` in `src/EstiSketch/scene_ir/solvers.py` + `builder.py` so supporting posts automatically extend or trim to seat flush against shed, gable, hip, and sloped roof undersides (respecting overlying beams and flat ceilings).
+
 ### Stage 3 Feature: Structural & Decorative Beams (2026-12-16)
 
 - [x] **Added end-to-end 2D/3D Beams (`load_bearing`, `decorative`, `cantilever`, `header`, `ridge`) across canvas, UI, XML persistence, SceneIR, Rust 3D meshing, and 3D editor**:
