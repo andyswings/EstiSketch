@@ -14,6 +14,25 @@ from pathlib import Path
 import re
 import sys
 
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _read_major_from_version_str(raw: str) -> int:
+    head = str(raw or "").strip().lstrip("vV").split(".", 1)[0]
+    digits = "".join(ch for ch in head if ch.isdigit())
+    return int(digits) if digits else 1
+
+
+def _default_app_major_version() -> int:
+    ver_file = _REPO_ROOT / "src" / "EstiSketch" / "version.py"
+    if ver_file.is_file():
+        text = ver_file.read_text(encoding="utf-8")
+        match = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', text, re.MULTILINE)
+        if match:
+            return _read_major_from_version_str(match.group(1))
+    return 1
+
+
 _NSIS_UNINSTALL_HELPER = r"""
 Function _es_strip_quotes
     Exch $R0
@@ -84,9 +103,47 @@ Function _es_uninstall_reg_hive
     Pop $R9
 FunctionEnd
 
+Function _es_preserve_same_major_license
+    Push $R0
+    Push $R1
+    Push $R2
+    Push $R3
+    ; Extract major version digits before the first '.' in ${VERSION}
+    StrCpy $R0 ""
+    StrCpy $R1 0
+    _es_ver_loop:
+        StrCpy $R2 "${VERSION}" 1 $R1
+        ${If} $R2 == ""
+        ${OrIf} $R2 == "."
+            Goto _es_ver_done
+        ${EndIf}
+        StrCpy $R0 "$R0$R2"
+        IntOp $R1 $R1 + 1
+        Goto _es_ver_loop
+    _es_ver_done:
+    ${If} $R0 != ""
+    ${AndIf} ${FileExists} "$INSTDIR\conda-meta\estisketch-$R0.*.json"
+        StrCpy $R3 "$PROFILE\.config\estisketch_pro\license.key"
+        ${IfNot} ${FileExists} "$R3"
+            ${If} ${FileExists} "$INSTDIR\estisketch_pro\license.key"
+                CreateDirectory "$PROFILE\.config\estisketch_pro"
+                CopyFiles /SILENT "$INSTDIR\estisketch_pro\license.key" "$R3"
+            ${ElseIf} ${FileExists} "$INSTDIR\license.key"
+                CreateDirectory "$PROFILE\.config\estisketch_pro"
+                CopyFiles /SILENT "$INSTDIR\license.key" "$R3"
+            ${EndIf}
+        ${EndIf}
+    ${EndIf}
+    Pop $R3
+    Pop $R2
+    Pop $R1
+    Pop $R0
+FunctionEnd
+
 Function EstiSketchUninstallPrevious
     Push $R0
     Push $R1
+    Call _es_preserve_same_major_license
     ${If} $NO_REGISTRY != "1"
         Push "HKCU"
         Call _es_uninstall_reg_hive
@@ -204,8 +261,16 @@ def generate_nsis_template(output_path: Path) -> Path:
     return output_path
 
 
-def patch_macos_preinstall_text(script_text: str) -> str:
-    """Patch Constructor's macOS ``preinstall`` script to replace existing EstiSketch installs."""
+def patch_macos_preinstall_text(
+    script_text: str,
+    new_major_version: int | None = None,
+) -> str:
+    """Patch Constructor's macOS ``preinstall`` script to replace existing EstiSketch installs.
+
+    If a same-major EstiSketch prefix is being replaced and holds an in-prefix
+    ``license.key`` without a user-config copy yet, preserves it into
+    ``$XDG_CONFIG_HOME/estisketch_pro/license.key`` before removing ``$PREFIX``.
+    """
     if 'conda-meta/estisketch-' in script_text:
         return script_text
 
@@ -215,6 +280,11 @@ def patch_macos_preinstall_text(script_text: str) -> str:
             'Unable to locate `if [[ -e "$PREFIX" ]]; then ... exit 1; fi` block in preinstall'
         )
 
+    target_major = (
+        int(new_major_version)
+        if new_major_version is not None
+        else _default_app_major_version()
+    )
     orig_body = match.group(2)
     indented_orig = "\n".join(
         f"    {line}" if line.strip() else ""
@@ -222,9 +292,26 @@ def patch_macos_preinstall_text(script_text: str) -> str:
     )
     replacement = (
         f"{match.group(1)}"
+        f'    NEW_MAJOR="{target_major}"\n'
         '    if [[ -d "$PREFIX/conda-meta" ]] && '
         '(compgen -G "$PREFIX/conda-meta/estisketch-*.json" >/dev/null 2>&1 || '
         '[[ -x "$PREFIX/bin/estisketch" ]]); then\n'
+        '        if compgen -G "$PREFIX/conda-meta/estisketch-${NEW_MAJOR}.*.json" '
+        ">/dev/null 2>&1; then\n"
+        '            CFG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}"\n'
+        '            DEST_KEY="$CFG_ROOT/estisketch_pro/license.key"\n'
+        '            if [[ ! -s "$DEST_KEY" ]]; then\n'
+        '                for CAND_KEY in "$PREFIX/estisketch_pro/license.key" '
+        '"$PREFIX/license.key"; do\n'
+        '                    if [[ -s "$CAND_KEY" ]]; then\n'
+        '                        mkdir -p "$(dirname "$DEST_KEY")"\n'
+        '                        cp -f "$CAND_KEY" "$DEST_KEY"\n'
+        '                        chmod 600 "$DEST_KEY" || true\n'
+        "                        break\n"
+        "                    fi\n"
+        "                done\n"
+        "            fi\n"
+        "        fi\n"
         '        logger -p "install.info" '
         '"Replacing existing EstiSketch installation at $PREFIX" || '
         'echo "Replacing existing EstiSketch installation at $PREFIX"\n'
@@ -243,17 +330,25 @@ def patch_macos_preinstall_text(script_text: str) -> str:
     )
 
 
-def patch_macos_pkg_dir(expanded_pkg_dir: Path) -> int:
+def patch_macos_pkg_dir(
+    expanded_pkg_dir: Path,
+    app_version: str | None = None,
+) -> int:
     """Patch every Constructor ``preinstall`` check script under ``expanded_pkg_dir``."""
     if not expanded_pkg_dir.is_dir():
         raise FileNotFoundError(f"Expanded macOS pkg directory not found: {expanded_pkg_dir}")
+    new_major = (
+        _read_major_from_version_str(app_version)
+        if app_version is not None
+        else _default_app_major_version()
+    )
     patched_count = 0
     for candidate in sorted(expanded_pkg_dir.rglob("preinstall*")):
         if not candidate.is_file():
             continue
         text = candidate.read_text(encoding="utf-8", errors="replace")
         if '[[ -e "$PREFIX" ]]' in text and "exit 1" in text:
-            updated = patch_macos_preinstall_text(text)
+            updated = patch_macos_preinstall_text(text, new_major_version=new_major)
             if updated != text:
                 candidate.write_text(updated, encoding="utf-8")
                 patched_count += 1
@@ -282,12 +377,18 @@ def main(argv: list[str] | None = None) -> int:
         metavar="PKG_DIR",
         help="Patch preinstall scripts inside an expanded .pkg directory",
     )
+    parser.add_argument(
+        "--app-version",
+        type=str,
+        default=None,
+        help="Target EstiSketch version for same-major Pro license preservation",
+    )
     args = parser.parse_args(argv)
     if args.generate_nsis_template is not None:
         out = generate_nsis_template(args.generate_nsis_template)
         print(f"Wrote patched EstiSketch NSIS template: {out}")
         return 0
-    count = patch_macos_pkg_dir(args.patch_macos_pkg_dir)
+    count = patch_macos_pkg_dir(args.patch_macos_pkg_dir, app_version=args.app_version)
     print(f"Patched {count} macOS preinstall script(s) for in-place EstiSketch upgrades")
     return 0
 

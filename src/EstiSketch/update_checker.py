@@ -95,6 +95,14 @@ def is_newer_version(candidate: str, current: str) -> bool:
         return False
 
 
+def is_same_major_version(candidate: str, current: str) -> bool:
+    """Return ``True`` when both versions parse and share the same major release number."""
+    try:
+        return parse_version(candidate)[0][0] == parse_version(current)[0][0]
+    except ValueError:
+        return False
+
+
 def _validate_https_url(url: str, fallback: str) -> str:
     candidate = str(url or "").strip()
     if not candidate:
@@ -282,20 +290,38 @@ def detect_package_format() -> str:
     return "linux"
 
 
-def upgrade_guidance_text(package_format: str | None = None) -> str:
+def upgrade_guidance_text(
+    package_format: str | None = None,
+    *,
+    current_version: str = "",
+    target_version: str = "",
+    has_pro_license: bool = False,
+) -> str:
     """Return user guidance explaining how installing the new release handles replacement."""
     fmt = package_format if package_format is not None else detect_package_format()
     if fmt == "appimage":
-        return (
+        base = (
             "Download the new self-contained AppImage (or .deb) from estisketch.com "
             "or GitHub Releases. Saved projects and settings are preserved."
         )
-    if fmt in ("flatpak", "snap"):
-        return (
+    elif fmt in ("flatpak", "snap"):
+        base = (
             "Updating via your package store or downloading the latest installer replaces "
             "this version while preserving your saved projects and settings."
         )
-    return (
-        "Running the new installer automatically replaces this version with the new one "
-        "while preserving your saved projects and settings."
-    )
+    else:
+        base = (
+            "Running the new installer automatically replaces this version with the new one "
+            "while preserving your saved projects and settings."
+        )
+    if has_pro_license and current_version and target_version:
+        if is_same_major_version(target_version, current_version):
+            return (
+                f"{base} Your activated EstiSketch Pro license will automatically "
+                "carry over to this update."
+            )
+        return (
+            f"{base} Note: This is a new major version; your current Pro license "
+            "applies to your current major version and will not automatically transfer."
+        )
+    return base

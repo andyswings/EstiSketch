@@ -54,6 +54,7 @@ from . import blender_bridge
 from .blender_bridge.live_delta import DeltaWatcher, apply_live_delta
 from . import esk_archive
 from . import native_3d
+from .pro_license_migration import migrate_pro_license_for_version  # noqa: E402
 from .update_checker import (  # noqa: E402
     UpdateCheckResult,
     check_for_update,
@@ -411,6 +412,11 @@ class EstimatorApp(Gtk.Application):
 
     def do_activate(self) -> None:
         """Create and present the main application window with optional splash progress."""
+        try:
+            migrate_pro_license_for_version(__version__)
+        except (OSError, ValueError) as exc:
+            warnings.warn(f"Pro license migration check failed: {exc}", UserWarning)
+
         show_splash = bool(getattr(self.config, "SHOW_SPLASH_SCREEN", True)) and (
             self._demo_replay_path is None
         )

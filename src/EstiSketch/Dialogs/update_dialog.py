@@ -9,6 +9,10 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
+from ..pro_license_migration import (  # noqa: E402
+    detect_active_pro_license_for_major,
+    major_version_of,
+)
 from ..update_checker import (  # noqa: E402
     ReleaseInfo,
     UpdateCheckResult,
@@ -77,8 +81,21 @@ class UpdateNotificationDialog(Gtk.Window):
             notes_frame.set_child(notes_scroll)
             root.append(notes_frame)
 
+        has_pro = False
+        try:
+            has_pro = (
+                detect_active_pro_license_for_major(major_version_of(current_version))
+                is not None
+            )
+        except (ValueError, OSError):
+            has_pro = False
+
         guidance = Gtk.Label(
-            label=upgrade_guidance_text(),
+            label=upgrade_guidance_text(
+                current_version=current_version,
+                target_version=release.version,
+                has_pro_license=has_pro,
+            ),
             xalign=0.0,
             wrap=True,
         )

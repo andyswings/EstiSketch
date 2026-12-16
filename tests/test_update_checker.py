@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -12,7 +14,7 @@ import urllib.request
 import gi
 import pytest
 
-from EstiSketch import config, update_checker, version
+from EstiSketch import config, pro_license_migration, update_checker, version
 from EstiSketch.settings_schema import normalize_settings
 
 _ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -199,13 +201,146 @@ SectionEnd
 
     patched = pcu.patch_nsis_template_text(sample_nsis)
     assert "Function EstiSketchUninstallPrevious" in patched
-    assert 'Call _es_uninstall_reg_hive' in patched
+    assert "Function _es_preserve_same_major_license" in patched
+    assert "Call _es_preserve_same_major_license" in patched
+    assert "Call _es_uninstall_reg_hive" in patched
     assert '${FileExists} "$InstDir\\Scripts\\estisketch.exe"' in patched
     assert "Call EstiSketchUninstallPrevious" in patched
     assert "Directory '$INSTDIR' is not empty" in patched
 
     with pytest.raises(RuntimeError):
         pcu.patch_nsis_template_text("Section \"Install\"\nSectionEnd\n")
+
+
+def _make_sample_espro_key(*, major_version: int | None, license_id: str = "ESPRO-TEST") -> str:
+    payload: dict[str, object] = {
+        "license_id": license_id,
+        "holder": "Test Architect",
+        "tier": "pro",
+        "issued_at": "2026-12-01",
+    }
+    if major_version is not None:
+        payload["major_version"] = major_version
+    raw_b64 = (
+        base64.urlsafe_b64encode(json.dumps(payload).encode("utf-8"))
+        .decode("ascii")
+        .rstrip("=")
+    )
+    return f"ESPRO1.{raw_b64}.ZmFrZXNpZ25hdHVyZQ"
+
+
+def test_pro_license_same_major_migration_and_cross_major_block(tmp_path: Path) -> None:
+    """Pro license carries over on same-major upgrades and blocks cross-major transfer."""
+    v1_key = _make_sample_espro_key(major_version=1, license_id="LIC-V1")
+    unversioned_key = _make_sample_espro_key(major_version=None, license_id="LIC-PERP")
+
+    meta_v1 = pro_license_migration.parse_espro_license_metadata(v1_key)
+    assert meta_v1 is not None and meta_v1.major_version == 1
+    assert pro_license_migration.parse_espro_license_metadata("INVALID.abc.def") is None
+    assert (
+        pro_license_migration.parse_espro_license_metadata(
+            _make_sample_espro_key(major_version=True)  # type: ignore[arg-type]
+        )
+        is None
+    )
+
+    # 1. Legacy/alternate path migrates cleanly on same major (1.0.3 -> 1.1.0)
+    home_a = tmp_path / "home_a"
+    cfg_a = tmp_path / "cfg_a"
+    target_a = tmp_path / "xdg_a" / "estisketch_pro" / "license.key"
+    legacy_a = cfg_a / "license.key"
+    legacy_a.parent.mkdir(parents=True, exist_ok=True)
+    legacy_a.write_text(v1_key + "\n", encoding="utf-8")
+
+    res_migrated = pro_license_migration.migrate_pro_license_for_version(
+        "1.1.0",
+        target_path=target_a,
+        config_dir=cfg_a,
+        home_dir=home_a,
+    )
+    assert res_migrated.status == "migrated"
+    assert target_a.read_text(encoding="utf-8").strip() == v1_key
+    backup_v1 = pro_license_migration.backup_pro_license_path(1, cfg_a)
+    assert backup_v1.read_text(encoding="utf-8").strip() == v1_key
+    assert (
+        pro_license_migration.detect_active_pro_license_for_major(
+            1, license_path=target_a, config_dir=cfg_a, home_dir=home_a
+        )
+        is not None
+    )
+
+    # 2. Same major with existing target returns already_present
+    res_present = pro_license_migration.migrate_pro_license_for_version(
+        "1.2.0",
+        target_path=target_a,
+        config_dir=cfg_a,
+        home_dir=home_a,
+    )
+    assert res_present.status == "already_present"
+
+    # 3. Cross-major upgrade (1.x license when launching 2.0.0) does NOT migrate into 2.0.0 target
+    target_v2 = tmp_path / "xdg_v2" / "estisketch_pro" / "license.key"
+    res_v2_blocked = pro_license_migration.migrate_pro_license_for_version(
+        "2.0.0",
+        target_path=target_v2,
+        config_dir=cfg_a,
+        home_dir=home_a,
+    )
+    assert res_v2_blocked.status == "skipped_major_mismatch"
+    assert not target_v2.exists()
+
+    # 4. Existing target containing v1 key on 2.0.0 launch reports mismatch without deleting it
+    res_v2_existing = pro_license_migration.migrate_pro_license_for_version(
+        "2.0.0",
+        target_path=target_a,
+        config_dir=cfg_a,
+        home_dir=home_a,
+    )
+    assert res_v2_existing.status == "skipped_major_mismatch"
+    assert (
+        pro_license_migration.detect_active_pro_license_for_major(
+            2, license_path=target_a, config_dir=cfg_a, home_dir=home_a
+        )
+        is None
+    )
+
+    # 5. Unversioned (None) Pro license migrates cleanly onto any major
+    target_perp = tmp_path / "xdg_perp" / "estisketch_pro" / "license.key"
+    cfg_perp = tmp_path / "cfg_perp"
+    extra_dir = tmp_path / "extra_install"
+    extra_dir.mkdir(parents=True)
+    (extra_dir / "license.key").write_text(unversioned_key + "\n", encoding="utf-8")
+    res_perp = pro_license_migration.migrate_pro_license_for_version(
+        "2.0.0",
+        target_path=target_perp,
+        config_dir=cfg_perp,
+        home_dir=tmp_path / "home_perp",
+        extra_roots=[extra_dir],
+    )
+    assert res_perp.status == "migrated"
+    assert target_perp.read_text(encoding="utf-8").strip() == unversioned_key
+
+
+def test_update_guidance_pro_same_vs_new_major_messaging() -> None:
+    """Update guidance explains Pro license carry-over on same major vs new major boundary."""
+    assert update_checker.is_same_major_version("1.1.0", "1.0.3") is True
+    assert update_checker.is_same_major_version("2.0.0", "1.0.3") is False
+
+    same_txt = update_checker.upgrade_guidance_text(
+        "windows",
+        current_version="1.0.3",
+        target_version="1.1.0",
+        has_pro_license=True,
+    )
+    assert "carry over" in same_txt
+
+    major_txt = update_checker.upgrade_guidance_text(
+        "windows",
+        current_version="1.0.3",
+        target_version="2.0.0",
+        has_pro_license=True,
+    )
+    assert "will not automatically transfer" in major_txt
 
 
 def test_patch_macos_preinstall_replaces_estisketch_only(tmp_path: Path) -> None:
@@ -275,3 +410,54 @@ exit 0
     )
     assert proc_foreign.returncode == 1
     assert keep_file.is_file()
+
+    # Case D: Patched with v1 major copies in-prefix Pro key when upgrading 1.0.3 -> 1.1.0
+    v1_key = _make_sample_espro_key(major_version=1, license_id="PKG-V1")
+    patched_v1 = pcu.patch_macos_preinstall_text(raw_preinstall, new_major_version=1)
+    script_v1 = tmp_path / "run_pre_v1.sh"
+    script_v1.write_text(patched_v1, encoding="utf-8")
+
+    pkg_v1_root = tmp_path / "pkg_v1_root"
+    es_v1 = pkg_v1_root / "estisketch"
+    (es_v1 / "conda-meta").mkdir(parents=True)
+    (es_v1 / "conda-meta" / "estisketch-1.0.3-py_0.json").write_text("{}", encoding="utf-8")
+    (es_v1 / "estisketch_pro").mkdir()
+    (es_v1 / "estisketch_pro" / "license.key").write_text(v1_key + "\n", encoding="utf-8")
+
+    xdg_v1 = tmp_path / "xdg_pkg_v1"
+    env_v1 = os.environ.copy()
+    env_v1["XDG_CONFIG_HOME"] = str(xdg_v1)
+    proc_v1_lic = subprocess.run(
+        ["bash", str(script_v1), "pkg", str(pkg_v1_root)],
+        env=env_v1,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_v1_lic.returncode == 0, proc_v1_lic.stderr
+    assert (xdg_v1 / "estisketch_pro" / "license.key").read_text(encoding="utf-8").strip() == v1_key
+
+    # Case E: Patched with v2 major does NOT migrate v1 in-prefix Pro key
+    patched_v2 = pcu.patch_macos_preinstall_text(raw_preinstall, new_major_version=2)
+    script_v2 = tmp_path / "run_pre_v2.sh"
+    script_v2.write_text(patched_v2, encoding="utf-8")
+
+    pkg_v2_root = tmp_path / "pkg_v2_root"
+    es_old = pkg_v2_root / "estisketch"
+    (es_old / "conda-meta").mkdir(parents=True)
+    (es_old / "conda-meta" / "estisketch-1.0.3-py_0.json").write_text("{}", encoding="utf-8")
+    (es_old / "estisketch_pro").mkdir()
+    (es_old / "estisketch_pro" / "license.key").write_text(v1_key + "\n", encoding="utf-8")
+
+    xdg_v2 = tmp_path / "xdg_pkg_v2"
+    env_v2 = os.environ.copy()
+    env_v2["XDG_CONFIG_HOME"] = str(xdg_v2)
+    proc_v2_lic = subprocess.run(
+        ["bash", str(script_v2), "pkg", str(pkg_v2_root)],
+        env=env_v2,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc_v2_lic.returncode == 0, proc_v2_lic.stderr
+    assert not (xdg_v2 / "estisketch_pro" / "license.key").exists()

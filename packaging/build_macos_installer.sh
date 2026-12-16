@@ -106,8 +106,17 @@ for pkg in "${PKGS[@]}"; do
     PKG_EXPANDED="$BUILD_ROOT/pkg_expanded"
     rm -rf "$PKG_EXPANDED"
     echo "Patching macOS pkg preinstall for in-place upgrade replacement: $pkg"
+    APP_VERSION="$(python3 -c '
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("qa_packaging", Path("packaging/qa_packaging.py"))
+mod = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = mod
+spec.loader.exec_module(mod)
+print(mod.read_version_py(Path(".")))
+')"
     pkgutil --expand-full "$pkg" "$PKG_EXPANDED"
-    python3 "$PROJECT_ROOT/packaging/patch_constructor_upgrade.py" --patch-macos-pkg-dir "$PKG_EXPANDED"
+    python3 "$PROJECT_ROOT/packaging/patch_constructor_upgrade.py" --patch-macos-pkg-dir "$PKG_EXPANDED" --app-version "$APP_VERSION"
     pkgutil --flatten-full "$PKG_EXPANDED" "${pkg}.tmp"
     mv -f "${pkg}.tmp" "$pkg"
 done
