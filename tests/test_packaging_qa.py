@@ -687,3 +687,148 @@ def test_open_file_dialog_uses_native_dialog_on_macos(
     res = file_dialogs.open_file_dialog(None, "Open Plan", [], lambda _p: None)
     assert res == "native-dialog-sentinel"
     assert called["title"] == "Open Plan"
+
+
+def test_parse_elf_required_glibc() -> None:
+    """Verify readelf version-needs parsing handles normal, weak, and GLIBC_PRIVATE entries."""
+    qa = _load_qa_module()
+
+    compliant = textwrap.dedent(
+        """\
+        Version needs section '.gnu.version_r' contains 2 entries:
+          0x0010:   Name: GLIBC_2.2.5  Flags: none  Version: 2
+          0x0020:   Name: GLIBC_2.28  Flags: none  Version: 3
+        """
+    )
+    assert qa.parse_elf_required_glibc(compliant) == ((2, 28), False)
+
+    weak_only_newer = textwrap.dedent(
+        """\
+        Version needs section '.gnu.version_r' contains 2 entries:
+          0x0010:   Name: GLIBC_2.28  Flags: none  Version: 3
+          0x0020:   Name: GLIBC_2.38  Flags: WEAK  Version: 4
+        """
+    )
+    assert qa.parse_elf_required_glibc(weak_only_newer) == ((2, 28), False)
+
+    too_new = textwrap.dedent(
+        """\
+        Version needs section '.gnu.version_r' contains 2 entries:
+          0x0010:   Name: GLIBC_2.28  Flags: none  Version: 3
+          0x0020:   Name: GLIBC_2.38  Flags: none  Version: 4
+        """
+    )
+    assert qa.parse_elf_required_glibc(too_new) == ((2, 38), False)
+
+    private_sym = textwrap.dedent(
+        """\
+        Version needs section '.gnu.version_r' contains 2 entries:
+          0x0010:   Name: GLIBC_2.28  Flags: none  Version: 3
+          0x0020:   Name: GLIBC_PRIVATE  Flags: none  Version: 4
+        """
+    )
+    assert qa.parse_elf_required_glibc(private_sym) == ((2, 28), True)
+
+
+def test_check_elf_max_glibc_mocked(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify check_elf_max_glibc flags GLIBC > ceiling, GLIBC_PRIVATE, and skips non-ELF."""
+    qa = _load_qa_module()
+
+    ok_so = tmp_path / "libok.so"
+    ok_so.write_bytes(b"\x7fELF" + b"\x00" * 16)
+    bad_so = tmp_path / "libtoo_new.so"
+    bad_so.write_bytes(b"\x7fELF" + b"\x00" * 16)
+    priv_so = tmp_path / "libprivate.so"
+    priv_so.write_bytes(b"\x7fELF" + b"\x00" * 16)
+    text_file = tmp_path / "notes.txt"
+    text_file.write_text("not an elf binary", encoding="utf-8")
+
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda name: "/usr/bin/readelf" if name == "readelf" else None,
+    )
+
+    def _fake_run_cmd(
+        cmd: list[str],
+        *,
+        cwd: Path = qa.REPO_ROOT,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        assert cmd[:3] == ["readelf", "--version-info", "-W"]
+        target = Path(cmd[3]).name
+        assert target != "notes.txt"
+        if target == "libok.so":
+            out = "Version needs section '.gnu.version_r':\n  Name: GLIBC_2.28  Flags: none\n"
+        elif target == "libtoo_new.so":
+            out = "Version needs section '.gnu.version_r':\n  Name: GLIBC_2.38  Flags: none\n"
+        else:
+            out = (
+                "Version needs section '.gnu.version_r':\n"
+                "  Name: GLIBC_2.28  Flags: none\n"
+                "  Name: GLIBC_PRIVATE  Flags: none\n"
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
+    errors = qa.check_elf_max_glibc(tmp_path, max_glibc=(2, 35))
+    assert len(errors) == 2
+    assert any("libtoo_new.so" in err and "GLIBC_2.38" in err for err in errors)
+    assert any("libprivate.so" in err and "GLIBC_PRIVATE" in err for err in errors)
+
+
+def test_verify_appimage_rejects_forbidden_host_libs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify verify_appimage_artifact rejects bundled host core C or GLVND libraries."""
+    qa = _load_qa_module()
+    appimage = tmp_path / "EstiSketch-1.0.3-x86_64.AppImage"
+    appimage.write_bytes(b"fake")
+
+    def _fake_run_cmd(
+        cmd: list[str],
+        *,
+        cwd: Path = qa.REPO_ROOT,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if "--version" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout="EstiSketch 1.0.3\n", stderr="")
+        if "--appimage-extract" in cmd:
+            sq = cwd / "squashfs-root"
+            (sq / "assets_3d").mkdir(parents=True)
+            (sq / "Resources").mkdir(parents=True)
+            (sq / "examples" / "demo_houses").mkdir(parents=True)
+            (sq / "_native_3d.abi3.so").write_bytes(b"so")
+            (sq / "libGL.so.1").write_bytes(b"gl")
+            (sq / "assets_3d" / "manifest.json").write_text("{}", encoding="utf-8")
+            (sq / "RELEASE_NOTES.md").write_text("# Notes", encoding="utf-8")
+            (sq / "Resources" / "welcome_banner.jpeg").write_bytes(b"jpg")
+            (sq / "examples" / "demo_houses" / "plan.esk").write_bytes(b"esk")
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        raise AssertionError(f"Unexpected command: {cmd}")
+
+    monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
+    errors = qa.verify_appimage_artifact(appimage, "1.0.3", max_glibc=None)
+    assert any("libGL.so.1" in err for err in errors)
+
+
+def test_release_workflow_targets_portable_linux_glibc() -> None:
+    """Verify CI release workflow pins portable AppImage sysroot and Ubuntu 24.04 .deb builds."""
+    rel_text = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "sysroot_linux-64=2.28" in rel_text
+    assert "ESTISKETCH_APPIMAGE_CONDA_PREFIX" in rel_text
+
+    deb_match = re.search(r"  build-deb:\n(.*?)\n  build-appimage:", rel_text, re.DOTALL)
+    assert deb_match is not None
+    assert "runs-on: ubuntu-24.04" in deb_match.group(1)
+
+    snap_match = re.search(r"  build-snap:\n(.*?)\n  build-windows:", rel_text, re.DOTALL)
+    assert snap_match is not None
+    snap_block = snap_match.group(1)
+    assert "runs-on: ubuntu-24.04" in snap_block
+    assert "snapcraft pack --destructive-mode" in snap_block
+    assert "snapcore/action-build@v1" not in snap_block
