@@ -224,8 +224,7 @@ def _draw_beam_preview(
             # Live span pill near midpoint
             mid_x = 0.5 * (start[0] + end[0])
             mid_y = 0.5 * (start[1] + end[1]) - (14.0 * inv_z)
-            unit = getattr(getattr(canvas, "config", None), "MEASUREMENT_UNIT", "ft_in")
-            label = MeasurementConverter.format_length(span, unit)
+            label = MeasurementConverter.format_measurement(span)
             snap_lbl = getattr(canvas, "beam_snap_label", None)
             if snap_lbl:
                 label = f"{label} ({snap_lbl})"

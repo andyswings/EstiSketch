@@ -7,6 +7,7 @@ from typing import Optional, Tuple
 
 from ..components import Beam
 from ..geometry.beams import snap_beam_endpoint_to_supports
+from ..measurement_utils import MeasurementConverter
 
 
 class CanvasBeamMixin:
@@ -172,9 +173,7 @@ class CanvasBeamMixin:
         self.beam_snap_label = snap_lbl
         if getattr(self, "drawing_beam", False) and self.beam_start is not None:
             span = math.hypot(snapped[0] - self.beam_start[0], snapped[1] - self.beam_start[1])
-            unit = getattr(getattr(self, "config", None), "MEASUREMENT_UNIT", "ft_in")
-            fmt_fn = getattr(getattr(self, "converter", None), "format_length", None)
-            span_txt = fmt_fn(span, unit) if callable(fmt_fn) else f'{span:.1f}"'
+            span_txt = MeasurementConverter.format_measurement(span)
             snap_part = f" ({snap_lbl})" if snap_lbl else ""
             self.update_hint(f"Beam span: {span_txt}{snap_part} | Click end point | Esc to cancel")
         self.queue_draw()
