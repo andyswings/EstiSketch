@@ -37,6 +37,8 @@ import glob
 hiddenimports.extend(estisketch_modules)
 if importlib.util.find_spec('reportlab') is not None:
     hiddenimports.extend(collect_submodules('reportlab'))
+if importlib.util.find_spec('cryptography') is not None:
+    hiddenimports.extend(collect_submodules('cryptography'))
 
 native_binaries = [
     (path, 'EstiSketch')
@@ -84,6 +86,25 @@ a = Analysis(
     cipher=block_cipher,
     noarchive=False,
 )
+
+# Never bundle host-coupled core C runtime or GLVND/OpenGL driver libraries inside AppImages.
+_FORBIDDEN_HOST_LIB_PREFIXES = (
+    'libc.so.',
+    'libm.so.',
+    'libpthread.so.',
+    'libdl.so.',
+    'librt.so.',
+    'libGL.so.',
+    'libEGL.so.',
+    'libGLX.so.',
+    'libGLdispatch.so.',
+    'libOpenGL.so.',
+    'libGLESv2.so.',
+)
+a.binaries = [
+    entry for entry in a.binaries
+    if not os.path.basename(entry[0]).startswith(_FORBIDDEN_HOST_LIB_PREFIXES)
+]
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 

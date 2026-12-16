@@ -24,6 +24,25 @@ import xml.etree.ElementTree as ET
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+# Baseline target for portable AppImages: Linux Mint 21.3 / Ubuntu 22.04 LTS (glibc 2.35).
+DEFAULT_APPIMAGE_MAX_GLIBC: tuple[int, int] = (2, 35)
+FORBIDDEN_APPIMAGE_HOST_LIBS: tuple[str, ...] = (
+    "libc.so.",
+    "libm.so.",
+    "libpthread.so.",
+    "libdl.so.",
+    "librt.so.",
+    "libGL.so.",
+    "libEGL.so.",
+    "libGLX.so.",
+    "libGLdispatch.so.",
+    "libOpenGL.so.",
+    "libGLESv2.so.",
+)
+_GLIBC_NEED_RE = re.compile(
+    r"Name:\s+(GLIBC_(?:(\d+)\.(\d+)(?:\.\d+)?|PRIVATE))\s+Flags:\s+(\S+)"
+)
+
 
 @dataclass
 class CheckResult:
@@ -459,8 +478,119 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
     return errors
 
 
-def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list[str]:
-    """Validate a built Linux AppImage bundle (`--version` and internal payload)."""
+def parse_elf_required_glibc(
+    readelf_output: str,
+) -> tuple[tuple[int, int] | None, bool]:
+    """Parse ``readelf --version-info -W`` output for non-weak GLIBC version requirements.
+
+    Args:
+        readelf_output: Standard output from ``readelf --version-info -W``.
+
+    Returns:
+        Tuple of ``(max_required_glibc, has_glibc_private)`` where
+        ``max_required_glibc`` is ``(major, minor)`` or ``None`` if no non-weak
+        ``GLIBC_X.Y`` dependency is present, and ``has_glibc_private`` is ``True``
+        when a non-weak ``GLIBC_PRIVATE`` dependency is found.
+    """
+    max_required: tuple[int, int] | None = None
+    has_private = False
+
+    in_version_needs = False
+    has_section_headers = "Version needs section" in readelf_output
+
+    for line in readelf_output.splitlines():
+        if has_section_headers:
+            if "Version needs section" in line:
+                in_version_needs = True
+                continue
+            if in_version_needs and line.startswith("Version "):
+                in_version_needs = False
+                continue
+            if not in_version_needs:
+                continue
+
+        match = _GLIBC_NEED_RE.search(line)
+        if not match:
+            continue
+        symbol_ver, major_str, minor_str, flags = match.groups()
+        # Weak symbol version needs are optional at runtime and do not block loading.
+        if "WEAK" in flags.split("|"):
+            continue
+        if symbol_ver == "GLIBC_PRIVATE":
+            has_private = True
+            continue
+        ver_tuple = (int(major_str), int(minor_str))
+        if max_required is None or ver_tuple > max_required:
+            max_required = ver_tuple
+
+    return max_required, has_private
+
+
+def _is_elf_file(path: Path) -> bool:
+    """Return ``True`` when ``path`` begins with the 4-byte ELF magic header."""
+    try:
+        with path.open("rb") as handle:
+            return handle.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
+def check_elf_max_glibc(
+    root_dir: Path,
+    max_glibc: tuple[int, int] = DEFAULT_APPIMAGE_MAX_GLIBC,
+) -> list[str]:
+    """Audit all ELF binaries under ``root_dir`` against a maximum GLIBC ceiling.
+
+    Args:
+        root_dir: Extracted bundle root directory to walk recursively.
+        max_glibc: Maximum permitted ``(major, minor)`` GLIBC symbol version.
+
+    Returns:
+        List of human-readable error strings for any binary exceeding ``max_glibc``
+        or requiring ``GLIBC_PRIVATE``. Returns an empty list if ``readelf`` is
+        unavailable on ``PATH`` or all binaries are within the ceiling.
+    """
+    if shutil.which("readelf") is None:
+        return []
+
+    errors: list[str] = []
+    max_label = f"{max_glibc[0]}.{max_glibc[1]}"
+
+    for candidate in sorted(root_dir.rglob("*")):
+        if candidate.is_symlink() or not candidate.is_file():
+            continue
+        if not _is_elf_file(candidate):
+            continue
+
+        proc = _run_cmd(["readelf", "--version-info", "-W", str(candidate)])
+        if proc.returncode != 0:
+            rel_path = candidate.relative_to(root_dir)
+            errors.append(
+                f"readelf failed for {rel_path}: "
+                f"{proc.stderr.strip() or proc.stdout.strip()}"
+            )
+            continue
+
+        required, has_private = parse_elf_required_glibc(proc.stdout)
+        rel_path = candidate.relative_to(root_dir)
+        if has_private:
+            errors.append(f"Bundled ELF {rel_path} requires GLIBC_PRIVATE")
+        if required is not None and required > max_glibc:
+            errors.append(
+                f"Bundled ELF {rel_path} requires GLIBC_{required[0]}.{required[1]} "
+                f"(exceeds max GLIBC_{max_label})"
+            )
+
+    return errors
+
+
+def verify_appimage_artifact(
+    appimage_path: Path,
+    expected_version: str,
+    *,
+    max_glibc: tuple[int, int] | None = DEFAULT_APPIMAGE_MAX_GLIBC,
+) -> list[str]:
+    """Validate a built Linux AppImage bundle (``--version``, payload, and GLIBC ceiling)."""
     errors: list[str] = []
     appimage_path = appimage_path.resolve()
     if not appimage_path.is_file():
@@ -509,6 +639,14 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
                 errors.append("Extracted AppImage is missing examples/demo_houses samples")
             if any(sq.rglob("examples/bathroom_remodel/*")):
                 errors.append("Extracted AppImage must not include examples/bathroom_remodel")
+            for candidate in sorted(sq.rglob("*.so*")):
+                if candidate.name.startswith(FORBIDDEN_APPIMAGE_HOST_LIBS):
+                    rel_path = candidate.relative_to(sq)
+                    errors.append(
+                        f"Extracted AppImage must not bundle host library {rel_path}"
+                    )
+            if max_glibc is not None:
+                errors.extend(check_elf_max_glibc(sq, max_glibc=max_glibc))
         else:
             errors.append(f"AppImage --appimage-extract failed: {ext.stderr.strip()}")
 
@@ -1142,12 +1280,23 @@ def main(argv: list[str] | None = None) -> int:
                 app_target = args.verify_appimage
                 if app_target is None:
                     if not args.skip_build:
-                        if shutil.which("pyinstaller") is None:
+                        can_build_appimage = any(
+                            shutil.which(tool) is not None
+                            for tool in (
+                                "pyinstaller",
+                                "micromamba",
+                                "mamba",
+                                "conda",
+                                "curl",
+                                "wget",
+                            )
+                        )
+                        if not can_build_appimage:
                             results.append(
                                 CheckResult(
                                     "appimage_build",
                                     "SKIP",
-                                    "pyinstaller not installed on host",
+                                    "No pyinstaller, conda/micromamba, or downloader on host",
                                 )
                             )
                         else:
@@ -1171,7 +1320,9 @@ def main(argv: list[str] | None = None) -> int:
                             )
                             created_paths.append(REPO_ROOT / "build_pyinstaller")
                             created_paths.append(REPO_ROOT / "build")
-                    appimages = sorted(dist_dir.glob("*.AppImage"))
+                    appimages = sorted(dist_dir.glob(f"EstiSketch-{expected_ver}-*.AppImage"))
+                    if not appimages:
+                        appimages = sorted(dist_dir.glob("*.AppImage"))
                     app_target = appimages[-1] if appimages else None
 
                 if app_target is not None:
