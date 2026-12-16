@@ -60,6 +60,17 @@ for lib in libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1; do
     bundle_wayland_lib "$lib"
 done
 
+# libtiff (bundled from conda) needs libjpeg-turbo 3.x symbols such as jpeg12_write_raw_data.
+# PyInstaller can resolve libjpeg.so.8 to the older host copy (e.g. Ubuntu 22.04's 2.1.x), which
+# makes importing Gtk fail, so force the conda copy that libtiff was built against.
+if [ -n "${CONDA_PREFIX:-}" ] && [ -e "$CONDA_PREFIX/lib/libjpeg.so.8" ]; then
+    bundle_wayland_lib libjpeg.so.8
+    if ! nm -D "$INTERNAL_DIR/libjpeg.so.8" | grep -q jpeg12_write_raw_data; then
+        echo "ERROR: bundled libjpeg.so.8 lacks jpeg12_write_raw_data required by libtiff" >&2
+        exit 1
+    fi
+fi
+
 # Create proper directory structure
 mkdir -p "$APPDIR/usr/share/applications"
 mkdir -p "$APPDIR/usr/share/icons/hicolor/128x128/apps"
