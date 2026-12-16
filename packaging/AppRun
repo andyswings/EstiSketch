@@ -5,7 +5,8 @@ HERE="$(dirname "$(readlink -f "${0}")")"
 
 # Set up environment
 export PYTHONPATH="$HERE/usr/lib/python3/dist-packages:$PYTHONPATH"
-export LD_LIBRARY_PATH="$HERE/usr/lib:$LD_LIBRARY_PATH"
+# Bundled libs (incl. Wayland) must precede host library paths
+export LD_LIBRARY_PATH="$HERE/usr/bin/estisketch/_internal:$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 export PATH="$HERE/usr/bin:$PATH"
 

@@ -32,6 +32,28 @@ echo "Step 2/4: Copying PyInstaller output to AppDir..."
 mkdir -p "$APPDIR/usr/bin"
 cp -r "$DIST_DIR/estisketch" "$APPDIR/usr/bin/"
 
+# Bundle Wayland client libraries next to libgtk-4.so.1. The bundled GTK may be built against a
+# newer Wayland than older hosts ship (wl_fixes_interface needs Wayland >= 1.24). Copy each real
+# file and recreate its soname symlink so the dynamic loader resolves the bundled copy.
+INTERNAL_DIR="$APPDIR/usr/bin/estisketch/_internal"
+bundle_wayland_lib() {
+    local soname="$1" resolved real
+    resolved="$(ldconfig -p | awk -v s="$soname" '$1 == s && /x86-64/ {print $NF; exit}')"
+    if [ -z "$resolved" ]; then
+        echo "ERROR: $soname not found on build host (install libwayland-dev/libwayland-client0)" >&2
+        exit 1
+    fi
+    real="$(readlink -f "$resolved")"
+    rm -f "$INTERNAL_DIR/$soname"
+    cp -f "$real" "$INTERNAL_DIR/$(basename "$real")"
+    if [ "$(basename "$real")" != "$soname" ]; then
+        ln -sf "$(basename "$real")" "$INTERNAL_DIR/$soname"
+    fi
+}
+for lib in libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1; do
+    bundle_wayland_lib "$lib"
+done
+
 # Create proper directory structure
 mkdir -p "$APPDIR/usr/share/applications"
 mkdir -p "$APPDIR/usr/share/icons/hicolor/128x128/apps"
@@ -49,8 +71,8 @@ cat > "$APPDIR/AppRun" << 'EOF'
 #!/bin/bash
 HERE="$(dirname "$(readlink -f "${0}")")"
 
-# Set up library paths
-export LD_LIBRARY_PATH="$HERE/usr/lib:$LD_LIBRARY_PATH"
+# Bundled libs (incl. Wayland) must precede host paths such as /usr/lib/x86_64-linux-gnu
+export LD_LIBRARY_PATH="$HERE/usr/bin/estisketch/_internal:$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 # Set up data directories
 export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"

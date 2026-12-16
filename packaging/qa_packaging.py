@@ -459,6 +459,66 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
     return errors
 
 
+REQUIRED_WAYLAND_LIBS = ("libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1")
+FORBIDDEN_BUNDLED_LIB_PREFIXES = (
+    "libGL.so", "libEGL.so", "libGLX.so", "libdrm.so", "libc.so", "libstdc++.so",
+)
+MAX_GLIBC = (2, 35)  # Ubuntu 22.04 / Linux Mint 21.3 ceiling
+_GLIBC_SYMVER_RE = re.compile(r"GLIBC_(\d+(?:\.\d+)+)")
+
+
+def check_bundled_runtime_libs(sq_root: Path) -> list[str]:
+    """Check Wayland libs are bundled and host-coupled GPU/C libs are not.
+
+    Args:
+        sq_root: Extracted AppImage root (``squashfs-root``).
+
+    Returns:
+        Human-readable error strings; empty when the bundle is correct.
+    """
+    errors: list[str] = []
+    for soname in REQUIRED_WAYLAND_LIBS:
+        found = [p for p in sq_root.rglob(soname) if p.parent.name == "_internal"]
+        if not found:
+            errors.append(f"AppImage _internal/ is missing {soname}")
+        elif not any(p.resolve().is_file() for p in found):
+            errors.append(f"AppImage {soname} is a broken symlink")
+    for path in sq_root.rglob("*.so*"):
+        if path.name.startswith(FORBIDDEN_BUNDLED_LIB_PREFIXES):
+            errors.append(f"AppImage must not bundle host-coupled library {path.name}")
+    return errors
+
+
+def check_glibc_ceiling(
+    sq_root: Path, max_glibc: tuple[int, ...] = MAX_GLIBC
+) -> list[str]:
+    """Report bundled ELF objects whose undefined symbols need GLIBC above ``max_glibc``.
+
+    Uses ``objdump -T``; skipped silently (no error) when objdump is unavailable.
+    """
+    objdump = shutil.which("objdump")
+    if objdump is None:
+        return []
+    errors: list[str] = []
+    for path in sorted(sq_root.rglob("*.so*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        proc = subprocess.run([objdump, "-T", str(path)], capture_output=True, text=True)
+        if proc.returncode != 0:
+            continue
+        worst: tuple[int, ...] = ()
+        for line in proc.stdout.splitlines():
+            if "*UND*" not in line:
+                continue
+            for ver in _GLIBC_SYMVER_RE.findall(line):
+                worst = max(worst, tuple(int(x) for x in ver.split(".")))
+        if worst > max_glibc:
+            needed = ".".join(map(str, worst))
+            limit = ".".join(map(str, max_glibc))
+            errors.append(f"{path.name} requires GLIBC_{needed} (> GLIBC_{limit})")
+    return errors
+
+
 def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list[str]:
     """Validate a built Linux AppImage bundle (`--version` and internal payload)."""
     errors: list[str] = []
@@ -509,6 +569,8 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
                 errors.append("Extracted AppImage is missing examples/demo_houses samples")
             if any(sq.rglob("examples/bathroom_remodel/*")):
                 errors.append("Extracted AppImage must not include examples/bathroom_remodel")
+            errors.extend(check_bundled_runtime_libs(sq))
+            errors.extend(check_glibc_ceiling(sq))
         else:
             errors.append(f"AppImage --appimage-extract failed: {ext.stderr.strip()}")
 

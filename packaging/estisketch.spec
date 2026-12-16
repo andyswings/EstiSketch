@@ -85,6 +85,20 @@ a = Analysis(
     noarchive=False,
 )
 
+# Host-coupled GPU/driver and core C/C++ runtime libraries must come from the host: bundling
+# them breaks Mesa/DRI drivers and display connections on other distros. The Wayland client
+# libraries are deliberately NOT listed here; build_pyinstaller_appimage.sh bundles them so the
+# bundled newer libgtk-4 finds symbols such as wl_fixes_interface on older hosts.
+HOST_COUPLED_LIB_PREFIXES = (
+    'libGL.so', 'libEGL.so', 'libGLX.so', 'libGLdispatch.so', 'libOpenGL.so', 'libGLESv2.so',
+    'libdrm.so', 'libgbm.so', 'libc.so', 'libm.so', 'libdl.so', 'libpthread.so', 'librt.so',
+    'libresolv.so', 'libstdc++.so', 'libgcc_s.so', 'ld-linux',
+)
+a.binaries = [
+    entry for entry in a.binaries
+    if not os.path.basename(entry[0]).startswith(HOST_COUPLED_LIB_PREFIXES)
+]
+
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 
 exe = EXE(

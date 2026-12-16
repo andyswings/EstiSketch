@@ -235,7 +235,9 @@ jobs:
           if-no-files-found: error
 
   build-appimage:
-    runs-on: ubuntu-latest
+    # Build on the oldest supported baseline so bundled/native code links against GLIBC <= 2.35
+    # (Ubuntu 22.04 / Linux Mint 21.3).
+    runs-on: ubuntu-22.04
     needs: test
     steps:
       - name: Checkout repository

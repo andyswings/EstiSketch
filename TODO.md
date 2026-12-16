@@ -16,9 +16,6 @@
 
 - [ ] Add support for metric measurements (including meters, centimeters, and millimeters) in addition to imperial (feet and inches). Users should be able to switch between metric and imperial units in the settings menu (Settings > Units).
 - [ ] Light Multi-Family Mode (1–4 units: duplexes, triplexes, quadplexes with unit tagging and mirrored/linked unit layouts in core 2D/3D/plugin API).
-- [x] Columns/Posts (rectangular, round, square) (Select an edge of a room and specify approximate spacing or number of posts/columns to auto-draw with even spacing; each post remains independently editable for location/size, plus constraints such as centering two posts on a door so moving one or the door moves the other automatically).
-- [x] Beams (load bearing, decorative, cantilever, etc.; specify material and dimensions in 2D/3D).
-- [x] Ceiling types (per-room dropped, vaulted, cathedral 3D geometry & UI; `cathedral` and angled walls already exist).
 - [ ] Railings/Guardrails (standalone deck, porch, and balcony guardrails; all stair railings in 2D/3D already complete).
 - [ ] Electrical symbols (outlets, switches, lights, panels).
 - [ ] HVAC registers & controls (supply vents, returns, thermostats; major units `water_heater`, `furnace`, `air_conditioner` already exist).
@@ -139,6 +136,8 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] AppImage older-distro fix (`wl_fixes_interface` crash on Ubuntu 22.04 / Mint 21.3): bundle `libwayland-client/cursor/egl` into `_internal/` with soname symlinks, exclude host-coupled GL/EGL/GLX/drm/libc/libstdc++ libs in `estisketch.spec`, prepend `_internal` to `LD_LIBRARY_PATH` in AppRun scripts, build the AppImage on `ubuntu-22.04`, and add Wayland-bundle + GLIBC ≤ 2.35 checks to `packaging/qa_packaging.py` (2026-12-16).
 
 ### Stage 3 Feature: Per-Room Ceiling Types (`dropped`, `vaulted`, `tray`, `cathedral`, `flat`, `none`) (2026-12-16)
 

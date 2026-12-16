@@ -105,6 +105,9 @@ def test_verify_appimage_resolves_relative_path(
             (sq / "RELEASE_NOTES.md").write_text("# Notes", encoding="utf-8")
             (sq / "Resources" / "welcome_banner.jpeg").write_bytes(b"jpg")
             (sq / "examples" / "demo_houses" / "plan.esk").write_bytes(b"esk")
+            (sq / "_internal").mkdir()
+            for lib in ("libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1"):
+                (sq / "_internal" / lib).write_bytes(b"so")
             return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
         raise AssertionError(f"Unexpected command: {cmd}")
 
@@ -687,3 +690,38 @@ def test_open_file_dialog_uses_native_dialog_on_macos(
     res = file_dialogs.open_file_dialog(None, "Open Plan", [], lambda _p: None)
     assert res == "native-dialog-sentinel"
     assert called["title"] == "Open Plan"
+
+
+def test_check_bundled_runtime_libs(tmp_path: Path) -> None:
+    """Wayland libs must be in _internal/; host-coupled GPU/C libs must be absent."""
+    qa = _load_qa_module()
+    internal = tmp_path / "usr" / "bin" / "estisketch" / "_internal"
+    internal.mkdir(parents=True)
+    missing = qa.check_bundled_runtime_libs(tmp_path)
+    assert any("libwayland-client.so.0" in err for err in missing)
+
+    (internal / "libwayland-client.so.0.24.0").write_bytes(b"so")
+    (internal / "libwayland-client.so.0").symlink_to("libwayland-client.so.0.24.0")
+    (internal / "libwayland-cursor.so.0").write_bytes(b"so")
+    (internal / "libwayland-egl.so.1").write_bytes(b"so")
+    assert qa.check_bundled_runtime_libs(tmp_path) == []
+
+    (internal / "libEGL.so.1").write_bytes(b"so")
+    assert any("libEGL.so.1" in err for err in qa.check_bundled_runtime_libs(tmp_path))
+
+
+def test_check_glibc_ceiling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Flag undefined symbols that need GLIBC newer than Ubuntu 22.04's 2.35."""
+    qa = _load_qa_module()
+    (tmp_path / "ok.so").write_bytes(b"so")
+    (tmp_path / "bad.so.1").write_bytes(b"so")
+    monkeypatch.setattr(qa.shutil, "which", lambda name: "/usr/bin/objdump")
+
+    def _fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        ver = "GLIBC_2.43" if cmd[-1].endswith("bad.so.1") else "GLIBC_2.35"
+        out = f"0000 g DF *UND* 0000 ({ver}) sym\n0000 g DF *UND* 0000 (GLIBC_2.9) old\n"
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(qa.subprocess, "run", _fake_run)
+    errors = qa.check_glibc_ceiling(tmp_path)
+    assert len(errors) == 1 and "bad.so.1" in errors[0] and "GLIBC_2.43" in errors[0]

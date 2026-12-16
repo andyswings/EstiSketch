@@ -8,7 +8,8 @@ export PYTHONHOME="$HERE/usr"
 export PYTHONPATH="$HERE/usr/lib/python3/dist-packages:$HERE/usr/lib/python3.11/site-packages:$PYTHONPATH"
 
 # Set up library paths
-export LD_LIBRARY_PATH="$HERE/usr/lib:$HERE/usr/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH"
+# Bundled libs (incl. Wayland) must precede host library paths
+export LD_LIBRARY_PATH="$HERE/usr/bin/estisketch/_internal:$HERE/usr/lib:$HERE/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 
 # Set up GObject Introspection
 export GI_TYPELIB_PATH="$HERE/usr/lib/girepository-1.0:$GI_TYPELIB_PATH"
