@@ -787,3 +787,55 @@ def test_check_apprun_fontconfig_and_stderr_check(
     monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
     errors = qa.verify_appimage_artifact(fake_appimage, "1.0.3")
     assert any("Fontconfig error" in err for err in errors)
+
+
+def test_linux_vm_gtk_renderer_fallback(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Select GSK_RENDERER=cairo on Linux VMs unless user already set GSK_RENDERER."""
+    import EstiSketch
+
+    monkeypatch.setattr(EstiSketch.sys, "platform", "linux")
+    monkeypatch.delenv("GSK_RENDERER", raising=False)
+    monkeypatch.delenv("LIBGL_ALWAYS_SOFTWARE", raising=False)
+
+    # 1. VirtualBox DMI sets GSK_RENDERER=cairo
+    dmi_vbox = tmp_path / "dmi_vbox"
+    dmi_vbox.mkdir()
+    (dmi_vbox / "product_name").write_text("VirtualBox\n", encoding="utf-8")
+    pci_none = tmp_path / "pci_none"
+    pci_none.mkdir()
+    EstiSketch._configure_linux_gtk_runtime(dmi_dir=str(dmi_vbox), pci_dir=str(pci_none))
+    assert os.environ.get("GSK_RENDERER") == "cairo"
+
+    # 2. VMSVGA / VMware PCI vendor (0x15ad) sets GSK_RENDERER=cairo
+    monkeypatch.delenv("GSK_RENDERER", raising=False)
+    dmi_bare = tmp_path / "dmi_bare"
+    dmi_bare.mkdir()
+    (dmi_bare / "product_name").write_text("ThinkPad X1 Carbon\n", encoding="utf-8")
+    pci_vm = tmp_path / "pci_vm"
+    (pci_vm / "0000:00:02.0").mkdir(parents=True)
+    (pci_vm / "0000:00:02.0" / "vendor").write_text("0x15ad\n", encoding="utf-8")
+    EstiSketch._configure_linux_gtk_runtime(dmi_dir=str(dmi_bare), pci_dir=str(pci_vm))
+    assert os.environ.get("GSK_RENDERER") == "cairo"
+
+    # 3. Bare-metal host leaves GSK_RENDERER unset
+    monkeypatch.delenv("GSK_RENDERER", raising=False)
+    pci_intel = tmp_path / "pci_intel"
+    (pci_intel / "0000:00:02.0").mkdir(parents=True)
+    (pci_intel / "0000:00:02.0" / "vendor").write_text("0x8086\n", encoding="utf-8")
+    EstiSketch._configure_linux_gtk_runtime(dmi_dir=str(dmi_bare), pci_dir=str(pci_intel))
+    assert "GSK_RENDERER" not in os.environ
+
+    # 4. Explicit user override is preserved even inside a VM
+    monkeypatch.setenv("GSK_RENDERER", "gl")
+    EstiSketch._configure_linux_gtk_runtime(dmi_dir=str(dmi_vbox), pci_dir=str(pci_vm))
+    assert os.environ.get("GSK_RENDERER") == "gl"
+
+    # 5. AppImage build script embeds the VM GSK_RENDERER=cairo check
+    qa = _load_qa_module()
+    script_text = (qa.REPO_ROOT / "packaging" / "build_pyinstaller_appimage.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "export GSK_RENDERER=cairo" in script_text

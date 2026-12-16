@@ -132,6 +132,8 @@
 
 ## Done ✅ (latest first)
 
+- [x] **VirtualBox / Linux VM blank-window fix (`GSK_RENDERER=cairo` auto-fallback) (2026-12-16)**: Added `_configure_linux_gtk_runtime()` in `src/EstiSketch/__init__.py` and matching VM/software-GL checks (`LIBGL_ALWAYS_SOFTWARE`, `/sys/class/dmi/id/*`, and VirtualBox/VMware PCI vendor IDs `0x80ee` / `0x15ad`) in `packaging/build_pyinstaller_appimage.sh`, `packaging/AppRun`, and `packaging/AppRun.fat` so GTK 4.16–4.20 automatically uses `GSK_RENDERER=cairo` inside Linux VMs when unset while preserving GPU rendering on bare metal and explicit user overrides; covered in `tests/test_packaging_qa.py`.
+
 - [x] **AppImage Fontconfig fix (`Fontconfig error: Cannot load default config file: File not found`) (2026-12-16)**: `packaging/build_pyinstaller_appimage.sh`, `packaging/AppRun`, and `packaging/AppRun.fat` now bundle a symlink-dereferenced `$APPDIR/etc/fonts` fallback and export `FONTCONFIG_FILE` / `FONTCONFIG_PATH` (preferring host `/etc/fonts/fonts.conf` when present) so conda-forge's `libfontconfig` does not look in its CI build prefix; `packaging/qa_packaging.py` (`check_apprun_fontconfig` + stderr check) and `tests/test_packaging_qa.py` verify this automatically.
 
 - [x] **Added end-to-end HVAC Registers, Diffusers, Return Grilles, Wall Thermostat & Mini-Split symbols across catalog, 2D AIA Cairo rendering, snapping/dragging, Fixture Browser, Blender bridge, SH3D importer, and Rust 3D meshing (2026-12-16)**:

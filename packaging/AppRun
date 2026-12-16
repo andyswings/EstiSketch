@@ -27,6 +27,34 @@ if [ -z "${FONTCONFIG_PATH:-}" ]; then
     fi
 fi
 
+# GTK 4.16-4.20 EGL/Vulkan renderers can produce transparent windows on VirtualBox
+# / VMware virtualized GPUs when DRI2 fails authentication; fall back to Cairo.
+if [ -z "${GSK_RENDERER:-}" ]; then
+    _use_cairo_gsk=0
+    case "${LIBGL_ALWAYS_SOFTWARE:-}" in
+        1|true|TRUE) _use_cairo_gsk=1 ;;
+    esac
+    if [ "$_use_cairo_gsk" -eq 0 ]; then
+        for _dmi_file in /sys/class/dmi/id/product_name /sys/class/dmi/id/sys_vendor /sys/class/dmi/id/board_vendor; do
+            if [ -r "$_dmi_file" ] && grep -qiE "virtualbox|innotek|vmware|qemu|bochs|parallels|virtual machine|kvm" "$_dmi_file" 2>/dev/null; then
+                _use_cairo_gsk=1
+                break
+            fi
+        done
+    fi
+    if [ "$_use_cairo_gsk" -eq 0 ]; then
+        for _pci_vendor in /sys/bus/pci/devices/*/vendor; do
+            if [ -r "$_pci_vendor" ] && grep -qiE "^0x(80ee|15ad)$" "$_pci_vendor" 2>/dev/null; then
+                _use_cairo_gsk=1
+                break
+            fi
+        done
+    fi
+    if [ "$_use_cairo_gsk" -eq 1 ]; then
+        export GSK_RENDERER=cairo
+    fi
+fi
+
 # Use system Python and GTK libraries (AppImage doesn't bundle them)
 # This is intentional - we rely on the system having Python3 and GTK4 installed
 exec python3 -m EstiSketch.main "$@"

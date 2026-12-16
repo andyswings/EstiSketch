@@ -62,5 +62,69 @@ def _configure_macos_gtk_runtime() -> None:
         os.environ["GSETTINGS_SCHEMA_DIR"] = schemas_dir
 
 
+_VM_DMI_MARKERS: tuple[str, ...] = (
+    "virtualbox",
+    "innotek",
+    "vmware",
+    "qemu",
+    "bochs",
+    "parallels",
+    "virtual machine",
+    "kvm",
+)
+
+_VM_PCI_VENDORS: frozenset[str] = frozenset({"0x80ee", "0x15ad"})
+
+
+def _is_linux_virtualized_gpu(
+    dmi_dir: str = "/sys/class/dmi/id",
+    pci_dir: str = "/sys/bus/pci/devices",
+) -> bool:
+    """Return True when running inside a Linux VM or forced software-GL session."""
+    if os.environ.get("LIBGL_ALWAYS_SOFTWARE", "").strip().lower() in ("1", "true"):
+        return True
+
+    for dmi_file in ("product_name", "sys_vendor", "board_vendor"):
+        path = os.path.join(dmi_dir, dmi_file)
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as fh:
+                val = fh.read().strip().lower()
+        except OSError:
+            continue
+        if any(marker in val for marker in _VM_DMI_MARKERS):
+            return True
+
+    try:
+        entries = os.listdir(pci_dir)
+    except OSError:
+        entries = []
+
+    for entry in entries:
+        vendor_path = os.path.join(pci_dir, entry, "vendor")
+        try:
+            with open(vendor_path, encoding="utf-8", errors="ignore") as fh:
+                vendor = fh.read().strip().lower()
+        except OSError:
+            continue
+        if vendor in _VM_PCI_VENDORS:
+            return True
+
+    return False
+
+
+def _configure_linux_gtk_runtime(
+    dmi_dir: str = "/sys/class/dmi/id",
+    pci_dir: str = "/sys/bus/pci/devices",
+) -> None:
+    """Select Cairo GSK renderer inside Linux VMs where GTK 4 EGL/Vulkan blanks windows."""
+    if not sys.platform.startswith("linux"):
+        return
+    if os.environ.get("GSK_RENDERER", "").strip():
+        return
+    if _is_linux_virtualized_gpu(dmi_dir=dmi_dir, pci_dir=pci_dir):
+        os.environ["GSK_RENDERER"] = "cairo"
+
+
 _configure_windows_gtk_runtime()
 _configure_macos_gtk_runtime()
+_configure_linux_gtk_runtime()
