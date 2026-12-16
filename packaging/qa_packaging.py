@@ -461,7 +461,7 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
 
 REQUIRED_WAYLAND_LIBS = ("libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1")
 FORBIDDEN_BUNDLED_LIB_PREFIXES = (
-    "libGL.so", "libEGL.so", "libGLX.so", "libdrm.so", "libc.so", "libstdc++.so",
+    "libGL.so", "libEGL.so", "libGLX.so", "libdrm.so", "libc.so",
 )
 MAX_GLIBC = (2, 35)  # Ubuntu 22.04 / Linux Mint 21.3 ceiling
 _GLIBC_SYMVER_RE = re.compile(r"GLIBC_(\d+(?:\.\d+)+)")

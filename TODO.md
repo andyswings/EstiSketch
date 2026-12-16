@@ -137,7 +137,7 @@
 
 ## Done ✅ (latest first)
 
-- [x] AppImage older-distro fix (`wl_fixes_interface` crash on Ubuntu 22.04 / Mint 21.3): bundle `libwayland-client/cursor/egl` into `_internal/` with soname symlinks, exclude host-coupled GL/EGL/GLX/drm/libc/libstdc++ libs in `estisketch.spec`, prepend `_internal` to `LD_LIBRARY_PATH` in AppRun scripts, build the AppImage on `ubuntu-22.04`, and add Wayland-bundle + GLIBC ≤ 2.35 checks to `packaging/qa_packaging.py` (2026-12-16).
+- [x] AppImage older-distro fix (`wl_fixes_interface` crash on Ubuntu 22.04 / Mint 21.3): bundle `libwayland-client/cursor/egl` into `_internal/` with soname symlinks, exclude host-coupled GL/EGL/GLX/drm/libc/libstdc++ libs in `estisketch.spec`, prepend `_internal` to `LD_LIBRARY_PATH` in AppRun scripts, build the AppImage on `ubuntu-22.04` with GTK 4.20+ from conda-forge (apt GTK 4.6 lacks `Gtk.FileDialog`/`AlertDialog`), and add Wayland-bundle + GLIBC ≤ 2.35 checks to `packaging/qa_packaging.py` (2026-12-16).
 
 ### Stage 3 Feature: Per-Room Ceiling Types (`dropped`, `vaulted`, `tray`, `cathedral`, `flat`, `none`) (2026-12-16)
 

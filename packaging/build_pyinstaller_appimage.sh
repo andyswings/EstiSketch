@@ -38,7 +38,13 @@ cp -r "$DIST_DIR/estisketch" "$APPDIR/usr/bin/"
 INTERNAL_DIR="$APPDIR/usr/bin/estisketch/_internal"
 bundle_wayland_lib() {
     local soname="$1" resolved real
-    resolved="$(ldconfig -p | awk -v s="$soname" '$1 == s && /x86-64/ {print $NF; exit}')"
+    resolved=""
+    # Prefer the conda env that built libgtk-4 so the Wayland ABI matches the bundled GTK.
+    if [ -n "${CONDA_PREFIX:-}" ] && [ -e "$CONDA_PREFIX/lib/$soname" ]; then
+        resolved="$CONDA_PREFIX/lib/$soname"
+    else
+        resolved="$(ldconfig -p | awk -v s="$soname" '$1 == s && /x86-64/ {print $NF; exit}')"
+    fi
     if [ -z "$resolved" ]; then
         echo "ERROR: $soname not found on build host (install libwayland-dev/libwayland-client0)" >&2
         exit 1

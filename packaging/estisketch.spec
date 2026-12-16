@@ -92,8 +92,12 @@ a = Analysis(
 HOST_COUPLED_LIB_PREFIXES = (
     'libGL.so', 'libEGL.so', 'libGLX.so', 'libGLdispatch.so', 'libOpenGL.so', 'libGLESv2.so',
     'libdrm.so', 'libgbm.so', 'libc.so', 'libm.so', 'libdl.so', 'libpthread.so', 'librt.so',
-    'libresolv.so', 'libstdc++.so', 'libgcc_s.so', 'ld-linux',
+    'libresolv.so', 'ld-linux',
 )
+# System C++ runtime: excluded for apt-built GTK, but kept for conda-forge GTK because its
+# libraries (ICU, etc.) need a newer GLIBCXX than Ubuntu 22.04's host libstdc++ provides.
+if not os.environ.get('CONDA_PREFIX'):
+    HOST_COUPLED_LIB_PREFIXES += ('libstdc++.so', 'libgcc_s.so')
 a.binaries = [
     entry for entry in a.binaries
     if not os.path.basename(entry[0]).startswith(HOST_COUPLED_LIB_PREFIXES)
