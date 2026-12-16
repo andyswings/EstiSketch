@@ -1,11 +1,17 @@
 """GTK4 Fixture Browser and Kitchen/Bath Vanity Layout Generator dialogs."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk
+from gi.repository import Gtk, Pango  # noqa: E402
 
-from ..Canvas.render_fixtures import draw_fixture_list, draw_fixture_preview_icon
-from ..fixtures_catalog import (
+from ..Canvas.render_fixtures import draw_fixture_list, draw_fixture_preview_icon  # noqa: E402
+from ..config import load_config, save_config  # noqa: E402
+from ..fixtures_catalog import (  # noqa: E402
     COUNTERTOP_MATERIALS,
     FIXTURE_CATALOG,
     FIXTURE_CATEGORIES,
@@ -14,15 +20,49 @@ from ..fixtures_catalog import (
 )
 
 
+def _load_fixture_pref_list(key: str) -> list[str]:
+    """Read a string list preference from EstiSketch user config."""
+    try:
+        cfg = load_config()
+    except OSError:
+        return []
+    raw = cfg.get(key)
+    if not isinstance(raw, list):
+        return []
+    return [str(x) for x in raw if isinstance(x, str) and x]
+
+
+def _save_fixture_pref_list(key: str, items: list[str]) -> None:
+    """Persist a string list preference in EstiSketch user config."""
+    try:
+        cfg = load_config()
+        cfg[key] = list(items)
+        save_config(cfg)
+    except OSError:
+        pass
+
+
 class FixtureBrowserDialog(Gtk.Window):
-    """Searchable architectural symbol catalog for selecting and placing a Fixture."""
+    """Searchable 3D/2D symbol catalog for selecting, favoriting, and placing a Fixture."""
 
     def __init__(self, parent, canvas, on_selected=None):
-        super().__init__(title="Single Cabinet, Fixture & Appliance Library", transient_for=parent)
-        self.set_default_size(520, 480)
+        super().__init__(
+            title="Cabinet, Fixture, Furniture & 3D Asset Library",
+            transient_for=parent,
+        )
+        self.set_default_size(760, 620)
         self.canvas = canvas
         self.on_selected = on_selected
-        self.selected_symbol = getattr(canvas, "active_fixture_type", "base_cabinet") or "base_cabinet"
+        self.selected_symbol = (
+            getattr(canvas, "active_fixture_type", "base_cabinet") or "base_cabinet"
+        )
+        self._favorites: list[str] = _load_fixture_pref_list("FAVORITE_FIXTURES")
+        self._recents: list[str] = _load_fixture_pref_list("RECENT_FIXTURES")
+        self._view_mode: str = "grid"
+        self._preview_mode: str = "3d"
+        self._populating: bool = False
+        self._row_symbols: dict[Gtk.ListBoxRow, str] = {}
+        self._card_symbols: dict[Gtk.FlowBoxChild, str] = {}
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         root.set_margin_top(10)
@@ -31,11 +71,11 @@ class FixtureBrowserDialog(Gtk.Window):
         root.set_margin_end(10)
         self.set_child(root)
 
-        # Search + Category Filter Row
+        # Row 1: Search + Category + Source Filter
         filter_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.search_entry = Gtk.SearchEntry()
         self.search_entry.set_placeholder_text(
-            "Search cabinets, fixtures, electrical, HVAC, lights..."
+            "Search name, tag, material, or dimension (e.g., 36\", walnut, sofa)..."
         )
         self.search_entry.set_hexpand(True)
         self.search_entry.connect("search-changed", lambda _e: self._populate_list())
@@ -48,23 +88,104 @@ class FixtureBrowserDialog(Gtk.Window):
         self.cat_combo.set_active_id("all")
         self.cat_combo.connect("changed", lambda _c: self._populate_list())
         filter_row.append(self.cat_combo)
+
+        self.source_combo = Gtk.ComboBoxText()
+        self.source_combo.append("all", "All Sources")
+        self.source_combo.append("favorites", "★ Favorites")
+        self.source_combo.append("bundled", "Built-in Library")
+        self.source_combo.append("user", "User Imports")
+        self.source_combo.set_active_id("all")
+        self.source_combo.connect("changed", lambda _c: self._populate_list())
+        filter_row.append(self.source_combo)
         root.append(filter_row)
 
-        # Scrollable catalog list
-        scroll = Gtk.ScrolledWindow()
-        scroll.set_vexpand(True)
-        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        # Row 2: View controls (Grid/List, 3D/2D Thumbnails, Import OBJ/3D)
+        toolbar_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+
+        view_group = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        view_group.add_css_class("linked")
+        self.grid_view_btn = Gtk.ToggleButton(label="Grid")
+        self.list_view_btn = Gtk.ToggleButton(label="List")
+        self.list_view_btn.set_group(self.grid_view_btn)
+        self.grid_view_btn.set_active(True)
+        self.grid_view_btn.connect("toggled", self._on_view_mode_toggled)
+        view_group.append(self.grid_view_btn)
+        view_group.append(self.list_view_btn)
+        toolbar_row.append(view_group)
+
+        prev_group = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        prev_group.add_css_class("linked")
+        self.prev_3d_btn = Gtk.ToggleButton(label="3D Preview")
+        self.prev_2d_btn = Gtk.ToggleButton(label="2D Symbol")
+        self.prev_2d_btn.set_group(self.prev_3d_btn)
+        self.prev_3d_btn.set_active(True)
+        self.prev_3d_btn.connect("toggled", self._on_preview_mode_toggled)
+        prev_group.append(self.prev_3d_btn)
+        prev_group.append(self.prev_2d_btn)
+        toolbar_row.append(prev_group)
+
+        self.count_lbl = Gtk.Label(label="", xalign=0.0)
+        self.count_lbl.add_css_class("dim-label")
+        self.count_lbl.set_hexpand(True)
+        toolbar_row.append(self.count_lbl)
+
+        self.import_btn = Gtk.Button(label="Import OBJ / 3D...")
+        self.import_btn.set_tooltip_text(
+            "Import an .obj, .glb, or .gltf model as an editable fixture"
+        )
+        self.import_btn.connect("clicked", self._on_import_clicked)
+        toolbar_row.append(self.import_btn)
+        root.append(toolbar_row)
+
+        # Recently used bar
+        self.recent_frame = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        recent_lbl = Gtk.Label(label="Recent:", xalign=0.0)
+        recent_lbl.add_css_class("dim-label")
+        self.recent_frame.append(recent_lbl)
+        recent_scroll = Gtk.ScrolledWindow()
+        recent_scroll.set_hexpand(True)
+        recent_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        self.recent_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        recent_scroll.set_child(self.recent_box)
+        self.recent_frame.append(recent_scroll)
+        root.append(self.recent_frame)
+
+        # Main catalog stack: Grid (FlowBox) | List (ListBox)
+        self.view_stack = Gtk.Stack()
+        self.view_stack.set_vexpand(True)
+
+        grid_scroll = Gtk.ScrolledWindow()
+        grid_scroll.set_vexpand(True)
+        grid_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.flowbox = Gtk.FlowBox()
+        self.flowbox.set_valign(Gtk.Align.START)
+        self.flowbox.set_max_children_per_line(6)
+        self.flowbox.set_min_children_per_line(2)
+        self.flowbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.flowbox.set_column_spacing(8)
+        self.flowbox.set_row_spacing(8)
+        self.flowbox.connect("selected-children-changed", self._on_card_selected)
+        self.flowbox.connect("child-activated", self._on_card_activated)
+        grid_scroll.set_child(self.flowbox)
+        self.view_stack.add_named(grid_scroll, "grid")
+
+        list_scroll = Gtk.ScrolledWindow()
+        list_scroll.set_vexpand(True)
+        list_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.listbox = Gtk.ListBox()
         self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.listbox.connect("row-selected", self._on_row_selected)
         self.listbox.connect("row-activated", self._on_row_activated)
-        scroll.set_child(self.listbox)
-        root.append(scroll)
+        list_scroll.set_child(self.listbox)
+        self.view_stack.add_named(list_scroll, "list")
+
+        self.view_stack.set_visible_child_name("grid")
+        root.append(self.view_stack)
 
         # Action footer
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self.status_lbl = Gtk.Label(
-            label="Click any symbol, then click canvas to place (R to rotate, F to show library)",
+            label="Click any symbol, then click canvas to place (R to rotate, F for library)",
             xalign=0,
         )
         self.status_lbl.add_css_class("dim-label")
@@ -73,7 +194,9 @@ class FixtureBrowserDialog(Gtk.Window):
 
         self.keep_open_check = Gtk.CheckButton(label="Keep open")
         self.keep_open_check.set_active(True)
-        self.keep_open_check.set_tooltip_text("Keep the Fixture Library open so you can switch symbols without reopening it")
+        self.keep_open_check.set_tooltip_text(
+            "Keep the Fixture Library open so you can switch symbols without reopening it"
+        )
         footer.append(self.keep_open_check)
 
         close_btn = Gtk.Button(label="Close")
@@ -89,9 +212,125 @@ class FixtureBrowserDialog(Gtk.Window):
         footer.append(self.place_btn)
         root.append(footer)
 
-        self._populating = False
-        self._row_symbols = {}
+        self._rebuild_recents_bar()
         self._populate_list()
+
+    def _make_preview_widget(self, sym: str, spec: dict, size: int) -> Gtk.Widget:
+        """Return either a 3D PNG thumbnail Picture or a 2D Cairo symbol DrawingArea."""
+        thumb_path = str(spec.get("thumbnail_path") or "")
+        if self._preview_mode == "3d" and thumb_path and Path(thumb_path).is_file():
+            pic = Gtk.Picture.new_for_filename(thumb_path)
+            pic.set_size_request(size, size)
+            pic.set_can_shrink(True)
+            return pic
+        thumb = Gtk.DrawingArea()
+        thumb.set_content_width(size)
+        thumb.set_content_height(size)
+        thumb.set_draw_func(
+            lambda _da, cr, w, h, s=sym: draw_fixture_preview_icon(cr, s, w, h)
+        )
+        return thumb
+
+    def _make_fav_button(self, sym: str) -> Gtk.Button:
+        """Create a compact Favorite toggle button for a fixture symbol."""
+        is_fav = sym in self._favorites
+        btn = Gtk.Button(label="★" if is_fav else "☆")
+        btn.add_css_class("flat")
+        btn.set_tooltip_text("Toggle favorite")
+        btn.connect("clicked", lambda _b, s=sym: self._toggle_favorite(s))
+        return btn
+
+    def _toggle_favorite(self, sym: str) -> None:
+        if sym in self._favorites:
+            self._favorites = [s for s in self._favorites if s != sym]
+        else:
+            self._favorites = [sym] + [s for s in self._favorites if s != sym]
+        _save_fixture_pref_list("FAVORITE_FIXTURES", self._favorites)
+        self._populate_list()
+
+    def _record_recent(self, sym: str) -> None:
+        if not sym or sym not in FIXTURE_CATALOG:
+            return
+        self._recents = [sym] + [s for s in self._recents if s != sym]
+        self._recents = self._recents[:10]
+        _save_fixture_pref_list("RECENT_FIXTURES", self._recents)
+        self._rebuild_recents_bar()
+
+    def _rebuild_recents_bar(self) -> None:
+        while True:
+            ch = self.recent_box.get_first_child()
+            if ch is None:
+                break
+            self.recent_box.remove(ch)
+        valid = [s for s in self._recents if s in FIXTURE_CATALOG]
+        self.recent_frame.set_visible(bool(valid))
+        for sym in valid[:8]:
+            spec = FIXTURE_CATALOG[sym]
+            btn = Gtk.Button(label=spec["label"])
+            btn.add_css_class("flat")
+            btn.connect("clicked", lambda _b, s=sym: self._select_recent(s))
+            self.recent_box.append(btn)
+
+    def _select_recent(self, sym: str) -> None:
+        self.selected_symbol = sym
+        self._commit_selection(close_after=not self.keep_open_check.get_active())
+
+    def _on_view_mode_toggled(self, _btn: Gtk.ToggleButton) -> None:
+        self._view_mode = "grid" if self.grid_view_btn.get_active() else "list"
+        self.view_stack.set_visible_child_name(self._view_mode)
+
+    def _on_preview_mode_toggled(self, _btn: Gtk.ToggleButton) -> None:
+        self._preview_mode = "3d" if self.prev_3d_btn.get_active() else "2d"
+        self._populate_list()
+
+    def _on_import_clicked(self, _btn: Gtk.Button) -> None:
+        from .asset_import_dialog import AssetImportDialog
+
+        dlg = AssetImportDialog(
+            self,
+            canvas=self.canvas,
+            on_imported=self._on_asset_imported,
+        )
+        dlg.present()
+
+    def _on_asset_imported(self, symbol_type: str) -> None:
+        self.selected_symbol = symbol_type
+        self.source_combo.set_active_id("all")
+        self.cat_combo.set_active_id("all")
+        self._populate_list()
+        if self.canvas is not None:
+            dock = getattr(self.canvas, "properties_dock", None)
+            if dock is not None and hasattr(dock, "fixture_page"):
+                if hasattr(dock.fixture_page, "refresh_catalog_choices"):
+                    dock.fixture_page.refresh_catalog_choices()
+
+    def _filtered_items(self) -> list[tuple[str, dict]]:
+        query = self.search_entry.get_text().strip().lower()
+        cat_filter = self.cat_combo.get_active_id() or "all"
+        src_filter = self.source_combo.get_active_id() or "all"
+        cat_labels = dict(FIXTURE_CATEGORIES)
+        fav_set = set(self._favorites)
+        matches: list[tuple[str, dict]] = []
+
+        for sym, spec in FIXTURE_CATALOG.items():
+            if cat_filter != "all" and spec["category"] != cat_filter:
+                continue
+            src_type = str(spec.get("source_type") or "bundled")
+            if src_filter == "favorites" and sym not in fav_set:
+                continue
+            if src_filter == "user" and src_type != "user":
+                continue
+            if src_filter == "bundled" and src_type == "user":
+                continue
+
+            cat_label = cat_labels.get(spec["category"], "")
+            tags_str = " ".join(str(t) for t in (spec.get("tags") or []))
+            dims_str = f"{spec['width']:g}\" {spec['depth']:g}\" {spec['height']:.1f}\""
+            hay = f"{sym} {spec['label']} {spec['short_tag']} {cat_label} {tags_str} {dims_str}"
+            if query and query not in hay.lower():
+                continue
+            matches.append((sym, spec))
+        return matches
 
     def _populate_list(self) -> None:
         self._populating = True
@@ -101,19 +340,60 @@ class FixtureBrowserDialog(Gtk.Window):
                 if ch is None:
                     break
                 self.listbox.remove(ch)
+            while True:
+                ch = self.flowbox.get_first_child()
+                if ch is None:
+                    break
+                self.flowbox.remove(ch)
             self._row_symbols.clear()
+            self._card_symbols.clear()
 
-            query = self.search_entry.get_text().strip().lower()
-            cat_filter = self.cat_combo.get_active_id() or "all"
-            cat_labels = dict(FIXTURE_CATEGORIES)
+            items = self._filtered_items()
+            self.count_lbl.set_label(f"{len(items)} items")
 
-            for sym, spec in FIXTURE_CATALOG.items():
-                if cat_filter != "all" and spec["category"] != cat_filter:
-                    continue
-                cat_label = cat_labels.get(spec["category"], "")
-                hay = f"{sym} {spec['label']} {spec['short_tag']} {cat_label}".lower()
-                if query and query not in hay:
-                    continue
+            for sym, spec in items:
+                card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+                card.set_size_request(142, 162)
+                card.set_margin_top(6)
+                card.set_margin_bottom(6)
+                card.set_margin_start(6)
+                card.set_margin_end(6)
+
+                top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+                spacer = Gtk.Box()
+                spacer.set_hexpand(True)
+                top_row.append(spacer)
+                if spec.get("source_type") == "user":
+                    badge = Gtk.Label(label="OBJ")
+                    badge.add_css_class("dim-label")
+                    top_row.append(badge)
+                top_row.append(self._make_fav_button(sym))
+                card.append(top_row)
+
+                prev_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+                prev_wrap.set_halign(Gtk.Align.CENTER)
+                prev_wrap.append(self._make_preview_widget(sym, spec, 88))
+                card.append(prev_wrap)
+
+                title = Gtk.Label(label=spec["label"], xalign=0.5)
+                title.set_max_width_chars(18)
+                title.set_ellipsize(Pango.EllipsizeMode.END)
+                card.append(title)
+
+                dims = (
+                    f"{spec['width']:g}\"×{spec['depth']:g}\"×"
+                    f"{spec['height']:.0f}\""
+                )
+                sub = Gtk.Label(label=dims, xalign=0.5)
+                sub.add_css_class("dim-label")
+                card.append(sub)
+
+                fb_child = Gtk.FlowBoxChild()
+                fb_child.set_child(card)
+                self._card_symbols[fb_child] = sym
+                self.flowbox.append(fb_child)
+                if sym == self.selected_symbol:
+                    self.flowbox.select_child(fb_child)
 
                 row = Gtk.ListBoxRow()
                 hbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
@@ -122,30 +402,29 @@ class FixtureBrowserDialog(Gtk.Window):
                 hbox.set_margin_start(6)
                 hbox.set_margin_end(6)
 
-                thumb = Gtk.DrawingArea()
-                thumb.set_content_width(44)
-                thumb.set_content_height(44)
-                thumb.set_draw_func(lambda _da, cr, w, h, s=sym: draw_fixture_preview_icon(cr, s, w, h))
-                hbox.append(thumb)
+                hbox.append(self._make_preview_widget(sym, spec, 52))
 
                 vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
                 vbox.set_hexpand(True)
-                title = Gtk.Label(label=spec["label"], xalign=0)
-                title.add_css_class("heading")
-                vbox.append(title)
+                row_title = Gtk.Label(label=spec["label"], xalign=0)
+                row_title.add_css_class("heading")
+                vbox.append(row_title)
 
-                dims = (
+                row_dims = (
                     f"{spec['width']:g}\"W × {spec['depth']:g}\"D × "
                     f"{spec['height']:.1f}\"H"
                 )
                 if spec["elevation"] > 0:
-                    dims += f"  |  Elev: {spec['elevation']:.0f}\""
+                    row_dims += f"  |  Elev: {spec['elevation']:.0f}\""
                 if spec["has_countertop"]:
-                    dims += "  |  Countertop"
-                sub = Gtk.Label(label=dims, xalign=0)
-                sub.add_css_class("dim-label")
-                vbox.append(sub)
+                    row_dims += "  |  Countertop"
+                if spec.get("source_type") == "user":
+                    row_dims += "  |  User Import"
+                row_sub = Gtk.Label(label=row_dims, xalign=0)
+                row_sub.add_css_class("dim-label")
+                vbox.append(row_sub)
                 hbox.append(vbox)
+                hbox.append(self._make_fav_button(sym))
 
                 row.set_child(hbox)
                 self._row_symbols[row] = sym
@@ -155,15 +434,32 @@ class FixtureBrowserDialog(Gtk.Window):
         finally:
             self._populating = False
 
+    def _activate_selected_in_canvas(self) -> None:
+        if not self._populating and self.canvas is not None:
+            self.canvas.active_fixture_type = self.selected_symbol
+            if hasattr(self.canvas, "set_tool_mode"):
+                self.canvas.set_tool_mode("add_fixture")
+            if hasattr(self.canvas, "queue_draw"):
+                self.canvas.queue_draw()
+
+    def _on_card_selected(self, flowbox: Gtk.FlowBox) -> None:
+        selected = flowbox.get_selected_children()
+        if not selected:
+            return
+        child = selected[0]
+        if child in self._card_symbols:
+            self.selected_symbol = self._card_symbols[child]
+            self._activate_selected_in_canvas()
+
+    def _on_card_activated(self, _flowbox: Gtk.FlowBox, child: Gtk.FlowBoxChild) -> None:
+        if child in self._card_symbols:
+            self.selected_symbol = self._card_symbols[child]
+            self._commit_selection(close_after=not self.keep_open_check.get_active())
+
     def _on_row_selected(self, _listbox, row) -> None:
         if row is not None and row in self._row_symbols:
             self.selected_symbol = self._row_symbols[row]
-            if not getattr(self, "_populating", False) and self.canvas is not None:
-                self.canvas.active_fixture_type = self.selected_symbol
-                if hasattr(self.canvas, "set_tool_mode"):
-                    self.canvas.set_tool_mode("add_fixture")
-                if hasattr(self.canvas, "queue_draw"):
-                    self.canvas.queue_draw()
+            self._activate_selected_in_canvas()
 
     def _on_row_activated(self, _listbox, row) -> None:
         if row is not None and row in self._row_symbols:
@@ -171,6 +467,7 @@ class FixtureBrowserDialog(Gtk.Window):
             self._commit_selection(close_after=not self.keep_open_check.get_active())
 
     def _commit_selection(self, close_after: bool = True) -> None:
+        self._record_recent(self.selected_symbol)
         if self.canvas is not None:
             self.canvas.active_fixture_type = self.selected_symbol
             if hasattr(self.canvas, "set_tool_mode"):

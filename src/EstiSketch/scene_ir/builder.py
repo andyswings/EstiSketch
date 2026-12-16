@@ -12,6 +12,7 @@ from ..geometry.ceilings import (
     effective_dropped_height,
     normalize_ceiling_type,
 )
+from ..material_library import resolve_material_override
 from .parsed import (
     INCH_TO_M,
     ParsedFixture,
@@ -32,6 +33,7 @@ from .schema import (
     FooterIR,
     GableInfillIR,
     LevelIR,
+    MaterialOverrideIR,
     OpeningCutIR,
     OpeningIR,
     RailingIR,
@@ -792,6 +794,13 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
         effective_height_in = fx.height + (
             fx.countertop_thickness if fx.has_countertop else 0.0
         )
+        resolved_overrides: dict[str, MaterialOverrideIR] = {}
+        for slot_key, raw_ov in getattr(fx, "material_overrides", {}).items():
+            if not isinstance(raw_ov, dict):
+                continue
+            ov_kwargs, _tex = resolve_material_override(raw_ov)
+            if ov_kwargs:
+                resolved_overrides[str(slot_key)] = MaterialOverrideIR(**ov_kwargs)
         fixtures_ir.append(
             FixtureIR(
                 id=fx.identifier,
@@ -810,6 +819,8 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 has_backsplash=fx.has_backsplash,
                 fill_color=fx.fill_color,
                 countertop_color=fx.countertop_color,
+                material_overrides=resolved_overrides,
+                custom_glb_path=(fx.custom_glb_path or None),
             )
         )
 

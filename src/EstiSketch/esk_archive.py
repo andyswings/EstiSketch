@@ -201,6 +201,58 @@ def save_esk_project(
     sync_obj = getattr(canvas, "blender_sync_state", None)
     sync_payload = sync_obj if isinstance(sync_obj, dict) else {}
 
+    # Collect referenced user fixture GLBs & material textures for portable .esk archives
+    from .fixtures_catalog import FIXTURE_CATALOG
+    from .material_library import resolve_material_override
+
+    user_fx_manifest: dict[str, dict[str, object]] = {}
+    for fx in getattr(canvas, "fixtures", []) or []:
+        sym = str(getattr(fx, "symbol_type", "") or "").lower()
+        cpath = str(getattr(fx, "custom_glb_path", "") or "").strip()
+        if cpath and Path(cpath).is_file():
+            rel_glb = f"assets/user_fixtures/{Path(cpath).name}"
+            asset_files[_sanitize_archive_relpath(rel_glb)] = Path(cpath).read_bytes()
+        spec = FIXTURE_CATALOG.get(sym)
+        if spec and spec.get("source_type") == "user":
+            glb_abs = str(spec.get("glb_abs_path") or "").strip()
+            if glb_abs and Path(glb_abs).is_file():
+                rel_glb = f"{sym}/model.glb"
+                arch_glb = f"assets/user_fixtures/{rel_glb}"
+                asset_files[_sanitize_archive_relpath(arch_glb)] = Path(glb_abs).read_bytes()
+                user_fx_manifest[sym] = {
+                    "label": spec.get("label", sym),
+                    "category": spec.get("category", "living_furniture"),
+                    "generator": "glb",
+                    "glb": rel_glb,
+                    "license": spec.get("license", "User Import"),
+                    "source": spec.get("source", "User Import"),
+                    "native_size_m": spec.get("native_size_m", [1.0, 1.0, 1.0]),
+                    "default_size_in": [
+                        spec.get("width", 24.0),
+                        spec.get("depth", 24.0),
+                        spec.get("height", 30.0),
+                    ],
+                    "anchor": "bottom_center",
+                    "recolor_slots": spec.get("recolor_slots", []),
+                    "symbol_2d": spec.get("symbol_2d", {"mode": "polylines", "outer": [], "creases": []}),
+                }
+        mat_ov = getattr(fx, "material_overrides", None)
+        if isinstance(mat_ov, dict):
+            for ov in mat_ov.values():
+                if not isinstance(ov, dict):
+                    continue
+                _res_kw, tex_p = resolve_material_override(ov)
+                if tex_p and Path(tex_p).is_file():
+                    tex_name = Path(tex_p).name
+                    arch_tex = f"materials/{tex_name}"
+                    asset_files[_sanitize_archive_relpath(arch_tex)] = Path(tex_p).read_bytes()
+    if user_fx_manifest:
+        asset_files["assets/user_fixtures/manifest.json"] = json.dumps(
+            {"schema_version": 2, "assets": user_fx_manifest},
+            indent=2,
+            sort_keys=True,
+        ).encode("utf-8")
+
     # Collect Tier 2A override `.glb` blobs alongside custom asset `.glb` files
     raw_overrides = getattr(canvas, "overrides_3d", None)
     if isinstance(raw_overrides, dict):
@@ -297,6 +349,36 @@ def open_esk_project(canvas: object, filepath: str | Path) -> tuple[int, int]:
             loaded_sync = json.loads(zf.read("sync/blender_state.json").decode("utf-8"))
             if isinstance(loaded_sync, dict):
                 setattr(canvas, "blender_sync_state", loaded_sync)
+
+        # Restore embedded user fixture `.glb` files & textures into the project cache directory
+        cache_dir = _asset_cache_dir(canvas)
+        user_fx_dir = cache_dir / "assets" / "user_fixtures"
+        has_user_fx = False
+        for member in sorted(names):
+            if member.startswith("assets/user_fixtures/") and not member.endswith("/"):
+                safe = _sanitize_archive_relpath(member)
+                dest = cache_dir / safe
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(zf.read(safe))
+                has_user_fx = True
+            elif member.startswith("materials/") and not member.endswith("/"):
+                safe = _sanitize_archive_relpath(member)
+                dest = cache_dir / safe
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(zf.read(safe))
+        if has_user_fx:
+            setattr(canvas, "_esk_user_fixtures_dir", str(user_fx_dir))
+            from .fixtures_catalog import load_manifest_into_catalog
+
+            manifest_file = user_fx_dir / "manifest.json"
+            if manifest_file.is_file():
+                load_manifest_into_catalog(manifest_file, source_type="project")
+        for fx in getattr(canvas, "fixtures", []) or []:
+            cpath = str(getattr(fx, "custom_glb_path", "") or "").strip()
+            if cpath and not Path(cpath).is_file():
+                cand = user_fx_dir / Path(cpath).name
+                if cand.is_file():
+                    fx.custom_glb_path = str(cand)
 
         # Restore opaque plugin archive extensions non-destructively
         restored_ext: dict[str, dict[str, bytes]] = {}

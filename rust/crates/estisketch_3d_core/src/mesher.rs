@@ -2007,6 +2007,10 @@ mod tests {
                 has_backsplash: true,
                 fill_color: None,
                 countertop_color: None,
+                material_overrides: std::collections::HashMap::new(),
+                custom_glb_path: None,
+            material_overrides: std::collections::HashMap::new(),
+            custom_glb_path: None,
             }],
             columns: vec![],
             beams: vec![],
@@ -2171,6 +2175,10 @@ mod tests {
                 has_backsplash: true,
                 fill_color: None,
                 countertop_color: None,
+                material_overrides: std::collections::HashMap::new(),
+                custom_glb_path: None,
+            material_overrides: std::collections::HashMap::new(),
+            custom_glb_path: None,
             })
             .collect();
         let mut state = SceneState::new();
@@ -2337,6 +2345,10 @@ mod tests {
                 has_backsplash: true,
                 fill_color: None,
                 countertop_color: None,
+                material_overrides: std::collections::HashMap::new(),
+                custom_glb_path: None,
+            material_overrides: std::collections::HashMap::new(),
+            custom_glb_path: None,
             }];
             let mut state = SceneState::new();
             state.load_scene(scene).unwrap();
@@ -2376,6 +2388,8 @@ mod tests {
             has_backsplash: true,
             fill_color: None,
             countertop_color: None,
+            material_overrides: std::collections::HashMap::new(),
+            custom_glb_path: None,
         }];
         let mut state = SceneState::new();
         state.load_scene(scene).unwrap();
@@ -2491,6 +2505,10 @@ mod tests {
                 has_backsplash: false,
                 fill_color: None,
                 countertop_color: None,
+                material_overrides: std::collections::HashMap::new(),
+                custom_glb_path: None,
+            material_overrides: std::collections::HashMap::new(),
+            custom_glb_path: None,
             })
             .collect();
 
@@ -2723,6 +2741,10 @@ mod tests {
                 has_backsplash: false,
                 fill_color: None,
                 countertop_color: None,
+                material_overrides: std::collections::HashMap::new(),
+                custom_glb_path: None,
+            material_overrides: std::collections::HashMap::new(),
+            custom_glb_path: None,
             })
             .collect();
 
@@ -2860,6 +2882,10 @@ mod tests {
                 has_backsplash: false,
                 fill_color: None,
                 countertop_color: None,
+                material_overrides: std::collections::HashMap::new(),
+                custom_glb_path: None,
+            material_overrides: std::collections::HashMap::new(),
+            custom_glb_path: None,
             })
             .collect();
 
@@ -3122,6 +3148,8 @@ mod tests {
             has_backsplash: true,
             fill_color: None,
             countertop_color: None,
+            material_overrides: std::collections::HashMap::new(),
+            custom_glb_path: None,
         }
     }
 

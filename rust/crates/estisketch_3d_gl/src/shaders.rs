@@ -104,6 +104,8 @@ layout (location = 0) out vec4 frag_color;
 layout (location = 1) out vec4 frag_normal;
 
 uniform sampler2D u_shadow_map;
+uniform sampler2D u_albedo_tex;
+uniform int u_has_albedo_tex;
 uniform vec3 u_cam_pos;
 uniform vec3 u_sun_dir;
 uniform vec4 u_base_color;
@@ -116,10 +118,34 @@ uniform int u_render_style;
 uniform float u_alpha_override;
 uniform int u_highlight_mode;
 
+const float PI = 3.14159265359;
+
 float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
     return fract(p.x * p.y);
+}
+
+float value_noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm2(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; ++i) {
+        v += a * value_noise(p);
+        p = p * 2.03 + vec2(17.1, 31.7);
+        a *= 0.5;
+    }
+    return v;
 }
 
 vec2 rotate2d(vec2 p, float deg) {
@@ -129,7 +155,8 @@ vec2 rotate2d(vec2 p, float deg) {
     return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
 }
 
-vec3 procedural_albedo(vec3 base, vec2 uv, vec3 n) {
+vec3 procedural_albedo(vec3 base, vec2 uv, vec3 n, out float rough_mod) {
+    rough_mod = 0.0;
     if (u_render_style == 1) {
         return vec3(0.93, 0.91, 0.87);
     }
@@ -137,6 +164,10 @@ vec3 procedural_albedo(vec3 base, vec2 uv, vec3 n) {
         return vec3(0.95, 0.97, 0.99);
     }
     vec2 p = rotate2d(uv, u_pattern_rot_deg) / max(u_pattern_scale, 0.1);
+    if (u_has_albedo_tex != 0) {
+        vec3 tex_rgb = texture(u_albedo_tex, p).rgb;
+        return tex_rgb * base;
+    }
     if (u_mat_style == 1) {
         // Wood planks & warm grain
         float plank_w = 0.15;
@@ -145,7 +176,8 @@ vec3 procedural_albedo(vec3 base, vec2 uv, vec3 n) {
         float py = fract(p.y / plank_w);
         float seam = smoothstep(0.0, 0.03, py) * smoothstep(1.0, 0.97, py) * smoothstep(0.0, 0.015, px);
         float tint = 0.92 + 0.14 * hash21(vec2(floor((p.x + row * 0.37) * 0.85), row));
-        float grain = 0.96 + 0.04 * sin(p.x * 28.0 + sin(p.y * 42.0) * 1.5);
+        float grain = 0.94 + 0.08 * sin(p.x * 28.0 + fbm2(vec2(p.x * 4.0, p.y * 18.0)) * 4.2);
+        rough_mod = (1.0 - seam) * 0.12 - (grain - 0.98) * 0.15;
         return base * tint * grain * mix(0.68, 1.0, seam);
     } else if (u_mat_style == 2) {
         // Architectural tile grid with clean grout lines
@@ -153,6 +185,7 @@ vec3 procedural_albedo(vec3 base, vec2 uv, vec3 n) {
         float gx = smoothstep(0.0, 0.04, g.x) * smoothstep(1.0, 0.96, g.x);
         float gy = smoothstep(0.0, 0.04, g.y) * smoothstep(1.0, 0.96, g.y);
         float tile_var = 0.95 + 0.08 * hash21(floor(p / 0.35));
+        rough_mod = (1.0 - gx * gy) * 0.35;
         return mix(vec3(0.76, 0.75, 0.72), base * tile_var, gx * gy);
     } else if (u_mat_style == 3) {
         // Running-bond brick
@@ -173,7 +206,7 @@ vec3 procedural_albedo(vec3 base, vec2 uv, vec3 n) {
         // Natural stone masonry blocks & subtle mortar variation
         vec2 block = vec2(floor(p.x * 2.2), floor((p.y + v_world_pos.z * 0.6) * 3.8));
         float var = 0.86 + 0.24 * hash21(block + abs(n.xy) * 2.0);
-        float fine = 0.94 + 0.10 * hash21(floor(p * 14.0));
+        float fine = 0.92 + 0.14 * fbm2(p * 10.0);
         return base * var * fine;
     } else if (u_mat_style == 6) {
         // Roof shingles with staggered tab courses
@@ -186,7 +219,7 @@ vec3 procedural_albedo(vec3 base, vec2 uv, vec3 n) {
     } else if (u_mat_style == 8) {
         // Troweled architectural concrete slab with aggregate stipple and expansion joints
         float stipple = 0.95 + 0.08 * hash21(floor(p * 22.0)) + 0.04 * hash21(floor(p * 68.0));
-        float mottle = 0.96 + 0.08 * sin(p.x * 1.3 + cos(p.y * 1.1));
+        float mottle = 0.94 + 0.10 * fbm2(p * 2.8);
         vec2 slab_uv = fract(p / 2.4);
         float joint = 1.0;
         if (abs(n.z) > 0.7) {
@@ -306,6 +339,72 @@ vec3 procedural_albedo(vec3 base, vec2 uv, vec3 n) {
         float tint = 0.94 + 0.10 * hash21(vec2(floor((p.x + xoff) / plank_l), row));
         float grain = 0.98 + 0.02 * sin(p.x * 22.0 + sin(p.y * 34.0) * 0.8);
         return base * tint * grain * mix(0.76, 1.0, seam);
+    } else if (u_mat_style == 18) {
+        // Fine furniture wood (seamless warped grain rings + subtle pore sheen)
+        vec3 wp = v_world_pos * (3.2 / max(u_pattern_scale, 0.1));
+        float coord = wp.x + wp.z * 0.35;
+        float warp = fbm2(vec2(wp.x * 1.4, wp.y * 1.4 + wp.z)) * 3.8;
+        float rings = 0.5 + 0.5 * sin((coord * 9.0) + warp * 4.5);
+        float pores = value_noise(vec2(wp.x * 48.0, wp.y * 14.0 + wp.z * 18.0));
+        vec3 dark_wood = base * 0.72;
+        vec3 light_wood = base * 1.12;
+        rough_mod = (rings - 0.5) * 0.08 + (pores - 0.5) * 0.06;
+        return mix(dark_wood, light_wood, rings * 0.7 + pores * 0.3);
+    } else if (u_mat_style == 19) {
+        // Woven upholstery / linen fabric (crisscross warp & weft threads)
+        vec2 fp = v_world_pos.xy + vec2(v_world_pos.z * 0.85, -v_world_pos.z * 0.65);
+        vec2 fuv = fp * (95.0 / max(u_pattern_scale, 0.1));
+        float warp = 0.5 + 0.5 * sin(fuv.x * PI);
+        float weft = 0.5 + 0.5 * sin(fuv.y * PI);
+        float slub = 0.93 + 0.14 * value_noise(fp * 28.0);
+        float weave = mix(0.86, 1.06, 0.5 * (warp + weft));
+        rough_mod = 0.05;
+        return base * weave * slub;
+    } else if (u_mat_style == 20) {
+        // Pebbled full-grain leather with soft patina
+        vec2 lp = (v_world_pos.xy + vec2(v_world_pos.z)) * (26.0 / max(u_pattern_scale, 0.1));
+        float pebble = value_noise(lp * 2.8) * 0.65 + value_noise(lp * 6.5) * 0.35;
+        float patina = 0.92 + 0.14 * fbm2(lp * 0.35);
+        rough_mod = (pebble - 0.5) * 0.16;
+        return base * patina * mix(0.90, 1.07, pebble);
+    } else if (u_mat_style == 21) {
+        // Polished marble with domain-warped organic veins
+        vec2 mp = (v_world_pos.xy + vec2(v_world_pos.z * 0.7, -v_world_pos.z * 0.5))
+                * (1.6 / max(u_pattern_scale, 0.1));
+        float w1 = fbm2(mp);
+        float w2 = fbm2(mp * 2.2 + vec2(w1 * 1.9, -w1 * 1.4));
+        float vein = pow(1.0 - abs(sin((mp.x * 2.4 + mp.y * 1.3 + w2 * 3.6) * 2.0)), 6.0);
+        vec3 vein_col = mix(base * 0.54, vec3(0.42, 0.44, 0.48), 0.35);
+        rough_mod = vein * 0.08;
+        return mix(base, vein_col, vein * 0.68);
+    } else if (u_mat_style == 22) {
+        // Speckled granite / quartz mineral aggregate
+        vec2 gp = (v_world_pos.xy + vec2(v_world_pos.z * 0.9))
+                * (22.0 / max(u_pattern_scale, 0.1));
+        float f1 = value_noise(gp * 2.4);
+        float f2 = hash21(floor(gp * 6.0));
+        float fleck_dark = step(0.84, f2);
+        float fleck_light = step(0.90, hash21(floor(gp * 5.0 + vec2(9.2, 4.1))));
+        vec3 col = base * (0.91 + 0.16 * f1);
+        col = mix(col, base * 0.45, fleck_dark * 0.55);
+        col = mix(col, min(base * 1.28, vec3(1.0)), fleck_light * 0.45);
+        return col;
+    } else if (u_mat_style == 23) {
+        // Brushed stainless / architectural metal (fine linear micro-brush)
+        vec2 bp = (v_world_pos.xy + vec2(v_world_pos.z * 0.6))
+                * (40.0 / max(u_pattern_scale, 0.1));
+        float brush = value_noise(vec2(bp.x * 0.35, bp.y * 14.0));
+        rough_mod = (brush - 0.5) * 0.08;
+        return base * (0.94 + 0.10 * brush);
+    } else if (u_mat_style == 24) {
+        // Vitreous porcelain / smooth glazed ceramic
+        float glaze = 0.985 + 0.025 * fbm2((v_world_pos.xy + v_world_pos.z) * 2.0);
+        return base * glaze;
+    } else if (u_mat_style == 25) {
+        // Organic plant foliage shading
+        vec2 fp2 = (v_world_pos.xy + vec2(v_world_pos.z)) * 9.0;
+        float leaf_var = 0.84 + 0.30 * fbm2(fp2);
+        return base * leaf_var;
     }
     return base * (0.985 + 0.025 * hash21(floor(p * 12.0)));
 }
@@ -328,6 +427,47 @@ float calc_shadow(vec4 light_pos, vec3 n, vec3 l) {
     return shadow / 9.0;
 }
 
+float distribution_ggx(vec3 n, vec3 h, float roughness) {
+    float a = max(roughness * roughness, 0.002);
+    float a2 = a * a;
+    float ndoth = max(dot(n, h), 0.0);
+    float ndoth2 = ndoth * ndoth;
+    float denom = (ndoth2 * (a2 - 1.0) + 1.0);
+    return a2 / max(PI * denom * denom, 1e-5);
+}
+
+float geometry_schlick_ggx(float ndotv, float roughness) {
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;
+    return ndotv / max(ndotv * (1.0 - k) + k, 1e-5);
+}
+
+float geometry_smith(vec3 n, vec3 v, vec3 l, float roughness) {
+    float ndotv = max(dot(n, v), 0.0);
+    float ndotl = max(dot(n, l), 0.0);
+    return geometry_schlick_ggx(ndotv, roughness) * geometry_schlick_ggx(ndotl, roughness);
+}
+
+vec3 fresnel_schlick(float cos_theta, vec3 f0) {
+    return f0 + (vec3(1.0) - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
+}
+
+vec3 fresnel_schlick_roughness(float cos_theta, vec3 f0, float roughness) {
+    return f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
+}
+
+vec3 env_radiance(vec3 r_dir, vec3 sun_dir) {
+    float sky_mix = clamp(r_dir.z * 0.5 + 0.5, 0.0, 1.0);
+    vec3 ground_col = vec3(0.42, 0.41, 0.38);
+    vec3 horizon_col = vec3(0.84, 0.87, 0.90);
+    vec3 zenith_col = vec3(0.46, 0.65, 0.86);
+    vec3 col = (r_dir.z >= 0.0)
+        ? mix(horizon_col, zenith_col, pow(clamp(r_dir.z, 0.0, 1.0), 0.55))
+        : mix(ground_col, horizon_col, smoothstep(-0.35, 0.05, r_dir.z));
+    float sun_glint = pow(max(dot(r_dir, sun_dir), 0.0), 28.0) * 0.55;
+    return col * mix(0.85, 1.05, sky_mix) + vec3(1.0, 0.95, 0.85) * sun_glint;
+}
+
 void main() {
     vec3 n = normalize(v_world_normal);
     if (!gl_FrontFacing) {
@@ -340,39 +480,58 @@ void main() {
     float rim = pow(1.0 - max(dot(n, v), 0.0), 2.2);
     if (u_mat_style == 7 || alpha < 0.99) {
         float fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-        vec3 glass_col = mix(u_base_color.rgb, vec3(0.84, 0.92, 0.98), fresnel * 0.65);
-        float spec = pow(max(dot(n, normalize(l + v)), 0.0), 48.0) * 0.55;
+        vec3 glass_col = mix(u_base_color.rgb, env_radiance(reflect(-v, n), l), fresnel * 0.68);
+        float spec = pow(max(dot(n, normalize(l + v)), 0.0), 96.0) * 0.72;
         vec3 tinted = glass_col + vec3(spec);
         if (u_highlight_mode == 2) {
             tinted = mix(tinted, vec3(0.98, 0.56, 0.14), 0.25 + 0.45 * rim);
         } else if (u_highlight_mode == 1) {
             tinted = mix(tinted, vec3(0.24, 0.62, 0.98), 0.18 + 0.32 * rim);
         }
-        frag_color = vec4(tinted, clamp(alpha + fresnel * 0.30, 0.15, 0.85));
+        frag_color = vec4(tinted, clamp(alpha + fresnel * 0.32, 0.15, 0.86));
         frag_normal = vec4(0.5, 0.5, 0.5, 0.0);
         return;
     }
 
-    vec3 albedo = procedural_albedo(u_base_color.rgb, v_uv, n);
+    float rough_mod = 0.0;
+    vec3 albedo = procedural_albedo(u_base_color.rgb, v_uv, n, rough_mod);
+    float roughness = clamp(u_roughness + rough_mod, 0.06, 0.98);
+    float metallic = clamp(u_metallic, 0.0, 1.0);
 
-    // Subtle vertical corner ambient darkening + crisp screen-space crease ink lines
-    float ndotl = max(dot(n, l), 0.0);
     float shadow = (u_render_style == 2) ? 0.0 : calc_shadow(v_light_pos, n, l);
-    vec3 hemi = mix(vec3(0.32, 0.34, 0.38), vec3(0.56, 0.62, 0.70), n.z * 0.5 + 0.5);
-    vec3 sun_col = vec3(1.00, 0.95, 0.86) * 0.82;
-    vec3 h_vec = normalize(l + v);
-    float shininess = mix(8.0, 96.0, 1.0 - u_roughness);
-    float spec = pow(max(dot(n, h_vec), 0.0), shininess) * mix(0.04, 0.45, 1.0 - u_roughness + u_metallic);
+    float ndotl = max(dot(n, l), 0.0);
+    float ndotv = max(dot(n, v), 1e-4);
 
-    vec3 lit = albedo * (hemi * 0.72 + sun_col * ndotl * (1.0 - shadow * 0.68)) + vec3(spec) * (1.0 - shadow);
+    // Cook-Torrance direct sun BRDF
+    vec3 f0 = mix(vec3(0.04), albedo, metallic);
+    vec3 h_vec = normalize(l + v);
+    float ndf = distribution_ggx(n, h_vec, roughness);
+    float geom = geometry_smith(n, v, l, roughness);
+    vec3 fres = fresnel_schlick(max(dot(h_vec, v), 0.0), f0);
+    vec3 spec_num = ndf * geom * fres;
+    float spec_den = 4.0 * ndotv * max(ndotl, 0.001);
+    vec3 specular = (spec_num / spec_den) * ndotl;
+    vec3 kd = (vec3(1.0) - fres) * (1.0 - metallic);
+    vec3 sun_radiance = vec3(1.05, 0.99, 0.90) * 1.45;
+    vec3 direct_lit = (kd * (albedo / PI) * ndotl + specular) * sun_radiance * (1.0 - shadow * 0.72);
+
+    // Hemisphere diffuse + soft environment specular reflection
+    vec3 hemi = mix(vec3(0.33, 0.34, 0.38), vec3(0.60, 0.65, 0.73), n.z * 0.5 + 0.5);
+    vec3 env_f = fresnel_schlick_roughness(ndotv, f0, roughness);
+    vec3 kd_env = (vec3(1.0) - env_f) * (1.0 - metallic);
+    vec3 refl_dir = normalize(mix(reflect(-v, n), n, roughness * roughness));
+    vec3 env_spec = env_radiance(refl_dir, l) * env_f * mix(0.85, 0.18, roughness);
+    // Subtle sheen on soft woven fabrics at grazing angles
+    float cloth_sheen = (u_mat_style == 19) ? pow(1.0 - ndotv, 3.0) * 0.10 : 0.0;
+    vec3 lit = direct_lit + kd_env * albedo * hemi * 0.76 + env_spec + albedo * cloth_sheen;
 
     // Edge/crease accent via derivative discontinuity of normal
     vec3 dnx = dFdx(n);
     vec3 dny = dFdy(n);
     float crease = clamp(length(dnx) + length(dny), 0.0, 1.0);
-    float edge_strength = (u_render_style == 2) ? 0.80 : (u_render_style == 1 ? 0.42 : 0.22);
+    float edge_strength = (u_render_style == 2) ? 0.80 : (u_render_style == 1 ? 0.36 : 0.16);
     vec3 ink = (u_render_style == 2) ? vec3(0.10, 0.22, 0.42) : vec3(0.15, 0.14, 0.13);
-    lit = mix(lit, ink, smoothstep(0.18, 0.75, crease) * edge_strength);
+    lit = mix(lit, ink, smoothstep(0.22, 0.78, crease) * edge_strength);
 
     if (u_highlight_mode == 2) {
         lit = mix(lit, vec3(0.98, 0.56, 0.14), 0.18 + 0.52 * rim);

@@ -19,6 +19,18 @@ from .scene_ir import SceneDeltaIR, SceneIR
 
 
 @dataclass(frozen=True)
+class AssetMaterialSlotInfo:
+    """Material slot discovered on a `.glb`, `.gltf`, or `.obj`/`.mtl` mesh."""
+
+    name: str
+    base_color_srgb: tuple[float, float, float, float]
+    roughness: float
+    metallic: float
+    style: str
+    albedo_texture: str | None = None
+
+
+@dataclass(frozen=True)
 class AssetInspection:
     """Geometry summary returned by Rust `.glb`/`.gltf`/`.obj` asset inspection.
 
@@ -27,12 +39,18 @@ class AssetInspection:
         silhouette_2d_m: Counter-clockwise 2D convex hull polygon in **meters**.
         mesh_hash: Deterministic 64-bit hex hash over vertex geometry.
         triangle_count: Total decoded triangles across all primitives.
+        material_slots: Discovered PBR material slots on the mesh.
+        symbol_2d_outer: Normalized ``[-0.5, 0.5]`` 2D footprint polygon (Y-down plan).
+        symbol_2d_creases: Normalized ``[-0.5, 0.5]`` 2D projected interior crease lines.
     """
 
     size_m: tuple[float, float, float]
     silhouette_2d_m: list[tuple[float, float]]
     mesh_hash: str
     triangle_count: int
+    material_slots: list[AssetMaterialSlotInfo] = ()  # type: ignore[assignment]
+    symbol_2d_outer: list[tuple[float, float]] = ()  # type: ignore[assignment]
+    symbol_2d_creases: list[tuple[tuple[float, float], tuple[float, float]]] = ()  # type: ignore[assignment]
 
 
 @dataclass(frozen=True)
@@ -118,6 +136,16 @@ class NativeSceneSessionProtocol(Protocol):
 
     def set_asset_root(self, asset_root: str) -> int:
         """Load ``manifest.json`` and register `.glb` asset directory, returning entry count."""
+        ...
+
+    def add_asset_root(self, asset_root: str) -> int:
+        """Merge an additional asset root directory without clearing core assets."""
+        ...
+
+    def register_texture_rgba(
+        self, tex_id: str, width: int, height: int, rgba: bytes
+    ) -> None:
+        """Upload/register an RGBA8 surface texture referenced by material overrides."""
         ...
 
     def mesh_stats_json(self) -> str:
@@ -272,6 +300,14 @@ class _NativeModuleProtocol(Protocol):
     def import_3d_asset_to_glb(self, input_path: str, output_glb_path: str) -> str:
         ...
 
+    def inspect_3d_asset_with_options(self, path: str, options_json: str) -> str:
+        ...
+
+    def import_3d_asset_with_options(
+        self, input_path: str, output_glb_path: str, options_json: str
+    ) -> str:
+        ...
+
     def NativeSceneSession(self) -> NativeSceneSessionProtocol:
         ...
 
@@ -368,11 +404,54 @@ def _parse_asset_inspection(raw_json: str) -> AssetInspection:
     tri_count = parsed.get("triangle_count")
     if not isinstance(mesh_hash, str) or not isinstance(tri_count, int):
         raise ValueError("Malformed AssetInspection fields from native 3D module")
+    slots: list[AssetMaterialSlotInfo] = []
+    for raw_slot in parsed.get("material_slots") or ():
+        if not isinstance(raw_slot, dict):
+            continue
+        col_raw = raw_slot.get("base_color_srgb") or [0.85, 0.85, 0.85, 1.0]
+        if isinstance(col_raw, (list, tuple)) and len(col_raw) >= 4:
+            col = (
+                float(col_raw[0]),
+                float(col_raw[1]),
+                float(col_raw[2]),
+                float(col_raw[3]),
+            )
+        else:
+            col = (0.85, 0.85, 0.85, 1.0)
+        tex = raw_slot.get("albedo_texture")
+        slots.append(
+            AssetMaterialSlotInfo(
+                name=str(raw_slot.get("name") or "Material"),
+                base_color_srgb=col,
+                roughness=float(raw_slot.get("roughness", 0.55) or 0.55),
+                metallic=float(raw_slot.get("metallic", 0.0) or 0.0),
+                style=str(raw_slot.get("style") or "solid"),
+                albedo_texture=str(tex) if tex else None,
+            )
+        )
+
+    outer_2d: list[tuple[float, float]] = []
+    for pt in parsed.get("symbol_2d_outer") or ():
+        if isinstance(pt, (list, tuple)) and len(pt) >= 2:
+            outer_2d.append((float(pt[0]), float(pt[1])))
+
+    creases_2d: list[tuple[tuple[float, float], tuple[float, float]]] = []
+    for seg in parsed.get("symbol_2d_creases") or ():
+        if isinstance(seg, (list, tuple)) and len(seg) >= 2:
+            p0, p1 = seg[0], seg[1]
+            if all(isinstance(c, (list, tuple)) and len(c) >= 2 for c in (p0, p1)):
+                creases_2d.append(
+                    ((float(p0[0]), float(p0[1])), (float(p1[0]), float(p1[1])))
+                )
+
     return AssetInspection(
         size_m=size_m,
         silhouette_2d_m=hull,
         mesh_hash=mesh_hash,
         triangle_count=tri_count,
+        material_slots=slots,
+        symbol_2d_outer=outer_2d,
+        symbol_2d_creases=creases_2d,
     )
 
 
@@ -382,6 +461,29 @@ def inspect_3d_asset(path: str | Path) -> AssetInspection:
     return _parse_asset_inspection(mod.inspect_3d_asset(str(path)))
 
 
+def inspect_3d_asset_with_options(
+    path: str | Path,
+    *,
+    unit_scale: float | None = None,
+    z_up_input: bool = False,
+    rotate_z_deg: float = 0.0,
+    target_size_m: tuple[float, float, float] | None = None,
+) -> AssetInspection:
+    """Inspect `.glb`/`.gltf`/`.obj` applying transform options before computing slots & 2D plan."""
+    mod = _require_native()
+    opts: dict[str, object] = {
+        "z_up_input": bool(z_up_input),
+        "rotate_z_deg": float(rotate_z_deg),
+    }
+    if unit_scale is not None:
+        opts["unit_scale"] = float(unit_scale)
+    if target_size_m is not None:
+        opts["target_size_m"] = [float(c) for c in target_size_m]
+    return _parse_asset_inspection(
+        mod.inspect_3d_asset_with_options(str(path), json.dumps(opts))
+    )
+
+
 def import_3d_asset_to_glb(
     input_path: str | Path, output_glb_path: str | Path
 ) -> AssetInspection:
@@ -389,6 +491,32 @@ def import_3d_asset_to_glb(
     mod = _require_native()
     return _parse_asset_inspection(
         mod.import_3d_asset_to_glb(str(input_path), str(output_glb_path))
+    )
+
+
+def import_3d_asset_with_options(
+    input_path: str | Path,
+    output_glb_path: str | Path,
+    *,
+    unit_scale: float | None = None,
+    z_up_input: bool = False,
+    rotate_z_deg: float = 0.0,
+    target_size_m: tuple[float, float, float] | None = None,
+) -> AssetInspection:
+    """Convert `.glb`/`.gltf`/`.obj` with options to normalized `.glb` and return inspection."""
+    mod = _require_native()
+    opts: dict[str, object] = {
+        "z_up_input": bool(z_up_input),
+        "rotate_z_deg": float(rotate_z_deg),
+    }
+    if unit_scale is not None:
+        opts["unit_scale"] = float(unit_scale)
+    if target_size_m is not None:
+        opts["target_size_m"] = [float(c) for c in target_size_m]
+    return _parse_asset_inspection(
+        mod.import_3d_asset_with_options(
+            str(input_path), str(output_glb_path), json.dumps(opts)
+        )
     )
 
 
@@ -403,10 +531,15 @@ ASSETS_3D_DIR: Path = Path(__file__).resolve().parent / "assets_3d"
 
 
 def create_native_session() -> NativeSceneSessionProtocol:
-    """Create a stateful Rust :class:`NativeSceneSession` and register bundled assets."""
+    """Create a stateful Rust :class:`NativeSceneSession` and register bundled & user assets."""
+    from .config import get_config_dir
+
     session = _require_native().NativeSceneSession()
     if ASSETS_3D_DIR.is_dir():
         session.set_asset_root(str(ASSETS_3D_DIR))
+    user_assets_dir = Path(get_config_dir()) / "assets_3d" / "user"
+    if user_assets_dir.is_dir():
+        session.add_asset_root(str(user_assets_dir))
     return session
 
 

@@ -237,10 +237,15 @@ class EstimatorApp(Gtk.Application):
         export_glb_action.connect("activate", self.on_export_glb)
         self.add_action(export_glb_action)
 
-        # Import 3D asset (.glb / .gltf / .obj)
+        # Import 3D fixture / model (.obj / .glb / .gltf)
         import_asset_action = Gio.SimpleAction.new("import_3d_asset", None)
         import_asset_action.connect("activate", self.on_import_3d_asset)
         self.add_action(import_asset_action)
+
+        # Import PBR material / texture (.png / .jpg / .mtl)
+        import_mat_action = Gio.SimpleAction.new("import_material", None)
+        import_mat_action.connect("activate", self.on_import_material)
+        self.add_action(import_mat_action)
 
         # Open project
         open_action = Gio.SimpleAction.new("open", None)
@@ -1794,23 +1799,67 @@ class EstimatorApp(Gtk.Application):
     def on_import_3d_asset(
         self, action: Gio.SimpleAction, parameter: object
     ) -> None:
-        """Handle File -> Import 3D Asset (.glb / .gltf / .obj)."""
+        """Handle File -> Import 3D Fixture / Model (.obj / .glb / .gltf)."""
         self.show_import_3d_asset_dialog()
 
-    def show_import_3d_asset_dialog(self) -> None:
-        """Prompt user for a `.glb`, `.gltf`, or `.obj` model to place in the plan."""
-        asset_filter = Gtk.FileFilter()
-        asset_filter.set_name("3D Models (*.glb, *.gltf, *.obj)")
-        asset_filter.add_pattern("*.glb")
-        asset_filter.add_pattern("*.gltf")
-        asset_filter.add_pattern("*.obj")
-        open_file_dialog(
+    def show_import_3d_asset_dialog(self, initial_path: str = "") -> None:
+        """Open the interactive editable 3D fixture importer dialog."""
+        from .Dialogs.asset_import_dialog import AssetImportDialog
+
+        dlg = AssetImportDialog(
             self.window,
-            "Import 3D Asset (.glb / .gltf / .obj)",
-            [asset_filter],
-            self._import_3d_asset_from_path,
-            default_filter=asset_filter,
+            canvas=self.canvas,
+            initial_path=initial_path,
+            on_imported=self._on_fixture_asset_imported,
         )
+        dlg.present()
+
+    def on_import_material(
+        self, action: Gio.SimpleAction, parameter: object
+    ) -> None:
+        """Handle File -> Import PBR Material / Texture."""
+        self.show_import_material_dialog()
+
+    def show_import_material_dialog(self) -> None:
+        """Open the PBR Material / Texture Importer dialog."""
+        from .Dialogs.material_importer import MaterialImporterDialog
+
+        dlg = MaterialImporterDialog(
+            self.window,
+            on_imported=self._on_material_presets_imported,
+        )
+        dlg.present()
+
+    def _on_fixture_asset_imported(self, symbol_type: str) -> None:
+        """Refresh dock combos, browser, and 3D viewport after importing a fixture."""
+        if hasattr(self, "properties_dock") and self.properties_dock:
+            fp = getattr(self.properties_dock, "fixture_page", None)
+            if fp is not None and hasattr(fp, "refresh_catalog_choices"):
+                fp.refresh_catalog_choices()
+        fb = getattr(self, "_fixture_browser_win", None)
+        if fb is not None and hasattr(fb, "_populate_list"):
+            fb._populate_list()
+        if hasattr(self, "viewport_3d") and self.viewport_3d is not None:
+            if hasattr(self.viewport_3d, "register_user_asset_roots"):
+                self.viewport_3d.register_user_asset_roots()
+            self.viewport_3d.mark_dirty()
+        if hasattr(self.canvas, "update_hint"):
+            self.canvas.update_hint(f"Imported 3D fixture '{symbol_type}'")
+
+    def _on_material_presets_imported(self, presets: list) -> None:
+        """Refresh 3D brush presets and properties dock after importing PBR materials."""
+        if hasattr(self, "properties_dock") and self.properties_dock:
+            fp = getattr(self.properties_dock, "fixture_page", None)
+            if fp is not None and hasattr(fp, "refresh_catalog_choices"):
+                fp.refresh_catalog_choices()
+        if hasattr(self, "viewport_3d") and self.viewport_3d is not None:
+            if hasattr(self.viewport_3d, "refresh_material_presets"):
+                self.viewport_3d.refresh_material_presets()
+            self.viewport_3d.mark_dirty()
+        if hasattr(self.canvas, "update_hint"):
+            self.canvas.update_hint(
+                f"Imported {len(presets)} PBR material preset(s)"
+            )
 
     def _import_3d_asset_from_path(self, src_path: str) -> None:
         if not src_path:

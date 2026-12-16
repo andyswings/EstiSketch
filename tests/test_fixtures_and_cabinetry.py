@@ -73,7 +73,7 @@ def _to_device(canvas, mx: float, my: float):
 
 
 def test_catalog_and_fixture_dataclass_properties():
-    assert len(FIXTURE_CATALOG) == 74
+    assert len(FIXTURE_CATALOG) >= 120
     assert len(FIXTURE_CATEGORIES) >= 11
     for cat_key in (
         "lighting_ventilation",

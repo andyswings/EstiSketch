@@ -28,6 +28,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         }
     } else if lower.contains("stone") {
         MaterialDef {
@@ -39,6 +40,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         }
     } else if lower.contains("siding") || lower.contains("lap") || lower.contains("board") {
         MaterialDef {
@@ -50,6 +52,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         }
     } else if lower.contains("tile") {
         MaterialDef {
@@ -61,6 +64,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         }
     } else if lower.contains("concrete") {
         MaterialDef {
@@ -72,6 +76,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         }
     } else if lower.contains("wood") || lower.contains("cedar") {
         MaterialDef {
@@ -83,6 +88,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         }
     } else if lower.contains("stucco") {
         MaterialDef {
@@ -94,6 +100,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         }
     } else {
         MaterialDef {
@@ -109,6 +116,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         }
     }
 }
@@ -284,6 +292,7 @@ pub fn floor_material(pattern: &str, rotation_deg: f64, scale: f64) -> MaterialD
         pattern_scale: pat_scale,
         pattern_rotation_deg: rotation_deg as f32,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -298,6 +307,7 @@ pub fn ceiling_material() -> MaterialDef {
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -314,6 +324,7 @@ pub fn roof_material(material: &str) -> MaterialDef {
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         }
     } else if lower.contains("tile") || lower.contains("clay") {
         MaterialDef {
@@ -325,6 +336,7 @@ pub fn roof_material(material: &str) -> MaterialDef {
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         }
     } else {
         MaterialDef {
@@ -336,6 +348,7 @@ pub fn roof_material(material: &str) -> MaterialDef {
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         }
     }
 }
@@ -351,6 +364,7 @@ pub fn concrete_material() -> MaterialDef {
         pattern_scale: 1.2,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -365,6 +379,7 @@ pub fn trim_material() -> MaterialDef {
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -381,6 +396,7 @@ pub fn door_leaf_material(style: &str) -> MaterialDef {
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         }
     } else {
         MaterialDef {
@@ -392,6 +408,7 @@ pub fn door_leaf_material(style: &str) -> MaterialDef {
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         }
     }
 }
@@ -407,6 +424,7 @@ pub fn glass_material() -> MaterialDef {
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: true,
+        albedo_texture: None,
     }
 }
 
@@ -421,6 +439,7 @@ pub fn stair_tread_material() -> MaterialDef {
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -431,10 +450,11 @@ pub fn railing_material() -> MaterialDef {
         base_color: [0.20, 0.21, 0.23, 1.0],
         roughness: 0.35,
         metallic: 0.75,
-        style: MaterialStyle::Solid,
+        style: MaterialStyle::BrushedMetal,
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -471,28 +491,36 @@ pub fn fixture_material(symbol_type: &str, rgb_override: Option<[f64; 3]>) -> Ma
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
 /// Countertop slab material.
 pub fn countertop_material(name: &str, rgb_override: Option<[f64; 3]>) -> MaterialDef {
     let lower = name.to_lowercase();
-    let default_col = if lower.contains("granite") {
-        [0.44, 0.43, 0.42]
+    let (default_col, style, roughness) = if lower.contains("marble") {
+        ([0.95, 0.94, 0.92], MaterialStyle::Marble, 0.22)
+    } else if lower.contains("granite") {
+        ([0.44, 0.43, 0.42], MaterialStyle::Granite, 0.25)
+    } else if lower.contains("quartz") {
+        ([0.93, 0.92, 0.90], MaterialStyle::Granite, 0.26)
     } else if lower.contains("butcher") || lower.contains("wood") {
-        [0.64, 0.46, 0.28]
+        ([0.64, 0.46, 0.28], MaterialStyle::WoodFine, 0.48)
+    } else if lower.contains("concrete") {
+        ([0.66, 0.66, 0.64], MaterialStyle::Concrete, 0.65)
     } else {
-        [0.92, 0.91, 0.89]
+        ([0.92, 0.91, 0.89], MaterialStyle::Solid, 0.30)
     };
     MaterialDef {
         name: format!("Countertop:{name}"),
         base_color: color3(rgb_override, default_col),
-        roughness: 0.30,
+        roughness,
         metallic: 0.0,
-        style: MaterialStyle::Solid,
+        style,
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -503,10 +531,11 @@ pub fn hardware_material() -> MaterialDef {
         base_color: [0.68, 0.69, 0.71, 1.0],
         roughness: 0.28,
         metallic: 0.85,
-        style: MaterialStyle::Solid,
+        style: MaterialStyle::BrushedMetal,
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -517,10 +546,11 @@ pub fn chrome_material() -> MaterialDef {
         base_color: [0.85, 0.87, 0.90, 1.0],
         roughness: 0.14,
         metallic: 0.95,
-        style: MaterialStyle::Solid,
+        style: MaterialStyle::BrushedMetal,
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -529,12 +559,13 @@ pub fn porcelain_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
     MaterialDef {
         name: "Porcelain".to_string(),
         base_color: color3(rgb_override, [0.96, 0.96, 0.95]),
-        roughness: 0.20,
+        roughness: 0.18,
         metallic: 0.0,
-        style: MaterialStyle::Solid,
+        style: MaterialStyle::Porcelain,
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -543,12 +574,13 @@ pub fn stainless_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
     MaterialDef {
         name: "StainlessSteel".to_string(),
         base_color: color3(rgb_override, [0.74, 0.76, 0.78]),
-        roughness: 0.30,
-        metallic: 0.80,
-        style: MaterialStyle::Solid,
+        roughness: 0.28,
+        metallic: 0.85,
+        style: MaterialStyle::BrushedMetal,
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -563,6 +595,7 @@ pub fn appliance_glass_material() -> MaterialDef {
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -571,12 +604,13 @@ pub fn upholstery_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
     MaterialDef {
         name: "Upholstery".to_string(),
         base_color: color3(rgb_override, [0.55, 0.60, 0.64]),
-        roughness: 0.90,
+        roughness: 0.88,
         metallic: 0.0,
-        style: MaterialStyle::Solid,
+        style: MaterialStyle::FabricWoven,
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -585,12 +619,13 @@ pub fn fabric_linen_material() -> MaterialDef {
     MaterialDef {
         name: "BedLinen".to_string(),
         base_color: [0.93, 0.91, 0.88, 1.0],
-        roughness: 0.92,
+        roughness: 0.90,
         metallic: 0.0,
-        style: MaterialStyle::Solid,
+        style: MaterialStyle::FabricWoven,
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -605,6 +640,7 @@ pub fn light_diffuser_material() -> MaterialDef {
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -619,6 +655,7 @@ pub fn vent_grille_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -627,12 +664,13 @@ pub fn wood_furniture_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
     MaterialDef {
         name: "WoodFurniture".to_string(),
         base_color: color3(rgb_override, [0.56, 0.39, 0.25]),
-        roughness: 0.56,
+        roughness: 0.50,
         metallic: 0.0,
-        style: MaterialStyle::Wood,
+        style: MaterialStyle::WoodFine,
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -647,6 +685,7 @@ pub fn electrical_panel_material(rgb_override: Option<[f64; 3]>) -> MaterialDef 
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -661,6 +700,7 @@ pub fn brass_hardware_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
 }
 
@@ -677,6 +717,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "concrete" => MaterialDef {
             name: "ColumnConcrete".to_string(),
@@ -687,6 +728,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "brick" => MaterialDef {
             name: "ColumnBrick".to_string(),
@@ -697,6 +739,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "stone" => MaterialDef {
             name: "ColumnStone".to_string(),
@@ -707,6 +750,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "painted_wood" | "painted" | "white" => MaterialDef {
             name: "ColumnPaintedWood".to_string(),
@@ -717,6 +761,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "cedar" => MaterialDef {
             name: "ColumnCedar".to_string(),
@@ -727,6 +772,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         _ => MaterialDef {
             name: "ColumnWood".to_string(),
@@ -737,6 +783,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
     }
 }
@@ -754,6 +801,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "concrete" => MaterialDef {
             name: "BeamConcrete".to_string(),
@@ -764,6 +812,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "lvl" => MaterialDef {
             name: "BeamLVL".to_string(),
@@ -774,6 +823,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "glulam" => MaterialDef {
             name: "BeamGlulam".to_string(),
@@ -784,6 +834,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "cedar" => MaterialDef {
             name: "BeamCedar".to_string(),
@@ -794,6 +845,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "painted_wood" | "painted" | "white" => MaterialDef {
             name: "BeamPaintedWood".to_string(),
@@ -804,6 +856,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         _ => MaterialDef {
             name: "BeamWood".to_string(),
@@ -814,6 +867,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
     }
 }
@@ -831,6 +885,7 @@ pub fn railing_custom_material(material: &str, rgb_override: Option<[f64; 3]>) -
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "aluminum" => MaterialDef {
             name: "RailingAluminum".to_string(),
@@ -841,6 +896,7 @@ pub fn railing_custom_material(material: &str, rgb_override: Option<[f64; 3]>) -
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "vinyl" | "composite" => MaterialDef {
             name: "RailingVinyl".to_string(),
@@ -851,6 +907,7 @@ pub fn railing_custom_material(material: &str, rgb_override: Option<[f64; 3]>) -
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "cedar" => MaterialDef {
             name: "RailingCedar".to_string(),
@@ -861,6 +918,7 @@ pub fn railing_custom_material(material: &str, rgb_override: Option<[f64; 3]>) -
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         "painted_wood" | "painted" | "white" => MaterialDef {
             name: "RailingPaintedWood".to_string(),
@@ -871,6 +929,7 @@ pub fn railing_custom_material(material: &str, rgb_override: Option<[f64; 3]>) -
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
         _ => MaterialDef {
             name: "RailingWood".to_string(),
@@ -881,6 +940,7 @@ pub fn railing_custom_material(material: &str, rgb_override: Option<[f64; 3]>) -
             pattern_scale: 1.0,
             pattern_rotation_deg: 0.0,
             transparent: false,
+            albedo_texture: None,
         },
     }
 }
@@ -896,7 +956,85 @@ pub fn cable_metal_material() -> MaterialDef {
         pattern_scale: 1.0,
         pattern_rotation_deg: 0.0,
         transparent: false,
+        albedo_texture: None,
     }
+}
+
+/// Infer the best procedural [`MaterialStyle`] for a canonical slot or imported material name.
+pub fn infer_style_from_slot_name(
+    name: &str,
+    metallic: f32,
+    roughness: f32,
+    transparent: bool,
+) -> MaterialStyle {
+    if transparent {
+        return MaterialStyle::Glass;
+    }
+    let lower = name.trim().to_lowercase();
+    if lower.contains("glass") || lower.contains("mirror") {
+        if lower.contains("appliance") || lower.contains("dark") {
+            return MaterialStyle::Solid;
+        }
+        return MaterialStyle::Glass;
+    }
+    if lower.contains("wood")
+        || lower.contains("oak")
+        || lower.contains("walnut")
+        || lower.contains("maple")
+        || lower.contains("teak")
+        || lower.contains("timber")
+        || lower.contains("butcher")
+    {
+        return MaterialStyle::WoodFine;
+    }
+    if lower.contains("leather") || lower.contains("hide") {
+        return MaterialStyle::Leather;
+    }
+    if lower.contains("upholstery")
+        || lower.contains("cushion")
+        || lower.contains("fabric")
+        || lower.contains("linen")
+        || lower.contains("bedding")
+        || lower.contains("pillow")
+        || lower.contains("cloth")
+        || lower.contains("rug")
+        || lower.contains("velvet")
+    {
+        return MaterialStyle::FabricWoven;
+    }
+    if lower.contains("porcelain") || lower.contains("ceramic") || lower.contains("enamel") {
+        return MaterialStyle::Porcelain;
+    }
+    if lower.contains("marble") {
+        return MaterialStyle::Marble;
+    }
+    if lower.contains("granite") || lower.contains("quartz") || lower.contains("countertop") {
+        return MaterialStyle::Granite;
+    }
+    if lower.contains("foliage") || lower.contains("leaf") || lower.contains("plant") {
+        return MaterialStyle::Foliage;
+    }
+    if lower.contains("terracotta") || lower.contains("stone") {
+        return MaterialStyle::Stone;
+    }
+    if lower.contains("concrete") {
+        return MaterialStyle::Concrete;
+    }
+    if lower.contains("stainless")
+        || lower.contains("chrome")
+        || lower.contains("brass")
+        || lower.contains("nickel")
+        || lower.contains("steel")
+        || lower.contains("metal")
+        || lower.contains("matteblack")
+        || metallic >= 0.45
+    {
+        return MaterialStyle::BrushedMetal;
+    }
+    if roughness <= 0.25 && metallic < 0.1 {
+        return MaterialStyle::Porcelain;
+    }
+    MaterialStyle::Solid
 }
 
 #[cfg(test)]

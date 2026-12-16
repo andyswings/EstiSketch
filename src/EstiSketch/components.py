@@ -1,6 +1,6 @@
 import math
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 from .Canvas.utils import generate_identifier
 
@@ -362,6 +362,8 @@ class Fixture:
         locked: bool = False,
         custom_name: str = "",
         comment: str = "",
+        material_overrides: Optional[Dict[str, Dict[str, object]]] = None,
+        custom_glb_path: str = "",
     ):
         from .fixtures_catalog import get_fixture_spec
 
@@ -397,6 +399,10 @@ class Fixture:
         self.door_swing = door_swing or "left"
         self.fill_color = fill_color
         self.countertop_color = countertop_color
+        self.material_overrides: Dict[str, Dict[str, object]] = (
+            dict(material_overrides) if isinstance(material_overrides, dict) else {}
+        )
+        self.custom_glb_path: str = str(custom_glb_path or "")
 
     @property
     def is_upper(self) -> bool:

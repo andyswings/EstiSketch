@@ -12,7 +12,7 @@ use crate::materials::{
     stainless_material,
 };
 use crate::mesh::{MeshBuilder, MeshPart, PartFlags};
-use crate::scene_ir::FixtureIR;
+use crate::scene_ir::{apply_fixture_material_overrides, FixtureIR};
 use crate::sinks::{cabinet_sink_specs, push_sink_bowl, rect_world, SinkCut};
 
 /// True when `symbol_type` uses the shaker cabinetry / vanity builder.
@@ -252,13 +252,15 @@ fn emit_merged_run_countertop(
         );
     }
 
+    let mut ct_mat = countertop_material(&first.fx.countertop_material, first.fx.countertop_color);
+    apply_fixture_material_overrides(first.fx, "RunCountertop", &mut ct_mat);
     if let Some(p) = ct_mb.into_part(
         &first.fx.id,
         "fixture",
         &first.fx.level_id,
         "RunCountertop",
         PartFlags::default(),
-        countertop_material(&first.fx.countertop_material, first.fx.countertop_color),
+        ct_mat,
     ) {
         parts.push(p);
     }
@@ -319,13 +321,15 @@ fn emit_corner_countertop(fx: &FixtureIR, parts: &mut Vec<MeshPart>) {
         );
     }
 
+    let mut corner_ct_mat = countertop_material(&fx.countertop_material, fx.countertop_color);
+    apply_fixture_material_overrides(fx, "CornerCountertop", &mut corner_ct_mat);
     if let Some(p) = ct_mb.into_part(
         &fx.id,
         "fixture",
         &fx.level_id,
         "CornerCountertop",
         PartFlags::default(),
-        countertop_material(&fx.countertop_material, fx.countertop_color),
+        corner_ct_mat,
     ) {
         parts.push(p);
     }
@@ -641,48 +645,38 @@ fn emit_single_cabinet(
     }
 
     let flags = PartFlags::default();
+    let mut body_mat = fixture_material(&fx.symbol_type, fx.fill_color);
+    apply_fixture_material_overrides(fx, "CabinetBody", &mut body_mat);
     if let Some(p) = body_mb.into_part(
         &fx.id,
         "fixture",
         &fx.level_id,
         "CabinetBody",
         flags,
-        fixture_material(&fx.symbol_type, fx.fill_color),
+        body_mat,
     ) {
         parts.push(p);
     }
-    if let Some(p) = hw_mb.into_part(
-        &fx.id,
-        "fixture",
-        &fx.level_id,
-        "Hardware",
-        flags,
-        hardware_material(),
-    ) {
+    let mut hw_mat = hardware_material();
+    apply_fixture_material_overrides(fx, "Hardware", &mut hw_mat);
+    if let Some(p) = hw_mb.into_part(&fx.id, "fixture", &fx.level_id, "Hardware", flags, hw_mat) {
         parts.push(p);
     }
-    if let Some(p) = basin_mb.into_part(
-        &fx.id,
-        "fixture",
-        &fx.level_id,
-        "Basin",
-        flags,
-        if sym.contains("sink_base") {
-            stainless_material(None)
-        } else {
-            porcelain_material(None)
-        },
-    ) {
+    let mut basin_mat = if sym.contains("sink_base") {
+        stainless_material(None)
+    } else {
+        porcelain_material(None)
+    };
+    apply_fixture_material_overrides(fx, "Basin", &mut basin_mat);
+    if let Some(p) = basin_mb.into_part(&fx.id, "fixture", &fx.level_id, "Basin", flags, basin_mat)
+    {
         parts.push(p);
     }
-    if let Some(p) = chrome_mb.into_part(
-        &fx.id,
-        "fixture",
-        &fx.level_id,
-        "Faucet",
-        flags,
-        chrome_material(),
-    ) {
+    let mut faucet_mat = chrome_material();
+    apply_fixture_material_overrides(fx, "Faucet", &mut faucet_mat);
+    if let Some(p) =
+        chrome_mb.into_part(&fx.id, "fixture", &fx.level_id, "Faucet", flags, faucet_mat)
+    {
         parts.push(p);
     }
 }

@@ -3,12 +3,16 @@
 Kept free of GTK/Cairo so geometry, snapping, packing, and takeoff helpers
 can be unit-tested headlessly.
 """
+import copy
+import json
 import math
+from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 if TYPE_CHECKING:
     from .components import Fixture
 
+from .config import get_config_dir
 from .geometry.arc_wall import arc_wall_project, arc_wall_tangent, is_curved_wall
 from .geometry.design_checks import _sat_overlap
 
@@ -44,6 +48,8 @@ FIXTURE_CATEGORIES = [
     ("bedroom_furniture", "Bedroom Furniture"),
     ("dining_furniture", "Dining Furniture"),
     ("office_furniture", "Office Furniture"),
+    ("decor_plants", "Decor, Art & Plants"),
+    ("outdoor_site", "Patio, Garage & Site"),
 ]
 
 FURNITURE_CATEGORIES = {
@@ -51,6 +57,8 @@ FURNITURE_CATEGORIES = {
     "bedroom_furniture",
     "dining_furniture",
     "office_furniture",
+    "decor_plants",
+    "outdoor_site",
 }
 
 # Standard AIA dimensions in model inches
@@ -1047,6 +1055,263 @@ LAYOUT_PRESETS = [
 def get_fixture_spec(symbol_type: str) -> Dict:
     """Return catalog specification dict for ``symbol_type`` (falls back to ``base_cabinet``)."""
     return FIXTURE_CATALOG.get(symbol_type, FIXTURE_CATALOG["base_cabinet"])
+
+
+_BASE_FIXTURE_CATALOG: Dict[str, Dict] = copy.deepcopy(FIXTURE_CATALOG)
+_M_TO_IN = 1.0 / 0.0254
+
+
+def load_manifest_into_catalog(
+    manifest_path: str | Path,
+    *,
+    source_type: str = "bundled",
+) -> int:
+    """Merge a v1/v2 ``manifest.json`` file into :data:`FIXTURE_CATALOG` cleanly."""
+    mpath = Path(manifest_path)
+    if not mpath.is_file():
+        return 0
+    try:
+        doc = json.loads(mpath.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(doc, dict):
+        return 0
+    assets_map = doc.get("assets") if doc.get("schema_version") == 2 else doc
+    if not isinstance(assets_map, dict):
+        return 0
+
+    root_dir = mpath.parent
+    loaded = 0
+    for sym, entry in assets_map.items():
+        if not isinstance(sym, str) or not isinstance(entry, dict):
+            continue
+        key = sym.strip().lower()
+        if not key:
+            continue
+        existing = FIXTURE_CATALOG.get(key)
+        native_m = entry.get("native_size_m") or [0.6, 0.6, 0.8]
+        def_in = entry.get("default_size_in")
+        if isinstance(def_in, (list, tuple)) and len(def_in) >= 3:
+            w_in, d_in, h_in = float(def_in[0]), float(def_in[1]), float(def_in[2])
+        else:
+            w_in = float(native_m[0]) * _M_TO_IN
+            d_in = float(native_m[1]) * _M_TO_IN
+            h_in = float(native_m[2]) * _M_TO_IN
+
+        glb_rel = entry.get("glb")
+        glb_abs = str((root_dir / str(glb_rel)).resolve()) if glb_rel else ""
+        thumb_rel = str(entry.get("thumbnail") or "").strip()
+        thumb_abs = str((root_dir / thumb_rel).resolve()) if thumb_rel else ""
+
+        sym_2d = entry.get("symbol_2d")
+        if not isinstance(sym_2d, dict):
+            sym_2d = {"mode": "builtin_cairo" if existing else "polylines", "outer": [], "creases": []}
+
+        if existing is not None and key in _BASE_FIXTURE_CATALOG:
+            # Keep original 74 AIA geometry & builtin_cairo rendering intact, attach v2 metadata
+            existing["tags"] = list(entry.get("tags") or existing.get("tags") or [])
+            existing["recolor_slots"] = list(entry.get("recolor_slots") or [])
+            existing["aspect_lock"] = bool(entry.get("aspect_lock", False))
+            existing["native_size_m"] = [float(c) for c in native_m[:3]]
+            existing["symbol_2d"] = sym_2d
+            existing["thumbnail_path"] = thumb_abs
+            existing["glb_abs_path"] = glb_abs
+            existing["source_type"] = source_type
+            existing["tri_count"] = int(entry.get("tri_count", 0) or 0)
+            existing["license"] = str(entry.get("license") or "CC0-1.0")
+        else:
+            cat = str(entry.get("category") or "living_furniture")
+            mount = str(entry.get("mount_surface") or "auto")
+            FIXTURE_CATALOG[key] = {
+                "label": str(entry.get("label") or key.replace("_", " ").title()),
+                "category": cat,
+                "width": round(max(2.0, w_in), 2),
+                "depth": round(max(2.0, d_in), 2),
+                "height": round(max(0.5, h_in), 2),
+                "elevation": float(entry.get("default_elevation_in", 0.0) or 0.0),
+                "mount_surface": mount,
+                "has_countertop": bool(entry.get("has_countertop", False)),
+                "countertop_overhang": float(entry.get("countertop_overhang", 0.0) or 0.0),
+                "is_upper": bool(entry.get("is_upper", mount in ("wall", "ceiling"))),
+                "short_tag": str(entry.get("short_tag") or key[:4].upper()),
+                "tags": list(entry.get("tags") or []),
+                "recolor_slots": list(entry.get("recolor_slots") or []),
+                "aspect_lock": bool(entry.get("aspect_lock", False)),
+                "native_size_m": [float(c) for c in native_m[:3]],
+                "symbol_2d": sym_2d,
+                "thumbnail_path": thumb_abs,
+                "glb_abs_path": glb_abs,
+                "source_type": source_type,
+                "tri_count": int(entry.get("tri_count", 0) or 0),
+                "license": str(entry.get("license") or "User Import"),
+                "source": str(entry.get("source") or ""),
+            }
+        loaded += 1
+    return loaded
+
+
+def reload_fixture_catalog(config_dir: str | Path | None = None) -> int:
+    """Reload bundled ``assets_3d/manifest.json`` and user-imported fixture manifests."""
+    FIXTURE_CATALOG.clear()
+    FIXTURE_CATALOG.update(copy.deepcopy(_BASE_FIXTURE_CATALOG))
+    bundled_manifest = Path(__file__).resolve().parent / "assets_3d" / "manifest.json"
+    count = load_manifest_into_catalog(bundled_manifest, source_type="bundled")
+    cfg = Path(config_dir) if config_dir is not None else Path(get_config_dir())
+    user_root = cfg / "assets_3d" / "user"
+    if user_root.is_dir():
+        for sub in sorted(user_root.iterdir()):
+            mfile = sub / "manifest.json"
+            if sub.is_dir() and mfile.is_file():
+                count += load_manifest_into_catalog(mfile, source_type="user")
+    return count
+
+
+def import_user_fixture_asset(
+    source_path: str | Path,
+    *,
+    label: str = "",
+    category: str = "living_furniture",
+    tags: Optional[List[str]] = None,
+    mount_surface: str = "auto",
+    elevation_in: float = 0.0,
+    unit_scale: Optional[float] = None,
+    z_up_input: bool = False,
+    rotate_z_deg: float = 0.0,
+    target_size_in: Optional[Tuple[float, float, float]] = None,
+    aspect_lock: bool = True,
+    slot_presets: Optional[Dict[str, Dict[str, object]]] = None,
+    config_dir: str | Path | None = None,
+) -> str:
+    """Normalize an `.obj`/`.glb`/`.gltf` model into a user catalog fixture and return its key."""
+    import re
+    from . import native_3d
+    from .scene_ir import FixtureIR, LevelIR, SCENE_IR_SCHEMA_VERSION, SceneIR
+
+    src = Path(source_path)
+    if not src.is_file():
+        raise FileNotFoundError(f"3D asset file not found: {src}")
+    display = label.strip() or src.stem.replace("_", " ").replace("-", " ").title()
+    slug = re.sub(r"[^a-z0-9_]+", "_", (label or src.stem).strip().lower()).strip("_")
+    slug = slug or "custom_fixture"
+    cfg = Path(config_dir) if config_dir is not None else Path(get_config_dir())
+    user_root = cfg / "assets_3d" / "user"
+    user_root.mkdir(parents=True, exist_ok=True)
+
+    cand_id = f"user_{slug}"
+    idx = 2
+    while (user_root / cand_id).exists() or cand_id in _BASE_FIXTURE_CATALOG:
+        cand_id = f"user_{slug}_{idx}"
+        idx += 1
+
+    asset_dir = user_root / cand_id
+    asset_dir.mkdir(parents=True, exist_ok=True)
+    glb_out = asset_dir / "model.glb"
+
+    inch_to_m = 0.0254
+    target_m = None
+    if target_size_in is not None:
+        target_m = (
+            max(0.05, float(target_size_in[0]) * inch_to_m),
+            max(0.05, float(target_size_in[1]) * inch_to_m),
+            max(0.02, float(target_size_in[2]) * inch_to_m),
+        )
+    inspection = native_3d.import_3d_asset_with_options(
+        src,
+        glb_out,
+        unit_scale=unit_scale,
+        z_up_input=z_up_input,
+        rotate_z_deg=rotate_z_deg,
+        target_size_m=target_m,
+    )
+
+    thumb_rel = "thumb.png"
+    thumb_path = asset_dir / thumb_rel
+    try:
+        sess = native_3d.create_native_session()
+        sess.add_asset_root(str(asset_dir))
+        w_m, d_m, h_m = inspection.size_m
+        fx_ir = FixtureIR(
+            id=f"prev_{cand_id}",
+            level_id="lvl_0",
+            symbol_type=cand_id,
+            category=category,
+            loc_m=(0.0, 0.0, 0.0),
+            rot_z_rad=0.0,
+            width_m=float(w_m),
+            depth_m=float(d_m),
+            height_m=float(h_m),
+            has_countertop=False,
+            countertop_overhang_m=0.0,
+            countertop_thickness_m=0.038,
+            countertop_material="quartz",
+            has_backsplash=False,
+            custom_glb_path=str(glb_out),
+        )
+        sc = SceneIR(
+            schema_version=SCENE_IR_SCHEMA_VERSION,
+            levels=[
+                LevelIR(
+                    id="lvl_0",
+                    name="Level 1",
+                    elevation_m=0.0,
+                    height_m=2.74,
+                    floor_thickness_m=0.254,
+                )
+            ],
+            fixtures=[fx_ir],
+        )
+        sess.load_scene(sc.to_json())
+        sess.set_camera_preset("iso")
+        sess.fit_scene()
+        rgba = sess.render_offscreen_rgba(128, 128)
+        native_3d.write_rgba_png(thumb_path, 128, 128, rgba)
+    except (OSError, RuntimeError, ValueError):
+        pass
+
+    slot_names = [s.name for s in inspection.material_slots]
+    w_in = round(float(inspection.size_m[0]) / inch_to_m, 2)
+    d_in = round(float(inspection.size_m[1]) / inch_to_m, 2)
+    h_in = round(float(inspection.size_m[2]) / inch_to_m, 2)
+    entry: dict[str, object] = {
+        "label": display,
+        "category": category,
+        "tags": list(tags or [src.stem.lower(), "imported", "obj" if src.suffix.lower() == ".obj" else "glb"]),
+        "short_tag": slug[:4].upper(),
+        "generator": "glb",
+        "glb": "model.glb",
+        "native_size_m": [round(float(c), 4) for c in inspection.size_m],
+        "default_size_in": [w_in, d_in, h_in],
+        "aspect_lock": bool(aspect_lock),
+        "mount_surface": mount_surface,
+        "default_elevation_in": float(elevation_in),
+        "recolor_slots": slot_names,
+        "default_slot_presets": dict(slot_presets or {}),
+        "symbol_2d": {
+            "mode": "polylines",
+            "outer": [[round(p[0], 4), round(p[1], 4)] for p in inspection.symbol_2d_outer],
+            "creases": [
+                [
+                    [round(seg[0][0], 4), round(seg[0][1], 4)],
+                    [round(seg[1][0], 4), round(seg[1][1], 4)],
+                ]
+                for seg in inspection.symbol_2d_creases
+            ],
+        },
+        "thumbnail": thumb_rel if thumb_path.is_file() else "",
+        "tri_count": int(inspection.triangle_count),
+        "license": "User Import",
+        "source": str(src.name),
+    }
+    manifest_file = asset_dir / "manifest.json"
+    manifest_file.write_text(
+        json.dumps({"schema_version": 2, "assets": {cand_id: entry}}, indent=2),
+        encoding="utf-8",
+    )
+    load_manifest_into_catalog(manifest_file, source_type="user")
+    return cand_id
+
+
+reload_fixture_catalog()
 
 
 def fixture_skips_wall_snap(symbol_type: str, mount_surface: str = "") -> bool:

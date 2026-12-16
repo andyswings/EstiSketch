@@ -37,6 +37,7 @@ from ..fixtures_catalog import (
 )
 from ..geometry.room_holes import polygon_area, room_floor_area_sqft, sync_stair_holes
 from ..geometry.room_summary import room_perimeter_feet
+from ..material_library import get_all_materials
 
 # Stub widgets—you can flesh these out with real controls
 
@@ -4035,8 +4036,7 @@ class FixturePropertiesWidget(Gtk.Box):
             parent_box.append(row)
 
         self.symbol_combo = Gtk.ComboBoxText()
-        for sym, spec in FIXTURE_CATALOG.items():
-            self.symbol_combo.append(sym, spec["label"])
+        self.refresh_catalog_choices()
         self.symbol_combo.connect("changed", self.on_symbol_changed)
         add_row(box, "Symbol:", self.symbol_combo)
 
@@ -4047,6 +4047,8 @@ class FixturePropertiesWidget(Gtk.Box):
             fc.connect("leave", lambda _c, s=spin: s.update())
             spin.add_controller(fc)
 
+        self._aspect_ratio_wd = 1.0
+
         self.width_spin = Gtk.SpinButton.new_with_range(2.0, 240.0, 1.0)
         _bind_spin(self.width_spin, self.on_width_changed)
         add_row(box, "Width (in):", self.width_spin)
@@ -4054,6 +4056,10 @@ class FixturePropertiesWidget(Gtk.Box):
         self.depth_spin = Gtk.SpinButton.new_with_range(2.0, 120.0, 1.0)
         _bind_spin(self.depth_spin, self.on_depth_changed)
         add_row(box, "Depth (in):", self.depth_spin)
+
+        self.aspect_lock_check = Gtk.CheckButton(label="Lock W/D Aspect Ratio")
+        self.aspect_lock_check.connect("toggled", self._on_aspect_lock_toggled)
+        box.append(self.aspect_lock_check)
 
         self.height_spin = Gtk.SpinButton.new_with_range(0.5, 120.0, 0.5)
         _bind_spin(self.height_spin, self.on_height_changed)
@@ -4085,6 +4091,34 @@ class FixturePropertiesWidget(Gtk.Box):
             self.swing_combo.append(sw, sw.title())
         self.swing_combo.connect("changed", self.on_swing_changed)
         add_row(box, "Cabinet Swing:", self.swing_combo)
+
+        self.imported_tools_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        reset_size_btn = Gtk.Button(label="Reset Native Size")
+        reset_size_btn.connect("clicked", self._on_reset_native_size)
+        self.imported_tools_box.append(reset_size_btn)
+        box.append(self.imported_tools_box)
+
+        # Materials & Finishes (Per-Part) frame
+        mat_frame = Gtk.Frame(label="Materials & Finishes (Per-Part)")
+        mat_outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        mat_outer.set_margin_top(6)
+        mat_outer.set_margin_bottom(6)
+        mat_outer.set_margin_start(6)
+        mat_outer.set_margin_end(6)
+        mat_frame.set_child(mat_outer)
+        self.append(mat_frame)
+
+        mat_actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        import_mat_btn = Gtk.Button(label="Import Material...")
+        import_mat_btn.connect("clicked", self._on_import_material_clicked)
+        mat_actions.append(import_mat_btn)
+        reset_mats_btn = Gtk.Button(label="Reset Finishes")
+        reset_mats_btn.connect("clicked", self._reset_all_overrides)
+        mat_actions.append(reset_mats_btn)
+        mat_outer.append(mat_actions)
+
+        self.mat_slots_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        mat_outer.append(self.mat_slots_box)
 
         # Countertop frame
         ct_frame = Gtk.Frame(label="Countertop")
@@ -4145,6 +4179,279 @@ class FixturePropertiesWidget(Gtk.Box):
                 f"Surface: Floor (0.0\") | Top: {first.total_top_elevation:.1f}\""
             )
 
+    def refresh_catalog_choices(self) -> None:
+        """Repopulate ``symbol_combo`` and material slots after a catalog/material import."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            active = self.symbol_combo.get_active_id()
+            self.symbol_combo.remove_all()
+            for sym, spec in FIXTURE_CATALOG.items():
+                self.symbol_combo.append(sym, spec["label"])
+            if active and active in FIXTURE_CATALOG:
+                self.symbol_combo.set_active_id(active)
+        finally:
+            self._block_updates = was_blocked
+        if self.current_fixtures:
+            self._rebuild_material_slots()
+
+    def _on_aspect_lock_toggled(self, check: Gtk.CheckButton) -> None:
+        if check.get_active() and self.depth_spin.get_value() > 0.01:
+            self._aspect_ratio_wd = float(self.width_spin.get_value()) / float(
+                self.depth_spin.get_value()
+            )
+
+    def _on_reset_native_size(self, _btn: Gtk.Button) -> None:
+        if not self.current_fixtures:
+            return
+        first = self.current_fixtures[0]
+        spec = get_fixture_spec(first.symbol_type)
+        native = spec.get("native_size_m")
+        if isinstance(native, (list, tuple)) and len(native) >= 3:
+            in_per_m = 1.0 / 0.0254
+            w_in = max(2.0, round(float(native[0]) * in_per_m, 2))
+            d_in = max(2.0, round(float(native[1]) * in_per_m, 2))
+            h_in = max(0.5, round(float(native[2]) * in_per_m, 2))
+        else:
+            w_in = float(spec.get("width", first.width))
+            d_in = float(spec.get("depth", first.depth))
+            h_in = float(spec.get("height", first.height))
+        self._block_updates = True
+        try:
+            self.width_spin.set_value(w_in)
+            self.depth_spin.set_value(d_in)
+            self.height_spin.set_value(h_in)
+            self._aspect_ratio_wd = w_in / max(0.5, d_in)
+        finally:
+            self._block_updates = False
+        for f in self.current_fixtures:
+            f.width = w_in
+            f.depth = d_in
+            f.height = h_in
+        self._commit()
+
+    def _on_import_material_clicked(self, _btn: Gtk.Button) -> None:
+        from .material_importer import MaterialImporterDialog
+
+        root_win = self.get_root()
+        parent = root_win if isinstance(root_win, Gtk.Window) else None
+        dlg = MaterialImporterDialog(
+            parent,
+            on_imported=lambda _presets: self._rebuild_material_slots(),
+        )
+        dlg.present()
+
+    def _resolve_slot_names(self, fx, spec: dict) -> list[str]:
+        slots: list[str] = []
+        for s in spec.get("recolor_slots") or []:
+            name = str(s).strip()
+            if name and name not in slots:
+                slots.append(name)
+        if not slots:
+            cat = str(spec.get("category") or "")
+            if cat == "kitchen_cabinet" or "cabinet" in str(fx.symbol_type) or "vanity" in str(
+                fx.symbol_type
+            ):
+                slots.extend(["Body", "Doors", "Hardware"])
+            elif cat in ("bathroom_plumbing", "plumbing"):
+                slots.extend(["Body", "Trim", "Hardware"])
+            elif cat in ("appliances", "kitchen_appliance"):
+                slots.extend(["Body", "Trim", "Glass"])
+            elif cat in ("lighting", "electrical"):
+                slots.extend(["Body", "Shade", "Hardware"])
+            else:
+                slots.extend(["Body", "Trim", "Hardware"])
+        if getattr(fx, "has_countertop", False) and "RunCountertop" not in slots:
+            slots.append("RunCountertop")
+        overrides = getattr(fx, "material_overrides", None)
+        if isinstance(overrides, dict):
+            for k in overrides:
+                if k and k not in slots:
+                    slots.append(str(k))
+        return slots[:6]
+
+    def _rebuild_material_slots(self) -> None:
+        while True:
+            ch = self.mat_slots_box.get_first_child()
+            if ch is None:
+                break
+            self.mat_slots_box.remove(ch)
+        if not self.current_fixtures:
+            return
+        first = self.current_fixtures[0]
+        spec = get_fixture_spec(first.symbol_type)
+        slots = self._resolve_slot_names(first, spec)
+        presets = get_all_materials()
+        sorted_presets = sorted(
+            presets.values(), key=lambda p: (p.category.lower(), p.name.lower())
+        )
+        overrides = getattr(first, "material_overrides", None) or {}
+        base_col = getattr(first, "fill_color", None) or (0.85, 0.85, 0.85)
+
+        for slot in slots:
+            ov = overrides.get(slot, {}) if isinstance(overrides, dict) else {}
+            if not isinstance(ov, dict):
+                ov = {}
+
+            slot_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            lbl = Gtk.Label(label=slot, xalign=0.0)
+            lbl.add_css_class("heading")
+            lbl.set_hexpand(True)
+            hdr.append(lbl)
+
+            preset_combo = Gtk.ComboBoxText()
+            preset_combo.append("", "(Default)")
+            for p in sorted_presets:
+                preset_combo.append(p.id, f"{p.name} ({p.category})")
+            active_pid = str(ov.get("preset") or "")
+            if not preset_combo.set_active_id(active_pid):
+                preset_combo.set_active_id("")
+            preset_combo.connect(
+                "changed", lambda c, s=slot: self._apply_slot_preset(s, c)
+            )
+            hdr.append(preset_combo)
+
+            reset_btn = Gtk.Button(label="↺")
+            reset_btn.add_css_class("flat")
+            reset_btn.set_tooltip_text(f"Reset {slot} material")
+            reset_btn.connect("clicked", lambda _b, s=slot: self._reset_slot_override(s))
+            hdr.append(reset_btn)
+            slot_box.append(hdr)
+
+            ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            color_btn = Gtk.ColorButton()
+            rgba = Gdk.RGBA()
+            col_val = ov.get("color")
+            if (
+                isinstance(col_val, (list, tuple))
+                and len(col_val) >= 3
+            ):
+                rgba.red, rgba.green, rgba.blue, rgba.alpha = (
+                    float(col_val[0]),
+                    float(col_val[1]),
+                    float(col_val[2]),
+                    1.0,
+                )
+                color_btn.set_rgba(rgba)
+            elif isinstance(col_val, str) and rgba.parse(col_val):
+                color_btn.set_rgba(rgba)
+            else:
+                rgba.red, rgba.green, rgba.blue, rgba.alpha = (
+                    float(base_col[0]),
+                    float(base_col[1]),
+                    float(base_col[2]),
+                    1.0,
+                )
+                color_btn.set_rgba(rgba)
+            color_btn.connect(
+                "color-set", lambda b, s=slot: self._apply_slot_color(s, b)
+            )
+            ctrl.append(color_btn)
+
+            r_lbl = Gtk.Label(label="Rough:", xalign=0.0)
+            r_lbl.add_css_class("dim-label")
+            ctrl.append(r_lbl)
+
+            r_spin = Gtk.SpinButton.new_with_range(0.05, 1.0, 0.05)
+            r_spin.set_digits(2)
+            r_val = ov.get("roughness")
+            r_spin.set_value(float(r_val) if r_val is not None else 0.45)
+            r_spin.connect(
+                "value-changed", lambda sp, s=slot: self._apply_slot_roughness(s, sp)
+            )
+            ctrl.append(r_spin)
+            slot_box.append(ctrl)
+            self.mat_slots_box.append(slot_box)
+
+    def _apply_slot_preset(self, slot: str, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_fixtures:
+            return
+        pid = combo.get_active_id() or ""
+        if not pid:
+            self._reset_slot_override(slot)
+            return
+        presets = get_all_materials()
+        p = presets.get(pid)
+        if p is None:
+            return
+        entry: dict[str, object] = {
+            "preset": p.id,
+            "color": [float(c) for c in p.color_rgb],
+            "roughness": float(p.roughness),
+            "metallic": float(p.metallic),
+            "style": p.style,
+            "pattern_scale": float(p.pattern_scale),
+        }
+        if p.albedo_texture_path:
+            entry["texture_path"] = p.albedo_texture_path
+            entry["texture_id"] = f"mat_{p.id}"
+        for f in self.current_fixtures:
+            if not isinstance(getattr(f, "material_overrides", None), dict):
+                f.material_overrides = {}
+            f.material_overrides[slot] = dict(entry)
+        self._block_updates = True
+        try:
+            self._rebuild_material_slots()
+        finally:
+            self._block_updates = False
+        self._commit()
+
+    def _apply_slot_color(self, slot: str, btn: Gtk.ColorButton) -> None:
+        if self._block_updates or not self.current_fixtures:
+            return
+        rgba = btn.get_rgba()
+        rgb = [
+            round(float(rgba.red), 4),
+            round(float(rgba.green), 4),
+            round(float(rgba.blue), 4),
+        ]
+        for f in self.current_fixtures:
+            if not isinstance(getattr(f, "material_overrides", None), dict):
+                f.material_overrides = {}
+            cur = dict(f.material_overrides.get(slot) or {})
+            cur["color"] = rgb
+            f.material_overrides[slot] = cur
+        self._commit()
+
+    def _apply_slot_roughness(self, slot: str, spin: Gtk.SpinButton) -> None:
+        if self._block_updates or not self.current_fixtures:
+            return
+        rough = round(float(spin.get_value()), 2)
+        for f in self.current_fixtures:
+            if not isinstance(getattr(f, "material_overrides", None), dict):
+                f.material_overrides = {}
+            cur = dict(f.material_overrides.get(slot) or {})
+            cur["roughness"] = rough
+            f.material_overrides[slot] = cur
+        self._commit()
+
+    def _reset_slot_override(self, slot: str) -> None:
+        if not self.current_fixtures:
+            return
+        for f in self.current_fixtures:
+            ov = getattr(f, "material_overrides", None)
+            if isinstance(ov, dict) and slot in ov:
+                del ov[slot]
+        self._block_updates = True
+        try:
+            self._rebuild_material_slots()
+        finally:
+            self._block_updates = False
+        self._commit()
+
+    def _reset_all_overrides(self, _btn: Gtk.Button) -> None:
+        if not self.current_fixtures:
+            return
+        for f in self.current_fixtures:
+            f.material_overrides = {}
+        self._block_updates = True
+        try:
+            self._rebuild_material_slots()
+        finally:
+            self._block_updates = False
+        self._commit()
+
     def on_symbol_changed(self, combo):
         if self._block_updates or not self.current_fixtures:
             return
@@ -4155,22 +4462,47 @@ class FixturePropertiesWidget(Gtk.Box):
         for f in self.current_fixtures:
             f.symbol_type = sym
             f.category = spec["category"]
+        self._block_updates = True
+        try:
+            self._rebuild_material_slots()
+        finally:
+            self._block_updates = False
         self._commit()
 
     def on_width_changed(self, _spin):
         if self._block_updates or not self.current_fixtures:
             return
         w = float(self.width_spin.get_value())
+        new_d: float | None = None
+        if self.aspect_lock_check.get_active() and self._aspect_ratio_wd > 0.01:
+            new_d = max(2.0, min(120.0, round(w / self._aspect_ratio_wd, 2)))
+            self._block_updates = True
+            try:
+                self.depth_spin.set_value(new_d)
+            finally:
+                self._block_updates = False
         for f in self.current_fixtures:
             f.width = w
+            if new_d is not None:
+                f.depth = new_d
         self._commit()
 
     def on_depth_changed(self, _spin):
         if self._block_updates or not self.current_fixtures:
             return
         d = float(self.depth_spin.get_value())
+        new_w: float | None = None
+        if self.aspect_lock_check.get_active() and self._aspect_ratio_wd > 0.01:
+            new_w = max(2.0, min(240.0, round(d * self._aspect_ratio_wd, 2)))
+            self._block_updates = True
+            try:
+                self.width_spin.set_value(new_w)
+            finally:
+                self._block_updates = False
         for f in self.current_fixtures:
             f.depth = d
+            if new_w is not None:
+                f.width = new_w
         self._commit()
 
     def on_height_changed(self, _spin):
@@ -4243,12 +4575,21 @@ class FixturePropertiesWidget(Gtk.Box):
         oh = float(self.ct_overhang_spin.get_value())
         th = float(self.ct_thick_spin.get_value())
         bs = bool(self.backsplash_check.get_active())
+        prev_has_ct = any(
+            bool(getattr(f, "has_countertop", False)) for f in self.current_fixtures
+        )
         for f in self.current_fixtures:
             f.has_countertop = has_ct
             f.countertop_material = mat
             f.countertop_overhang = oh
             f.countertop_thickness = th
             f.has_backsplash = bs
+        if has_ct != prev_has_ct:
+            self._block_updates = True
+            try:
+                self._rebuild_material_slots()
+            finally:
+                self._block_updates = False
         self._commit()
 
     def set_fixtures(self, fixtures):
@@ -4278,6 +4619,16 @@ class FixturePropertiesWidget(Gtk.Box):
         self.ct_overhang_spin.set_value(float(first.countertop_overhang))
         self.ct_thick_spin.set_value(float(first.countertop_thickness))
         self.backsplash_check.set_active(bool(getattr(first, "has_backsplash", True)))
+        spec = get_fixture_spec(first.symbol_type)
+        self._aspect_ratio_wd = float(first.width) / max(0.5, float(first.depth))
+        self.aspect_lock_check.set_active(bool(spec.get("aspect_lock", False)))
+        is_custom = bool(
+            getattr(first, "custom_glb_path", "")
+            or spec.get("source_type") == "user"
+            or spec.get("native_size_m")
+        )
+        self.imported_tools_box.set_visible(is_custom)
+        self._rebuild_material_slots()
         self._refresh_surface_label()
         self._block_updates = False
 

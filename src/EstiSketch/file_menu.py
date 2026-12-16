@@ -91,7 +91,14 @@ def build_file_menu_model(
     import_sub = Gio.Menu()
     import_sub.append("Blueprint Image...", "app.import_blueprint")
     import_sub.append("Sweet Home 3D (.sh3d)...", "app.import_sh3d")
-    import_sub.append("3D Asset (.glb / .gltf / .obj)...", "app.import_3d_asset")
+    import_sub.append(
+        "3D Fixture / Model (.obj / .glb / .gltf)...",
+        "app.import_3d_asset",
+    )
+    import_sub.append(
+        "PBR Material / Texture (.png / .jpg / .mtl)...",
+        "app.import_material",
+    )
 
     export_sub = Gio.Menu()
     export_sub.append("Image (PNG / JPG)...", "app.export_image")

@@ -45,6 +45,7 @@ EstiSketch = [
     "assets_3d/*.json",
     "assets_3d/*.md",
     "assets_3d/*/*.glb",
+    "assets_3d/thumbs/*.png",
     "_native_3d*.so",
     "_native_3d*.pyd",
     "_native_3d*.dylib",

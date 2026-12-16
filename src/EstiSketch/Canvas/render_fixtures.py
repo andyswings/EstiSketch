@@ -144,6 +144,58 @@ def _countertop_fill_color(fixture) -> Tuple[float, float, float]:
     return COUNTERTOP_RGB.get(mat, (0.94, 0.94, 0.93))
 
 
+def _draw_polyline_symbol(
+    cr: cairo.Context,
+    fixture,
+    sym_2d: dict,
+    w: float,
+    d: float,
+    lw: float,
+    thin_lw: float,
+    opacity: float,
+    *,
+    dashed: bool = False,
+) -> bool:
+    """Render an auto-projected normalized ``symbol_2d`` (mode='polylines') inside `(w, d)`."""
+    if not isinstance(sym_2d, dict) or sym_2d.get("mode") != "polylines":
+        return False
+    outer = sym_2d.get("outer") or []
+    creases = sym_2d.get("creases") or []
+    r, g, b = _base_fill_color(fixture)
+    cr.save()
+    try:
+        if dashed:
+            cr.set_dash([lw * 3.0, lw * 2.0])
+        if len(outer) >= 3:
+            pts = [(float(pt[0]) * w, float(pt[1]) * d) for pt in outer]
+            _poly_path(cr, pts)
+        else:
+            cr.rectangle(-w / 2.0, -d / 2.0, w, d)
+        cr.set_source_rgba(r, g, b, opacity * (0.45 if dashed else 1.0))
+        cr.fill_preserve()
+        cr.set_source_rgba(0.16, 0.18, 0.22, opacity)
+        cr.set_line_width(lw)
+        cr.stroke()
+
+        if creases:
+            cr.set_dash([])
+            cr.set_line_width(thin_lw)
+            cr.set_source_rgba(0.24, 0.27, 0.32, opacity * 0.88)
+            for seg in creases:
+                if isinstance(seg, (list, tuple)) and len(seg) >= 2:
+                    p0, p1 = seg[0], seg[1]
+                    cr.move_to(float(p0[0]) * w, float(p0[1]) * d)
+                    cr.line_to(float(p1[0]) * w, float(p1[1]) * d)
+            cr.stroke()
+        spec = get_fixture_spec(fixture.symbol_type)
+        tag = str(spec.get("short_tag") or "")
+        if tag and not creases:
+            _draw_tag(cr, tag, w, cy=0.0, size=4.0, opacity=opacity, rotation_deg=fixture.rotation)
+    finally:
+        cr.restore()
+    return True
+
+
 def _draw_pass_base(
     cr: cairo.Context,
     fixture,
@@ -161,6 +213,18 @@ def _draw_pass_base(
     hw, hd = w / 2.0, d / 2.0
     lw = base_lw if base_lw is not None else 1.2 / zoom_transform
     thin_lw = (base_lw * (0.8 / 1.2)) if base_lw is not None else 0.8 / zoom_transform
+    spec = get_fixture_spec(sym)
+    sym_2d = spec.get("symbol_2d")
+    if isinstance(sym_2d, dict) and sym_2d.get("mode") == "polylines":
+        cr.save()
+        try:
+            cr.translate(fixture.x, fixture.y)
+            cr.rotate(math.radians(fixture.rotation))
+            _draw_polyline_symbol(cr, fixture, sym_2d, w, d, lw, thin_lw, opacity, dashed=False)
+        finally:
+            cr.restore()
+        return
+
     r, g, b = _base_fill_color(fixture)
 
     cr.save()
@@ -377,7 +441,29 @@ def _draw_pass_countertop(
     lw = base_lw if base_lw is not None else 1.2 / zoom_transform
     thin_lw = (base_lw * (0.85 / 1.2)) if base_lw is not None else 0.85 / zoom_transform
 
-    # Standalone countertop-mounted fixtures (sink / cooktop)
+    # Standalone countertop-mounted fixtures (sink / cooktop / vessel_sink / farmhouse)
+    spec_ct = get_fixture_spec(sym)
+    if getattr(fixture, "mount_surface", "auto") == "countertop" and sym not in (
+        "kitchen_sink_single",
+        "kitchen_sink_double",
+        "cooktop",
+    ):
+        sym_2d = spec_ct.get("symbol_2d")
+        cr.save()
+        try:
+            cr.translate(fixture.x, fixture.y)
+            cr.rotate(math.radians(fixture.rotation))
+            if not (isinstance(sym_2d, dict) and _draw_polyline_symbol(cr, fixture, sym_2d, w, d, lw, thin_lw, opacity)):
+                cr.set_source_rgba(0.98, 0.99, 1.0, opacity)
+                _rounded_rect(cr, -hw, -hd, w, d, 2.0)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.16, 0.18, 0.22, opacity)
+                cr.set_line_width(lw)
+                cr.stroke()
+        finally:
+            cr.restore()
+        return
+
     if sym in ("kitchen_sink_single", "kitchen_sink_double", "cooktop"):
         cr.save()
         cr.translate(fixture.x, fixture.y)
@@ -583,18 +669,25 @@ def _draw_pass_upper(
             _poly_path(cr, pts)
             cr.stroke()
         else:
-            cr.set_source_rgba(0.18, 0.24, 0.34, opacity * 0.9)
-            cr.set_dash([5.0 / zoom_transform, 3.0 / zoom_transform])
-            cr.rectangle(-hw, -hd, w, d)
-            cr.stroke()
-            if sym == "range_hood":
-                cr.set_dash([])
-                cr.set_line_width(lw * (0.8 / 1.1))
-                cr.arc(0.0, -hd + d * 0.35, min(w, d) * 0.16, 0.0, 2.0 * math.pi)
+            sym_2d = get_fixture_spec(sym).get("symbol_2d")
+            thin_lw = lw * (0.8 / 1.1)
+            if isinstance(sym_2d, dict) and _draw_polyline_symbol(
+                cr, fixture, sym_2d, w, d, lw, thin_lw, opacity, dashed=True
+            ):
+                pass
+            else:
+                cr.set_source_rgba(0.18, 0.24, 0.34, opacity * 0.9)
+                cr.set_dash([5.0 / zoom_transform, 3.0 / zoom_transform])
+                cr.rectangle(-hw, -hd, w, d)
                 cr.stroke()
-                _draw_tag(cr, "HOOD", w, cy=2.5, size=3.8, opacity=opacity, rotation_deg=fixture.rotation)
-            elif sym == "microwave":
-                _draw_tag(cr, "MW", w, cy=0.0, size=3.8, opacity=opacity, rotation_deg=fixture.rotation)
+                if sym == "range_hood":
+                    cr.set_dash([])
+                    cr.set_line_width(lw * (0.8 / 1.1))
+                    cr.arc(0.0, -hd + d * 0.35, min(w, d) * 0.16, 0.0, 2.0 * math.pi)
+                    cr.stroke()
+                    _draw_tag(cr, "HOOD", w, cy=2.5, size=3.8, opacity=opacity, rotation_deg=fixture.rotation)
+                elif sym == "microwave":
+                    _draw_tag(cr, "MW", w, cy=0.0, size=3.8, opacity=opacity, rotation_deg=fixture.rotation)
     finally:
         cr.restore()
 

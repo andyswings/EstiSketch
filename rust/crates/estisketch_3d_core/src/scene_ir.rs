@@ -1,5 +1,9 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::mesh::{MaterialDef, MaterialStyle};
 
 pub const SCENE_IR_SCHEMA_VERSION: u32 = 1;
 
@@ -236,6 +240,23 @@ pub struct StairIR {
     pub railing_paths_m: Vec<Vec<Point3D>>,
 }
 
+/// Per-slot PBR material override applied to a placed fixture's sub-parts or material slots.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MaterialOverrideIR {
+    #[serde(default)]
+    pub color: Option<RgbColor>,
+    #[serde(default)]
+    pub roughness: Option<f64>,
+    #[serde(default)]
+    pub metallic: Option<f64>,
+    #[serde(default)]
+    pub style: Option<String>,
+    #[serde(default)]
+    pub pattern_scale: Option<f64>,
+    #[serde(default)]
+    pub texture_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FixtureIR {
     pub id: String,
@@ -257,6 +278,63 @@ pub struct FixtureIR {
     pub fill_color: Option<RgbColor>,
     #[serde(default)]
     pub countertop_color: Option<RgbColor>,
+    #[serde(default)]
+    pub material_overrides: HashMap<String, MaterialOverrideIR>,
+    #[serde(default)]
+    pub custom_glb_path: Option<String>,
+}
+
+/// Apply one [`MaterialOverrideIR`] in place onto a [`MaterialDef`].
+pub fn apply_material_override(mat: &mut MaterialDef, ovr: &MaterialOverrideIR) {
+    if let Some([r, g, b]) = ovr.color {
+        mat.base_color = [
+            (r as f32).clamp(0.0, 1.0),
+            (g as f32).clamp(0.0, 1.0),
+            (b as f32).clamp(0.0, 1.0),
+            mat.base_color[3],
+        ];
+    }
+    if let Some(rough) = ovr.roughness {
+        mat.roughness = (rough as f32).clamp(0.04, 1.0);
+    }
+    if let Some(metal) = ovr.metallic {
+        mat.metallic = (metal as f32).clamp(0.0, 1.0);
+    }
+    if let Some(ref style_str) = ovr.style {
+        if let Some(parsed) = MaterialStyle::from_str_lossy(style_str) {
+            mat.style = parsed;
+            mat.transparent = parsed == MaterialStyle::Glass || mat.base_color[3] < 0.99;
+        }
+    }
+    if let Some(scale) = ovr.pattern_scale {
+        mat.pattern_scale = (scale as f32).clamp(0.05, 25.0);
+    }
+    if let Some(ref tex_id) = ovr.texture_id {
+        let trimmed = tex_id.trim();
+        if trimmed.is_empty() {
+            mat.albedo_texture = None;
+        } else {
+            mat.albedo_texture = Some(trimmed.to_string());
+        }
+    }
+}
+
+/// Apply any matching entry from `fx.material_overrides` onto `mat` (by `sub_part`, `mat.name`, or `"*"`).
+pub fn apply_fixture_material_overrides(fx: &FixtureIR, sub_part: &str, mat: &mut MaterialDef) {
+    if fx.material_overrides.is_empty() {
+        return;
+    }
+    if let Some(wild) = fx.material_overrides.get("*") {
+        apply_material_override(mat, wild);
+    }
+    for (key, ovr) in &fx.material_overrides {
+        if key == "*" {
+            continue;
+        }
+        if key.eq_ignore_ascii_case(sub_part) || key.eq_ignore_ascii_case(&mat.name) {
+            apply_material_override(mat, ovr);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

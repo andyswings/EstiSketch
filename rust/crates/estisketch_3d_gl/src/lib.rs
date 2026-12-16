@@ -5,6 +5,7 @@ pub mod loader;
 pub mod offscreen;
 pub mod shaders;
 
+use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 use estisketch_3d_core::{
@@ -16,6 +17,8 @@ use glow::HasContext;
 
 pub use camera::{Camera3D, CameraMode, CameraPreset};
 pub use offscreen::{render_offscreen, OffscreenImage};
+
+type TexturePayload = (u32, u32, Vec<u8>);
 
 const SHADOW_MAP_SIZE: i32 = 2048;
 
@@ -307,6 +310,7 @@ struct GlGpuState {
     sky_vao: glow::VertexArray,
     post: Option<PostTargets>,
     parts: Vec<GpuPart>,
+    textures: HashMap<String, glow::Texture>,
 }
 
 impl GlGpuState {
@@ -399,6 +403,7 @@ impl GlGpuState {
                 sky_vao,
                 post: None,
                 parts: Vec::new(),
+                textures: HashMap::new(),
             })
         }
     }
@@ -470,6 +475,65 @@ impl GlGpuState {
         Ok(())
     }
 
+    fn upload_texture_rgba(
+        &mut self,
+        tex_id: &str,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> Result<(), String> {
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .ok_or_else(|| "Texture dimensions overflow".to_string())?;
+        if rgba.len() != expected {
+            return Err(format!(
+                "Texture '{tex_id}' size mismatch: got {} bytes, expected {expected}",
+                rgba.len()
+            ));
+        }
+        // SAFETY: Valid current GL context; old texture replaced and deleted if already present.
+        unsafe {
+            if let Some(old) = self.textures.remove(tex_id) {
+                self.gl.delete_texture(old);
+            }
+            let tex = self
+                .gl
+                .create_texture()
+                .map_err(|e| format!("create albedo texture: {e}"))?;
+            self.gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            self.gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                width.max(1) as i32,
+                height.max(1) as i32,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                Some(rgba),
+            );
+            self.gl.generate_mipmap(glow::TEXTURE_2D);
+            self.gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MIN_FILTER,
+                glow::LINEAR_MIPMAP_LINEAR as i32,
+            );
+            self.gl.tex_parameter_i32(
+                glow::TEXTURE_2D,
+                glow::TEXTURE_MAG_FILTER,
+                glow::LINEAR as i32,
+            );
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
+            self.gl
+                .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
+            self.gl.bind_texture(glow::TEXTURE_2D, None);
+            self.textures.insert(tex_id.to_string(), tex);
+        }
+        Ok(())
+    }
+
     fn clear_parts(&mut self) {
         // SAFETY: Current GL context owns all VAOs/VBOs/EBOs stored in `self.parts`.
         unsafe {
@@ -489,6 +553,9 @@ impl GlGpuState {
         }
         // SAFETY: Tearing down all GPU resources allocated in `init()` while GL context is current.
         unsafe {
+            for (_id, tex) in self.textures.drain() {
+                self.gl.delete_texture(tex);
+            }
             self.gl.delete_vertex_array(self.sky_vao);
             self.gl.delete_framebuffer(self.shadow_fbo);
             self.gl.delete_texture(self.shadow_tex);
@@ -540,6 +607,10 @@ pub struct GlRenderer {
     pub transform_preview: Option<TransformPreview>,
     /// Enable multi-pass Screen-Space Ambient Occlusion & bilateral blur post-processing.
     pub ssao_enabled: bool,
+    /// Queued RGBA8 image textures pending GPU upload keyed by logical `texture_id`.
+    pending_textures: HashMap<String, TexturePayload>,
+    /// Retained texture registry for re-upload if GL context re-realizes.
+    registered_textures: HashMap<String, TexturePayload>,
 }
 
 impl Default for GlRenderer {
@@ -573,7 +644,33 @@ impl GlRenderer {
             hover_sub_part_only: false,
             transform_preview: None,
             ssao_enabled: true,
+            pending_textures: HashMap::new(),
+            registered_textures: HashMap::new(),
         }
+    }
+
+    /// Register an RGBA8 surface texture for materials referencing `tex_id`.
+    pub fn register_texture_rgba(
+        &mut self,
+        tex_id: String,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<(), String> {
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|px| px.checked_mul(4))
+            .ok_or_else(|| "Texture dimensions overflow".to_string())?;
+        if width == 0 || height == 0 || rgba.len() != expected {
+            return Err(format!(
+                "Invalid RGBA texture '{tex_id}': {width}x{height}, len={}",
+                rgba.len()
+            ));
+        }
+        self.registered_textures
+            .insert(tex_id.clone(), (width, height, rgba.clone()));
+        self.pending_textures.insert(tex_id, (width, height, rgba));
+        Ok(())
     }
 
     /// Render the current scene headlessly via EGL to tightly packed RGBA8 pixels.
@@ -754,6 +851,20 @@ impl GlRenderer {
             }
             self.mesh_dirty = false;
         }
+        if gpu.textures.is_empty() && !self.registered_textures.is_empty() {
+            for (tex_id, (w, h, rgba)) in &self.registered_textures {
+                self.pending_textures
+                    .entry(tex_id.clone())
+                    .or_insert_with(|| (*w, *h, rgba.clone()));
+            }
+        }
+        let pending: Vec<(String, TexturePayload)> = self.pending_textures.drain().collect();
+        for (tex_id, (w, h, rgba)) in pending {
+            if let Err(err) = gpu.upload_texture_rgba(&tex_id, w, h, &rgba) {
+                self.gpu = Some(gpu);
+                return Err(err);
+            }
+        }
 
         let sun_dir = self.active_sun_direction();
         let light_vp = compute_light_vp(self.bounds_min, self.bounds_max, sun_dir);
@@ -878,7 +989,15 @@ impl GlRenderer {
                 }
                 let model_mat = self.part_model_matrix(&part.entity_id);
                 let hl_mode = self.part_highlight_mode(part);
-                draw_gpu_part(gl, gpu.scene_prog, part, 1.0, &model_mat, hl_mode);
+                draw_gpu_part(
+                    gl,
+                    gpu.scene_prog,
+                    part,
+                    1.0,
+                    &model_mat,
+                    hl_mode,
+                    &gpu.textures,
+                );
             }
 
             // 5. Transparent glass & X-Ray walls pass (write color only, preserve opaque normals)
@@ -899,7 +1018,15 @@ impl GlRenderer {
                 let alpha_ovr = if is_xray_wall { 0.25 } else { 1.0 };
                 let model_mat = self.part_model_matrix(&part.entity_id);
                 let hl_mode = self.part_highlight_mode(part);
-                draw_gpu_part(gl, gpu.scene_prog, part, alpha_ovr, &model_mat, hl_mode);
+                draw_gpu_part(
+                    gl,
+                    gpu.scene_prog,
+                    part,
+                    alpha_ovr,
+                    &model_mat,
+                    hl_mode,
+                    &gpu.textures,
+                );
             }
             gl.disable(glow::BLEND);
             gl.disable(glow::DEPTH_TEST);
@@ -1004,6 +1131,7 @@ unsafe fn draw_gpu_part(
     alpha_ovr: f32,
     model_mat: &Mat4,
     highlight_mode: i32,
+    textures: &HashMap<String, glow::Texture>,
 ) {
     set_uniform_mat4(gl, prog, "u_model", model_mat);
     if let Some(loc) = gl.get_uniform_location(prog, "u_highlight_mode") {
@@ -1030,6 +1158,23 @@ unsafe fn draw_gpu_part(
     }
     if let Some(loc) = gl.get_uniform_location(prog, "u_alpha_override") {
         gl.uniform_1_f32(Some(&loc), alpha_ovr);
+    }
+    let tex_handle = part
+        .material
+        .albedo_texture
+        .as_deref()
+        .and_then(|id| textures.get(id).copied());
+    if let Some(tex) = tex_handle {
+        gl.active_texture(glow::TEXTURE1);
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        if let Some(loc) = gl.get_uniform_location(prog, "u_albedo_tex") {
+            gl.uniform_1_i32(Some(&loc), 1);
+        }
+        if let Some(loc) = gl.get_uniform_location(prog, "u_has_albedo_tex") {
+            gl.uniform_1_i32(Some(&loc), 1);
+        }
+    } else if let Some(loc) = gl.get_uniform_location(prog, "u_has_albedo_tex") {
+        gl.uniform_1_i32(Some(&loc), 0);
     }
     gl.bind_vertex_array(Some(part.vao));
     gl.draw_elements(glow::TRIANGLES, part.index_count, glow::UNSIGNED_INT, 0);

@@ -8,6 +8,7 @@ dimensional coordinates are in **inches** unless explicitly noted.
 
 from __future__ import annotations
 
+import json
 import math
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
@@ -274,6 +275,8 @@ class ParsedFixture:
     door_swing: str
     fill_color: RgbColor | None = None
     countertop_color: RgbColor | None = None
+    material_overrides: dict[str, dict[str, object]] = field(default_factory=dict)
+    custom_glb_path: str = ""
 
 
 @dataclass
@@ -378,6 +381,28 @@ class ParsedProject:
     skipped_openings: list[str] = field(default_factory=list)
     unit_colors: dict[str, RgbColor] = field(default_factory=dict)
     show_unit_overlay: bool = False
+
+
+def _parse_material_overrides_json(raw: object) -> dict[str, dict[str, object]]:
+    """Decode JSON string or mapping into per-slot material override dicts."""
+    if isinstance(raw, dict):
+        return {
+            str(k): dict(v)
+            for k, v in raw.items()
+            if isinstance(k, str) and isinstance(v, dict)
+        }
+    if isinstance(raw, str) and raw.strip():
+        try:
+            loaded = json.loads(raw)
+        except ValueError:
+            return {}
+        if isinstance(loaded, dict):
+            return {
+                str(k): dict(v)
+                for k, v in loaded.items()
+                if isinstance(k, str) and isinstance(v, dict)
+            }
+    return {}
 
 
 def _attr_float(elem: ET.Element, name: str, default: float) -> float:
@@ -980,6 +1005,10 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                     door_swing=(f_el.get("door_swing", "left") or "left").lower(),
                     fill_color=_parse_hex_rgb(f_el.get("fill_color", "")),
                     countertop_color=_parse_hex_rgb(f_el.get("countertop_color", "")),
+                    material_overrides=_parse_material_overrides_json(
+                        f_el.get("material_overrides_json", "")
+                    ),
+                    custom_glb_path=f_el.get("custom_glb_path", "") or "",
                 )
             )
 
@@ -1554,6 +1583,10 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 door_swing=(_coerce_str(getattr(fx, "door_swing", "left")) or "left").lower(),
                 fill_color=_coerce_rgb(getattr(fx, "fill_color", None)),
                 countertop_color=_coerce_rgb(getattr(fx, "countertop_color", None)),
+                material_overrides=_parse_material_overrides_json(
+                    getattr(fx, "material_overrides", None)
+                ),
+                custom_glb_path=_coerce_str(getattr(fx, "custom_glb_path", "")),
             )
         )
 

@@ -523,6 +523,7 @@ mod tests {
                     pattern_scale: 1.0,
                     pattern_rotation_deg: 0.0,
                     transparent: false,
+                    albedo_texture: None,
                 },
             )
             .unwrap();

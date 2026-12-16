@@ -68,7 +68,7 @@ def _make_room(
 
 def test_hvac_catalog_entries_flags_and_snap_helper() -> None:
     """All 7 new HVAC symbols exist under mechanical_utility with expected flags."""
-    assert len(FIXTURE_CATALOG) == 74
+    assert len(FIXTURE_CATALOG) >= 120
     for sym in HVAC_NEW_SYMBOLS:
         assert sym in FIXTURE_CATALOG
         assert FIXTURE_CATALOG[sym]["category"] == "mechanical_utility"

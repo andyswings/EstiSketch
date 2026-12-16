@@ -32,6 +32,15 @@ fn to_gltf_vec3(v: [f32; 3]) -> [f32; 3] {
 fn material_to_gltf(mat: &MaterialDef) -> Value {
     let [r, g, b, a] = mat.base_color;
     let linear = [srgb_to_linear(r), srgb_to_linear(g), srgb_to_linear(b), a];
+    let mut extras = json!({
+        "estisketch_style": mat.style.as_str(),
+        "estisketch_pattern_scale": mat.pattern_scale,
+        "estisketch_pattern_rotation_deg": mat.pattern_rotation_deg,
+        "estisketch_base_color_srgb": [r, g, b, a]
+    });
+    if let Some(ref tex) = mat.albedo_texture {
+        extras["estisketch_albedo_texture"] = json!(tex);
+    }
     let mut m = json!({
         "name": mat.name,
         "pbrMetallicRoughness": {
@@ -40,12 +49,7 @@ fn material_to_gltf(mat: &MaterialDef) -> Value {
             "roughnessFactor": mat.roughness
         },
         "doubleSided": mat.transparent,
-        "extras": {
-            "estisketch_style": mat.style.as_str(),
-            "estisketch_pattern_scale": mat.pattern_scale,
-            "estisketch_pattern_rotation_deg": mat.pattern_rotation_deg,
-            "estisketch_base_color_srgb": [r, g, b, a]
-        }
+        "extras": extras
     });
     if mat.transparent {
         m["alphaMode"] = json!("BLEND");

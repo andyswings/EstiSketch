@@ -21,6 +21,7 @@ from ..geometry.wall_chain import (
     pocket_door_extents,
     resolve_opening_on_chain,
 )
+from ..material_library import get_all_materials
 from ..measurement_utils import MeasurementConverter
 from ..native_3d import PickHit
 from ..scene_ir.parsed import INCH_TO_M
@@ -90,6 +91,7 @@ class _FixtureLike(Protocol):
     rotation: float
     fill_color: tuple[float, float, float] | None
     countertop_color: tuple[float, float, float] | None
+    material_overrides: dict[str, dict[str, object]]
 
 
 class _ColumnLike(Protocol):
@@ -148,6 +150,7 @@ class PaintBrushState:
     roof_material: str = "asphalt_shingle"
     fixture_color: str = "#E8E2D6"
     countertop_color: str = "#D4CFC7"
+    fixture_material_preset: str = ""
 
 
 @dataclass
@@ -1101,6 +1104,36 @@ class Editor3DController:
             )
         if sel_type == "fixture":
             fx = cast(_FixtureLike, primary)
+            slot = str(hit.sub_part or "").strip()
+            overrides = getattr(fx, "material_overrides", None)
+            if isinstance(overrides, dict) and slot and slot in overrides:
+                ov = overrides[slot]
+                if isinstance(ov, dict):
+                    pid = str(ov.get("preset") or "").strip()
+                    if pid:
+                        self.brush.fixture_material_preset = pid
+                        return EditActionResult(
+                            handled=True,
+                            brush_sampled=True,
+                            hud_message=f"Sampled {slot} material: {pid}",
+                        )
+                    raw_col = ov.get("color")
+                    if isinstance(raw_col, (list, tuple)) and len(raw_col) >= 3:
+                        hex_col = _rgb_to_hex(
+                            (float(raw_col[0]), float(raw_col[1]), float(raw_col[2])),
+                            "#E8E2D6",
+                        )
+                        if hit.sub_part in _COUNTERTOP_SUB_PARTS:
+                            self.brush.countertop_color = hex_col
+                        else:
+                            self.brush.fixture_color = hex_col
+                        self.brush.fixture_material_preset = ""
+                        return EditActionResult(
+                            handled=True,
+                            brush_sampled=True,
+                            hud_message=f"Sampled {slot} color: {hex_col}",
+                        )
+            self.brush.fixture_material_preset = ""
             if hit.sub_part in _COUNTERTOP_SUB_PARTS:
                 self.brush.countertop_color = _rgb_to_hex(fx.countertop_color, "#D4CFC7")
                 return EditActionResult(
@@ -1213,9 +1246,53 @@ class Editor3DController:
 
         if sel_type == "fixture":
             fx = cast(_FixtureLike, primary)
-            if hit.sub_part in _COUNTERTOP_SUB_PARTS:
+            preset_id = str(self.brush.fixture_material_preset or "").strip()
+            preset = get_all_materials().get(preset_id) if preset_id else None
+            slot = str(hit.sub_part or "").strip() or "Body"
+            if preset is not None:
+                if not isinstance(getattr(fx, "material_overrides", None), dict):
+                    fx.material_overrides = {}
+                ov_entry: dict[str, object] = {
+                    "preset": preset.id,
+                    "color": [float(c) for c in preset.color_rgb],
+                    "roughness": float(preset.roughness),
+                    "metallic": float(preset.metallic),
+                    "style": preset.style,
+                    "pattern_scale": float(preset.pattern_scale),
+                }
+                if preset.albedo_texture_path:
+                    ov_entry["texture_path"] = preset.albedo_texture_path
+                    ov_entry["texture_id"] = f"mat_{preset.id}"
+                fx.material_overrides[slot] = ov_entry
+                if hit.sub_part in _COUNTERTOP_SUB_PARTS:
+                    fx.countertop_color = _hex_to_rgb(
+                        _rgb_to_hex(preset.color_rgb, "#D4CFC7")
+                    )
+                elif slot.lower() in (
+                    "body",
+                    "carcass",
+                    "cabinet",
+                    "frame",
+                    "upholstery",
+                ):
+                    fx.fill_color = _hex_to_rgb(
+                        _rgb_to_hex(preset.color_rgb, "#E8E2D6")
+                    )
+                msg = f"Painted {slot}: {preset.name}"
+            elif hit.sub_part in _COUNTERTOP_SUB_PARTS:
                 fx.countertop_color = _hex_to_rgb(self.brush.countertop_color)
+                ov_dict = getattr(fx, "material_overrides", None)
+                if isinstance(ov_dict, dict) and hit.sub_part in ov_dict:
+                    del ov_dict[hit.sub_part]
                 msg = f"Painted countertop: {self.brush.countertop_color}"
+            elif hit.sub_part and hit.sub_part not in ("Body", "Carcass"):
+                rgb = _hex_to_rgb(self.brush.fixture_color)
+                if not isinstance(getattr(fx, "material_overrides", None), dict):
+                    fx.material_overrides = {}
+                fx.material_overrides[hit.sub_part] = {
+                    "color": [float(rgb[0]), float(rgb[1]), float(rgb[2])]
+                }
+                msg = f"Painted {hit.sub_part}: {self.brush.fixture_color}"
             else:
                 fx.fill_color = _hex_to_rgb(self.brush.fixture_color)
                 msg = f"Painted fixture: {self.brush.fixture_color}"

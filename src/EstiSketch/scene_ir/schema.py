@@ -232,6 +232,18 @@ class StairIR:
 
 
 @dataclass
+class MaterialOverrideIR:
+    """Per-slot PBR material override for a fixture sub-part."""
+
+    color: RgbColor | None = None
+    roughness: float | None = None
+    metallic: float | None = None
+    style: str | None = None
+    pattern_scale: float | None = None
+    texture_id: str | None = None
+
+
+@dataclass
 class FixtureIR:
     """3D cabinet, plumbing fixture, appliance, or furniture piece (meters/radians)."""
 
@@ -251,6 +263,8 @@ class FixtureIR:
     has_backsplash: bool
     fill_color: RgbColor | None = None
     countertop_color: RgbColor | None = None
+    material_overrides: dict[str, MaterialOverrideIR] = field(default_factory=dict)
+    custom_glb_path: str | None = None
 
 
 @dataclass

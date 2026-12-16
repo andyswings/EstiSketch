@@ -401,6 +401,12 @@ def build_project_xml_tree(
         ct_hex = _rgb_to_hex(getattr(fx, "countertop_color", None))
         if ct_hex:
             fx_elem.set("countertop_color", ct_hex)
+        mat_ov = getattr(fx, "material_overrides", None)
+        if isinstance(mat_ov, dict) and mat_ov:
+            fx_elem.set("material_overrides_json", json.dumps(mat_ov, sort_keys=True))
+        custom_glb = str(getattr(fx, "custom_glb_path", "") or "").strip()
+        if custom_glb:
+            fx_elem.set("custom_glb_path", custom_glb)
 
     # Save Columns / Posts & Symmetry Constraints
     columns_elem = ET.SubElement(root, "Columns")
@@ -1879,6 +1885,19 @@ def load_project_xml_root(
     fx_root = root.find("Fixtures")
     if fx_root is not None:
         for fx_elem in fx_root.findall("Fixture"):
+            raw_mat_ov = fx_elem.get("material_overrides_json", "")
+            parsed_mat_ov = {}
+            if raw_mat_ov:
+                try:
+                    loaded_ov = json.loads(raw_mat_ov)
+                    if isinstance(loaded_ov, dict):
+                        parsed_mat_ov = {
+                            str(k): dict(v)
+                            for k, v in loaded_ov.items()
+                            if isinstance(k, str) and isinstance(v, dict)
+                        }
+                except ValueError:
+                    parsed_mat_ov = {}
             fx = Fixture(
                 symbol_type=fx_elem.get("symbol_type", "base_cabinet"),
                 x=_get_attr_float(fx_elem, "x", 0.0),
@@ -1901,6 +1920,8 @@ def load_project_xml_root(
                 category=fx_elem.get("category", ""),
                 identifier=fx_elem.get("identifier", ""),
                 layer_id=fx_elem.get("layer_id", "") or "",
+                material_overrides=parsed_mat_ov,
+                custom_glb_path=fx_elem.get("custom_glb_path", "") or "",
             )
             _load_obj_meta(fx_elem, fx)
             canvas.fixtures.append(fx)

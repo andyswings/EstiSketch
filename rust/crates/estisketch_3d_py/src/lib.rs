@@ -1,9 +1,10 @@
 use std::path::Path;
 
 use estisketch_3d_core::{
-    build_scene_mesh_with_assets, convert_3d_asset_to_glb, inspect_3d_asset_file, write_glb_file,
-    AssetLibrary, BuiltSceneMesh, SceneDeltaIR, SceneIR, ScenePicker, SceneState,
-    SCENE_IR_SCHEMA_VERSION,
+    build_scene_mesh_with_assets, convert_3d_asset_to_glb, convert_3d_asset_to_glb_with_options,
+    inspect_3d_asset_file, inspect_3d_asset_with_options as inspect_3d_asset_with_options_core,
+    write_glb_file, AssetImportOptions, AssetLibrary, BuiltSceneMesh, SceneDeltaIR, SceneIR,
+    ScenePicker, SceneState, SCENE_IR_SCHEMA_VERSION,
 };
 use estisketch_3d_gl::{CameraMode, CameraPreset, GlRenderer, RenderStyle};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -66,6 +67,38 @@ fn inspect_3d_asset(path: &str) -> PyResult<String> {
 fn import_3d_asset_to_glb(input_path: &str, output_glb_path: &str) -> PyResult<String> {
     let info = convert_3d_asset_to_glb(Path::new(input_path), Path::new(output_glb_path))
         .map_err(to_py_runtime_error)?;
+    serde_json::to_string(&info).map_err(to_py_runtime_error)
+}
+
+#[pyfunction]
+fn inspect_3d_asset_with_options(path: &str, options_json: &str) -> PyResult<String> {
+    let opts: AssetImportOptions = if options_json.trim().is_empty() {
+        AssetImportOptions::default()
+    } else {
+        serde_json::from_str(options_json).map_err(to_py_value_error)?
+    };
+    let info =
+        inspect_3d_asset_with_options_core(Path::new(path), &opts).map_err(to_py_runtime_error)?;
+    serde_json::to_string(&info).map_err(to_py_runtime_error)
+}
+
+#[pyfunction]
+fn import_3d_asset_with_options(
+    input_path: &str,
+    output_glb_path: &str,
+    options_json: &str,
+) -> PyResult<String> {
+    let opts: AssetImportOptions = if options_json.trim().is_empty() {
+        AssetImportOptions::default()
+    } else {
+        serde_json::from_str(options_json).map_err(to_py_value_error)?
+    };
+    let info = convert_3d_asset_to_glb_with_options(
+        Path::new(input_path),
+        Path::new(output_glb_path),
+        &opts,
+    )
+    .map_err(to_py_runtime_error)?;
     serde_json::to_string(&info).map_err(to_py_runtime_error)
 }
 
@@ -136,6 +169,34 @@ impl NativeSceneSession {
             self.mark_mesh_dirty(false);
         }
         Ok(count)
+    }
+
+    fn add_asset_root(&mut self, asset_root: &str) -> PyResult<usize> {
+        let root_path = Path::new(asset_root);
+        let added = if let Some(ref mut lib) = self.assets {
+            lib.add_asset_root(root_path).map_err(to_py_runtime_error)?
+        } else {
+            let lib = AssetLibrary::load_from_dir(root_path).map_err(to_py_runtime_error)?;
+            let count = lib.manifest_len();
+            self.assets = Some(lib);
+            count
+        };
+        if self.has_loaded_once && added > 0 {
+            self.mark_mesh_dirty(false);
+        }
+        Ok(added)
+    }
+
+    fn register_texture_rgba(
+        &mut self,
+        tex_id: &str,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> PyResult<()> {
+        self.renderer
+            .register_texture_rgba(tex_id.to_string(), width, height, rgba.to_vec())
+            .map_err(to_py_value_error)
     }
 
     fn load_scene(&mut self, scene_json: &str) -> PyResult<String> {
@@ -354,6 +415,8 @@ fn _native_3d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(export_scene_glb, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_3d_asset, m)?)?;
     m.add_function(wrap_pyfunction!(import_3d_asset_to_glb, m)?)?;
+    m.add_function(wrap_pyfunction!(inspect_3d_asset_with_options, m)?)?;
+    m.add_function(wrap_pyfunction!(import_3d_asset_with_options, m)?)?;
     m.add_class::<NativeSceneSession>()?;
     Ok(())
 }

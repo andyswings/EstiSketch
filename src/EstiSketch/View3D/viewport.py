@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import math
+from pathlib import Path
 import sys
+import warnings
 
 import gi
 
 gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from .. import native_3d  # noqa: E402
@@ -19,6 +22,12 @@ from ..Canvas.utils import (  # noqa: E402
     pinch_scale_to_3d_delta,
 )
 from ..components import WALL_FINISH_OPTIONS  # noqa: E402
+from ..config import get_config_dir  # noqa: E402
+from ..material_library import (  # noqa: E402
+    decode_texture_rgba,
+    get_all_materials,
+    resolve_material_override,
+)
 from ..scene_ir import (  # noqa: E402
     SceneIR,
     build_scene_ir_from_canvas,
@@ -127,6 +136,8 @@ class Viewport3DWidget(Gtk.Overlay):
         self._root_key_ctrl: Gtk.EventControllerKey | None = None
         self._level_ids: list[str] = []
         self._room_centers: list[tuple[float, float, float]] = []
+        self._registered_textures: set[str] = set()
+        self._brush_mat_ids: list[str] = [""]
         self._pending_view_state: dict[str, object] = {}
         self._pending_fit_camera: bool = False
 
@@ -629,6 +640,16 @@ class Viewport3DWidget(Gtk.Overlay):
             fx_row.append(btn)
         box.append(fx_row)
 
+        mat_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        mat_row.append(self._make_brush_material_combo())
+        import_mat_btn = Gtk.Button(label="Import Material...")
+        import_mat_btn.set_tooltip_text(
+            "Import a texture image, PBR folder, or .mtl material library"
+        )
+        import_mat_btn.connect("clicked", self._on_import_material_btn_clicked)
+        mat_row.append(import_mat_btn)
+        box.append(self._labeled_row("Fixture PBR:", mat_row))
+
         hint = Gtk.Label(
             label="Click: paint surface  |  Shift+Click: room walls  |  Alt+Click: sample"
         )
@@ -665,6 +686,47 @@ class Viewport3DWidget(Gtk.Overlay):
         self._brush_roof_combo.connect("notify::selected", self._on_brush_roof_changed)
         return self._brush_roof_combo
 
+    def _make_brush_material_combo(self) -> Gtk.DropDown:
+        self._brush_mat_combo = Gtk.DropDown(model=Gtk.StringList.new(["(Color Only)"]))
+        self._brush_mat_combo.set_hexpand(True)
+        self._brush_mat_combo.connect("notify::selected", self._on_brush_material_changed)
+        self.refresh_material_presets()
+        return self._brush_mat_combo
+
+    def refresh_material_presets(self) -> None:
+        """Reload built-in and user-imported PBR material presets into the 3D brush dropdown."""
+        if not hasattr(self, "_brush_mat_combo"):
+            return
+        presets = sorted(
+            get_all_materials().values(),
+            key=lambda p: (p.category.lower(), p.name.lower()),
+        )
+        ids = [""] + [p.id for p in presets]
+        labels = ["(Color Only)"] + [f"{p.name} ({p.category})" for p in presets]
+        self._brush_mat_ids = ids
+        was_upd = self._updating_dropdowns
+        self._updating_dropdowns = True
+        try:
+            self._brush_mat_combo.set_model(Gtk.StringList.new(labels))
+            active = str(getattr(self._editor.brush, "fixture_material_preset", "") or "")
+            if active in ids:
+                self._brush_mat_combo.set_selected(ids.index(active))
+            else:
+                self._brush_mat_combo.set_selected(0)
+        finally:
+            self._updating_dropdowns = was_upd
+
+    def _on_import_material_btn_clicked(self, _btn: Gtk.Button) -> None:
+        from ..Dialogs.material_importer import MaterialImporterDialog
+
+        root = self.get_root()
+        parent = root if isinstance(root, Gtk.Window) else None
+        dlg = MaterialImporterDialog(
+            parent,
+            on_imported=lambda _presets: self.refresh_material_presets(),
+        )
+        dlg.present()
+
     def _make_wall_color_cb(self, hex_col: str) -> Callable[[Gtk.Button], None]:
         def _cb(_btn: Gtk.Button) -> None:
             self._editor.brush.wall_color = hex_col
@@ -680,10 +742,23 @@ class Viewport3DWidget(Gtk.Overlay):
         def _cb(_btn: Gtk.Button) -> None:
             self._editor.brush.fixture_color = fx_col
             self._editor.brush.countertop_color = ct_col
+            self._editor.brush.fixture_material_preset = ""
+            self._sync_brush_widgets()
             self._paint_btn.set_active(True)
             self._set_hud_message(f"Brush cabinet {fx_col} / top {ct_col}")
 
         return _cb
+
+    def _on_brush_material_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(self._brush_mat_ids):
+            pid = self._brush_mat_ids[idx]
+            self._editor.brush.fixture_material_preset = pid
+            if pid:
+                self._paint_btn.set_active(True)
+                self._set_hud_message(f"Brush fixture PBR: {pid}")
 
     def _on_wall_color_entry(self, entry: Gtk.Entry) -> None:
         val = entry.get_text().strip()
@@ -729,6 +804,10 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._brush_roof_combo.set_selected(
                     ROOF_MATERIAL_OPTIONS.index(brush.roof_material)
                 )
+            if hasattr(self, "_brush_mat_combo"):
+                pid = brush.fixture_material_preset
+                if pid in self._brush_mat_ids:
+                    self._brush_mat_combo.set_selected(self._brush_mat_ids.index(pid))
         finally:
             self._updating_dropdowns = False
 
@@ -741,13 +820,55 @@ class Viewport3DWidget(Gtk.Overlay):
             return None
         if self._session is None:
             self._session = native_3d.create_native_session()
+            self._registered_textures.clear()
         return self._session
+
+    def register_user_asset_roots(self) -> None:
+        """Register user-imported and `.esk`-embedded fixture roots on the active session."""
+        session = self._ensure_session()
+        if session is None:
+            return
+        user_dir = Path(get_config_dir()) / "assets_3d" / "user"
+        if user_dir.is_dir():
+            session.add_asset_root(str(user_dir))
+        esk_dir = str(getattr(self._canvas, "_esk_user_fixtures_dir", "") or "").strip()
+        if esk_dir and Path(esk_dir).is_dir():
+            session.add_asset_root(esk_dir)
+
+    def _sync_scene_textures(
+        self, session: native_3d.NativeSceneSessionProtocol
+    ) -> None:
+        """Upload RGBA8 pixel payloads for any textures referenced by fixture materials."""
+        for fx in getattr(self._canvas, "fixtures", []):
+            overrides = getattr(fx, "material_overrides", None)
+            if not isinstance(overrides, dict):
+                continue
+            for raw_ov in overrides.values():
+                if not isinstance(raw_ov, dict):
+                    continue
+                resolved, tex_path = resolve_material_override(raw_ov)
+                tex_id = str(resolved.get("texture_id") or "").strip()
+                if not tex_id or not tex_path:
+                    continue
+                if tex_id in self._registered_textures or not Path(tex_path).is_file():
+                    continue
+                try:
+                    w, h, rgba = decode_texture_rgba(tex_path)
+                    session.register_texture_rgba(tex_id, w, h, rgba)
+                    self._registered_textures.add(tex_id)
+                except (OSError, ValueError, RuntimeError) as exc:
+                    warnings.warn(
+                        f"Failed to register 3D texture '{tex_path}': {exc}",
+                        UserWarning,
+                        stacklevel=2,
+                    )
 
     def reset_for_new_project(
         self, view_state: dict[str, object] | None = None
     ) -> None:
         """Reset 3D viewport session, camera, and dollhouse state for a newly loaded plan."""
         self._last_ir = None
+        self._registered_textures.clear()
         self._pending_fit_camera = True
         self._pending_view_state = (
             dict(view_state) if isinstance(view_state, dict) and view_state else {}
@@ -802,6 +923,8 @@ class Viewport3DWidget(Gtk.Overlay):
         session = self._ensure_session()
         if session is None:
             return
+        self.register_user_asset_roots()
+        self._sync_scene_textures(session)
         if prev is None:
             session.load_scene(curr.to_json())
             if self._pending_fit_camera:
@@ -1497,6 +1620,8 @@ class Viewport3DWidget(Gtk.Overlay):
         session = self._ensure_session()
         if session is None:
             raise RuntimeError("Native 3D engine is unavailable")
+        self.register_user_asset_roots()
+        self._sync_scene_textures(session)
         session.load_scene(curr.to_json())
         return session.render_offscreen_rgba(width, height)
 
@@ -1514,6 +1639,8 @@ class Viewport3DWidget(Gtk.Overlay):
         self._dirty = False
         session = self._ensure_session()
         if session is not None:
+            self.register_user_asset_roots()
+            self._sync_scene_textures(session)
             session.load_scene(curr.to_json())
             return session.export_glb(output_path)
         return native_3d.export_scene_glb(curr, output_path)

@@ -8,13 +8,13 @@
 use glam::{Vec2, Vec3};
 
 use crate::materials::{
-    appliance_glass_material, chrome_material, concrete_material, fabric_linen_material,
-    fixture_material, glass_material, hardware_material, light_diffuser_material,
-    porcelain_material, stainless_material, trim_material, upholstery_material,
-    vent_grille_material, wood_furniture_material,
+    appliance_glass_material, chrome_material, concrete_material, countertop_material,
+    electrical_panel_material, fabric_linen_material, fixture_material, glass_material,
+    hardware_material, light_diffuser_material, porcelain_material, stainless_material,
+    trim_material, upholstery_material, vent_grille_material, wood_furniture_material,
 };
-use crate::mesh::{MaterialDef, MeshBuilder, MeshPart, PartFlags};
-use crate::scene_ir::FixtureIR;
+use crate::mesh::{MaterialDef, MaterialStyle, MeshBuilder, MeshPart, PartFlags};
+use crate::scene_ir::{apply_fixture_material_overrides, FixtureIR};
 use crate::sinks::{kitchen_sink_specs, push_recessed_basin, push_sink_bowl};
 
 fn is_ceiling_mounted(symbol_type: &str) -> bool {
@@ -71,76 +71,19 @@ impl PartBag {
             is_roof_or_ceiling: is_ceiling_mounted(&fx.symbol_type),
             is_wall: false,
         };
-        if let Some(p) = self.primary.into_part(
-            &fx.id,
-            "fixture",
-            &fx.level_id,
-            "Body",
-            flags,
-            self.primary_mat,
-        ) {
-            parts.push(p);
-        }
-        if let Some(p) = self.accent.into_part(
-            &fx.id,
-            "fixture",
-            &fx.level_id,
-            "Trim",
-            flags,
-            self.accent_mat,
-        ) {
-            parts.push(p);
-        }
-        if let Some(p) = self.metal.into_part(
-            &fx.id,
-            "fixture",
-            &fx.level_id,
-            "Hardware",
-            flags,
-            self.metal_mat,
-        ) {
-            parts.push(p);
-        }
-        if let Some(p) = self.dark_glass.into_part(
-            &fx.id,
-            "fixture",
-            &fx.level_id,
-            "DarkGlass",
-            flags,
-            appliance_glass_material(),
-        ) {
-            parts.push(p);
-        }
-        if let Some(p) = self.clear_glass.into_part(
-            &fx.id,
-            "fixture",
-            &fx.level_id,
-            "Glass",
-            flags,
-            glass_material(),
-        ) {
-            parts.push(p);
-        }
-        if let Some(p) = self.soft.into_part(
-            &fx.id,
-            "fixture",
-            &fx.level_id,
-            "Soft",
-            flags,
-            self.soft_mat,
-        ) {
-            parts.push(p);
-        }
-        if let Some(p) = self.luminous.into_part(
-            &fx.id,
-            "fixture",
-            &fx.level_id,
-            "Diffuser",
-            flags,
-            self.luminous_mat,
-        ) {
-            parts.push(p);
-        }
+        let mut push_slot = |mb: MeshBuilder, sub_part: &str, mut mat: MaterialDef| {
+            apply_fixture_material_overrides(fx, sub_part, &mut mat);
+            if let Some(p) = mb.into_part(&fx.id, "fixture", &fx.level_id, sub_part, flags, mat) {
+                parts.push(p);
+            }
+        };
+        push_slot(self.primary, "Body", self.primary_mat);
+        push_slot(self.accent, "Trim", self.accent_mat);
+        push_slot(self.metal, "Hardware", self.metal_mat);
+        push_slot(self.dark_glass, "DarkGlass", appliance_glass_material());
+        push_slot(self.clear_glass, "Glass", glass_material());
+        push_slot(self.soft, "Soft", self.soft_mat);
+        push_slot(self.luminous, "Diffuser", self.luminous_mat);
     }
 }
 
@@ -230,6 +173,28 @@ pub fn emit_procedural_fixture(fx: &FixtureIR, parts: &mut Vec<MeshPart>) {
         "desk" => build_desk(&mut bag, fx, origin, rot, w, d, h),
         "office_chair" => build_office_chair(&mut bag, fx, origin, rot, w, d, h),
         "bookshelf" => build_bookshelf(&mut bag, fx, origin, rot, w, d, h),
+        "floating_vanity" => build_floating_vanity(&mut bag, fx, origin, rot, w, d, h),
+        "linen_tower" => build_linen_tower(&mut bag, fx, origin, rot, w, d, h),
+        "upper_glass_cabinet" => build_upper_glass_cabinet(&mut bag, fx, origin, rot, w, d, h),
+        "island_waterfall" => build_island_waterfall(&mut bag, fx, origin, rot, w, d, h),
+        "dining_table_oval" | "conference_table" => {
+            build_oval_table(&mut bag, fx, origin, rot, w, d, h)
+        }
+        "desk_l_shaped" => build_desk_l_shaped(&mut bag, fx, origin, rot, w, d, h),
+        "console_table" | "media_credenza" => {
+            build_console_or_credenza(&mut bag, fx, origin, rot, w, d, h, sym == "console_table")
+        }
+        "wall_tv_flat" => build_wall_tv_flat(&mut bag, fx, origin, rot, w, d, h),
+        "fireplace_mantel" => build_fireplace_mantel(&mut bag, fx, origin, rot, w, d, h),
+        "area_rug_rect" | "area_rug_round" => {
+            build_area_rug(&mut bag, fx, origin, rot, w, d, h, sym == "area_rug_round")
+        }
+        "closet_rod_shelf" => build_closet_rod_shelf(&mut bag, fx, origin, rot, w, d, h),
+        "garage_storage_rack" | "workbench" => {
+            build_rack_or_bench(&mut bag, fx, origin, rot, w, d, h, sym == "workbench")
+        }
+        "pool_table" => build_pool_table(&mut bag, fx, origin, rot, w, d, h),
+        "filing_cabinet" => build_filing_cabinet(&mut bag, fx, origin, rot, w, d, h),
         _ => {
             bag.primary.push_beveled_box(
                 origin,
@@ -1709,6 +1674,756 @@ fn build_exhaust_fan(
             rot,
             Vec3::new(0.0, sy, slat_z),
             Vec3::new(inner_w, slat_d, slat_h),
+        );
+    }
+}
+
+fn build_floating_vanity(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.primary_mat = wood_furniture_material(fx.fill_color);
+    bag.accent_mat = countertop_material(&fx.countertop_material, fx.countertop_color);
+    bag.soft_mat = porcelain_material(None);
+    let ct_t = fx.countertop_thickness_m.max(0.025) as f32;
+    let body_h = (h - ct_t).max(0.20);
+    bag.primary.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, body_h * 0.5),
+        Vec3::new(w, d, body_h),
+        0.008,
+    );
+    bag.accent.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, -0.01, body_h + ct_t * 0.5),
+        Vec3::new(w + 0.02, d + 0.02, ct_t),
+        0.005,
+    );
+    let cols = if w > 1.15 { 2 } else { 1 };
+    let dw = (w - 0.04) / (cols as f32);
+    for c in 0..cols {
+        let cx = -w * 0.5 + 0.02 + (c as f32 + 0.5) * dw;
+        bag.metal.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(cx, -d * 0.5 - 0.014, body_h * 0.65),
+            Vec3::new((dw * 0.42).min(0.24), 0.016, 0.014),
+        );
+        push_sink_bowl(
+            &mut bag.soft,
+            origin,
+            rot,
+            Vec2::new(cx, 0.0),
+            body_h + ct_t,
+            (dw * 0.55).clamp(0.32, 0.48),
+            (d * 0.56).clamp(0.24, 0.36),
+            0.12,
+        );
+        bag.metal.push_cylinder(
+            origin,
+            rot,
+            Vec3::new(cx, d * 0.30, body_h + ct_t),
+            [0.016, 0.012],
+            0.15,
+            12,
+        );
+    }
+}
+
+fn build_linen_tower(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.primary_mat = wood_furniture_material(fx.fill_color);
+    bag.metal_mat = hardware_material();
+    bag.primary.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, h * 0.5),
+        Vec3::new(w, d, h),
+        0.008,
+    );
+    for row in 0..3 {
+        let rz = 0.25 + (row as f32) * (h * 0.28);
+        bag.primary.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, -d * 0.5 - 0.01, rz),
+            Vec3::new(w - 0.03, 0.018, h * 0.24),
+            0.004,
+        );
+        bag.metal.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(w * 0.28, -d * 0.5 - 0.025, rz),
+            Vec3::new(0.016, 0.016, 0.11),
+        );
+    }
+}
+
+fn build_upper_glass_cabinet(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.primary_mat = fixture_material(&fx.symbol_type, fx.fill_color);
+    bag.metal_mat = hardware_material();
+    // Side/back/top/bottom carcass walls
+    let side_t = 0.022f32;
+    bag.primary.push_oriented_box(
+        origin,
+        rot,
+        Vec3::new(-w * 0.5 + side_t * 0.5, 0.0, h * 0.5),
+        Vec3::new(side_t, d, h),
+    );
+    bag.primary.push_oriented_box(
+        origin,
+        rot,
+        Vec3::new(w * 0.5 - side_t * 0.5, 0.0, h * 0.5),
+        Vec3::new(side_t, d, h),
+    );
+    bag.primary.push_oriented_box(
+        origin,
+        rot,
+        Vec3::new(0.0, d * 0.5 - 0.01, h * 0.5),
+        Vec3::new(w, 0.02, h),
+    );
+    for sz in [0.012, h * 0.5, h - 0.012] {
+        bag.primary.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, sz),
+            Vec3::new(w - 2.0 * side_t, d - 0.02, 0.022),
+        );
+    }
+    // Framed glass doors on front (-Y)
+    let frame = 0.042f32;
+    let door_cols = if w > 0.55 { 2 } else { 1 };
+    let dw = (w - 0.01) / (door_cols as f32);
+    for c in 0..door_cols {
+        let cx = -w * 0.5 + 0.005 + (c as f32 + 0.5) * dw;
+        let fy = -d * 0.5 - 0.008;
+        for sx in [-dw * 0.5 + frame * 0.5, dw * 0.5 - frame * 0.5] {
+            bag.primary.push_oriented_box(
+                origin,
+                rot,
+                Vec3::new(cx + sx, fy, h * 0.5),
+                Vec3::new(frame, 0.018, h - 0.02),
+            );
+        }
+        for sz in [frame * 0.5 + 0.01, h - frame * 0.5 - 0.01] {
+            bag.primary.push_oriented_box(
+                origin,
+                rot,
+                Vec3::new(cx, fy, sz),
+                Vec3::new((dw - 2.0 * frame).max(0.02), 0.018, frame),
+            );
+        }
+        bag.clear_glass.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(cx, fy + 0.002, h * 0.5),
+            Vec3::new(
+                (dw - 2.0 * frame).max(0.02),
+                0.006,
+                (h - 2.0 * frame - 0.02).max(0.05),
+            ),
+        );
+        let px = if c % 2 == 0 { dw * 0.36 } else { -dw * 0.36 };
+        bag.metal.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(cx + px, fy - 0.016, h * 0.18),
+            Vec3::new(0.014, 0.016, 0.09),
+        );
+    }
+}
+
+fn build_island_waterfall(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.primary_mat = fixture_material(&fx.symbol_type, fx.fill_color);
+    bag.accent_mat = countertop_material(&fx.countertop_material, fx.countertop_color);
+    bag.metal_mat = hardware_material();
+    let stone_t = fx.countertop_thickness_m.max(0.038) as f32;
+    let body_w = (w - 2.0 * stone_t).max(0.3);
+    let body_d = (d - 0.28).max(0.45);
+    let body_h = (h - stone_t).max(0.4);
+    // Recessed cabinet box toward +Y leaving seating overhang on -Y
+    let box_cy = (d - body_d) * 0.5 - 0.01;
+    bag.primary.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, box_cy, body_h * 0.5),
+        Vec3::new(body_w, body_d, body_h),
+        0.006,
+    );
+    // Top stone slab + left/right waterfall legs down to z=0
+    bag.accent.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, h - stone_t * 0.5),
+        Vec3::new(w, d, stone_t),
+        0.006,
+    );
+    for sx in [-w * 0.5 + stone_t * 0.5, w * 0.5 - stone_t * 0.5] {
+        bag.accent.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(sx, 0.0, (h - stone_t) * 0.5),
+            Vec3::new(stone_t, d, h - stone_t),
+            0.006,
+        );
+    }
+    let cols = ((body_w / 0.55).round() as usize).clamp(2, 4);
+    let dw = (body_w - 0.04) / (cols as f32);
+    for c in 0..cols {
+        let cx = -body_w * 0.5 + 0.02 + (c as f32 + 0.5) * dw;
+        bag.metal.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(cx, box_cy + body_d * 0.5 + 0.014, body_h * 0.65),
+            Vec3::new((dw * 0.4).min(0.18), 0.015, 0.015),
+        );
+    }
+}
+
+fn build_oval_table(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.primary_mat = wood_furniture_material(fx.fill_color);
+    bag.accent_mat = trim_material();
+    let top_t = 0.042f32;
+    let leg_h = (h - top_t).max(0.2);
+    // Elliptical table top via polygon extrusion + bevel feel
+    let segs = 28usize;
+    let mut ring: Vec<Vec2> = Vec::with_capacity(segs);
+    for i in 0..segs {
+        let a = (i as f32) * std::f32::consts::TAU / (segs as f32);
+        ring.push(Vec2::new(0.5 * w * a.cos(), 0.5 * d * a.sin()));
+    }
+    let (sr, cr) = rot.sin_cos();
+    let world_poly: Vec<[f64; 2]> = ring
+        .into_iter()
+        .map(|p| {
+            [
+                (origin.x + p.x * cr - p.y * sr) as f64,
+                (origin.y + p.x * sr + p.y * cr) as f64,
+            ]
+        })
+        .collect();
+    bag.primary
+        .push_extruded_polygon(&world_poly, &[], origin.z + leg_h, origin.z + h);
+    // Sculptural double pedestal bases
+    let ped_off = if w > d * 1.35 { w * 0.24 } else { 0.0 };
+    if ped_off > 0.05 {
+        for sx in [-ped_off, ped_off] {
+            bag.primary.push_cylinder(
+                origin,
+                rot,
+                Vec3::new(sx, 0.0, 0.04),
+                [0.08, 0.14],
+                leg_h - 0.04,
+                16,
+            );
+            bag.primary.push_cylinder(
+                origin,
+                rot,
+                Vec3::new(sx, 0.0, 0.0),
+                [0.24, 0.18],
+                0.045,
+                16,
+            );
+        }
+    } else {
+        bag.primary.push_cylinder(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, 0.04),
+            [0.10, 0.16],
+            leg_h - 0.04,
+            18,
+        );
+        bag.primary.push_cylinder(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, 0.0),
+            [0.28, 0.20],
+            0.045,
+            18,
+        );
+    }
+}
+
+fn build_desk_l_shaped(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.primary_mat = wood_furniture_material(fx.fill_color);
+    bag.metal_mat = hardware_material();
+    let wing_d = (d * 0.48).clamp(0.50, 0.72);
+    let return_w = (w * 0.40).clamp(0.48, 0.72);
+    let top_t = 0.036f32;
+    // Main rear desktop (+Y) + right return wing (+X)
+    bag.primary.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, d * 0.5 - wing_d * 0.5, h - top_t * 0.5),
+        Vec3::new(w, wing_d, top_t),
+        0.008,
+    );
+    bag.primary.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(w * 0.5 - return_w * 0.5, -wing_d * 0.5, h - top_t * 0.5),
+        Vec3::new(return_w, (d - wing_d).max(0.2), top_t),
+        0.008,
+    );
+    // Support leg frames & pedestal drawer cabinet on return end
+    bag.metal.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(-w * 0.5 + 0.03, d * 0.5 - wing_d * 0.5, (h - top_t) * 0.5),
+        Vec3::new(0.04, wing_d - 0.06, h - top_t),
+        0.004,
+    );
+    bag.primary.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(w * 0.5 - return_w * 0.5, -d * 0.5 + 0.24, (h - top_t) * 0.5),
+        Vec3::new(return_w - 0.04, 0.44, h - top_t),
+        0.008,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_console_or_credenza(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+    open_console: bool,
+) {
+    bag.primary_mat = wood_furniture_material(fx.fill_color);
+    bag.metal_mat = hardware_material();
+    if open_console {
+        let top_t = 0.038f32;
+        bag.primary.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, h - top_t * 0.5),
+            Vec3::new(w, d, top_t),
+            0.008,
+        );
+        bag.primary.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, h * 0.24),
+            Vec3::new(w - 0.06, d - 0.04, 0.025),
+            0.005,
+        );
+        for sx in [-w * 0.5 + 0.035, w * 0.5 - 0.035] {
+            for sy in [-d * 0.5 + 0.035, d * 0.5 - 0.035] {
+                bag.metal.push_cylinder(
+                    origin,
+                    rot,
+                    Vec3::new(sx, sy, 0.0),
+                    [0.018, 0.022],
+                    h - top_t,
+                    10,
+                );
+            }
+        }
+    } else {
+        build_tv_console(bag, fx, origin, rot, w, d, h);
+    }
+}
+
+fn build_wall_tv_flat(
+    bag: &mut PartBag,
+    _fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.metal_mat = MaterialDef {
+        name: "MatteBlack".to_string(),
+        base_color: [0.12, 0.13, 0.15, 1.0],
+        roughness: 0.42,
+        metallic: 0.25,
+        style: MaterialStyle::BrushedMetal,
+        pattern_scale: 1.0,
+        pattern_rotation_deg: 0.0,
+        transparent: false,
+        albedo_texture: None,
+    };
+    let mount_d = (d * 0.40).clamp(0.02, 0.05);
+    let panel_d = (d * 0.55).clamp(0.025, 0.06);
+    // Wall bracket toward +Y
+    bag.metal.push_oriented_box(
+        origin,
+        rot,
+        Vec3::new(0.0, d * 0.5 - mount_d * 0.5, h * 0.5),
+        Vec3::new(w * 0.42, mount_d, h * 0.42),
+    );
+    // Slim bezel frame
+    bag.metal.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, -d * 0.5 + panel_d * 0.5, h * 0.5),
+        Vec3::new(w, panel_d, h),
+        0.006,
+    );
+    // Dark glass screen face
+    bag.dark_glass.push_oriented_box(
+        origin,
+        rot,
+        Vec3::new(0.0, -d * 0.5 - 0.003, h * 0.5 + 0.01),
+        Vec3::new((w - 0.035).max(0.1), 0.008, (h - 0.05).max(0.1)),
+    );
+}
+
+fn build_fireplace_mantel(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.primary_mat = trim_material();
+    if fx.fill_color.is_some() {
+        bag.primary_mat = wood_furniture_material(fx.fill_color);
+    }
+    bag.accent_mat = countertop_material("marble", fx.countertop_color);
+    // Hearth slab
+    let hearth_h = 0.08f32;
+    bag.accent.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, -0.06, hearth_h * 0.5),
+        Vec3::new(w + 0.14, d + 0.14, hearth_h),
+        0.010,
+    );
+    // Surround jambs + header + top mantel shelf
+    let open_w = w * 0.58;
+    let open_h = (h * 0.62).max(0.45);
+    let side_w = (w - open_w) * 0.5;
+    for sx in [-w * 0.5 + side_w * 0.5, w * 0.5 - side_w * 0.5] {
+        bag.primary.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(sx, 0.0, hearth_h + (h - hearth_h) * 0.5),
+            Vec3::new(side_w, d * 0.90, h - hearth_h - 0.06),
+            0.010,
+        );
+    }
+    bag.primary.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(
+            0.0,
+            0.0,
+            hearth_h + open_h + (h - hearth_h - open_h - 0.07) * 0.5,
+        ),
+        Vec3::new(w, d * 0.92, (h - hearth_h - open_h - 0.07).max(0.12)),
+        0.010,
+    );
+    bag.primary.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, -0.03, h - 0.035),
+        Vec3::new(w + 0.10, d + 0.08, 0.07),
+        0.012,
+    );
+    // Firebox cavity + warm embers glow
+    bag.dark_glass.push_oriented_box(
+        origin,
+        rot,
+        Vec3::new(0.0, d * 0.12, hearth_h + open_h * 0.5),
+        Vec3::new(open_w, d * 0.60, open_h),
+    );
+    bag.luminous.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, -0.02, hearth_h + 0.09),
+        Vec3::new(open_w * 0.68, d * 0.30, 0.14),
+        0.03,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_area_rug(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+    round: bool,
+) {
+    bag.primary_mat = upholstery_material(fx.fill_color.or(Some([0.74, 0.70, 0.64])));
+    bag.accent_mat = upholstery_material(Some([0.58, 0.54, 0.49]));
+    let pile_h = h.clamp(0.008, 0.024);
+    if round {
+        let segs = 32usize;
+        let mut ring: Vec<Vec2> = Vec::with_capacity(segs);
+        for i in 0..segs {
+            let a = (i as f32) * std::f32::consts::TAU / (segs as f32);
+            ring.push(Vec2::new(0.5 * w * a.cos(), 0.5 * d * a.sin()));
+        }
+        let (sr, cr) = rot.sin_cos();
+        let world_poly: Vec<[f64; 2]> = ring
+            .into_iter()
+            .map(|p| {
+                [
+                    (origin.x + p.x * cr - p.y * sr) as f64,
+                    (origin.y + p.x * sr + p.y * cr) as f64,
+                ]
+            })
+            .collect();
+        bag.primary
+            .push_extruded_polygon(&world_poly, &[], origin.z, origin.z + pile_h);
+    } else {
+        bag.primary.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, pile_h * 0.5),
+            Vec3::new(w, d, pile_h),
+            0.004,
+        );
+        // Subtle woven border band slightly recessed
+        bag.accent.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, pile_h * 0.5 + 0.001),
+            Vec3::new((w - 0.16).max(0.2), (d - 0.16).max(0.2), pile_h),
+        );
+    }
+}
+
+fn build_closet_rod_shelf(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.primary_mat = trim_material();
+    if fx.fill_color.is_some() {
+        bag.primary_mat = wood_furniture_material(fx.fill_color);
+    }
+    bag.metal_mat = chrome_material();
+    // Top shelf slab mounted against +Y back wall
+    bag.primary.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, h - 0.016),
+        Vec3::new(w, d, 0.032),
+        0.004,
+    );
+    // Chrome hanging rod under shelf
+    bag.metal.push_oriented_box(
+        origin,
+        rot,
+        Vec3::new(0.0, -d * 0.10, h - 0.11),
+        Vec3::new(w - 0.04, 0.026, 0.026),
+    );
+    // Brackets
+    let b_count = ((w / 0.85).ceil() as usize).clamp(2, 5);
+    for i in 0..b_count {
+        let bx = -w * 0.44 + (i as f32) * (w * 0.88 / ((b_count - 1).max(1) as f32));
+        bag.metal.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(bx, d * 0.15, h - 0.09),
+            Vec3::new(0.022, d * 0.65, 0.14),
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_rack_or_bench(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+    is_bench: bool,
+) {
+    bag.metal_mat = hardware_material();
+    bag.primary_mat = wood_furniture_material(fx.fill_color);
+    for sx in [-w * 0.5 + 0.025, w * 0.5 - 0.025] {
+        for sy in [-d * 0.5 + 0.025, d * 0.5 - 0.025] {
+            bag.metal.push_oriented_box(
+                origin,
+                rot,
+                Vec3::new(sx, sy, h * 0.5),
+                Vec3::new(0.04, 0.04, h),
+            );
+        }
+    }
+    if is_bench {
+        bag.primary.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, h - 0.025),
+            Vec3::new(w, d, 0.05),
+            0.006,
+        );
+        bag.primary.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, h * 0.30),
+            Vec3::new(w - 0.06, d - 0.06, 0.026),
+        );
+    } else {
+        for s in 0..5 {
+            let sz = 0.12 + (s as f32) * ((h - 0.18) / 4.0);
+            bag.primary.push_oriented_box(
+                origin,
+                rot,
+                Vec3::new(0.0, 0.0, sz),
+                Vec3::new(w - 0.02, d - 0.02, 0.024),
+            );
+        }
+    }
+}
+
+fn build_pool_table(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.primary_mat = wood_furniture_material(fx.fill_color);
+    bag.accent_mat = upholstery_material(Some([0.14, 0.44, 0.28]));
+    bag.metal_mat = hardware_material();
+    let cabinet_h = 0.24f32;
+    let rail_z = h - 0.04;
+    // Four tapered legs
+    for sx in [-w * 0.42, w * 0.42] {
+        for sy in [-d * 0.38, d * 0.38] {
+            bag.primary.push_beveled_box(
+                origin,
+                rot,
+                Vec3::new(sx, sy, (rail_z - cabinet_h) * 0.5),
+                Vec3::new(0.14, 0.14, (rail_z - cabinet_h).max(0.2)),
+                0.015,
+            );
+        }
+    }
+    // Hardwood apron frame + corner rails
+    bag.primary.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, rail_z - cabinet_h * 0.5),
+        Vec3::new(w, d, cabinet_h),
+        0.018,
+    );
+    // Green baize felt playing bed
+    bag.accent.push_oriented_box(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, h - 0.025),
+        Vec3::new(w - 0.22, d - 0.22, 0.03),
+    );
+    // Brass corner pocket plates
+    for sx in [-w * 0.47, 0.0, w * 0.47] {
+        for sy in [-d * 0.45, d * 0.45] {
+            bag.metal.push_cylinder(
+                origin,
+                rot,
+                Vec3::new(sx, sy, h - 0.01),
+                [0.055, 0.055],
+                0.022,
+                12,
+            );
+        }
+    }
+}
+
+fn build_filing_cabinet(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    bag.primary_mat = electrical_panel_material(fx.fill_color);
+    bag.metal_mat = chrome_material();
+    bag.primary.push_beveled_box(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, h * 0.5),
+        Vec3::new(w, d, h),
+        0.008,
+    );
+    let drawers = if h > 0.95 { 4 } else { 2 };
+    let dh = (h - 0.08) / (drawers as f32);
+    for r in 0..drawers {
+        let dz = 0.04 + (r as f32 + 0.5) * dh;
+        bag.primary.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, -d * 0.5 - 0.008, dz),
+            Vec3::new(w - 0.03, 0.016, dh - 0.014),
+            0.003,
+        );
+        bag.metal.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(0.0, -d * 0.5 - 0.020, dz + dh * 0.14),
+            Vec3::new(w * 0.34, 0.014, 0.014),
         );
     }
 }

@@ -40,6 +40,14 @@ pub enum MaterialStyle {
     CarpetPlush = 15,
     CarpetWeave = 16,
     VinylPlank = 17,
+    WoodFine = 18,
+    FabricWoven = 19,
+    Leather = 20,
+    Marble = 21,
+    Granite = 22,
+    BrushedMetal = 23,
+    Porcelain = 24,
+    Foliage = 25,
 }
 
 impl MaterialStyle {
@@ -67,6 +75,47 @@ impl MaterialStyle {
             MaterialStyle::CarpetPlush => "carpet_plush",
             MaterialStyle::CarpetWeave => "carpet_weave",
             MaterialStyle::VinylPlank => "vinyl_plank",
+            MaterialStyle::WoodFine => "wood_fine",
+            MaterialStyle::FabricWoven => "fabric_woven",
+            MaterialStyle::Leather => "leather",
+            MaterialStyle::Marble => "marble",
+            MaterialStyle::Granite => "granite",
+            MaterialStyle::BrushedMetal => "brushed_metal",
+            MaterialStyle::Porcelain => "porcelain",
+            MaterialStyle::Foliage => "foliage",
+        }
+    }
+
+    /// Parse a style string (e.g. from `SceneIR` overrides or glTF `extras`) case-insensitively.
+    pub fn from_str_lossy(raw: &str) -> Option<Self> {
+        match raw.trim().to_lowercase().replace('-', "_").as_str() {
+            "solid" => Some(Self::Solid),
+            "wood" | "wood_plank" => Some(Self::Wood),
+            "tile" => Some(Self::Tile),
+            "brick" => Some(Self::Brick),
+            "siding" => Some(Self::Siding),
+            "stone" => Some(Self::Stone),
+            "shingle" => Some(Self::Shingle),
+            "glass" => Some(Self::Glass),
+            "concrete" => Some(Self::Concrete),
+            "herringbone" => Some(Self::Herringbone),
+            "chevron" => Some(Self::Chevron),
+            "tile_offset_half" => Some(Self::TileOffsetHalf),
+            "tile_offset_third" => Some(Self::TileOffsetThird),
+            "tile_hex" => Some(Self::TileHex),
+            "tile_basketweave" => Some(Self::TileBasketweave),
+            "carpet_plush" | "carpet_stipple" => Some(Self::CarpetPlush),
+            "carpet_weave" => Some(Self::CarpetWeave),
+            "vinyl_plank" => Some(Self::VinylPlank),
+            "wood_fine" | "wood_furniture" | "primarywood" | "accentwood" => Some(Self::WoodFine),
+            "fabric_woven" | "fabric" | "upholstery" | "linen" => Some(Self::FabricWoven),
+            "leather" => Some(Self::Leather),
+            "marble" => Some(Self::Marble),
+            "granite" | "quartz" | "terrazzo" => Some(Self::Granite),
+            "brushed_metal" | "metal" | "stainless" | "chrome" => Some(Self::BrushedMetal),
+            "porcelain" | "ceramic" => Some(Self::Porcelain),
+            "foliage" | "leaf" | "plant" => Some(Self::Foliage),
+            _ => None,
         }
     }
 }
@@ -114,10 +163,21 @@ pub struct MaterialDef {
     pub pattern_rotation_deg: f32,
     /// True when rendered in the alpha-blended transparent pass.
     pub transparent: bool,
+    /// Optional registered albedo texture key (`TEXTURE1`) for imported raster/PBR materials.
+    pub albedo_texture: Option<String>,
 }
 
 /// Quantized key used when deduplicating materials for `.glb` export.
-pub type MaterialKey = (String, [u16; 4], u16, u16, u32, bool, [i32; 2]);
+pub type MaterialKey = (
+    String,
+    [u16; 4],
+    u16,
+    u16,
+    u32,
+    bool,
+    [i32; 2],
+    Option<String>,
+);
 
 /// Flags classifying mesh part visibility in Dollhouse and X-Ray modes.
 #[derive(Copy, Clone, Debug, Default)]
@@ -148,6 +208,7 @@ impl MaterialDef {
                 (self.pattern_scale * 1000.0).round() as i32,
                 (self.pattern_rotation_deg * 10.0).round() as i32,
             ],
+            self.albedo_texture.clone(),
         )
     }
 }

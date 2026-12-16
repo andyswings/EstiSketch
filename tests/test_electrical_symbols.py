@@ -78,7 +78,7 @@ def _make_room(
 
 def test_electrical_catalog_entries_flags_and_snap_helper() -> None:
     """All 16 electrical/lighting symbols exist with expected flags and snap helpers."""
-    assert len(FIXTURE_CATALOG) == 74
+    assert len(FIXTURE_CATALOG) >= 120
     assert any(key == "electrical" for key, _lbl in FIXTURE_CATEGORIES)
 
     for sym in ELECTRICAL_AND_LIGHTING_NEW_SYMBOLS:

@@ -14,7 +14,6 @@
 
 *Goal: Expand core 1–4 unit residential modeling, architectural/MEP elements, 3D Asset Library Phases A1–A3, local MCP integration, and the native Rust ray-tracing renderer (`estisketch_3d_rt`).*
 
-- [ ] 3D Asset Library Phases A1–A3 (`docs/3d_asset_library_plan.md`: build `tools/asset_pipeline/`, `manifest.json` v2, expand core catalog from 46 to \~120–150 stylized models `< 10 MB`, auto-projected `"polylines"` 2D symbols, and upgrade `Dialogs/fixture_browser.py` with grid/2D/3D previews, tags, Favorites, and Recents).
 - [ ] Add a lightweight local MCP endpoint to EstiSketch for generating rough framing layouts, room additions, or model queries via natural language.
 
 ### Native Rust Ray Tracing Renderer (`estisketch_3d_rt`)
@@ -128,6 +127,11 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Completed Stage 3 — 3D Asset Library Phases A1–A3, Realistic PBR Materials & Editable OBJ/GLB Fixture Import (2026-12-16)**:
+  - Built `tools/asset_pipeline/` generating 87 sculpted Blender 5.3 `.glb` models, 18 new Tier 1 parametric builders in `rust/crates/estisketch_3d_core/src/fixtures.rs`, 147 `manifest.json` v2 entries (3.74 MB total, `< 10 MB`), 128×128 3D thumbnails, and auto-projected `[-0.5, 0.5]` `"polylines"` 2D symbols rendered in `Canvas/render_fixtures.py` with new `decor_plants` and `outdoor_site` categories in `fixtures_catalog.py`.
+  - Upgraded the real-time 3D shader (`rust/crates/estisketch_3d_gl/src/shaders.rs`, `lib.rs`, `estisketch_3d_core/src/mesh.rs`, `materials.rs`) to Cook-Torrance GGX PBR + hemisphere environment reflection, 8 new procedural styles (`WoodFine`, `FabricWoven`, `Leather`, `Marble`, `Granite`, `BrushedMetal`, `Porcelain`, `Foliage`), GPU RGBA8 albedo texture upload (`register_texture_rgba` on `TEXTURE1`), and `src/EstiSketch/material_library.py` (28 built-in presets + external image texture, PBR folder, and `.mtl` library importers via `Dialogs/material_importer.py`).
+  - Implemented editable multi-material `.obj`/`.mtl` and `.glb`/`.gltf` fixture import (`rust/crates/estisketch_3d_core/src/assets.rs`, `Dialogs/asset_import_dialog.py`, `file_menu.py`, `main.py`, `esk_archive.py`, `project_io.py`) with per-slot material preservation, unit/Z-up/rotation controls, `.esk` embedding, `FixtureBrowserDialog` Grid/List + 3D/2D preview + Favorites/Recents (`Dialogs/fixture_browser.py`), `FixturePropertiesWidget` per-part PBR editing + aspect lock (`Dialogs/properties_dock.py`), and 3D Paint Brush per-slot fixture painting & eyedropper sampling (`View3D/editor.py`, `View3D/viewport.py`); verified in `tests/test_asset_library_v2.py` and `tests/test_obj_fixture_import_and_materials.py`.
 
 - [x] **Implemented Wall Cleanup, Auto-Heal & Automatic 2D/3D Wall Join Improvements (3-way T-junctions and complex mixed-thickness joins) (2026-12-16)**:
   - Created headless wall topology analyzer & cleanup/auto-heal engine in `src/EstiSketch/geometry/wall_cleanup.py` (`analyze_wall_topology()`, `cleanup_and_heal_walls()`, `WallCleanupOptions`, `WallCleanupReport`): removes degenerate short stubs (preserving walls with doors/windows), heals near-miss endpoint-to-endpoint gaps (exact line intersections for corners, midpoints for collinear gaps) and near-miss T-junction gaps, merges overlapping/duplicate and contiguous split collinear walls (with direction/finish/height compatibility checks), re-projects hosted openings to exact world coordinates, and respects locked walls and layers.
