@@ -142,6 +142,7 @@
   - Updated `packaging/estisketch.spec` to filter out host-only core C and GLVND/OpenGL libraries (`libc.so.*`, `libm.so.*`, `libGL.so.*`, `libEGL.so.*`, etc.) and ensure `cryptography` collection.
   - Added `parse_elf_required_glibc()`, `check_elf_max_glibc()`, and forbidden host-library checks to `packaging/qa_packaging.py` (enforcing `GLIBC <= 2.35` in `verify_appimage_artifact()`), plus unit/CI regression tests in `tests/test_packaging_qa.py`.
   - Updated `.github/workflows/release.yml` so `build-appimage` builds with `conda-forge` + `sysroot_linux-64=2.28` and `build-deb` builds on `ubuntu-24.04` (avoiding `GLIBC_2.43` from `ubuntu-latest` / 26.04).
+  - Updated `build-snap` in `.github/workflows/release.yml` to run `snapcraft pack --destructive-mode` on `ubuntu-24.04` (matching `base: core24` and avoiding `snapcore/action-build@v1` LXD/apt failures on `ubuntu-latest` / 26.04).
 
 ### Bug Fix: Windows Add-on Error Reporting & Native Platform Compatibility (2026-12-13)
 

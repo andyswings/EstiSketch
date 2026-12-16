@@ -825,3 +825,10 @@ def test_release_workflow_targets_portable_linux_glibc() -> None:
     deb_match = re.search(r"  build-deb:\n(.*?)\n  build-appimage:", rel_text, re.DOTALL)
     assert deb_match is not None
     assert "runs-on: ubuntu-24.04" in deb_match.group(1)
+
+    snap_match = re.search(r"  build-snap:\n(.*?)\n  build-windows:", rel_text, re.DOTALL)
+    assert snap_match is not None
+    snap_block = snap_match.group(1)
+    assert "runs-on: ubuntu-24.04" in snap_block
+    assert "snapcraft pack --destructive-mode" in snap_block
+    assert "snapcore/action-build@v1" not in snap_block

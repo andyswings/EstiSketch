@@ -361,20 +361,36 @@ jobs:
           if-no-files-found: error
 
   build-snap:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: test
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Free disk space for Snapcraft LXD build
+      - name: Free disk space for Snapcraft build
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h
 
+      - name: Install Snapcraft
+        run: |
+          sudo snap install snapcraft --classic
+
       - name: Build Snap package
         id: snapcraft
-        uses: snapcore/action-build@v1
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo /snap/bin/snapcraft pack --destructive-mode
+          SNAP_FILE="$(ls -1 *.snap | head -n 1)"
+          test -f "$SNAP_FILE"
+          sudo chown "$(id -u):$(id -g)" "$SNAP_FILE"
+          echo "snap=$SNAP_FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Dump Snapcraft log on failure
+        if: failure()
+        run: |
+          sudo sh -c 'ls -1t /root/.local/state/snapcraft/log/*.log 2>/dev/null | head -n 1 | xargs -r cat' || true
 
       - name: Verify Snap artifact
         run: |
