@@ -83,6 +83,11 @@ class ParsedRoom:
     room_type: str = ""
     wall_finish: str = "Paint"
     ceiling_type: str = "flat"
+    ceiling_drop: float = 12.0  # inches
+    vault_pitch: float = 4.0  # /12
+    vault_direction: str = "auto"
+    vault_flat_peak: float = 0.0  # inches
+    tray_border_width: float = 24.0  # inches
 
 
 @dataclass
@@ -646,6 +651,13 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                     ceiling_type=(
                         (_elem_text(room_el, "CeilingType", "flat") or "flat").strip().lower()
                     ),
+                    ceiling_drop=max(0.0, _elem_float(room_el, "CeilingDrop", 12.0)),
+                    vault_pitch=max(0.5, _elem_float(room_el, "VaultPitch", 4.0)),
+                    vault_direction=(
+                        (_elem_text(room_el, "VaultDirection", "auto") or "auto").strip().lower()
+                    ),
+                    vault_flat_peak=max(0.0, _elem_float(room_el, "VaultFlatPeak", 0.0)),
+                    tray_border_width=max(1.0, _elem_float(room_el, "TrayBorderWidth", 24.0)),
                 )
             )
 
@@ -1191,6 +1203,17 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 ceiling_type=(
                     _coerce_str(getattr(room, "ceiling_type", "flat"), "flat") or "flat"
                 ).strip().lower(),
+                ceiling_drop=max(0.0, _coerce_float(getattr(room, "ceiling_drop", 12.0), 12.0)),
+                vault_pitch=max(0.5, _coerce_float(getattr(room, "vault_pitch", 4.0), 4.0)),
+                vault_direction=(
+                    _coerce_str(getattr(room, "vault_direction", "auto"), "auto") or "auto"
+                ).strip().lower(),
+                vault_flat_peak=max(
+                    0.0, _coerce_float(getattr(room, "vault_flat_peak", 0.0), 0.0)
+                ),
+                tray_border_width=max(
+                    1.0, _coerce_float(getattr(room, "tray_border_width", 24.0), 24.0)
+                ),
             )
         )
 

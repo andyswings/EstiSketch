@@ -7,6 +7,11 @@ import math
 from typing import Protocol, TypeVar
 
 from ..components import is_ground_floor_level
+from ..geometry.ceilings import (
+    compute_tray_inner_polygon,
+    effective_dropped_height,
+    normalize_ceiling_type,
+)
 from .parsed import (
     INCH_TO_M,
     ParsedFixture,
@@ -62,6 +67,7 @@ from .solvers import (
     solve_project_roofs_3d,
     solve_column_roof_top_z,
     solve_room_ceiling_facets_3d,
+    solve_room_ceiling_gable_walls_3d,
     tessellate_curved_wall_points,
 )
 
@@ -460,8 +466,9 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             for cut in room_cuts
             if cut.cuts_ceiling
         ]
+        ctype = normalize_ceiling_type(room.ceiling_type)
         ceiling_facets_m: list[list[Point3D]] = []
-        if room.ceiling_type != "none" and (room.ceiling_type == "cathedral" or not ceiling_holes_m):
+        if ctype not in ("none", "tray") and (ctype in ("cathedral", "vaulted") or not ceiling_holes_m):
             ceil_polys_in = solve_room_ceiling_facets_3d(room, lvl.elevation, solved_roofs)
             for poly_in in ceil_polys_in:
                 poly_m: list[Point3D] = []
@@ -469,6 +476,15 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                     xm, ym = inches_to_blender_xy(x_in, y_in, cx, cy)
                     poly_m.append((xm, ym, z_in * INCH_TO_M))
                 ceiling_facets_m.append(poly_m)
+
+        ceiling_gable_walls_m: list[list[Point3D]] = []
+        if ctype == "vaulted" and ceiling_facets_m:
+            for gpoly_in in solve_room_ceiling_gable_walls_3d(room, lvl.elevation, solved_roofs):
+                gpoly_m: list[Point3D] = []
+                for x_in, y_in, z_in in gpoly_in:
+                    xm, ym = inches_to_blender_xy(x_in, y_in, cx, cy)
+                    gpoly_m.append((xm, ym, z_in * INCH_TO_M))
+                ceiling_gable_walls_m.append(gpoly_m)
 
         guardrail_paths_m: list[list[Point3D]] = []
         guardrail_h_in = 36.0
@@ -501,11 +517,22 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 bx_m, by_m = inches_to_blender_xy(b_in[0], b_in[1], cx, cy)
                 guardrail_paths_m.append([(ax_m, ay_m, z_floor_m), (bx_m, by_m, z_floor_m)])
 
-        ceiling_z_m = (
-            lvl.elevation * INCH_TO_M
-            if room.ceiling_type == "none"
-            else (lvl.elevation + room.height) * INCH_TO_M
-        )
+        ceiling_slab_top_m = 0.0
+        ceiling_tray_inner_m: list[Point2D] = []
+        if ctype == "none":
+            ceiling_z_m = lvl.elevation * INCH_TO_M
+        elif ctype in ("dropped", "tray"):
+            z_drop_in = effective_dropped_height(room.height, room.ceiling_drop)
+            ceiling_z_m = (lvl.elevation + z_drop_in) * INCH_TO_M
+            ceiling_slab_top_m = (lvl.elevation + room.height) * INCH_TO_M
+            if ctype == "tray":
+                inner_in = compute_tray_inner_polygon(room.points, room.tray_border_width)
+                ceiling_tray_inner_m = [
+                    inches_to_blender_xy(x, y, cx, cy) for x, y in inner_in
+                ]
+        else:
+            ceiling_z_m = (lvl.elevation + room.height) * INCH_TO_M
+
         thick_in = room.slab_thickness if room.is_slab else lvl.floor_thickness
         rooms_ir.append(
             RoomIR(
@@ -524,6 +551,9 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 pattern_scale=room.pattern_scale,
                 guardrail_paths_m=guardrail_paths_m,
                 guardrail_height_m=guardrail_h_in * INCH_TO_M,
+                ceiling_slab_top_m=ceiling_slab_top_m,
+                ceiling_tray_inner_m=ceiling_tray_inner_m,
+                ceiling_gable_walls_m=ceiling_gable_walls_m,
             )
         )
 

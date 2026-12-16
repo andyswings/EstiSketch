@@ -735,6 +735,25 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
                 ceil_mb.push_quad(bot[i], bot[j], top[j], top[i]);
             }
         }
+        for wall_poly in &room.ceiling_gable_walls_m {
+            if wall_poly.len() < 3 {
+                continue;
+            }
+            let wpts: Vec<Vec3> = wall_poly
+                .iter()
+                .map(|p| Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32))
+                .collect();
+            for i in 1..(wpts.len() - 1) {
+                let a = wpts[0];
+                let b = wpts[i];
+                let c = wpts[i + 1];
+                let uva = [a.x + a.y, a.z];
+                let uvb = [b.x + b.y, b.z];
+                let uvc = [c.x + c.y, c.z];
+                ceil_mb.push_tri(a, b, c, [uva, uvb, uvc]);
+                ceil_mb.push_tri(a, c, b, [uva, uvc, uvb]);
+            }
+        }
         if let Some(p) = ceil_mb.into_part(
             &room.id,
             "room",
@@ -754,7 +773,26 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
     let z_ceil = room.ceiling_z_m as f32;
     if z_ceil > z_top + 0.1 {
         let mut ceil_mb = MeshBuilder::new();
-        ceil_mb.push_extruded_polygon(&room.outer_m, &room.ceiling_holes_m, z_ceil, z_ceil + 0.05);
+        let z_slab_top = (room.ceiling_slab_top_m as f32).max(z_ceil);
+        let ceil_cap_top = z_slab_top + 0.05;
+        if room.ceiling_tray_inner_m.len() >= 3 && z_slab_top > z_ceil + 0.02 {
+            let mut ring_holes = room.ceiling_holes_m.clone();
+            ring_holes.push(room.ceiling_tray_inner_m.clone());
+            ceil_mb.push_extruded_polygon(&room.outer_m, &ring_holes, z_ceil, ceil_cap_top);
+            ceil_mb.push_extruded_polygon(
+                &room.ceiling_tray_inner_m,
+                &room.ceiling_holes_m,
+                z_slab_top,
+                ceil_cap_top,
+            );
+        } else {
+            ceil_mb.push_extruded_polygon(
+                &room.outer_m,
+                &room.ceiling_holes_m,
+                z_ceil,
+                ceil_cap_top,
+            );
+        }
         if let Some(p) = ceil_mb.into_part(
             &room.id,
             "room",
@@ -1676,6 +1714,9 @@ mod tests {
                 pattern_scale: 1.0,
                 guardrail_paths_m: vec![],
                 guardrail_height_m: 0.9144,
+                ceiling_slab_top_m: 0.0,
+                ceiling_tray_inner_m: vec![],
+                ceiling_gable_walls_m: vec![],
             }],
             roofs: vec![RoofIR {
                 id: "roof_1".into(),
@@ -2606,6 +2647,9 @@ mod tests {
                 pattern_scale: 1.0,
                 guardrail_paths_m: vec![],
                 guardrail_height_m: 0.9144,
+                ceiling_slab_top_m: 0.0,
+                ceiling_tray_inner_m: vec![],
+                ceiling_gable_walls_m: vec![],
             }],
             roofs: vec![],
             footers: vec![],
@@ -3171,5 +3215,140 @@ mod tests {
             .expect("should hit beam_cant from below");
         assert_eq!(hit.entity_id, "beam_cant");
         assert_eq!(hit.entity_kind, "beam");
+    }
+
+    #[test]
+    fn emits_dropped_tray_and_vaulted_room_ceilings() {
+        let mut scene = rich_scene();
+        scene.walls.clear();
+        scene.openings.clear();
+        scene.roofs.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.stairs.clear();
+        scene.fixtures.clear();
+        scene.columns.clear();
+        scene.beams.clear();
+        scene.rooms = vec![
+            RoomIR {
+                id: "rm_dropped".into(),
+                level_id: "lvl_1".into(),
+                name: "Dropped".into(),
+                outer_m: vec![[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]],
+                floor_holes_m: vec![],
+                ceiling_holes_m: vec![],
+                ceiling_facets_m: vec![],
+                z_top_m: 0.0,
+                thickness_m: 0.254,
+                ceiling_z_m: 2.1336,
+                floor_pattern: "none".into(),
+                pattern_rotation_deg: 0.0,
+                pattern_scale: 1.0,
+                guardrail_paths_m: vec![],
+                guardrail_height_m: 0.9144,
+                ceiling_slab_top_m: 2.4384,
+                ceiling_tray_inner_m: vec![],
+                ceiling_gable_walls_m: vec![],
+            },
+            RoomIR {
+                id: "rm_tray".into(),
+                level_id: "lvl_1".into(),
+                name: "Tray".into(),
+                outer_m: vec![[3.0, -2.0], [7.0, -2.0], [7.0, 2.0], [3.0, 2.0]],
+                floor_holes_m: vec![],
+                ceiling_holes_m: vec![],
+                ceiling_facets_m: vec![],
+                z_top_m: 0.0,
+                thickness_m: 0.254,
+                ceiling_z_m: 2.1336,
+                floor_pattern: "none".into(),
+                pattern_rotation_deg: 0.0,
+                pattern_scale: 1.0,
+                guardrail_paths_m: vec![],
+                guardrail_height_m: 0.9144,
+                ceiling_slab_top_m: 2.4384,
+                ceiling_tray_inner_m: vec![[3.6, -1.4], [6.4, -1.4], [6.4, 1.4], [3.6, 1.4]],
+                ceiling_gable_walls_m: vec![],
+            },
+            RoomIR {
+                id: "rm_vault".into(),
+                level_id: "lvl_1".into(),
+                name: "Vault".into(),
+                outer_m: vec![[-7.0, -2.0], [-3.0, -2.0], [-3.0, 2.0], [-7.0, 2.0]],
+                floor_holes_m: vec![],
+                ceiling_holes_m: vec![],
+                ceiling_facets_m: vec![
+                    vec![
+                        [-7.0, -2.0, 2.4384],
+                        [-3.0, -2.0, 2.4384],
+                        [-3.0, 0.0, 3.1],
+                        [-7.0, 0.0, 3.1],
+                    ],
+                    vec![
+                        [-7.0, 0.0, 3.1],
+                        [-3.0, 0.0, 3.1],
+                        [-3.0, 2.0, 2.4384],
+                        [-7.0, 2.0, 2.4384],
+                    ],
+                ],
+                z_top_m: 0.0,
+                thickness_m: 0.254,
+                ceiling_z_m: 2.4384,
+                floor_pattern: "none".into(),
+                pattern_rotation_deg: 0.0,
+                pattern_scale: 1.0,
+                guardrail_paths_m: vec![],
+                guardrail_height_m: 0.9144,
+                ceiling_slab_top_m: 0.0,
+                ceiling_tray_inner_m: vec![],
+                ceiling_gable_walls_m: vec![
+                    vec![[-7.0, -2.0, 2.4384], [-7.0, 2.0, 2.4384], [-7.0, 0.0, 3.1]],
+                    vec![[-3.0, -2.0, 2.4384], [-3.0, 2.0, 2.4384], [-3.0, 0.0, 3.1]],
+                ],
+            },
+        ];
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
+        let built = build_scene_mesh(&state);
+
+        let drop_ceil = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "rm_dropped" && p.sub_part == "Ceiling")
+            .expect("dropped ceiling");
+        let drop_min_z = drop_ceil
+            .vertices
+            .iter()
+            .map(|v| v.pos[2])
+            .fold(f32::INFINITY, f32::min);
+        let drop_max_z = drop_ceil
+            .vertices
+            .iter()
+            .map(|v| v.pos[2])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!((drop_min_z - 2.1336).abs() < 1e-3);
+        assert!((drop_max_z - (2.4384 + 0.05)).abs() < 1e-3);
+
+        let tray_ceil = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "rm_tray" && p.sub_part == "Ceiling")
+            .expect("tray ceiling");
+        assert!(tray_ceil
+            .vertices
+            .iter()
+            .any(|v| (v.pos[2] - 2.1336).abs() < 1e-3));
+        assert!(tray_ceil
+            .vertices
+            .iter()
+            .any(|v| (v.pos[2] - 2.4384).abs() < 1e-3));
+
+        let vault_ceil = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "rm_vault" && p.sub_part == "Ceiling")
+            .expect("vault ceiling");
+        assert!(vault_ceil.indices.len() >= 18);
     }
 }

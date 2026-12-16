@@ -29,6 +29,7 @@ from .components import (
     Window,
 )
 from . import esk_archive
+from .geometry.ceilings import normalize_ceiling_type, normalize_vault_direction
 from .geometry.room_holes import sync_stair_holes
 from .roof_components import Roof, RoofEdge, RoofLine
 
@@ -266,6 +267,21 @@ def build_project_xml_tree(
         ET.SubElement(room_elem, "Height").text = str(room.height)
         ET.SubElement(room_elem, "CeilingType").text = (
             getattr(room, "ceiling_type", "flat") or "flat"
+        )
+        ET.SubElement(room_elem, "CeilingDrop").text = str(
+            float(getattr(room, "ceiling_drop", 12.0))
+        )
+        ET.SubElement(room_elem, "VaultPitch").text = str(
+            float(getattr(room, "vault_pitch", 4.0))
+        )
+        ET.SubElement(room_elem, "VaultDirection").text = (
+            getattr(room, "vault_direction", "auto") or "auto"
+        )
+        ET.SubElement(room_elem, "VaultFlatPeak").text = str(
+            float(getattr(room, "vault_flat_peak", 0.0))
+        )
+        ET.SubElement(room_elem, "TrayBorderWidth").text = str(
+            float(getattr(room, "tray_border_width", 24.0))
         )
         ET.SubElement(room_elem, "FloorType").text = room.floor_type
         ET.SubElement(room_elem, "FloorPattern").text = getattr(room, "floor_pattern", "none")
@@ -1177,8 +1193,14 @@ def load_project_xml_root(
                 or _get_elem_text(room_elem, "Identifier", "")
             )
             room = Room(points, height, identifier=room_id)
-            raw_ceil = (_get_elem_text(room_elem, "CeilingType", "flat") or "flat").strip().lower()
-            room.ceiling_type = raw_ceil if raw_ceil in ("flat", "cathedral") else "flat"
+            room.ceiling_type = normalize_ceiling_type(_get_elem_text(room_elem, "CeilingType", "flat"))
+            room.ceiling_drop = max(0.0, _get_elem_float(room_elem, "CeilingDrop", 12.0))
+            room.vault_pitch = max(0.5, _get_elem_float(room_elem, "VaultPitch", 4.0))
+            room.vault_direction = normalize_vault_direction(
+                _get_elem_text(room_elem, "VaultDirection", "auto")
+            )
+            room.vault_flat_peak = max(0.0, _get_elem_float(room_elem, "VaultFlatPeak", 0.0))
+            room.tray_border_width = max(1.0, _get_elem_float(room_elem, "TrayBorderWidth", 24.0))
             room.floor_type = _get_elem_text(room_elem, "FloorType", "Hardwood")
             room.floor_pattern = _get_elem_text(room_elem, "FloorPattern", "none") or "none"
             room.pattern_rotation = _get_elem_float(room_elem, "PatternRotation", 0.0) % 360.0

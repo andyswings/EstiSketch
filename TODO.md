@@ -14,10 +14,11 @@
 
 *Goal: Expand core 1–4 unit residential modeling, architectural/MEP elements, 3D Asset Library Phases A1–A3, local MCP integration, and the native Rust ray-tracing renderer (`estisketch_3d_rt`).*
 
+- [ ] Add support for metric measurements (including meters, centimeters, and millimeters) in addition to imperial (feet and inches). Users should be able to switch between metric and imperial units in the settings menu (Settings > Units).
 - [ ] Light Multi-Family Mode (1–4 units: duplexes, triplexes, quadplexes with unit tagging and mirrored/linked unit layouts in core 2D/3D/plugin API).
 - [x] Columns/Posts (rectangular, round, square) (Select an edge of a room and specify approximate spacing or number of posts/columns to auto-draw with even spacing; each post remains independently editable for location/size, plus constraints such as centering two posts on a door so moving one or the door moves the other automatically).
 - [x] Beams (load bearing, decorative, cantilever, etc.; specify material and dimensions in 2D/3D).
-- [ ] Ceiling types (per-room dropped, vaulted, cathedral 3D geometry & UI; `cathedral` and angled walls already exist).
+- [x] Ceiling types (per-room dropped, vaulted, cathedral 3D geometry & UI; `cathedral` and angled walls already exist).
 - [ ] Railings/Guardrails (standalone deck, porch, and balcony guardrails; all stair railings in 2D/3D already complete).
 - [ ] Electrical symbols (outlets, switches, lights, panels).
 - [ ] HVAC registers & controls (supply vents, returns, thermostats; major units `water_heater`, `furnace`, `air_conditioner` already exist).
@@ -115,10 +116,12 @@
 
 *Goal: Foundational performance, code-compliance, and platform upgrades.*
 
+- [ ] Add support for brick and block walls. Should be able to do takeoffs for these 
 - [ ] Benchmark critical paths and selectively migrate hot 2D geometry, snapping, and file I/O paths to Rust.
 - [ ] Expanded IRC/IBC code compliance checking (11 architectural layout checks already complete in `geometry/design_checks.py`).
 - [ ] Artificial interior 3D lighting (sun position, north azimuth, PCF shadows, and SSAO already complete).
 - [ ] Advanced roof join tools.
+- [ ] Built-in Excel (`.xlsx`) workbook preview & light editor in `estisketch-pro` (multi-tab worksheet preview with live formulas, column/sheet visibility toggles, and inline cell adjustments prior to export).
 - [ ] Native macOS Apple Developer signing & notarization (native `.pkg` packaging & CI builds complete; signing/notarization contingent on Apple Developer enrollment).
 
 ## ⚪ Deferred / Out-of-Scope (Beyond v1.x 1–4 Unit Residential Guardrail)
@@ -136,6 +139,14 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+### Stage 3 Feature: Per-Room Ceiling Types (`dropped`, `vaulted`, `tray`, `cathedral`, `flat`, `none`) (2026-12-16)
+
+- [x] **Added configurable per-room Ceiling Types across 2D plan view, Properties Dock UI, XML persistence, SceneIR, and Rust 3D meshing**:
+  - Added `CEILING_TYPES`, `VAULT_DIRECTIONS`, and backwards-compatible room ceiling fields (`ceiling_drop`, `vault_pitch`, `vault_direction`, `vault_flat_peak`, `tray_border_width`) on `Room` in `src/EstiSketch/components.py` and headless ceiling geometry helpers (`compute_vaulted_ceiling_facets_3d`, `compute_tray_inner_polygon`, `compute_2d_ceiling_overlay`, `effective_dropped_height`) in `src/EstiSketch/geometry/ceilings.py`.
+  - Rendered architectural 2D dashed ridge, tray border step, and dropped-soffit indicators in `src/EstiSketch/Canvas/wall_room_renderer.py`, added contextual drop/tray/vault controls and live summary readouts in `src/EstiSketch/Dialogs/properties_dock.py`, and fixed/expanded XML save & load in `src/EstiSketch/project_io.py` so all six ceiling types (including `"none"`) persist cleanly.
+  - Extended `ParsedRoom`, `RoomIR`, `solve_room_ceiling_facets_3d`, `solve_room_ceiling_gable_walls_3d`, `solve_column_roof_top_z`, and `rust/crates/estisketch_3d_core/src/{scene_ir.rs,mesher.rs}` to generate 3D lowered dropped-ceiling bulkheads, stepped coffered/tray ceilings, and double-sided gable-sealed vaulted ceilings (`tests/test_ceilings.py`).
+- [x] **Added Stage 7 roadmap item for a built-in Excel (`.xlsx`) workbook preview & light editor in `estisketch-pro`** in `TODO.md`.
 
 ### Bug Fix: Column Slab Seating & Automatic Roof-Bearing Height Fit (2026-12-16)
 

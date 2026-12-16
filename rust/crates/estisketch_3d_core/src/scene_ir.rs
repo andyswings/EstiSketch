@@ -132,6 +132,12 @@ pub struct RoomIR {
     pub guardrail_paths_m: Vec<Vec<Point3D>>,
     #[serde(default = "default_guardrail_height_m")]
     pub guardrail_height_m: f64,
+    #[serde(default)]
+    pub ceiling_slab_top_m: f64,
+    #[serde(default)]
+    pub ceiling_tray_inner_m: Vec<Point2D>,
+    #[serde(default)]
+    pub ceiling_gable_walls_m: Vec<Vec<Point3D>>,
 }
 
 fn default_one() -> f64 {

@@ -137,6 +137,9 @@ class RoomIR:
     pattern_scale: float = 1.0
     guardrail_paths_m: list[list[Point3D]] = field(default_factory=list)
     guardrail_height_m: float = 0.9144
+    ceiling_slab_top_m: float = 0.0
+    ceiling_tray_inner_m: list[Point2D] = field(default_factory=list)
+    ceiling_gable_walls_m: list[list[Point3D]] = field(default_factory=list)
 
 
 @dataclass

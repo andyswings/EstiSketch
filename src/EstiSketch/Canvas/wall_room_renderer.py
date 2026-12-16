@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import cairo
 from ..components import is_layer_on_ground_floor
+from ..geometry.ceilings import compute_2d_ceiling_overlay
 from ..geometry.room_holes import sync_stair_holes
 from ..geometry.room_summary import format_room_tag_lines, polygon_label_anchor
 from ..geometry.wall_joins import (
@@ -678,7 +679,27 @@ def draw_rooms(self, cr, zoom_transform):
                     cr.line_to(offset + (max_y - min_y) + 2 * spacing, max_y + spacing)
                 cr.stroke()
                 cr.restore()
-            
+
+            # Architectural 2D ceiling indicator (vault ridge, tray step, or dropped perimeter)
+            ceil_segs, ceil_poly = compute_2d_ceiling_overlay(room)
+            if ceil_segs or len(ceil_poly) >= 3:
+                cr.save()
+                try:
+                    inv_z = 1.0 / max(0.05, float(zoom_transform or 1.0))
+                    cr.set_source_rgba(0.28, 0.34, 0.44, opacity * 0.60)
+                    cr.set_line_width(
+                        resolve_stroke_width(self, "rooms", 0.5, zoom_transform, factor=0.65)
+                    )
+                    cr.set_dash([6.0 * inv_z, 4.0 * inv_z])
+                    for p0, p1 in ceil_segs:
+                        cr.move_to(p0[0], p0[1])
+                        cr.line_to(p1[0], p1[1])
+                    if len(ceil_poly) >= 3:
+                        _poly_path(cr, ceil_poly)
+                    cr.stroke()
+                finally:
+                    cr.restore()
+
             cr.restore()
 
     if self.tool_mode == "draw_rooms" and self.current_room_points:

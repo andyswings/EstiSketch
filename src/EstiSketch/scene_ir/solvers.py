@@ -12,6 +12,11 @@ from typing import Sequence
 
 from ..geometry.arc_wall import arc_wall_params, normalize_signed_angle
 from ..geometry.beams import point_in_beam
+from ..geometry.ceilings import (
+    compute_vaulted_ceiling_facets_3d,
+    effective_dropped_height,
+    normalize_ceiling_type,
+)
 from ..geometry.room_holes import (
     clip_polygon_convex,
     is_convex_polygon,
@@ -1953,6 +1958,22 @@ def _clip_convex_by_plane_z(
     return _clean_polygon_pts(out, tol=0.05)
 
 
+def _clamp_z_under_roofs(
+    x: float,
+    y: float,
+    z_in: float,
+    level_roof_planes: list[tuple[list[Point2D], tuple[float, float, float]]],
+) -> float:
+    """Clamp ceiling Z at ``(x, y)`` cleanly below any overlying roof plane."""
+    best = z_in
+    for f_poly, (a, b, c) in level_roof_planes:
+        if _facet_contains_2d(x, y, f_poly, tol_in=1.0):
+            z_roof = a * x + b * y + c - 0.5
+            if z_roof < best:
+                best = z_roof
+    return best
+
+
 def solve_room_ceiling_facets_3d(
     room: ParsedRoom,
     level_elevation: float,
@@ -1960,14 +1981,42 @@ def solve_room_ceiling_facets_3d(
 ) -> list[list[Point3D]]:
     """Compute pitched or roof-clipped 3D ceiling facet polygons (inches) for ``room``.
 
-    Returns an empty list when ``room`` should render as a standard flat horizontal
-    ceiling (no cathedral flag and ``level_elevation + room.height`` stays clear below
-    all overlying roof facets on the same level).
+    Supports ``"vaulted"`` (self-pitched interior vault with optional flat peak strip),
+    ``"cathedral"`` (following overlying roof slopes), and roof-clipped ``"flat"`` /
+    ``"dropped"`` ceilings. Returns ``[]`` for ``"none"``, ``"tray"``, and unclipped
+    flat/dropped ceilings (rendered as horizontal slabs by the 3D mesher).
     """
-    if room.ceiling_type == "none":
+    ctype = normalize_ceiling_type(room.ceiling_type)
+    if ctype in ("none", "tray"):
         return []
+
     level_roofs = [sr for sr in solved_roofs if sr.level_id == room.level_id and sr.facets]
-    if not level_roofs:
+    roof_planes: list[tuple[list[Point2D], tuple[float, float, float]]] = []
+    for sr in level_roofs:
+        for facet in sr.facets:
+            plane = _facet_plane_equation(facet.vertices_3d)
+            if plane is None:
+                continue
+            f_2d = _clean_polygon_pts([(v[0], v[1]) for v in facet.vertices_3d], tol=0.25)
+            if len(f_2d) >= 3:
+                roof_planes.append((f_2d, plane))
+
+    if ctype == "vaulted":
+        facets_3d, _ = compute_vaulted_ceiling_facets_3d(
+            room.points,
+            base_z=level_elevation + room.height,
+            pitch_rise=room.vault_pitch,
+            direction=room.vault_direction,
+            flat_peak_width=room.vault_flat_peak,
+        )
+        if not roof_planes:
+            return facets_3d
+        return [
+            [(x, y, _clamp_z_under_roofs(x, y, z, roof_planes)) for x, y, z in poly]
+            for poly in facets_3d
+        ]
+
+    if not roof_planes:
         return []
 
     room_clean = _clean_polygon_pts(room.points, tol=0.25)
@@ -1982,35 +2031,33 @@ def solve_room_ceiling_facets_3d(
         return []
 
     clipped_pieces: list[tuple[list[Point2D], tuple[float, float, float]]] = []
-    for sr in level_roofs:
-        for facet in sr.facets:
-            plane = _facet_plane_equation(facet.vertices_3d)
-            if plane is None:
-                continue
-            f_2d = _clean_polygon_pts([(v[0], v[1]) for v in facet.vertices_3d], tol=0.25)
-            if len(f_2d) < 3:
-                continue
-            f_pieces = (
-                [f_2d]
-                if is_convex_polygon(f_2d)
-                else triangulate_polygon(f_2d)
-            )
-            for r_poly in room_pieces:
-                for f_poly in f_pieces:
-                    clipped = _clean_polygon_pts(clip_polygon_convex(r_poly, f_poly), tol=0.05)
-                    if len(clipped) >= 3 and polygon_area(clipped) > 1.0:
-                        clipped_pieces.append((clipped, plane))
+    for f_2d, plane in roof_planes:
+        f_pieces = (
+            [f_2d]
+            if is_convex_polygon(f_2d)
+            else triangulate_polygon(f_2d)
+        )
+        for r_poly in room_pieces:
+            for f_poly in f_pieces:
+                clipped = _clean_polygon_pts(clip_polygon_convex(r_poly, f_poly), tol=0.05)
+                if len(clipped) >= 3 and polygon_area(clipped) > 1.0:
+                    clipped_pieces.append((clipped, plane))
 
     if not clipped_pieces:
         return []
 
-    if room.ceiling_type == "cathedral":
+    if ctype == "cathedral":
         return [
             [(x, y, a * x + b * y + c) for x, y in poly]
             for poly, (a, b, c) in clipped_pieces
         ]
 
-    z_flat = level_elevation + room.height
+    eff_h = (
+        effective_dropped_height(room.height, room.ceiling_drop)
+        if ctype == "dropped"
+        else room.height
+    )
+    z_flat = level_elevation + eff_h
     protrudes = any(
         (a * x + b * y + c) < z_flat - 1.0
         for poly, (a, b, c) in clipped_pieces
@@ -2028,6 +2075,46 @@ def solve_room_ceiling_facets_3d(
         if len(flat_poly) >= 3 and polygon_area(flat_poly) > 1.0:
             result.append([(x, y, z_flat) for x, y in flat_poly])
     return result
+
+
+def solve_room_ceiling_gable_walls_3d(
+    room: ParsedRoom,
+    level_elevation: float,
+    solved_roofs: list[SolvedRoofGeometry],
+) -> list[list[Point3D]]:
+    """Return vertical interior gable wall closure polygons (inches) for ``vaulted`` rooms."""
+    if normalize_ceiling_type(room.ceiling_type) != "vaulted":
+        return []
+    _, gable_walls = compute_vaulted_ceiling_facets_3d(
+        room.points,
+        base_z=level_elevation + room.height,
+        pitch_rise=room.vault_pitch,
+        direction=room.vault_direction,
+        flat_peak_width=room.vault_flat_peak,
+    )
+    if not gable_walls:
+        return []
+    roof_planes: list[tuple[list[Point2D], tuple[float, float, float]]] = []
+    for sr in solved_roofs:
+        if sr.level_id != room.level_id:
+            continue
+        for facet in sr.facets:
+            plane = _facet_plane_equation(facet.vertices_3d)
+            if plane is None:
+                continue
+            f_2d = _clean_polygon_pts([(v[0], v[1]) for v in facet.vertices_3d], tol=0.25)
+            if len(f_2d) >= 3:
+                roof_planes.append((f_2d, plane))
+    if not roof_planes:
+        return gable_walls
+    base_z = level_elevation + room.height
+    return [
+        [
+            (x, y, z if z <= base_z + 0.1 else max(base_z, _clamp_z_under_roofs(x, y, z, roof_planes)))
+            for x, y, z in poly
+        ]
+        for poly in gable_walls
+    ]
 
 
 def solve_column_roof_top_z(
@@ -2102,7 +2189,8 @@ def solve_column_roof_top_z(
     for room in rooms:
         if room.level_id != col.level_id:
             continue
-        if (room.ceiling_type or "flat").strip().lower() != "flat":
+        r_ctype = normalize_ceiling_type(room.ceiling_type)
+        if r_ctype not in ("flat", "dropped", "tray"):
             continue
         if len(room.points) < 3 or not _pt_in_poly_2d(col.x, col.y, room.points):
             continue
@@ -2112,7 +2200,12 @@ def solve_column_roof_top_z(
         )
         if in_hole:
             continue
-        z_ceil = float(level_elevation) + float(room.height)
+        ceil_h = (
+            effective_dropped_height(room.height, room.ceiling_drop)
+            if r_ctype == "dropped"
+            else room.height
+        )
+        z_ceil = float(level_elevation) + float(ceil_h)
         if z_ceil > z_base + 6.0 and roof_target > z_ceil + 0.5:
             return None
 

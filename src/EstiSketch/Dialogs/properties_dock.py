@@ -12,10 +12,18 @@ from .summary_panel import BasicSummaryPanel
 from ..ui.properties_panel import bind_roof_overhang, bind_plane_pitch
 from ..Canvas.floor_patterns import FLOOR_PATTERNS
 from ..components import (
+    CEILING_TYPES,
     WALL_FINISH_OPTIONS,
     FLOOR_OPENING_TYPES,
     FLOOR_OPENING_DEFAULT_LABELS,
+    VAULT_DIRECTIONS,
     is_layer_on_ground_floor,
+)
+from ..geometry.ceilings import (
+    effective_dropped_height,
+    normalize_ceiling_type,
+    normalize_vault_direction,
+    resolve_vault_frame,
 )
 from ..fixtures_catalog import (
     COUNTERTOP_MATERIALS,
@@ -3358,12 +3366,62 @@ class RoomPropertiesWidget(Gtk.Box):
         ceiling_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         ceiling_row.append(Gtk.Label(label="Ceiling:"))
         self.ceiling_type_combo = Gtk.ComboBoxText()
-        self.ceiling_type_combo.append("flat", "Flat")
-        self.ceiling_type_combo.append("cathedral", "Cathedral (Follow Roof)")
-        self.ceiling_type_combo.append("none", "None (Open / Porch)")
+        for ckey, clabel in CEILING_TYPES:
+            self.ceiling_type_combo.append(ckey, clabel)
         self.ceiling_type_combo.set_active_id("flat")
         ceiling_row.append(self.ceiling_type_combo)
         basic_box.append(ceiling_row)
+
+        # Contextual Ceiling Geometry Parameters
+        self.ceiling_params_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+
+        self.ceiling_drop_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.ceiling_drop_row.append(Gtk.Label(label="Ceiling Drop (in):"))
+        self.ceiling_drop_spin = Gtk.SpinButton.new_with_range(1.0, 72.0, 1.0)
+        self.ceiling_drop_spin.set_digits(1)
+        self.ceiling_drop_spin.set_value(12.0)
+        self.ceiling_drop_row.append(self.ceiling_drop_spin)
+        self.ceiling_params_box.append(self.ceiling_drop_row)
+
+        self.tray_border_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.tray_border_row.append(Gtk.Label(label="Tray Border Width (in):"))
+        self.tray_border_spin = Gtk.SpinButton.new_with_range(6.0, 72.0, 2.0)
+        self.tray_border_spin.set_digits(1)
+        self.tray_border_spin.set_value(24.0)
+        self.tray_border_row.append(self.tray_border_spin)
+        self.ceiling_params_box.append(self.tray_border_row)
+
+        self.vault_pitch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.vault_pitch_row.append(Gtk.Label(label="Vault Pitch (/12):"))
+        self.vault_pitch_spin = Gtk.SpinButton.new_with_range(1.0, 12.0, 0.5)
+        self.vault_pitch_spin.set_digits(1)
+        self.vault_pitch_spin.set_value(4.0)
+        self.vault_pitch_row.append(self.vault_pitch_spin)
+        self.ceiling_params_box.append(self.vault_pitch_row)
+
+        self.vault_dir_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.vault_dir_row.append(Gtk.Label(label="Vault Slope:"))
+        self.vault_dir_combo = Gtk.ComboBoxText()
+        for vkey, vlabel in VAULT_DIRECTIONS:
+            self.vault_dir_combo.append(vkey, vlabel)
+        self.vault_dir_combo.set_active_id("auto")
+        self.vault_dir_row.append(self.vault_dir_combo)
+        self.ceiling_params_box.append(self.vault_dir_row)
+
+        self.vault_peak_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.vault_peak_row.append(Gtk.Label(label="Flat Peak Width (in):"))
+        self.vault_peak_spin = Gtk.SpinButton.new_with_range(0.0, 120.0, 6.0)
+        self.vault_peak_spin.set_digits(1)
+        self.vault_peak_spin.set_value(0.0)
+        self.vault_peak_row.append(self.vault_peak_spin)
+        self.ceiling_params_box.append(self.vault_peak_row)
+
+        self.ceiling_summary_label = Gtk.Label(label="")
+        self.ceiling_summary_label.set_xalign(0.0)
+        self.ceiling_summary_label.add_css_class("dim-label")
+        self.ceiling_params_box.append(self.ceiling_summary_label)
+        self.ceiling_params_box.set_visible(False)
+        basic_box.append(self.ceiling_params_box)
 
         self.gen_shed_roof_btn = Gtk.Button(label="Generate Shed Roof")
         self.gen_shed_roof_btn.connect("clicked", self.on_generate_shed_roof_clicked)
@@ -3452,6 +3510,11 @@ class RoomPropertiesWidget(Gtk.Box):
         self.type_combo.connect("changed", self.on_type_changed)
         self.floor_combo.connect("changed", self.on_floor_changed)
         self.ceiling_type_combo.connect("changed", self.on_ceiling_type_changed)
+        self.ceiling_drop_spin.connect("value-changed", self.on_ceiling_params_changed)
+        self.tray_border_spin.connect("value-changed", self.on_ceiling_params_changed)
+        self.vault_pitch_spin.connect("value-changed", self.on_ceiling_params_changed)
+        self.vault_dir_combo.connect("changed", self.on_ceiling_params_changed)
+        self.vault_peak_spin.connect("value-changed", self.on_ceiling_params_changed)
         self.pattern_combo.connect("changed", self.on_pattern_changed)
         self.pattern_rotation_spin.connect("value-changed", self.on_pattern_rotation_changed)
         self.pattern_scale_spin.connect("value-changed", self.on_pattern_scale_changed)
@@ -3525,12 +3588,74 @@ class RoomPropertiesWidget(Gtk.Box):
             room.floor_type = floor_type
         self.emit_property_changed()
 
-    def on_ceiling_type_changed(self, combo) -> None:
-        if self._block_updates or not self.current_rooms:
+    def _update_ceiling_controls_visibility(self, ctype: str, first_room=None) -> None:
+        norm = normalize_ceiling_type(ctype)
+        is_drop = norm in ("dropped", "tray")
+        is_tray = norm == "tray"
+        is_vault = norm == "vaulted"
+        self.ceiling_params_box.set_visible(is_drop or is_vault)
+        self.ceiling_drop_row.set_visible(is_drop)
+        self.tray_border_row.set_visible(is_tray)
+        self.vault_pitch_row.set_visible(is_vault)
+        self.vault_dir_row.set_visible(is_vault)
+        self.vault_peak_row.set_visible(is_vault)
+
+        room = first_room or (self.current_rooms[0] if self.current_rooms else None)
+        if room is None:
+            self.ceiling_summary_label.set_text("")
             return
-        ceiling_type = combo.get_active_id() or "flat"
+        h = float(getattr(room, "height", 96.0) or 96.0)
+        if norm == "dropped":
+            eff_h = effective_dropped_height(h, float(self.ceiling_drop_spin.get_value()))
+            self.ceiling_summary_label.set_text(f'Dropped ceiling height: {eff_h:.1f}"')
+        elif norm == "tray":
+            eff_h = effective_dropped_height(h, float(self.ceiling_drop_spin.get_value()))
+            self.ceiling_summary_label.set_text(
+                f'Tray center: {h:.1f}" | Soffit border: {eff_h:.1f}"'
+            )
+        elif norm == "vaulted":
+            pts = getattr(room, "points", ()) or ()
+            vdir = normalize_vault_direction(self.vault_dir_combo.get_active_id() or "auto")
+            _, _, s_min, s_max = resolve_vault_frame(pts, vdir)
+            span = max(0.0, s_max - s_min)
+            pitch = float(self.vault_pitch_spin.get_value())
+            flat_w = float(self.vault_peak_spin.get_value())
+            if vdir == "single_slope":
+                rise = (pitch / 12.0) * span
+            else:
+                half_span = 0.5 * span
+                half_flat = min(0.5 * flat_w, max(0.0, half_span - 2.0))
+                rise = (pitch / 12.0) * max(0.0, half_span - half_flat)
+            self.ceiling_summary_label.set_text(f'Vault peak: ~{h + rise:.1f}"')
+        else:
+            self.ceiling_summary_label.set_text("")
+
+    def on_ceiling_type_changed(self, combo) -> None:
+        ceiling_type = normalize_ceiling_type(combo.get_active_id() or "flat")
+        if self._block_updates or not self.current_rooms:
+            self._update_ceiling_controls_visibility(ceiling_type)
+            return
         for room in self.current_rooms:
             room.ceiling_type = ceiling_type
+        self._update_ceiling_controls_visibility(ceiling_type)
+        self.emit_property_changed()
+
+    def on_ceiling_params_changed(self, *_args) -> None:
+        if self._block_updates or not self.current_rooms:
+            return
+        drop = float(self.ceiling_drop_spin.get_value())
+        border = float(self.tray_border_spin.get_value())
+        vpitch = float(self.vault_pitch_spin.get_value())
+        vdir = normalize_vault_direction(self.vault_dir_combo.get_active_id() or "auto")
+        vpeak = float(self.vault_peak_spin.get_value())
+        for room in self.current_rooms:
+            room.ceiling_drop = drop
+            room.tray_border_width = border
+            room.vault_pitch = vpitch
+            room.vault_direction = vdir
+            room.vault_flat_peak = vpeak
+        ctype = self.ceiling_type_combo.get_active_id() or "flat"
+        self._update_ceiling_controls_visibility(ctype)
         self.emit_property_changed()
 
     def on_generate_shed_roof_clicked(self, _btn: Gtk.Button) -> None:
@@ -3643,9 +3768,19 @@ class RoomPropertiesWidget(Gtk.Box):
         )
         self.type_combo.set_active(self._find_combo_index(self.type_combo, first_room.room_type or "undefined"))
         self.floor_combo.set_active(self._find_combo_index(self.floor_combo, first_room.floor_type or "default"))
-        ctype = (getattr(first_room, "ceiling_type", "flat") or "flat").strip().lower()
+        ctype = normalize_ceiling_type(getattr(first_room, "ceiling_type", "flat"))
         if not self.ceiling_type_combo.set_active_id(ctype):
             self.ceiling_type_combo.set_active_id("flat")
+        self.ceiling_drop_spin.set_value(float(getattr(first_room, "ceiling_drop", 12.0) or 12.0))
+        self.tray_border_spin.set_value(
+            float(getattr(first_room, "tray_border_width", 24.0) or 24.0)
+        )
+        self.vault_pitch_spin.set_value(float(getattr(first_room, "vault_pitch", 4.0) or 4.0))
+        vdir = normalize_vault_direction(getattr(first_room, "vault_direction", "auto"))
+        if not self.vault_dir_combo.set_active_id(vdir):
+            self.vault_dir_combo.set_active_id("auto")
+        self.vault_peak_spin.set_value(float(getattr(first_room, "vault_flat_peak", 0.0) or 0.0))
+        self._update_ceiling_controls_visibility(ctype, first_room=first_room)
         pat = getattr(first_room, "floor_pattern", "none") or "none"
         if not self.pattern_combo.set_active_id(pat):
             self.pattern_combo.set_active_id("none")

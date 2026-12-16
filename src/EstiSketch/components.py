@@ -456,6 +456,23 @@ class Fixture:
         return True
 
 
+CEILING_TYPES: Tuple[Tuple[str, str], ...] = (
+    ("flat", "Flat (Standard)"),
+    ("dropped", "Dropped / Suspended"),
+    ("vaulted", "Vaulted (Pitched)"),
+    ("tray", "Tray / Coffered"),
+    ("cathedral", "Cathedral (Follow Roof)"),
+    ("none", "None (Open / Porch)"),
+)
+
+VAULT_DIRECTIONS: Tuple[Tuple[str, str], ...] = (
+    ("auto", "Auto (Longest Axis)"),
+    ("x", "Ridge East–West (X)"),
+    ("y", "Ridge North–South (Y)"),
+    ("single_slope", "Single Slope"),
+)
+
+
 @dataclass
 class Room:
     def __init__(self,
@@ -479,7 +496,12 @@ class Room:
         # List of (x, y) tuples defining the room vertices
         self.points = points
         self.height = height  # Room height in inches
-        self.ceiling_type: str = "flat"  # "flat" or "cathedral"
+        self.ceiling_type: str = "flat"  # flat, dropped, vaulted, tray, cathedral, none
+        self.ceiling_drop: float = 12.0  # inches below room.height (dropped / tray border)
+        self.vault_pitch: float = 4.0  # rise per 12" run (vaulted)
+        self.vault_direction: str = "auto"  # auto, x, y, single_slope
+        self.vault_flat_peak: float = 0.0  # flat center strip width in inches (vaulted)
+        self.tray_border_width: float = 24.0  # perimeter soffit width in inches (tray)
         self.floor_type = "default"
         self.floor_pattern = "none"
         self.pattern_rotation = 0.0

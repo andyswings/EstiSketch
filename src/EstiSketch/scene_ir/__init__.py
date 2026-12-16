@@ -82,6 +82,7 @@ from .solvers import (
     solve_project_roofs_3d,
     solve_roof_3d,
     solve_room_ceiling_facets_3d,
+    solve_room_ceiling_gable_walls_3d,
     tessellate_curved_wall_points,
 )
 
@@ -159,5 +160,6 @@ __all__ = [
     "solve_project_roofs_3d",
     "solve_roof_3d",
     "solve_room_ceiling_facets_3d",
+    "solve_room_ceiling_gable_walls_3d",
     "tessellate_curved_wall_points",
 ]
