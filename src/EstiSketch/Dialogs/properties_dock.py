@@ -4047,15 +4047,15 @@ class FixturePropertiesWidget(Gtk.Box):
             fc.connect("leave", lambda _c, s=spin: s.update())
             spin.add_controller(fc)
 
-        self.width_spin = Gtk.SpinButton.new_with_range(4.0, 240.0, 1.0)
+        self.width_spin = Gtk.SpinButton.new_with_range(2.0, 240.0, 1.0)
         _bind_spin(self.width_spin, self.on_width_changed)
         add_row(box, "Width (in):", self.width_spin)
 
-        self.depth_spin = Gtk.SpinButton.new_with_range(4.0, 120.0, 1.0)
+        self.depth_spin = Gtk.SpinButton.new_with_range(2.0, 120.0, 1.0)
         _bind_spin(self.depth_spin, self.on_depth_changed)
         add_row(box, "Depth (in):", self.depth_spin)
 
-        self.height_spin = Gtk.SpinButton.new_with_range(2.0, 120.0, 0.5)
+        self.height_spin = Gtk.SpinButton.new_with_range(0.5, 120.0, 0.5)
         _bind_spin(self.height_spin, self.on_height_changed)
         add_row(box, "Height (in):", self.height_spin)
 

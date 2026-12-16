@@ -14,8 +14,6 @@
 
 *Goal: Expand core 1–4 unit residential modeling, architectural/MEP elements, 3D Asset Library Phases A1–A3, local MCP integration, and the native Rust ray-tracing renderer (`estisketch_3d_rt`).*
 
-- [ ] Electrical symbols (outlets, switches, lights, panels).
-- [ ] HVAC registers & controls (supply vents, returns, thermostats; major units `water_heater`, `furnace`, `air_conditioner` already exist).
 - [ ] Wall cleanup (detect and merge/clean overlapping collinear walls).
 - [ ] Auto-heal (detect and fix tiny gaps between near-miss wall endpoints).
 - [ ] Automatic wall join improvements (3-way T-junctions and complex mixed-thickness joins; miter joins & face-flush snapping already exist).
@@ -133,6 +131,16 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Added end-to-end HVAC Registers, Diffusers, Return Grilles, Wall Thermostat & Mini-Split symbols across catalog, 2D AIA Cairo rendering, snapping/dragging, Fixture Browser, Blender bridge, SH3D importer, and Rust 3D meshing (2026-12-16)**:
+  - Added 7 HVAC symbols under `"mechanical_utility"` in `src/EstiSketch/fixtures_catalog.py` (`hvac_supply_floor`, `hvac_supply_ceiling`, `hvac_supply_wall`, `hvac_return_wall`, `hvac_return_ceiling`, `thermostat_wall`, `mini_split_indoor`), expanding `FIXTURE_CATALOG` from 67 to 74 entries, and updated `fixture_skips_wall_snap()` so ceiling diffusers/returns and floor registers float freely while wall units snap flush to walls.
+  - Built 2D AIA drafting symbols in `src/EstiSketch/Canvas/render_hvac.py` wired into Pass 3 of `src/EstiSketch/Canvas/render_fixtures.py` with upright labels across rotations; polished search placeholder & hints in `Dialogs/fixture_browser.py`, `toolbar.py`, and `Resources/tool_hints.py`.
+  - Added procedural 3D builders in `rust/crates/estisketch_3d_core/src/hvac_fixtures.rs`, wired into `fixtures.rs`, `lib.rs`, and `mesher.rs`, plus matching Blender bridge geometry (`blender_bridge/estisketch_to_hb5.py`), SH3D keyword mappings (`sh3d_importer.py`), and headless tests (`tests/test_hvac_symbols.py`).
+
+- [x] **Added end-to-end Electrical Symbols (outlets, switches, panels) & Extended Lighting/Safety Symbols across catalog, 2D AIA Cairo rendering, snapping/dragging, Fixture Browser, Properties Dock, Blender bridge, SH3D importer, and Rust 3D meshing (2026-12-16)**:
+  - Added `"electrical"` category in `FIXTURE_CATEGORIES` and 16 new symbols in `src/EstiSketch/fixtures_catalog.py` (`outlet_duplex`, `outlet_gfci`, `outlet_quad`, `outlet_240v`, `outlet_weatherproof`, `outlet_floor`, `switch_single`, `switch_3way`, `switch_dimmer`, `electrical_panel`, `electrical_subpanel`, `ceiling_fan`, `pendant_light`, `chandelier`, `exterior_wall_light`, `smoke_detector`), expanding `FIXTURE_CATALOG` from 51 to 67 entries, plus `fixture_skips_wall_snap()`.
+  - Built crisp 2D AIA electrical/lighting plan symbols (`src/EstiSketch/Canvas/render_electrical.py` wired into Pass 3 of `src/EstiSketch/Canvas/render_fixtures.py`) with upright labels across rotations and `printing=True` support; updated preview & drag snapping (`Canvas/events_fixture.py`, `Canvas/events_edit.py`), `Dialogs/fixture_browser.py` search/dimensions, `Dialogs/properties_dock.py` compact spin bounds, and toolbar/tool hints.
+  - Added multi-part 3D procedural builders (`rust/crates/estisketch_3d_core/src/electrical_fixtures.rs`, `materials.rs`, `fixtures.rs`, `mesher.rs`) with host-wall flush alignment for outlets/switches/panels, ceiling flags for fans/pendants/chandeliers/smoke detectors, matching Blender bridge meshes (`blender_bridge/estisketch_to_hb5.py`), SH3D keyword mappings (`sh3d_importer.py`), and headless tests (`tests/test_electrical_symbols.py`).
 
 - [x] **Added end-to-end standalone Railings / Guardrails (`baluster`, `cable`, `glass`, `horizontal_slat`, `solid_half_wall`) across 2D plan view, Properties Dock, Layers Panel, XML persistence, Multi-Family mirroring, SceneIR, Rust 3D meshing, and 3D viewport editing (2026-12-16)**:
   - Added `RAILING_STYLES`, `RAILING_MATERIALS`, and `Railing` in `src/EstiSketch/components.py`, headless geometry/post-layout/snapping helpers in `src/EstiSketch/geometry/railings.py`, and multi-family unit mirroring support in `src/EstiSketch/models/building_units.py`.

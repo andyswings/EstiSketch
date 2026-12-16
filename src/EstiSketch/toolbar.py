@@ -127,8 +127,8 @@ def create_toolbar(
                 (
                     "add_fixture",
                     "add_fixture",
-                    "Place Single Cabinet / Fixture / Appliance (F)",
-                    "Fixture / Cabinet (F)",
+                    "Place Cabinet / Fixture / Electrical / HVAC (F)",
+                    "Fixture / Electrical / HVAC (F)",
                 ),
                 (
                     "draw_cabinet_run",

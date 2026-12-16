@@ -20,23 +20,32 @@ use crate::sinks::{kitchen_sink_specs, push_recessed_basin, push_sink_bowl};
 fn is_ceiling_mounted(symbol_type: &str) -> bool {
     matches!(
         symbol_type.to_lowercase().as_str(),
-        "recessed_light" | "recessed_light_wet" | "ceiling_light" | "exhaust_fan"
+        "recessed_light"
+            | "recessed_light_wet"
+            | "ceiling_light"
+            | "exhaust_fan"
+            | "ceiling_fan"
+            | "pendant_light"
+            | "chandelier"
+            | "smoke_detector"
+            | "hvac_supply_ceiling"
+            | "hvac_return_ceiling"
     )
 }
 
-struct PartBag {
-    primary: MeshBuilder,
-    accent: MeshBuilder,
-    metal: MeshBuilder,
-    dark_glass: MeshBuilder,
-    clear_glass: MeshBuilder,
-    soft: MeshBuilder,
-    luminous: MeshBuilder,
-    primary_mat: MaterialDef,
-    accent_mat: MaterialDef,
-    metal_mat: MaterialDef,
-    soft_mat: MaterialDef,
-    luminous_mat: MaterialDef,
+pub(crate) struct PartBag {
+    pub(crate) primary: MeshBuilder,
+    pub(crate) accent: MeshBuilder,
+    pub(crate) metal: MeshBuilder,
+    pub(crate) dark_glass: MeshBuilder,
+    pub(crate) clear_glass: MeshBuilder,
+    pub(crate) soft: MeshBuilder,
+    pub(crate) luminous: MeshBuilder,
+    pub(crate) primary_mat: MaterialDef,
+    pub(crate) accent_mat: MaterialDef,
+    pub(crate) metal_mat: MaterialDef,
+    pub(crate) soft_mat: MaterialDef,
+    pub(crate) luminous_mat: MaterialDef,
 }
 
 impl PartBag {
@@ -179,6 +188,35 @@ pub fn emit_procedural_fixture(fx: &FixtureIR, parts: &mut Vec<MeshPart>) {
         "ceiling_light" => build_ceiling_light(&mut bag, fx, origin, rot, w, d, h),
         "wall_sconce" => build_wall_sconce(&mut bag, fx, origin, rot, w, d, h),
         "exhaust_fan" => build_exhaust_fan(&mut bag, fx, origin, rot, w, d, h),
+        "outlet_duplex"
+        | "outlet_gfci"
+        | "outlet_quad"
+        | "outlet_240v"
+        | "outlet_weatherproof"
+        | "outlet_floor"
+        | "switch_single"
+        | "switch_3way"
+        | "switch_dimmer"
+        | "electrical_panel"
+        | "electrical_subpanel"
+        | "ceiling_fan"
+        | "pendant_light"
+        | "chandelier"
+        | "exterior_wall_light"
+        | "smoke_detector" => {
+            crate::electrical_fixtures::build_electrical_or_lighting_fixture(
+                &mut bag, fx, &sym, origin, rot, w, d, h,
+            );
+        }
+        "hvac_supply_floor"
+        | "hvac_supply_ceiling"
+        | "hvac_supply_wall"
+        | "hvac_return_wall"
+        | "hvac_return_ceiling"
+        | "thermostat_wall"
+        | "mini_split_indoor" => {
+            crate::hvac_fixtures::build_hvac_fixture(&mut bag, fx, &sym, origin, rot, w, d, h);
+        }
         "sofa" | "loveseat" | "armchair" => build_seating(&mut bag, fx, origin, rot, w, d, h),
         "coffee_table" | "end_table" | "dining_table" => {
             build_table(&mut bag, fx, origin, rot, w, d, h, sym != "dining_table")

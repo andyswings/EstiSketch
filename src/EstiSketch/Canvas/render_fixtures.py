@@ -5,6 +5,8 @@ from typing import Optional, Tuple
 import cairo
 
 from ..fixtures_catalog import get_fixture_spec, pack_cabinet_run
+from .render_electrical import draw_electrical_symbol
+from .render_hvac import draw_hvac_symbol
 from .stroke_utils import resolve_stroke_width
 
 COUNTERTOP_RGB = {
@@ -570,6 +572,10 @@ def _draw_pass_upper(
             cr.restore()
             cr.arc(0.0, 0.0, min(hw, hd) * 0.72, 0.0, 2.0 * math.pi)
             cr.stroke()
+        elif draw_electrical_symbol(cr, fixture, zoom_transform, opacity, lw):
+            pass
+        elif draw_hvac_symbol(cr, fixture, zoom_transform, opacity, lw):
+            pass
         elif sym == "corner_upper_cabinet":
             cr.set_source_rgba(0.18, 0.24, 0.34, opacity * 0.9)
             cr.set_dash([5.0 / zoom_transform, 3.0 / zoom_transform])

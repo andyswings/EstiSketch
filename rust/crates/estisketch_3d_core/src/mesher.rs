@@ -2285,6 +2285,29 @@ mod tests {
             "desk",
             "office_chair",
             "bookshelf",
+            "outlet_duplex",
+            "outlet_gfci",
+            "outlet_quad",
+            "outlet_240v",
+            "outlet_weatherproof",
+            "outlet_floor",
+            "switch_single",
+            "switch_3way",
+            "switch_dimmer",
+            "electrical_panel",
+            "electrical_subpanel",
+            "ceiling_fan",
+            "pendant_light",
+            "chandelier",
+            "exterior_wall_light",
+            "smoke_detector",
+            "hvac_supply_floor",
+            "hvac_supply_ceiling",
+            "hvac_supply_wall",
+            "hvac_return_wall",
+            "hvac_return_ceiling",
+            "thermostat_wall",
+            "mini_split_indoor",
         ];
         for (idx, sym) in symbols.iter().enumerate() {
             let mut scene = rich_scene();
@@ -2491,6 +2514,381 @@ mod tests {
                         z,
                         z + h
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn electrical_and_extended_lighting_flags_and_wall_plate_alignment() {
+        let mut scene = rich_scene();
+        scene.walls.clear();
+        scene.openings.clear();
+        scene.rooms.clear();
+        scene.roofs.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.stairs.clear();
+
+        let specs = [
+            (
+                "el_dup",
+                "outlet_duplex",
+                0.1524,
+                0.1524,
+                0.1143,
+                0.4064,
+                false,
+                true,
+            ),
+            (
+                "el_gfci",
+                "outlet_gfci",
+                0.1524,
+                0.1524,
+                0.1143,
+                1.0668,
+                false,
+                true,
+            ),
+            (
+                "el_quad",
+                "outlet_quad",
+                0.2032,
+                0.1524,
+                0.1143,
+                0.4064,
+                false,
+                true,
+            ),
+            (
+                "el_240",
+                "outlet_240v",
+                0.1778,
+                0.1524,
+                0.1143,
+                0.4064,
+                false,
+                true,
+            ),
+            (
+                "el_wp",
+                "outlet_weatherproof",
+                0.1524,
+                0.1524,
+                0.1270,
+                0.4572,
+                false,
+                true,
+            ),
+            (
+                "el_fl",
+                "outlet_floor",
+                0.1524,
+                0.1524,
+                0.0254,
+                0.0,
+                false,
+                false,
+            ),
+            (
+                "el_sw1",
+                "switch_single",
+                0.1524,
+                0.1524,
+                0.1143,
+                1.2192,
+                false,
+                true,
+            ),
+            (
+                "el_sw3",
+                "switch_3way",
+                0.1524,
+                0.1524,
+                0.1143,
+                1.2192,
+                false,
+                true,
+            ),
+            (
+                "el_swd",
+                "switch_dimmer",
+                0.1524,
+                0.1524,
+                0.1143,
+                1.2192,
+                false,
+                true,
+            ),
+            (
+                "el_ep",
+                "electrical_panel",
+                0.4064,
+                0.1143,
+                0.7620,
+                1.0668,
+                false,
+                false,
+            ),
+            (
+                "el_sub",
+                "electrical_subpanel",
+                0.3048,
+                0.1016,
+                0.5080,
+                1.2192,
+                false,
+                false,
+            ),
+            (
+                "el_cf",
+                "ceiling_fan",
+                1.3208,
+                1.3208,
+                0.3556,
+                2.0828,
+                true,
+                false,
+            ),
+            (
+                "el_pl",
+                "pendant_light",
+                0.3048,
+                0.3048,
+                0.4572,
+                1.9812,
+                true,
+                false,
+            ),
+            (
+                "el_ch",
+                "chandelier",
+                0.7112,
+                0.7112,
+                0.6096,
+                1.8288,
+                true,
+                false,
+            ),
+            (
+                "el_ext",
+                "exterior_wall_light",
+                0.2032,
+                0.2032,
+                0.3556,
+                1.8288,
+                false,
+                false,
+            ),
+            (
+                "el_sd",
+                "smoke_detector",
+                0.1524,
+                0.1524,
+                0.0508,
+                2.3876,
+                true,
+                false,
+            ),
+        ];
+
+        scene.fixtures = specs
+            .iter()
+            .map(|(id, sym, w, d, h, z, _, _)| crate::scene_ir::FixtureIR {
+                id: (*id).into(),
+                level_id: "lvl_1".into(),
+                symbol_type: (*sym).into(),
+                category: if matches!(
+                    *sym,
+                    "ceiling_fan"
+                        | "pendant_light"
+                        | "chandelier"
+                        | "exterior_wall_light"
+                        | "smoke_detector"
+                ) {
+                    "lighting_ventilation".into()
+                } else {
+                    "electrical".into()
+                },
+                loc_m: [0.0, 0.0, *z],
+                rot_z_rad: 0.0,
+                width_m: *w,
+                depth_m: *d,
+                height_m: *h,
+                has_countertop: false,
+                countertop_overhang_m: 0.0,
+                countertop_thickness_m: 0.038,
+                countertop_material: "quartz".into(),
+                has_backsplash: false,
+                fill_color: None,
+                countertop_color: None,
+            })
+            .collect();
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
+        let built = build_scene_mesh(&state);
+
+        for (id, sym, _w, d, _h, _z, expect_ceil, check_wall_plate) in specs {
+            let entity_parts: Vec<_> = built.parts.iter().filter(|p| p.entity_id == id).collect();
+            assert!(!entity_parts.is_empty(), "missing mesh parts for {sym}");
+            let tri_count: usize = entity_parts.iter().map(|p| p.indices.len() / 3).sum();
+            assert!(
+                tri_count > 12,
+                "{sym} produced only {tri_count} triangles (expected > 12)"
+            );
+            for p in &entity_parts {
+                assert_eq!(
+                    p.is_roof_or_ceiling, expect_ceil,
+                    "wrong ceiling flag on {sym}"
+                );
+                if check_wall_plate {
+                    for v in &p.vertices {
+                        assert!(
+                            v.pos[1] > 0.0 && v.pos[1] <= (d as f32) * 0.5 + 1e-4,
+                            "{sym} vertex y={} not aligned to +d/2 host wall band [0, {}]",
+                            v.pos[1],
+                            d * 0.5
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hvac_registers_and_controls_flags_and_wall_alignment() {
+        let mut scene = rich_scene();
+        scene.walls.clear();
+        scene.openings.clear();
+        scene.rooms.clear();
+        scene.roofs.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.stairs.clear();
+
+        let specs = [
+            (
+                "hv_fl",
+                "hvac_supply_floor",
+                0.2540,
+                0.1016,
+                0.0254,
+                0.0,
+                false,
+                false,
+            ),
+            (
+                "hv_cdiff",
+                "hvac_supply_ceiling",
+                0.3048,
+                0.3048,
+                0.0508,
+                2.3876,
+                true,
+                false,
+            ),
+            (
+                "hv_wsup",
+                "hvac_supply_wall",
+                0.3048,
+                0.1016,
+                0.1524,
+                2.0320,
+                false,
+                true,
+            ),
+            (
+                "hv_wret",
+                "hvac_return_wall",
+                0.5080,
+                0.1016,
+                0.3556,
+                0.3048,
+                false,
+                true,
+            ),
+            (
+                "hv_cret",
+                "hvac_return_ceiling",
+                0.5080,
+                0.5080,
+                0.0508,
+                2.3876,
+                true,
+                false,
+            ),
+            (
+                "hv_stat",
+                "thermostat_wall",
+                0.1524,
+                0.1524,
+                0.1143,
+                1.5240,
+                false,
+                true,
+            ),
+            (
+                "hv_mini",
+                "mini_split_indoor",
+                0.8636,
+                0.2286,
+                0.3048,
+                2.0320,
+                false,
+                false,
+            ),
+        ];
+
+        scene.fixtures = specs
+            .iter()
+            .map(|(id, sym, w, d, h, z, _, _)| crate::scene_ir::FixtureIR {
+                id: (*id).into(),
+                level_id: "lvl_1".into(),
+                symbol_type: (*sym).into(),
+                category: "mechanical_utility".into(),
+                loc_m: [0.0, 0.0, *z],
+                rot_z_rad: 0.0,
+                width_m: *w,
+                depth_m: *d,
+                height_m: *h,
+                has_countertop: false,
+                countertop_overhang_m: 0.0,
+                countertop_thickness_m: 0.038,
+                countertop_material: "quartz".into(),
+                has_backsplash: false,
+                fill_color: None,
+                countertop_color: None,
+            })
+            .collect();
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
+        let built = build_scene_mesh(&state);
+
+        for (id, sym, _w, d, _h, _z, expect_ceil, check_wall_plate) in specs {
+            let entity_parts: Vec<_> = built.parts.iter().filter(|p| p.entity_id == id).collect();
+            assert!(!entity_parts.is_empty(), "missing mesh parts for {sym}");
+            let tri_count: usize = entity_parts.iter().map(|p| p.indices.len() / 3).sum();
+            assert!(
+                tri_count > 12,
+                "{sym} produced only {tri_count} triangles (expected > 12)"
+            );
+            for p in &entity_parts {
+                assert_eq!(
+                    p.is_roof_or_ceiling, expect_ceil,
+                    "wrong ceiling flag on {sym}"
+                );
+                if check_wall_plate {
+                    for v in &p.vertices {
+                        assert!(
+                            v.pos[1] > 0.0 && v.pos[1] <= (d as f32) * 0.5 + 1e-4,
+                            "{sym} vertex y={} not aligned to +d/2 host wall band [0, {}]",
+                            v.pos[1],
+                            d * 0.5
+                        );
+                    }
                 }
             }
         }

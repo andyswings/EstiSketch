@@ -15,7 +15,10 @@ TOOL_HINTS = {
     "add_windows": "Click on a wall to add a window",
     "add_stair": "Click to set stair start point",
     "add_stair_active": "Move cursor to set stair direction | Click to place stair | Esc to cancel",
-    "add_fixture": "Place single cabinet/fixture/appliance (auto-snaps to walls & corners) | R to rotate 90° | Esc to cancel",
+    "add_fixture": (
+        "Place cabinet/fixture/electrical/HVAC symbol (auto-snaps) | "
+        "R to rotate 90° | Esc to cancel"
+    ),
     "add_kitchen_layout": "Move near corner/wall to align layout & click to place | R to rotate 90° | Esc to cancel",
     "draw_cabinet_run": "Click start point along wall face to begin custom single/multi cabinet run | R to flip facing side",
     "draw_cabinet_run_active": "Click end point to generate cabinet run flush to wall | R to flip side | Esc to cancel",

@@ -5,9 +5,11 @@
 
 pub mod assets;
 pub mod cabinets;
+pub(crate) mod electrical_fixtures;
 pub mod engine;
 pub mod fixtures;
 pub mod glb_export;
+pub(crate) mod hvac_fixtures;
 pub mod materials;
 pub mod mesh;
 pub mod mesher;

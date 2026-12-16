@@ -7,6 +7,7 @@ from ..Resources.tool_hints import TOOL_HINTS
 from ..components import Fixture
 from ..geometry.design_checks import clamp_fixture_out_of_walls
 from ..fixtures_catalog import (
+    fixture_skips_wall_snap,
     generate_kitchen_or_vanity_layout,
     get_fixture_spec,
     pack_cabinet_run,
@@ -130,11 +131,11 @@ class CanvasFixtureMixin:
         d = float(spec["depth"])
         cur_rot = float(getattr(self, "active_fixture_rotation", 0.0) or 0.0)
 
-        is_ceiling = spec.get("mount_surface") == "ceiling"
+        skip_wall_snap = fixture_skips_wall_snap(sym, str(spec.get("mount_surface", "")))
         self.fixture_snap_guide = None
         snap_enabled = bool(getattr(getattr(self, "snap_manager", None), "snap_enabled", True))
         if snap_enabled:
-            if is_ceiling:
+            if skip_wall_snap:
                 sx, sy, rot, wall_hit = model_x, model_y, cur_rot, None
             else:
                 sx, sy, rot, wall_hit = snap_fixture_to_walls(

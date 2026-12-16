@@ -636,6 +636,34 @@ pub fn wood_furniture_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
     }
 }
 
+/// Painted steel enclosure finish for main breaker panels and subpanels.
+pub fn electrical_panel_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
+    MaterialDef {
+        name: "ElectricalPanelSteel".to_string(),
+        base_color: color3(rgb_override, [0.50, 0.54, 0.58]),
+        roughness: 0.44,
+        metallic: 0.35,
+        style: MaterialStyle::Solid,
+        pattern_scale: 1.0,
+        pattern_rotation_deg: 0.0,
+        transparent: false,
+    }
+}
+
+/// Satin brass finish for flush floor outlets and decorative architectural hardware.
+pub fn brass_hardware_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
+    MaterialDef {
+        name: "BrassHardware".to_string(),
+        base_color: color3(rgb_override, [0.68, 0.56, 0.34]),
+        roughness: 0.32,
+        metallic: 0.78,
+        style: MaterialStyle::Solid,
+        pattern_scale: 1.0,
+        pattern_rotation_deg: 0.0,
+        transparent: false,
+    }
+}
+
 /// Architectural / structural column material preset with optional RGB override.
 pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> MaterialDef {
     let lower = material.trim().to_lowercase();

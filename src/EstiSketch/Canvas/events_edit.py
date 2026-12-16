@@ -1284,6 +1284,7 @@ class EditEventsMixin:
             ox, oy, orig_rot = self.dragging_fixture_start_pos
             nx, ny = ox + dx, oy + dy
             from ..fixtures_catalog import (
+                fixture_skips_wall_snap,
                 resolve_fixture_surface,
                 snap_fixture_to_fixtures,
                 snap_fixture_to_walls,
@@ -1291,11 +1292,14 @@ class EditEventsMixin:
             from ..geometry.design_checks import clamp_fixture_out_of_walls
             self.fixture_snap_guide = None
             if getattr(getattr(self, "snap_manager", None), "snap_enabled", True):
-                sx, sy, rot, wall_hit = snap_fixture_to_walls(
-                    nx, ny, fix.width, fix.depth,
-                    self._get_visible_walls() if hasattr(self, "_get_visible_walls") else [],
-                    snap_dist=20.0, current_rotation=orig_rot, symbol_type=fix.symbol_type,
-                )
+                if fixture_skips_wall_snap(fix.symbol_type, getattr(fix, "mount_surface", "")):
+                    sx, sy, rot, wall_hit = nx, ny, orig_rot, None
+                else:
+                    sx, sy, rot, wall_hit = snap_fixture_to_walls(
+                        nx, ny, fix.width, fix.depth,
+                        self._get_visible_walls() if hasattr(self, "_get_visible_walls") else [],
+                        snap_dist=20.0, current_rotation=orig_rot, symbol_type=fix.symbol_type,
+                    )
                 other_fixtures = (
                     self._get_visible_fixtures(exclude=[fix])
                     if hasattr(self, "_get_visible_fixtures")

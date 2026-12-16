@@ -34,7 +34,9 @@ class FixtureBrowserDialog(Gtk.Window):
         # Search + Category Filter Row
         filter_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.search_entry = Gtk.SearchEntry()
-        self.search_entry.set_placeholder_text("Search cabinets, sinks, appliances...")
+        self.search_entry.set_placeholder_text(
+            "Search cabinets, fixtures, electrical, HVAC, lights..."
+        )
         self.search_entry.set_hexpand(True)
         self.search_entry.connect("search-changed", lambda _e: self._populate_list())
         filter_row.append(self.search_entry)
@@ -103,11 +105,13 @@ class FixtureBrowserDialog(Gtk.Window):
 
             query = self.search_entry.get_text().strip().lower()
             cat_filter = self.cat_combo.get_active_id() or "all"
+            cat_labels = dict(FIXTURE_CATEGORIES)
 
             for sym, spec in FIXTURE_CATALOG.items():
                 if cat_filter != "all" and spec["category"] != cat_filter:
                     continue
-                hay = f"{sym} {spec['label']} {spec['short_tag']}".lower()
+                cat_label = cat_labels.get(spec["category"], "")
+                hay = f"{sym} {spec['label']} {spec['short_tag']} {cat_label}".lower()
                 if query and query not in hay:
                     continue
 
@@ -130,7 +134,10 @@ class FixtureBrowserDialog(Gtk.Window):
                 title.add_css_class("heading")
                 vbox.append(title)
 
-                dims = f"{int(spec['width'])}\"W × {int(spec['depth'])}\"D × {spec['height']:.1f}\"H"
+                dims = (
+                    f"{spec['width']:g}\"W × {spec['depth']:g}\"D × "
+                    f"{spec['height']:.1f}\"H"
+                )
                 if spec["elevation"] > 0:
                     dims += f"  |  Elev: {spec['elevation']:.0f}\""
                 if spec["has_countertop"]:

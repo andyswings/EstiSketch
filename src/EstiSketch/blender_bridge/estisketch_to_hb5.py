@@ -1549,6 +1549,29 @@ _PLUMBING_MECHANICAL_SYMBOLS = {
     "ceiling_light",
     "wall_sconce",
     "exhaust_fan",
+    "ceiling_fan",
+    "pendant_light",
+    "chandelier",
+    "exterior_wall_light",
+    "smoke_detector",
+    "outlet_duplex",
+    "outlet_gfci",
+    "outlet_quad",
+    "outlet_240v",
+    "outlet_weatherproof",
+    "outlet_floor",
+    "switch_single",
+    "switch_3way",
+    "switch_dimmer",
+    "electrical_panel",
+    "electrical_subpanel",
+    "hvac_supply_floor",
+    "hvac_supply_ceiling",
+    "hvac_supply_wall",
+    "hvac_return_wall",
+    "hvac_return_ceiling",
+    "thermostat_wall",
+    "mini_split_indoor",
 }
 
 _FURNITURE_SYMBOLS = {
@@ -1976,6 +1999,29 @@ def _build_plumbing_mechanical_mesh(
         "ceiling_light",
         "wall_sconce",
         "exhaust_fan",
+        "ceiling_fan",
+        "pendant_light",
+        "chandelier",
+        "exterior_wall_light",
+        "smoke_detector",
+        "outlet_duplex",
+        "outlet_gfci",
+        "outlet_quad",
+        "outlet_240v",
+        "outlet_weatherproof",
+        "outlet_floor",
+        "switch_single",
+        "switch_3way",
+        "switch_dimmer",
+        "electrical_panel",
+        "electrical_subpanel",
+        "hvac_supply_floor",
+        "hvac_supply_ceiling",
+        "hvac_supply_wall",
+        "hvac_return_wall",
+        "hvac_return_ceiling",
+        "thermostat_wall",
+        "mini_split_indoor",
     )
     min_xy = 0.04 if is_light_or_fan else 0.15
     min_z = 0.02 if is_light_or_fan else 0.15
@@ -2102,6 +2148,259 @@ def _build_plumbing_mechanical_mesh(
         for i in range(1, 7):
             sy = -inner_d * 0.5 + i * (inner_d / 7.0)
             _bm_add_box(bm, -hw + frame_w, sy - 0.005, h_m * 0.10, hw - frame_w, sy + 0.005, h_m * 0.42, mat_index=0)
+    elif sym == "ceiling_fan":
+        diffuser = _get_or_create_simple_material(
+            "EstiSketch_LightDiffuser", (1.0, 0.97, 0.88, 1.0), metallic=0.0, roughness=0.22
+        )
+        blade_mat = _get_or_create_simple_material(
+            "EstiSketch_FanBladeWood", (0.42, 0.28, 0.18, 1.0), metallic=0.0, roughness=0.45
+        )
+        mats = [chrome, blade_mat, diffuser]
+        outer_r = min(hw, hd)
+        _bm_add_cylinder(bm, 0.0, 0.0, h_m - 0.04, h_m, 0.075, segments=16, mat_index=0)
+        _bm_add_cylinder(
+            bm, 0.0, 0.0, h_m * 0.42, h_m - 0.03, 0.016, segments=12, mat_index=0
+        )
+        _bm_add_cylinder(
+            bm, 0.0, 0.0, h_m * 0.26, h_m * 0.52, min(0.14, outer_r * 0.25), segments=20, mat_index=0
+        )
+        _bm_add_cylinder(
+            bm, 0.0, 0.0, 0.0, h_m * 0.28, min(0.10, outer_r * 0.18), segments=18, mat_index=2
+        )
+        blade_w = max(0.06, outer_r * 0.18)
+        for idx in range(5):
+            ang = idx * (2.0 * math.pi / 5.0)
+            ca, sa = math.cos(ang), math.sin(ang)
+            px, py = -sa, ca
+            r0 = min(0.11, outer_r * 0.20)
+            r1 = outer_r * 0.95
+            pts = [
+                (r0 * ca - px * blade_w * 0.4, r0 * sa - py * blade_w * 0.4),
+                (r1 * ca - px * blade_w * 0.55, r1 * sa - py * blade_w * 0.55),
+                (r1 * ca + px * blade_w * 0.55, r1 * sa + py * blade_w * 0.55),
+                (r0 * ca + px * blade_w * 0.4, r0 * sa + py * blade_w * 0.4),
+            ]
+            _extrude_prism_z(bm, pts, h_m * 0.37, h_m * 0.41)
+    elif sym == "pendant_light":
+        diffuser = _get_or_create_simple_material(
+            "EstiSketch_LightDiffuser", (1.0, 0.97, 0.88, 1.0), metallic=0.0, roughness=0.22
+        )
+        mats = [chrome, diffuser]
+        outer_r = min(hw, hd)
+        shade_h = max(0.08, h_m * 0.42)
+        _bm_add_cylinder(bm, 0.0, 0.0, h_m - 0.03, h_m, 0.06, segments=16, mat_index=0)
+        _bm_add_cylinder(bm, 0.0, 0.0, shade_h, h_m - 0.02, 0.012, segments=10, mat_index=0)
+        _bm_add_cylinder(bm, 0.0, 0.0, h_m * 0.08, shade_h, outer_r * 0.85, segments=20, mat_index=0)
+        _bm_add_cylinder(bm, 0.0, 0.0, 0.0, h_m * 0.16, outer_r * 0.45, segments=16, mat_index=1)
+    elif sym == "chandelier":
+        diffuser = _get_or_create_simple_material(
+            "EstiSketch_LightDiffuser", (1.0, 0.97, 0.88, 1.0), metallic=0.0, roughness=0.22
+        )
+        mats = [chrome, diffuser]
+        outer_r = min(hw, hd)
+        _bm_add_cylinder(bm, 0.0, 0.0, h_m - 0.03, h_m, 0.065, segments=16, mat_index=0)
+        _bm_add_cylinder(bm, 0.0, 0.0, h_m * 0.28, h_m - 0.02, 0.016, segments=12, mat_index=0)
+        _bm_add_cylinder(bm, 0.0, 0.0, h_m * 0.18, h_m * 0.34, outer_r * 0.18, segments=16, mat_index=0)
+        arm_r = outer_r * 0.78
+        for idx in range(6):
+            ang = idx * (math.pi / 3.0)
+            ca, sa = math.cos(ang), math.sin(ang)
+            px, py = -sa, ca
+            pts = [
+                (-px * 0.010, -py * 0.010),
+                (arm_r * ca - px * 0.010, arm_r * sa - py * 0.010),
+                (arm_r * ca + px * 0.010, arm_r * sa + py * 0.010),
+                (px * 0.010, py * 0.010),
+            ]
+            _extrude_prism_z(bm, pts, h_m * 0.22, h_m * 0.25)
+            bx, by = arm_r * ca, arm_r * sa
+            _bm_add_cylinder(bm, bx, by, h_m * 0.25, h_m * 0.48, 0.035, segments=14, mat_index=1)
+    elif sym == "exterior_wall_light":
+        diffuser = _get_or_create_simple_material(
+            "EstiSketch_LightDiffuser", (1.0, 0.97, 0.88, 1.0), metallic=0.0, roughness=0.22
+        )
+        mats = [mech, diffuser]
+        plate_d = max(0.014, d_m * 0.16)
+        _bm_add_box(
+            bm, -hw * 0.65, hd - plate_d, h_m * 0.25, hw * 0.65, hd, h_m * 0.85, mat_index=0
+        )
+        _bm_add_box(bm, -0.018, -0.02, h_m * 0.62, 0.018, hd - plate_d, h_m * 0.70, mat_index=0)
+        _bm_add_box(bm, -hw * 0.42, -hd * 0.65, h_m * 0.12, hw * 0.42, 0.02, h_m * 0.68, mat_index=1)
+        _bm_add_box(bm, -hw * 0.48, -hd * 0.72, h_m * 0.68, hw * 0.48, 0.04, h_m * 0.84, mat_index=0)
+    elif sym == "smoke_detector":
+        plenum = _get_or_create_simple_material(
+            "EstiSketch_FanPlenum", (0.14, 0.15, 0.17, 1.0), metallic=0.1, roughness=0.6
+        )
+        mats = [porcelain, plenum]
+        r = min(hw, hd) * 0.90
+        _bm_add_cylinder(bm, 0.0, 0.0, h_m * 0.35, h_m, r, segments=20, mat_index=0)
+        _bm_add_cylinder(bm, 0.0, 0.0, 0.0, h_m * 0.42, r * 0.76, segments=20, mat_index=0)
+        _bm_add_cylinder(bm, 0.0, 0.0, 0.0, h_m * 0.08, r * 0.50, segments=16, mat_index=1)
+    elif sym in (
+        "outlet_duplex",
+        "outlet_gfci",
+        "outlet_quad",
+        "outlet_240v",
+        "outlet_weatherproof",
+    ):
+        plenum = _get_or_create_simple_material(
+            "EstiSketch_OutletSlot", (0.14, 0.15, 0.17, 1.0), metallic=0.1, roughness=0.6
+        )
+        mats = [porcelain, plenum, glass]
+        plate_w = min(w_m, 0.125 if sym == "outlet_quad" else 0.080)
+        plate_d = 0.012
+        _bm_add_box(bm, -plate_w * 0.5, hd - plate_d, 0.0, plate_w * 0.5, hd, h_m, mat_index=0)
+        slot_w = min(plate_w * 0.35, 0.036)
+        if sym == "outlet_quad":
+            for sx in (-plate_w * 0.24, plate_w * 0.24):
+                for sz in (h_m * 0.32, h_m * 0.68):
+                    _bm_add_box(
+                        bm,
+                        sx - slot_w * 0.45,
+                        hd - plate_d - 0.004,
+                        sz - 0.016,
+                        sx + slot_w * 0.45,
+                        hd - plate_d + 0.002,
+                        sz + 0.016,
+                        mat_index=1,
+                    )
+        else:
+            for sz in (h_m * 0.34, h_m * 0.68):
+                _bm_add_box(
+                    bm,
+                    -slot_w * 0.5,
+                    hd - plate_d - 0.004,
+                    sz - 0.016,
+                    slot_w * 0.5,
+                    hd - plate_d + 0.002,
+                    sz + 0.016,
+                    mat_index=1,
+                )
+        if sym == "outlet_weatherproof":
+            _bm_add_box(
+                bm,
+                -plate_w * 0.48,
+                hd - plate_d - 0.032,
+                0.005,
+                plate_w * 0.48,
+                hd - plate_d,
+                h_m - 0.005,
+                mat_index=2,
+            )
+    elif sym == "outlet_floor":
+        brass = _get_or_create_simple_material(
+            "EstiSketch_Brass", (0.68, 0.56, 0.34, 1.0), metallic=0.78, roughness=0.32
+        )
+        plenum = _get_or_create_simple_material(
+            "EstiSketch_OutletSlot", (0.14, 0.15, 0.17, 1.0), metallic=0.1, roughness=0.6
+        )
+        mats = [brass, plenum]
+        _bm_add_box(bm, -hw * 0.90, -hd * 0.90, 0.0, hw * 0.90, hd * 0.90, h_m * 0.70, mat_index=0)
+        _bm_add_cylinder(
+            bm, 0.0, 0.0, h_m * 0.65, h_m, min(hw, hd) * 0.62, segments=18, mat_index=0
+        )
+        _bm_add_box(
+            bm, -hw * 0.32, -hd * 0.25, h_m * 0.92, hw * 0.32, hd * 0.25, h_m + 0.002, mat_index=1
+        )
+    elif sym in ("switch_single", "switch_3way", "switch_dimmer"):
+        plenum = _get_or_create_simple_material(
+            "EstiSketch_OutletSlot", (0.14, 0.15, 0.17, 1.0), metallic=0.1, roughness=0.6
+        )
+        mats = [porcelain, plenum]
+        plate_w = min(w_m, 0.080)
+        plate_d = 0.012
+        _bm_add_box(bm, -plate_w * 0.5, hd - plate_d, 0.0, plate_w * 0.5, hd, h_m, mat_index=0)
+        _bm_add_box(
+            bm,
+            -0.018,
+            hd - plate_d - 0.010,
+            h_m * 0.26,
+            0.018,
+            hd - plate_d,
+            h_m * 0.74,
+            mat_index=0 if sym != "switch_dimmer" else 1,
+        )
+    elif sym in ("electrical_panel", "electrical_subpanel"):
+        mats = [mech, chrome]
+        _bm_add_box(bm, -hw, -hd, 0.0, hw, hd, h_m, mat_index=0)
+        _bm_add_box(
+            bm,
+            -hw * 0.88,
+            -hd - 0.010,
+            h_m * 0.04,
+            hw * 0.88,
+            -hd,
+            h_m * 0.96,
+            mat_index=0,
+        )
+        _bm_add_box(bm, hw * 0.48, -hd - 0.022, h_m * 0.44, hw * 0.64, -hd - 0.008, h_m * 0.56, mat_index=1)
+    elif sym == "hvac_supply_floor":
+        plenum = _get_or_create_simple_material(
+            "EstiSketch_FanPlenum", (0.14, 0.15, 0.17, 1.0), metallic=0.1, roughness=0.6
+        )
+        mats = [porcelain, plenum]
+        _bm_add_box(bm, -hw, -hd, 0.0, hw, hd, h_m * 0.72, mat_index=0)
+        _bm_add_box(bm, -hw * 0.84, -hd * 0.78, h_m * 0.18, hw * 0.84, hd * 0.78, h_m * 0.68, mat_index=1)
+        for frac in (-0.56, -0.28, 0.0, 0.28, 0.56):
+            lx = hw * frac
+            _bm_add_box(bm, lx - 0.004, -hd * 0.78, h_m * 0.52, lx + 0.004, hd * 0.78, h_m, mat_index=0)
+    elif sym == "hvac_supply_ceiling":
+        plenum = _get_or_create_simple_material(
+            "EstiSketch_FanPlenum", (0.14, 0.15, 0.17, 1.0), metallic=0.1, roughness=0.6
+        )
+        mats = [porcelain, plenum]
+        _bm_add_box(bm, -hw, -hd, h_m * 0.62, hw, hd, h_m, mat_index=0)
+        _bm_add_box(bm, -hw * 0.80, -hd * 0.80, h_m * 0.28, hw * 0.80, hd * 0.80, h_m * 0.65, mat_index=1)
+        for idx, scale in enumerate((0.86, 0.60, 0.34)):
+            z1 = h_m * (0.72 - idx * 0.22)
+            z0 = max(0.0, z1 - h_m * 0.20)
+            _bm_add_box(bm, -hw * scale, -hd * scale, z0, hw * scale, hd * scale, z1, mat_index=0)
+    elif sym in ("hvac_supply_wall", "hvac_return_wall"):
+        plenum = _get_or_create_simple_material(
+            "EstiSketch_FanPlenum", (0.14, 0.15, 0.17, 1.0), metallic=0.1, roughness=0.6
+        )
+        mats = [porcelain, plenum]
+        plate_d = min(0.018, d_m * 0.45)
+        _bm_add_box(bm, -hw, hd - plate_d, 0.0, hw, hd, h_m, mat_index=0)
+        _bm_add_box(
+            bm, -hw * 0.88, hd - plate_d + 0.002, h_m * 0.10, hw * 0.88, hd, h_m * 0.90, mat_index=1
+        )
+        slats = 7 if sym == "hvac_return_wall" else 4
+        for idx in range(1, slats + 1):
+            sz = h_m * (0.10 + 0.80 * (idx / (slats + 1)))
+            _bm_add_box(
+                bm, -hw * 0.88, hd - plate_d - 0.003, sz - 0.004, hw * 0.88, hd - plate_d + 0.004, sz + 0.004, mat_index=0
+            )
+    elif sym == "hvac_return_ceiling":
+        plenum = _get_or_create_simple_material(
+            "EstiSketch_FanPlenum", (0.14, 0.15, 0.17, 1.0), metallic=0.1, roughness=0.6
+        )
+        mats = [porcelain, plenum]
+        _bm_add_box(bm, -hw, -hd, h_m * 0.48, hw, hd, h_m, mat_index=0)
+        _bm_add_box(bm, -hw * 0.88, -hd * 0.88, h_m * 0.28, hw * 0.88, hd * 0.88, h_m * 0.65, mat_index=1)
+        for idx in range(1, 9):
+            sy = -hd * 0.84 + (2.0 * hd * 0.84) * (idx / 9.0)
+            _bm_add_box(bm, -hw * 0.86, sy - 0.004, 0.0, hw * 0.86, sy + 0.004, h_m * 0.48, mat_index=0)
+    elif sym == "thermostat_wall":
+        plenum = _get_or_create_simple_material(
+            "EstiSketch_FanPlenum", (0.14, 0.15, 0.17, 1.0), metallic=0.1, roughness=0.6
+        )
+        mats = [porcelain, chrome, plenum]
+        pw = min(w_m * 0.5, 0.045)
+        pd = min(0.022, d_m * 0.45)
+        _bm_add_box(bm, -pw, hd - pd * 0.5, h_m * 0.15, pw, hd, h_m * 0.85, mat_index=0)
+        _bm_add_box(bm, -pw * 0.88, hd - pd, h_m * 0.20, pw * 0.88, hd - pd * 0.5, h_m * 0.80, mat_index=1)
+        _bm_add_box(
+            bm, -pw * 0.68, hd - pd - 0.003, h_m * 0.28, pw * 0.68, hd - pd + 0.002, h_m * 0.72, mat_index=2
+        )
+    elif sym == "mini_split_indoor":
+        plenum = _get_or_create_simple_material(
+            "EstiSketch_FanPlenum", (0.14, 0.15, 0.17, 1.0), metallic=0.1, roughness=0.6
+        )
+        mats = [porcelain, plenum, chrome]
+        _bm_add_box(bm, -hw, -hd * 0.75, h_m * 0.16, hw, hd, h_m, mat_index=0)
+        _bm_add_box(bm, -hw * 0.92, -hd * 0.80, 0.0, hw * 0.92, -hd * 0.45, h_m * 0.20, mat_index=1)
+        _bm_add_box(bm, -hw * 0.90, -hd * 0.92, 0.0, hw * 0.90, -hd * 0.72, h_m * 0.08, mat_index=0)
     else:
         # furnace / air_conditioner
         mats = [mech, chrome]
@@ -2141,6 +2440,29 @@ def _build_furniture_mesh(
         "ceiling_light",
         "wall_sconce",
         "exhaust_fan",
+        "ceiling_fan",
+        "pendant_light",
+        "chandelier",
+        "exterior_wall_light",
+        "smoke_detector",
+        "outlet_duplex",
+        "outlet_gfci",
+        "outlet_quad",
+        "outlet_240v",
+        "outlet_weatherproof",
+        "outlet_floor",
+        "switch_single",
+        "switch_3way",
+        "switch_dimmer",
+        "electrical_panel",
+        "electrical_subpanel",
+        "hvac_supply_floor",
+        "hvac_supply_ceiling",
+        "hvac_supply_wall",
+        "hvac_return_wall",
+        "hvac_return_ceiling",
+        "thermostat_wall",
+        "mini_split_indoor",
     )
     min_xy = 0.04 if is_light_or_fan else 0.15
     min_z = 0.02 if is_light_or_fan else 0.15
