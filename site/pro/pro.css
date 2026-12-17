@@ -1,0 +1,464 @@
+/* EstiSketch Pro Dedicated Page Stylesheet
+ * Loaded after ../styles.css and reuses its root design tokens.
+ */
+
+.brand-pro-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  margin-left: 2px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: var(--amber-soft);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: var(--amber);
+}
+
+/* Pro Hero Overrides */
+.pro-hero .hero-scrim {
+  background:
+    radial-gradient(circle at 82% 24%, rgba(245, 158, 11, 0.14), transparent 44%),
+    linear-gradient(
+      90deg,
+      rgba(5, 12, 24, 0.97) 0%,
+      rgba(5, 12, 24, 0.88) 42%,
+      rgba(5, 12, 24, 0.42) 68%,
+      rgba(5, 12, 24, 0.16) 100%
+    );
+}
+
+.pro-hero .hero-content {
+  max-width: 590px;
+}
+
+.pro-hero .hero-badge {
+  background: var(--amber-soft);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+
+.pro-hero .hero-sub {
+  max-width: 575px;
+}
+
+/* Standalone Framed Pro Banner */
+.pro-showcase-wrap {
+  padding-top: 52px;
+  padding-bottom: 18px;
+}
+
+.pro-banner-frame {
+  margin: 0 0 24px;
+  border-radius: var(--radius);
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  background: #071224;
+  overflow: hidden;
+  box-shadow: var(--shadow);
+  cursor: zoom-in;
+  position: relative;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.pro-banner-frame:hover,
+.pro-banner-frame:focus-visible {
+  transform: translateY(-2px);
+  border-color: var(--amber);
+  outline: 2px solid rgba(245, 158, 11, 0.35);
+  outline-offset: 2px;
+}
+
+.pro-banner-frame img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+/* 3-Step Workflow Grid */
+.workflow-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+  margin-bottom: 36px;
+}
+
+.workflow-card {
+  background: var(--bg-card);
+  border: 1px solid rgba(245, 158, 11, 0.24);
+  border-radius: var(--radius);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.workflow-step-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--amber-soft);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: var(--amber);
+  font-weight: 800;
+  font-size: 0.95rem;
+}
+
+.workflow-card h3 {
+  margin: 2px 0 0;
+  font-size: 1.15rem;
+  color: #ffffff;
+}
+
+.workflow-card p {
+  margin: 0;
+  font-size: 0.93rem;
+  color: var(--text-muted);
+}
+
+/* Two-up Lightbox Screenshot Strip */
+.gallery-pair {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 22px;
+}
+
+.gallery-pair .screenshot-card {
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+.gallery-pair .screenshot-card:hover,
+.gallery-pair .screenshot-card:focus-visible {
+  border-color: var(--amber);
+  outline-color: rgba(245, 158, 11, 0.35);
+}
+
+/* Deep-Dive Module Tabs (matching script.js setupTabs selector .cap-panel) */
+.cap-panel {
+  display: none;
+}
+
+.cap-panel.active {
+  display: block;
+}
+
+.pro-tab-bar .tab-btn.active {
+  background: var(--amber-soft);
+  border-color: var(--amber);
+  color: #ffffff;
+}
+
+.module-panel-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 20px;
+}
+
+.module-panel-card {
+  background: var(--bg-card);
+  border: 1px solid rgba(245, 158, 11, 0.24);
+  border-radius: var(--radius);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.module-panel-card .cap-card-head {
+  margin-bottom: 0;
+}
+
+.module-panel-card h3 {
+  margin: 0;
+  font-size: 1.15rem;
+  color: #ffffff;
+}
+
+.module-panel-card > p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.93rem;
+}
+
+.module-panel-card--wide {
+  grid-column: 1 / -1;
+}
+
+/* Stage 3 / v1.x What's New Grid */
+.whats-new-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 18px;
+}
+
+.whats-new-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.whats-new-card h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  color: #ffffff;
+}
+
+.whats-new-card p {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+/* Free vs. Pro Feature Comparison Matrix */
+.compare-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg-card);
+  box-shadow: var(--shadow);
+}
+
+.compare-table {
+  width: 100%;
+  min-width: 680px;
+  border-collapse: collapse;
+  font-size: 0.93rem;
+}
+
+.compare-table thead th {
+  text-align: left;
+  padding: 16px 18px;
+  background: rgba(6, 14, 28, 0.9);
+  border-bottom: 1px solid var(--border-strong);
+  color: #ffffff;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.compare-table thead th.col-pro {
+  color: var(--amber);
+}
+
+.compare-table thead th.col-free {
+  color: var(--cyan);
+}
+
+.compare-table tbody td {
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+  color: #cbd5e1;
+}
+
+.compare-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.compare-table tbody tr:nth-child(even) {
+  background: rgba(12, 24, 44, 0.45);
+}
+
+.compare-table tbody td:first-child {
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.cmp-yes-free {
+  color: var(--cyan);
+  font-weight: 700;
+}
+
+.cmp-yes-pro {
+  color: var(--amber);
+  font-weight: 700;
+}
+
+.cmp-dash {
+  color: var(--text-dim);
+}
+
+/* Trade Audience Grid */
+.audience-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+}
+
+.audience-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+}
+
+.audience-card h3 {
+  margin: 0 0 8px;
+  font-size: 1.12rem;
+  color: #ffffff;
+}
+
+.audience-card p {
+  margin: 0 0 14px;
+  font-size: 0.92rem;
+  color: var(--text-muted);
+}
+
+/* 4-Step Activation Strip under Pricing */
+.install-steps-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+  margin-top: 26px;
+}
+
+.install-step-card {
+  background: rgba(12, 24, 44, 0.85);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 18px;
+}
+
+.install-step-num {
+  display: inline-block;
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--amber);
+  margin-bottom: 6px;
+}
+
+.install-step-card h4 {
+  margin: 0 0 6px;
+  font-size: 0.98rem;
+  color: #ffffff;
+}
+
+.install-step-card p {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+/* Native Details/Summary FAQ Accordion */
+.faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+details.faq-item {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0;
+  transition: border-color 0.15s ease;
+}
+
+details.faq-item[open] {
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+details.faq-item summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 18px 46px 18px 20px;
+  font-weight: 600;
+  font-size: 1rem;
+  color: #f8fafc;
+  position: relative;
+  user-select: none;
+}
+
+details.faq-item summary::-webkit-details-marker {
+  display: none;
+}
+
+details.faq-item summary::after {
+  content: "+";
+  position: absolute;
+  right: 20px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--amber);
+}
+
+details.faq-item[open] summary::after {
+  content: "−";
+}
+
+details.faq-item .faq-body {
+  padding: 0 20px 18px;
+  color: var(--text-muted);
+  font-size: 0.94rem;
+  border-top: 1px solid rgba(56, 189, 248, 0.08);
+  padding-top: 14px;
+}
+
+details.faq-item .faq-body p {
+  margin: 0;
+}
+
+/* EULA Engineering Disclaimer Box */
+.disclaimer-box {
+  margin-top: 32px;
+  padding: 16px 20px;
+  border-radius: var(--radius-sm);
+  background: rgba(6, 14, 28, 0.72);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+  color: var(--text-dim);
+  line-height: 1.55;
+}
+
+.disclaimer-box strong {
+  color: var(--text-muted);
+}
+
+/* Responsive Overrides */
+@media (max-width: 980px) {
+  .whats-new-grid,
+  .install-steps-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .pro-hero .hero-scrim {
+    background: linear-gradient(
+      180deg,
+      rgba(5, 12, 24, 0.92) 0%,
+      rgba(5, 12, 24, 0.84) 60%,
+      rgba(5, 12, 24, 0.95) 100%
+    );
+  }
+}
+
+@media (max-width: 860px) {
+  .workflow-grid,
+  .module-panel-grid,
+  .gallery-pair,
+  .audience-grid {
+    grid-template-columns: 1fr;
+  }
+  .module-panel-card--wide {
+    grid-column: auto;
+  }
+}
+
+@media (max-width: 640px) {
+  .whats-new-grid,
+  .install-steps-grid {
+    grid-template-columns: 1fr;
+  }
+}
