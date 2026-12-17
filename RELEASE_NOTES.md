@@ -1,5 +1,26 @@
 # EstiSketch Release Notes
 
+## Version 1.1.0
+**Date:** 2026-12-16
+
+### Highlights
+- **3D Asset Library v2 & Realistic PBR Shading (147 Assets):** Expanded the built-in catalog with 87 sculpted Blender `.glb` models and new Tier 1 parametric builders, Cook-Torrance GGX PBR shading with environment reflection, 8 new procedural material styles (`WoodFine`, `FabricWoven`, `Leather`, `Marble`, `Granite`, `BrushedMetal`, `Porcelain`, `Foliage`), 28 built-in presets, `128×128` 3D thumbnails, auto-projected 2D plan symbols, Grid/List + 3D/2D browser previews, Favorites, and Recents.
+- **Editable OBJ/GLB Fixtures & External PBR Material Import:** Import multi-material `.obj`/`.mtl` and `.glb`/`.gltf` models as editable fixtures (`File -> Import -> 3D Fixture / Model`) or load external image textures, PBR folders, and `.mtl` libraries (`File -> Import -> PBR Material / Texture`), with per-part PBR editing in the Properties Dock, 3D Paint Brush per-slot material painting, and `.esk` embedding.
+- **Wall Cleanup, Auto-Heal & 3-Way T-Junctions:** Added `Tools -> Clean Up & Heal Walls...` to remove degenerate stubs, heal corner/T-junction gaps, and merge collinear wall chains, paired with upgraded 2D/3D T-junction and mixed-thickness miter joins.
+- **HVAC Registers, Diffusers & Controls:** Added 7 end-to-end HVAC symbols (`hvac_supply_*`, `hvac_return_*`, `thermostat_wall`, `mini_split_indoor`) across 2D drafting, 3D meshing, Blender sync, and `.sh3d` import.
+- **Update Notifications & Seamless In-Place Upgrades:** Added non-blocking new-release notifications (`Help -> Check for Updates...`) with download links, in-place replacement support for Windows (`.exe`) and macOS (`.pkg`) installers, and automatic same-major Pro license carry-over (while isolating cross-major boundaries).
+
+### Bug Fixes
+- Auto-fallback to `GSK_RENDERER=cairo` in Linux VMs (VirtualBox/VMware) to prevent blank GTK windows on startup.
+- Bundled a dereferenced AppImage `$APPDIR/etc/fonts` fallback configuration to eliminate Fontconfig startup errors.
+- Fixed duplicate struct field initializations in Rust `mesher` tests.
+
+### Packaging & Infrastructure
+- Bumped release version to `1.1.0` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, Flatpak AppStream metainfo, `README.md`, `site/index.html`, and tests.
+- Added `packaging/patch_constructor_upgrade.py` and fixed `uninstall_name: EstiSketch` so Windows `.exe` and macOS `.pkg` installers cleanly replace older installed versions in-place.
+
+---
+
 ## Version 1.0.3
 **Date:** 2026-12-13
 

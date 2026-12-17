@@ -131,6 +131,9 @@
 
 ## Done ✅ (latest first)
 
+- [x] **Bumped EstiSketch Release Version to `1.1.0` (2026-12-16)**:
+  - Synchronized `1.1.0` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py`, verified by `python3 packaging/qa_packaging.py --preflight`.
+
 - [x] **Added Release Update Notification Popup & In-Place Installer Replacement Support (2026-12-16)**:
   - Added headless GitHub Releases checker (`src/EstiSketch/update_checker.py` and release URL constants in `src/EstiSketch/version.py`) with SemVer/pre-release comparison, `ESTISKETCH_DISABLE_UPDATE_CHECK` opt-out, package format detection, and `CHECK_FOR_UPDATES` / `SKIPPED_UPDATE_VERSION` settings (`config.py`, `settings_schema.py`).
   - Added `UpdateNotificationDialog` & `show_update_status_dialog()` (`src/EstiSketch/Dialogs/update_dialog.py`) wired into non-blocking background startup checks (`main.py`), `Help -> Check for Updates...` (`file_menu.py`), clickable download/release-notes links (`estisketch.com/#download` & GitHub Releases), and `Skip This Version` persistence.

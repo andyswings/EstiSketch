@@ -60,6 +60,18 @@
   </requires>
 
   <releases>
+    <release version="1.1.0" date="2026-12-16">
+      <description>
+        <p>
+          EstiSketch 1.1.0 introduces the v2 3D Asset Library (147 sculpted models
+          and realistic PBR materials), editable OBJ/GLB fixture and external
+          PBR material importing, Wall Cleanup and Auto-Heal with 3-way
+          T-junctions, HVAC symbols, release update notifications with in-place
+          installer replacement and same-major Pro license carry-over, and Linux
+          VM/AppImage rendering fixes.
+        </p>
+      </description>
+    </release>
     <release version="1.0.3" date="2026-12-13">
       <description>
         <p>
