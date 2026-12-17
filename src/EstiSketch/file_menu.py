@@ -101,6 +101,7 @@ def build_tools_menu_model(
     tools_sec.append("Building Units (Multi-Family)...", "app.building_units")
     tools_sec.append("Check Architectural Layout...", "app.layout_checks")
     tools_sec.append("Clean Up & Heal Walls...", "app.wall_cleanup")
+    tools_sec.append("Local MCP Server...", "app.mcp_server")
     for spec in by_section["tools"]:
         tools_sec.append(spec.label, f"app.{spec.action_name}")
     menu_model.append_section(None, tools_sec)

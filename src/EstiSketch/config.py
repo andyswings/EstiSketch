@@ -136,6 +136,10 @@ DEFAULT_SETTINGS = {
     "DISABLED_PLUGINS": [],
     "FAVORITE_FIXTURES": [],
     "RECENT_FIXTURES": [],
+    "MCP_ENABLED": False,
+    "MCP_PORT": 8765,
+    "MCP_READ_ONLY": False,
+    "MCP_AUTH_TOKEN": "",
     "DEBUG": False
 }
 

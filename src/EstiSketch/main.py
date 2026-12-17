@@ -44,6 +44,7 @@ from .Dialogs import summary_panel  # noqa: E402
 from .Dialogs import building_units_dialog  # noqa: E402
 from .Dialogs import layout_checks_dialog
 from .Dialogs import wall_cleanup_dialog  # noqa: E402
+from .Dialogs.mcp_dialog import show_mcp_dialog  # noqa: E402
 from .Dialogs.file_dialogs import open_file_dialog  # noqa: E402
 from . import basic_print  # noqa: E402
 from .Canvas import canvas_area
@@ -51,6 +52,7 @@ from .Canvas.project_reset import reset_canvas_content
 from .components import CustomAsset
 from . import toolbar
 from . import config
+from .mcp import LocalMcpHttpServer, McpSession, build_mcp_server  # noqa: E402
 from . import blender_bridge
 from .blender_bridge.live_delta import DeltaWatcher, apply_live_delta
 from . import esk_archive
@@ -213,6 +215,9 @@ class EstimatorApp(Gtk.Application):
         self.plugin_manager: Optional[PluginManager] = None
         self.plugin_context: Optional[PluginContext] = None
         self._plugin_action_names: list[str] = []
+        self._mcp_http_server: Optional[LocalMcpHttpServer] = None
+        self._mcp_session: Optional[McpSession] = None
+        self._mcp_dialog: Optional[Gtk.Window] = None
 
     def do_startup(self) -> None:
         """
@@ -316,6 +321,11 @@ class EstimatorApp(Gtk.Application):
         wall_cleanup_action = Gio.SimpleAction.new("wall_cleanup", None)
         wall_cleanup_action.connect("activate", self.on_wall_cleanup)
         self.add_action(wall_cleanup_action)
+
+        # Local MCP Server control & snippet dialog
+        mcp_action = Gio.SimpleAction.new("mcp_server", None)
+        mcp_action.connect("activate", self.on_mcp_server)
+        self.add_action(mcp_action)
 
         # Basic Project Summary window
         summary_action = Gio.SimpleAction.new("project_summary", None)
@@ -1008,6 +1018,7 @@ class EstimatorApp(Gtk.Application):
         self.window.connect("close-request", self.on_close_request)
 
         self._configure_autosave_timer()
+        self.configure_mcp_server()
 
     def on_status_update(self, canvas: canvas_area.CanvasArea, message: str) -> None:
         """Update the status bar text."""
@@ -2127,7 +2138,83 @@ class EstimatorApp(Gtk.Application):
                 self.config.RECENT_FILES = self.recent_files
             config.save_config(self.config.__dict__)
             self._configure_autosave_timer()
+            self.configure_mcp_server()
         dialog.destroy()
+
+    def on_mcp_server(self, *_args: object) -> None:
+        """Open or focus the Local MCP Server dialog."""
+        show_mcp_dialog(self.window, self)
+
+    def _run_on_main_thread(
+        self,
+        fn: Callable[[], dict[str, object]],
+    ) -> dict[str, object]:
+        """Run ``fn`` synchronously on the GTK main thread for thread-safe MCP calls."""
+        if threading.current_thread() is threading.main_thread():
+            return fn()
+
+        done = threading.Event()
+        result_box: list[dict[str, object]] = []
+        err_box: list[BaseException] = []
+
+        def _idle_callback() -> bool:
+            try:
+                result_box.append(fn())
+            except BaseException as exc:  # noqa: BLE001
+                err_box.append(exc)
+            finally:
+                done.set()
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(_idle_callback)
+        if not done.wait(timeout=30.0):
+            raise TimeoutError("Timed out waiting for GTK main thread to execute MCP call.")
+        if err_box:
+            raise err_box[0]
+        return result_box[0]
+
+    def stop_mcp_server(self) -> None:
+        """Stop the local HTTP MCP server if currently running."""
+        if self._mcp_http_server is not None:
+            self._mcp_http_server.stop()
+            self._mcp_http_server = None
+
+    def configure_mcp_server(self) -> None:
+        """Start or stop the opt-in local HTTP MCP server from settings."""
+        self.stop_mcp_server()
+        if not bool(getattr(self.config, "MCP_ENABLED", False)) or self._is_demo_active():
+            return
+
+        port = int(getattr(self.config, "MCP_PORT", 8765) or 8765)
+        read_only = bool(getattr(self.config, "MCP_READ_ONLY", False))
+        auth_token = str(getattr(self.config, "MCP_AUTH_TOKEN", "") or "")
+        session = McpSession(
+            canvas=self.canvas,
+            app=self,
+            on_mutated=self._refresh_sidebar_layers,
+        )
+        server = build_mcp_server(
+            session,
+            read_only=read_only,
+            executor=self._run_on_main_thread,
+        )
+        http_srv = LocalMcpHttpServer(
+            server,
+            host="127.0.0.1",
+            port=port,
+            auth_token=auth_token,
+        )
+        try:
+            http_srv.start()
+        except OSError as exc:
+            warnings.warn(
+                f"Failed to start local MCP HTTP server on 127.0.0.1:{port}: {exc}",
+                UserWarning,
+                stacklevel=2,
+            )
+            return
+        self._mcp_session = session
+        self._mcp_http_server = http_srv
 
     def on_addon_manager_clicked(self, *_args: object) -> None:
         """Open or focus the non-modal Add-on Manager dialog."""
@@ -3211,6 +3298,7 @@ class EstimatorApp(Gtk.Application):
             self.plugin_manager.unload_all()
             set_active_plugin_manager(None)
         self._stop_autosave_timer()
+        self.stop_mcp_server()
         self._stop_blender_watcher()
         self.autosave_manager.clear_session_autosave()
         if not self._is_demo_active():
@@ -3227,6 +3315,13 @@ def main(argv: Optional[list[str]] = None) -> None:
     loads configuration, creates the application instance, and runs it.
     """
     args = sys.argv[1:] if argv is None else argv
+    if "--mcp" in args:
+        mcp_idx = args.index("--mcp")
+        mcp_args = [arg for i, arg in enumerate(args) if i != mcp_idx]
+        from .mcp.cli import main as mcp_main
+
+        raise SystemExit(mcp_main(mcp_args))
+
     parsed = parse_cli_args(args)
     if parsed.show_version:
         print(f"EstiSketch {__version__}")

@@ -19,7 +19,7 @@
 
 *Goal: Local MCP integration, and the native Rust ray-tracing renderer (`estisketch_3d_rt`)*
 
-- [ ] Add a lightweight local MCP endpoint to EstiSketch for generating rough framing layouts, room additions, or model queries via natural language.
+- [x] Add a local MCP endpoint to EstiSketch for generating rough framing layouts, room additions, model queries via natural language, and other EstiSketch operations.
 
 ### Native Rust Ray Tracing Renderer (`estisketch_3d_rt`)
 
@@ -133,6 +133,8 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- **2026-12-17**: Added local-only MCP (Model Context Protocol, JSON-RPC 2.0) endpoint (`EstiSketch.mcp`) with zero external dependencies, supporting both headless `stdio` / `stdio`-to-HTTP CLI (`python -m EstiSketch.mcp` / `estisketch --mcp`), an opt-in local Streamable HTTP server (`127.0.0.1`, Origin check, optional Bearer token, GTK main-thread marshaling), a Local MCP Server dialog under Tools and Integrations settings, and tools/resources for querying, rough framing, rooms, openings, cabinetry/fixtures, roofs, layout validation, wall cleanup, building units, and undo/redo (`tests/test_mcp.py`).
 
 - [x] **Bumped EstiSketch Release Version to `1.1.1` (2026-12-17)**:
   - Synchronized `1.1.1` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py` for the metric/imperial unit consistency bug-fix release.
