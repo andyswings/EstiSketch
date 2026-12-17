@@ -1,0 +1,176 @@
+"""Headless tests for foreground tiled PyRenderJob and PhotoRenderDialog helpers."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from EstiSketch import native_3d
+from EstiSketch.View3D.photo_render_dialog import (
+    MAX_PREVIEW_HEIGHT,
+    MAX_PREVIEW_WIDTH,
+    RESOLUTION_PRESETS,
+    SAMPLE_PRESETS,
+    clamp_preview_resolution,
+    format_render_status,
+)
+from EstiSketch.file_menu import build_file_menu_model
+from EstiSketch.scene_ir import build_scene_ir_from_xml
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEMO_HOUSE_XML = REPO_ROOT / "tests" / "fixtures" / "house1_gable_2bed_1_5bath_1200sqft.xml"
+
+
+def _collect_menu_actions(menu: object) -> set[str]:
+    actions: set[str] = set()
+    n_items = menu.get_n_items()  # type: ignore[attr-defined]
+    for idx in range(n_items):
+        act = menu.get_item_attribute_value(idx, "action", None)  # type: ignore[attr-defined]
+        if act is not None:
+            actions.add(act.get_string())
+        for link_name in ("submenu", "section"):
+            sub = menu.get_item_link(idx, link_name)  # type: ignore[attr-defined]
+            if sub is not None:
+                actions |= _collect_menu_actions(sub)
+    return actions
+
+
+@pytest.mark.skipif(
+    not native_3d.is_native_3d_available(),
+    reason="EstiSketch._native_3d extension is not compiled",
+)
+def test_start_photo_render_job_parity_tonemap_and_cancel() -> None:
+    """Verify progressive PyRenderJob matches sync ray trace, re-tonemaps, and cancels."""
+    scene = build_scene_ir_from_xml(str(DEMO_HOUSE_XML))
+    session = native_3d.create_native_session()
+    session.load_scene(scene.to_json())
+    session.set_camera_preset("iso")
+
+    w, h = 96, 72
+    sync_rgba = session.render_raytrace_rgba(
+        w,
+        h,
+        samples=8,
+        max_bounces=4,
+        exposure_ev=0.0,
+        tone_mapper="aces",
+        seed=17,
+    )
+
+    job = session.start_photo_render(
+        w,
+        h,
+        samples=8,
+        max_bounces=4,
+        tile_size=24,
+        exposure_ev=0.0,
+        tone_mapper="aces",
+        seed=17,
+    )
+    assert job.width() == w
+    assert job.height() == h
+
+    final_progress = native_3d.parse_render_progress(job.wait_json())
+    assert final_progress.is_done is True
+    assert final_progress.cancelled is False
+    assert final_progress.completed_samples == 8
+    assert final_progress.target_samples == 8
+    assert final_progress.completed_tiles == final_progress.total_tiles
+    assert final_progress.error is None
+
+    job_rgba = job.copy_tonemapped_rgba()
+    assert job_rgba == sync_rgba
+    assert native_3d.parse_render_progress(job.poll_json()).dirty is False
+
+    bright_rgba = job.copy_tonemapped_rgba(exposure_ev=2.0, tone_mapper="aces")
+    dark_rgba = job.copy_tonemapped_rgba(exposure_ev=-2.0, tone_mapper="aces")
+    agx_rgba = job.copy_tonemapped_rgba(exposure_ev=0.0, tone_mapper="agx")
+    assert bright_rgba != dark_rgba
+    assert agx_rgba != job_rgba
+
+    # Cancellation stops a heavier job cleanly
+    big_job = session.start_photo_render(320, 240, samples=64, max_bounces=4, tile_size=16)
+    big_job.cancel()
+    cancelled_progress = native_3d.parse_render_progress(big_job.wait_json())
+    assert cancelled_progress.is_done is True
+    assert cancelled_progress.cancelled is True or cancelled_progress.completed_samples == 64
+
+    with pytest.raises(RuntimeError):
+        session.start_photo_render(0, 120, samples=4)
+    with pytest.raises(ValueError):
+        session.start_photo_render(64, 64, samples=4, tone_mapper="unknown_curve")
+
+
+def test_photo_render_dialog_presets_and_helpers() -> None:
+    """Verify preview resolution clamping, Free-tier presets, and status formatting."""
+    assert clamp_preview_resolution(3840, 2160) == (MAX_PREVIEW_WIDTH, MAX_PREVIEW_HEIGHT)
+    assert clamp_preview_resolution(16, 16) == (64, 64)
+    assert clamp_preview_resolution(1024, 576) == (1024, 576)
+
+    for _label, w, h in RESOLUTION_PRESETS:
+        assert 64 <= w <= 1280
+        assert 64 <= h <= 720
+    sample_values = [spp for _label, spp in SAMPLE_PRESETS]
+    assert 32 in sample_values
+    assert 128 in sample_values
+
+    running = native_3d.RenderProgress(
+        width=1280,
+        height=720,
+        completed_samples=16,
+        target_samples=32,
+        completed_tiles=100,
+        total_tiles=200,
+        pass_index=4,
+        total_passes=8,
+        elapsed_ms=1450.0,
+        is_done=False,
+        cancelled=False,
+        dirty=True,
+        error=None,
+    )
+    assert "16/32 spp" in format_render_status(running)
+    assert "50%" in format_render_status(running)
+
+    done = native_3d.RenderProgress(
+        width=1280,
+        height=720,
+        completed_samples=32,
+        target_samples=32,
+        completed_tiles=200,
+        total_tiles=200,
+        pass_index=8,
+        total_passes=8,
+        elapsed_ms=2500.0,
+        is_done=True,
+        cancelled=False,
+        dirty=False,
+        error=None,
+    )
+    assert "Completed" in format_render_status(done)
+    assert "32/32 spp" in format_render_status(done)
+
+    cancelled = native_3d.RenderProgress(
+        width=1280,
+        height=720,
+        completed_samples=4,
+        target_samples=32,
+        completed_tiles=25,
+        total_tiles=200,
+        pass_index=2,
+        total_passes=8,
+        elapsed_ms=300.0,
+        is_done=True,
+        cancelled=True,
+        dirty=False,
+        error=None,
+    )
+    assert "Cancelled" in format_render_status(cancelled)
+
+
+def test_file_menu_exposes_render_photo_alongside_blender() -> None:
+    """Ensure ``File -> Export`` includes both Blender and native Render Image actions."""
+    actions = _collect_menu_actions(build_file_menu_model())
+    assert "app.open_in_blender" in actions
+    assert "app.render_photo" in actions

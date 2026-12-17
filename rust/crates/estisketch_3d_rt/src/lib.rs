@@ -9,6 +9,7 @@
 pub mod bsdf;
 pub mod camera;
 pub mod integrator;
+pub mod job;
 pub mod lights;
 pub mod portals;
 pub mod rng;
@@ -26,6 +27,7 @@ pub use integrator::{
     encode_rgba8_preview, render_image, render_image_cancellable, shade_primary_ray, trace_path,
     trace_shadow_transmittance, RenderConfig, RenderOutput, RtScene,
 };
+pub use job::{RenderJob, RenderProgress};
 pub use lights::{EmissiveLightSet, EmissiveTriangle, LightSample};
 pub use portals::{PortalSample, PortalSet};
 pub use rng::{orthonormal_basis, Rng};

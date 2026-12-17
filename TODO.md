@@ -28,15 +28,6 @@
   - **Preview-tier output:** Preview-tier resolution (e.g., up to 720p) and standard sample settings.
   - **Opt-in per render:** Triggered explicitly by the user; never replaces the live OpenGL 3.3 viewport.
 
-#### Milestone v1.2.4 — PyO3 Foreground Tile Rendering & GTK 4 Photo Render UI
-
-- [ ] Foreground Modal Tile Renderer in `estisketch_3d_py`: Render the single active view in 32×32 or 64×64 pixel tiles across `rayon` worker threads with a thread-safe progress/framebuffer handle and cancellation flag while a modal dialog waits for completion (keeps GTK 4 repainting and Cancel responsive without adding a background worker queue).
-- [ ] Build `PhotoRenderDialog` (`src/EstiSketch/View3D/`):
-  - [ ] Add an opt-in "Render Image" action alongside "Open in Blender" in the 3D toolbar (`View3D/editor.py` / `View3D/viewport.py`); never replaces the live OpenGL 3.3 viewport.
-  - [ ] Stream progressive tile updates for the single active view into a modal `Gtk.Picture` / `Gdk.Texture` preview dialog with live sample counter, elapsed time, and Cancel button (user waits for completion).
-  - [ ] Scope output to preview-tier resolution (e.g., up to 720p) and standard sample settings (e.g., Draft 32 spp, Standard 128 spp) with PNG/JPEG export.
-  - [ ] Expose basic exposure control reusing the active scene's sun/sky orientation.
-
 #### Milestone v1.2.5 — Cross-Platform Packaging & Documentation Polish
 
 - [ ] Packaging & CI Verification: Verify core `estisketch_3d_rt` builds cleanly and passes checks in `packaging/build_pyinstaller_appimage.sh`, `packaging/build_deb.py`, `packaging/build_windows_installer.ps1`, and `packaging/qa_packaging.py` (no bundled denoiser libraries required in Free).
@@ -107,6 +98,11 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Implemented Native Ray Tracing Milestone v1.2.4 — PyO3 Foreground Tile Rendering & GTK 4 Photo Render UI (2026-12-17)**:
+  - Added progressive foreground `RenderJob` and `RenderProgress` (`rust/crates/estisketch_3d_rt/src/job.rs`) rendering `32×32` tiles across `rayon` worker threads in `[1, 1, 2, 4, 8, ...]` passes with per-pixel sample normalization, cooperative cancellation, and instantaneous re-exposure / tone-map updates.
+  - Exposed `PyRenderJob` (`poll_json`, `copy_tonemapped_rgba`, `cancel`, GIL-free `wait_json`) and `NativeSceneSession.start_photo_render` (`rust/crates/estisketch_3d_py/src/lib.rs`, `src/EstiSketch/native_3d.py`).
+  - Built modal GTK 4 `PhotoRenderDialog` (`src/EstiSketch/View3D/photo_render_dialog.py`) streaming progressive `Gdk.MemoryTexture` updates into `Gtk.Picture` (preview-tier resolutions up to `1280×720`, `Draft 32 spp` / `Standard 128 spp`, `ACES Filmic` / `AgX` / `Reinhard`, `-3.0..+3.0 EV` exposure slider, Cancel button, and PNG/JPEG save via `image_export.write_image_from_rgba`), wired into the 3D HUD bar/Export panel (`View3D/viewport.py`), `File -> Export -> Render Image (Ray Trace)...` (`file_menu.py`, `main.py`), and verified in `tests/test_photo_render.py`.
 
 - [x] **Implemented Native Ray Tracing Milestone v1.2.3 — Global Illumination & Interior Architectural Realism (2026-12-17)**:
   - Extracted exterior window and glazed/open exterior door `LightPortal` quads in `rust/crates/estisketch_3d_core/src/openings.rs`, `mesh.rs`, and `mesher.rs`, paired with `PortalSet` area-weighted sampling and solid-angle MIS PDFs (`rust/crates/estisketch_3d_rt/src/portals.rs`).

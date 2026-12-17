@@ -111,6 +111,80 @@ def parse_pick_hit(raw_json: str | None) -> PickHit | None:
     )
 
 
+@dataclass(frozen=True)
+class RenderProgress:
+    """Progress snapshot returned by :class:`PyRenderJobProtocol`."""
+
+    width: int
+    height: int
+    completed_samples: int
+    target_samples: int
+    completed_tiles: int
+    total_tiles: int
+    pass_index: int
+    total_passes: int
+    elapsed_ms: float
+    is_done: bool
+    cancelled: bool
+    dirty: bool
+    error: str | None = None
+
+
+def parse_render_progress(raw_json: str) -> RenderProgress:
+    """Parse a JSON ``RenderProgress`` string from ``PyRenderJob``."""
+    parsed = json.loads(raw_json)
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected JSON object for RenderProgress")
+    err_raw = parsed.get("error")
+    return RenderProgress(
+        width=int(parsed.get("width", 0)),
+        height=int(parsed.get("height", 0)),
+        completed_samples=int(parsed.get("completed_samples", 0)),
+        target_samples=int(parsed.get("target_samples", 0)),
+        completed_tiles=int(parsed.get("completed_tiles", 0)),
+        total_tiles=int(parsed.get("total_tiles", 0)),
+        pass_index=int(parsed.get("pass_index", 0)),
+        total_passes=int(parsed.get("total_passes", 0)),
+        elapsed_ms=float(parsed.get("elapsed_ms", 0.0)),
+        is_done=bool(parsed.get("is_done", False)),
+        cancelled=bool(parsed.get("cancelled", False)),
+        dirty=bool(parsed.get("dirty", False)),
+        error=str(err_raw) if isinstance(err_raw, str) and err_raw else None,
+    )
+
+
+class PyRenderJobProtocol(Protocol):
+    """Typed interface exposed by ``_native_3d.PyRenderJob``."""
+
+    def width(self) -> int:
+        """Return render width in pixels."""
+        ...
+
+    def height(self) -> int:
+        """Return render height in pixels."""
+        ...
+
+    def poll_json(self) -> str:
+        """Return serialized ``RenderProgress`` JSON snapshot."""
+        ...
+
+    def copy_tonemapped_rgba(
+        self,
+        exposure_ev: float | None = None,
+        tone_mapper: str | None = None,
+    ) -> bytes:
+        """Copy tone-mapped sRGB RGBA8 pixels from the current accumulation buffer."""
+        ...
+
+    def cancel(self) -> None:
+        """Request cooperative cancellation across tile workers."""
+        ...
+
+    def wait_json(self) -> str:
+        """Block without holding the GIL until workers finish and return final JSON status."""
+        ...
+
+
 class NativeSceneSessionProtocol(Protocol):
     """Typed interface exposed by ``_native_3d.NativeSceneSession``."""
 
@@ -243,6 +317,20 @@ class NativeSceneSessionProtocol(Protocol):
         seed: int = 0,
     ) -> bytes:
         """Render the active 3D view via ``estisketch_3d_rt`` CPU path tracing to RGBA8 ``bytes``."""
+        ...
+
+    def start_photo_render(
+        self,
+        width: int,
+        height: int,
+        samples: int = 32,
+        max_bounces: int = 4,
+        tile_size: int = 32,
+        exposure_ev: float = 0.0,
+        tone_mapper: str = "aces",
+        seed: int = 0,
+    ) -> PyRenderJobProtocol:
+        """Launch a progressive foreground CPU path-tracing job for the active 3D view."""
         ...
 
     def screen_ray(
