@@ -60,6 +60,22 @@
   </requires>
 
   <releases>
+    <release version="1.1.1" date="2026-12-17">
+      <description>
+        <p>
+          EstiSketch 1.1.1 is a bug-fix release resolving remaining metric vs.
+          imperial unit inconsistencies: the Settings dialog (Snapping &amp;
+          Precision and Drawing Defaults) now converts length controls live
+          without rounding drift, near-foot snapping targets whole meters in
+          metric mode, and room tags, door/window labels, Project Summary
+          metrics, roof pitches (degrees) and roof/ceiling measurements, 3D HUD
+          pitch readouts, structural/cleanup callouts, Layers/Selection labels,
+          Fixture Browser dimensions, and standalone dialogs follow the active
+          measurement unit. Also renamed the Properties dock "Units..." button
+          to "Building Units..." to avoid confusion with measurement units.
+        </p>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-12-16">
       <description>
         <p>

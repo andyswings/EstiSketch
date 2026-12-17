@@ -134,6 +134,9 @@
 
 ## Done ✅ (latest first)
 
+- [x] **Bumped EstiSketch Release Version to `1.1.1` (2026-12-17)**:
+  - Synchronized `1.1.1` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py` for the metric/imperial unit consistency bug-fix release.
+
 - [x] **Metric Roof Pitches, Roof Measurements, Callouts & Standalone Dialogs (2026-12-17)**:
   - Added pitch degree/rise conversion (`pitch_rise_to_degrees`, `degrees_to_pitch_rise`, `format_pitch`), `format_length_compact`, and shared `metric_spin_step_digits` helpers (`measurement_utils.py`, `settings_schema.py`), plus reusable GTK4 `LengthSpinAdapter` / `PitchSpinAdapter` controls (`Dialogs/unit_widgets.py`).
   - Updated roof pitch annotations (`Canvas/canvas_draw.py`, `Canvas/roof_solver.py`, `View3D/editor.py`) and roof/roof-line/vaulted-ceiling controls and slope lists (`Dialogs/properties_dock.py`) to display and edit in degrees (`°`) and active metric length units when metric mode is selected.

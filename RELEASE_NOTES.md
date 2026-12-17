@@ -1,5 +1,23 @@
 # EstiSketch Release Notes
 
+## Version 1.1.1
+**Date:** 2026-12-17
+
+### Bug Fixes — Metric & Imperial Unit Consistency
+This bug-fix release addresses remaining hardcoded imperial formatters and UI labels that persisted after our earlier unit-system work:
+
+- **Unit-Aware Settings Dialog (`Snapping & Precision` and `Drawing Defaults`):** Length settings now display and edit in the selected unit (`mm`, `cm`, `m`, or `inches`), update live when changing **Measurement units**, and preserve exact internal inch values on untouched controls without rounding drift.
+- **Near-Meter Wall Length Snapping:** Near-foot snapping, selection context-menu actions (`Snap Length to Nearest Meter`), confirmation dialogs, and Settings options/tooltips now snap to and reference whole meters (`1 m`) when a metric unit system is active.
+- **Room Tags, Door/Window Labels & Project Summary:** Fixed on-canvas door and window labels, room tags (`m²` / `m`), plain-text summary and multi-unit takeoff reports, and the live Project Summary panel/dialog (refreshing automatically on `config-changed`).
+- **Roof Pitches, Roof/Ceiling Properties & 3D HUD:** Roof pitch annotations (`2D` canvas, roof plane names, and `3D` drag-pitch HUD) now display in degrees (`°`) in metric mode; `RoofPropertiesWidget`, `RoofLinePropertiesWidget`, and `RoomPropertiesWidget` (vaulted pitch, ceiling drop, tray border, flat peak width, eave height, overhang, slope list, and 3D area readouts) switch between imperial and metric units cleanly.
+- **Callouts, Readouts & Standalone Dialogs:** Updated beam/railing/wall-cleanup callouts, `LayersPanel` and `Select Object` menu labels, `FixtureBrowser` dimensions, `Beam`/`Column`/`Railing`/`Stair` property readouts, `BuildingUnitsDialog` mirror coordinates, `LengthInputDialog` examples, `WallCleanupDialog` tolerances, and basic print page margins. (Remaining editable non-roof inspector spinbuttons and imperial preset dropdowns are tracked separately for a follow-up pass.)
+- **Building Units Disambiguation:** Renamed the Properties dock `"Units..."` button and `"Unit:"` dropdown label to `"Building Units..."` and `"Building unit:"` with a tooltip clarifying that measurement units are configured in Settings.
+
+### Packaging & Infrastructure
+- Bumped release version to `1.1.1` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, Flatpak AppStream metainfo, `README.md`, `site/index.html`, and tests.
+
+---
+
 ## Version 1.1.0
 **Date:** 2026-12-16
 
