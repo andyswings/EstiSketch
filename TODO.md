@@ -131,6 +131,10 @@
 
 ## Done ✅ (latest first)
 
+- [x] **Added In-App Screenshots Gallery to Website (`site/`) (2026-12-16)**:
+  - Staged 4 native desktop screenshots into `site/assets/screenshots/` (`screenshot-2d-floorplan.png`, `screenshot-3d-dollhouse.jpg`, `screenshot-3d-walkthrough.jpg`, `screenshot-addon-manager.png`) and added a responsive `#screenshots` 2×2 gallery section + top-nav links in `site/index.html` and `site/styles.css`.
+  - Upgraded the shared lightbox in `site/index.html`, `site/styles.css`, and `site/script.js` with `Prev`/`Next` gallery navigation, counter badge, and `Enter`/`Space`/`ArrowLeft`/`ArrowRight` keyboard support.
+
 - [x] **Added `www.estisketch.com` Website Badge & Download Links to `README.md` (2026-12-16)**:
   - Added a clickable `www.estisketch.com` shield badge, intro callout (`https://www.estisketch.com`), and prebuilt installer download link (`https://www.estisketch.com/#download`) to `README.md`.
 

@@ -84,34 +84,91 @@
     document.body.removeChild(ta);
   }
 
-  // Lightbox Modal for Feature Cards
+  // Lightbox Modal for Feature & Screenshot Cards
   const lightbox = document.getElementById("lightbox");
   const lightboxImg = document.getElementById("lightbox-img");
   const lightboxCaption = document.getElementById("lightbox-caption");
+  const lightboxPrev = document.getElementById("lightbox-prev");
+  const lightboxNext = document.getElementById("lightbox-next");
+  const lightboxCounter = document.getElementById("lightbox-counter");
   const lightboxClose = document.getElementById("lightbox-close");
 
-  function openLightbox(src, caption) {
+  let lightboxGroupItems = [];
+  let lightboxGroupIndex = -1;
+
+  function renderLightboxItem(src, caption) {
     if (!lightbox || !lightboxImg || !lightboxCaption) return;
     lightboxImg.src = src;
     lightboxImg.alt = caption;
     lightboxCaption.textContent = caption;
+
+    const hasGallery = lightboxGroupItems.length > 1 && lightboxGroupIndex >= 0;
+    if (lightboxPrev) lightboxPrev.hidden = !hasGallery;
+    if (lightboxNext) lightboxNext.hidden = !hasGallery;
+    if (lightboxCounter) {
+      lightboxCounter.hidden = !hasGallery;
+      lightboxCounter.textContent = hasGallery
+        ? `${lightboxGroupIndex + 1} / ${lightboxGroupItems.length}`
+        : "";
+    }
     lightbox.classList.add("open");
+  }
+
+  function openLightboxFromCard(card) {
+    const groupName = card.getAttribute("data-lightbox-group");
+    if (groupName) {
+      const escapedGroup =
+        window.CSS && typeof window.CSS.escape === "function"
+          ? window.CSS.escape(groupName)
+          : groupName.replace(/"/g, '\\"');
+      lightboxGroupItems = Array.from(
+        document.querySelectorAll(`[data-lightbox-group="${escapedGroup}"]`)
+      );
+      lightboxGroupIndex = lightboxGroupItems.indexOf(card);
+    } else {
+      lightboxGroupItems = [];
+      lightboxGroupIndex = -1;
+    }
+    const img = card.querySelector("img");
+    const src = img ? img.src : card.getAttribute("data-lightbox-src");
+    const caption = card.getAttribute("data-lightbox-caption") || "";
+    renderLightboxItem(src, caption);
+  }
+
+  function stepLightbox(delta) {
+    if (lightboxGroupItems.length < 2) return;
+    lightboxGroupIndex =
+      (lightboxGroupIndex + delta + lightboxGroupItems.length) % lightboxGroupItems.length;
+    const card = lightboxGroupItems[lightboxGroupIndex];
+    const img = card.querySelector("img");
+    const src = img ? img.src : card.getAttribute("data-lightbox-src");
+    const caption = card.getAttribute("data-lightbox-caption") || "";
+    renderLightboxItem(src, caption);
   }
 
   function closeLightbox() {
     if (!lightbox) return;
     lightbox.classList.remove("open");
+    lightboxGroupItems = [];
+    lightboxGroupIndex = -1;
   }
 
   document.querySelectorAll("[data-lightbox-src]").forEach((card) => {
-    card.addEventListener("click", () => {
-      const img = card.querySelector("img");
-      const src = img ? img.src : card.getAttribute("data-lightbox-src");
-      const caption = card.getAttribute("data-lightbox-caption") || "";
-      openLightbox(src, caption);
+    card.addEventListener("click", () => openLightboxFromCard(card));
+    card.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openLightboxFromCard(card);
+      }
     });
   });
 
+  if (lightboxPrev) {
+    lightboxPrev.addEventListener("click", () => stepLightbox(-1));
+  }
+  if (lightboxNext) {
+    lightboxNext.addEventListener("click", () => stepLightbox(1));
+  }
   if (lightboxClose) {
     lightboxClose.addEventListener("click", closeLightbox);
   }
@@ -390,6 +447,12 @@
     if (e.key === "Escape") {
       closeLightbox();
       closeProModal();
+    } else if (lightbox && lightbox.classList.contains("open")) {
+      if (e.key === "ArrowLeft") {
+        stepLightbox(-1);
+      } else if (e.key === "ArrowRight") {
+        stepLightbox(1);
+      }
     }
   });
 })();

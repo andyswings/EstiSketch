@@ -36,6 +36,7 @@
 
       <nav class="nav-links" aria-label="Primary">
         <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
         <a href="#capabilities">Capabilities</a>
         <a href="#pro">EstiSketch Pro</a>
         <a href="#editions">Free vs. Pro</a>
@@ -53,6 +54,7 @@
 
     <div id="mobile-menu" class="mobile-menu">
       <a href="#features">Features</a>
+      <a href="#screenshots">Screenshots</a>
       <a href="#capabilities">Capabilities</a>
       <a href="#pro">EstiSketch Pro</a>
       <a href="#editions">Free vs. Pro</a>
@@ -203,8 +205,121 @@
       </div>
     </section>
 
+    <!-- In-App Screenshots Gallery -->
+    <section id="screenshots" class="section section-alt">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-eyebrow">In-App Screenshots</span>
+          <h2>See EstiSketch in Action</h2>
+          <p>Unedited captures from the native GTK4 desktop app and embedded Rust/OpenGL 3D viewport &mdash; click any screenshot to inspect full size.</p>
+        </div>
+
+        <div class="screenshot-grid">
+          <figure
+            class="screenshot-card"
+            data-lightbox-src="assets/screenshots/screenshot-2d-floorplan.png"
+            data-lightbox-caption="2D Floor Plan &amp; Project Summary — Precision drafting with room labels, dimensions, layers, and live area totals"
+            data-lightbox-group="screenshots"
+            role="button"
+            tabindex="0"
+          >
+            <div class="screenshot-media">
+              <img
+                src="assets/screenshots/screenshot-2d-floorplan.png"
+                alt="EstiSketch 2D floor plan view showing kitchen, bathroom, living room, stairs, porch, layers panel, and Project Summary"
+                width="1920"
+                height="1168"
+                loading="lazy"
+              />
+              <span class="zoom-hint">Click to enlarge</span>
+            </div>
+            <figcaption class="screenshot-caption">
+              <span class="feature-tag">2D Drafting</span>
+              <h3>2D Floor Plan &amp; Project Summary</h3>
+              <p>Precision 2D floor plan with room area labels, dimension callouts, compass rose, layers panel, and live Project Summary.</p>
+            </figcaption>
+          </figure>
+
+          <figure
+            class="screenshot-card"
+            data-lightbox-src="assets/screenshots/screenshot-3d-dollhouse.jpg"
+            data-lightbox-caption="Real-Time 3D Cutaway &amp; Orbit View — Embedded Rust/OpenGL viewport with textured flooring, cabinetry, and directional lighting"
+            data-lightbox-group="screenshots"
+            role="button"
+            tabindex="0"
+          >
+            <div class="screenshot-media">
+              <img
+                src="assets/screenshots/screenshot-3d-dollhouse.jpg"
+                alt="EstiSketch real-time 3D dollhouse cutaway of the Simple Two Story Colonial ground floor with furniture, stairs, and porch"
+                width="1920"
+                height="1168"
+                loading="lazy"
+              />
+              <span class="zoom-hint">Click to enlarge</span>
+            </div>
+            <figcaption class="screenshot-caption">
+              <span class="feature-tag">Real-Time 3D</span>
+              <h3>Real-Time 3D Cutaway &amp; Orbit View</h3>
+              <p>Embedded Rust/OpenGL 3D viewport showing textured flooring, cabinetry, furnishings, stairs, and directional lighting.</p>
+            </figcaption>
+          </figure>
+
+          <figure
+            class="screenshot-card"
+            data-lightbox-src="assets/screenshots/screenshot-3d-walkthrough.jpg"
+            data-lightbox-caption="First-Person 3D Walkthrough Mode — Eye-level WASD exploration of furnished interiors and kitchen sightlines"
+            data-lightbox-group="screenshots"
+            role="button"
+            tabindex="0"
+          >
+            <div class="screenshot-media">
+              <img
+                src="assets/screenshots/screenshot-3d-walkthrough.jpg"
+                alt="EstiSketch first-person 3D walkthrough view inside the furnished living room looking toward the kitchen and staircase"
+                width="1920"
+                height="1168"
+                loading="lazy"
+              />
+              <span class="zoom-hint">Click to enlarge</span>
+            </div>
+            <figcaption class="screenshot-caption">
+              <span class="feature-tag">Walkthrough</span>
+              <h3>First-Person 3D Walkthrough Mode</h3>
+              <p>Eye-level WASD interior walkthrough letting you inspect room proportions, sightlines, cabinetry, and finishes live.</p>
+            </figcaption>
+          </figure>
+
+          <figure
+            class="screenshot-card"
+            data-lightbox-src="assets/screenshots/screenshot-addon-manager.png"
+            data-lightbox-caption="Live Add-on Manager &amp; Pro Integration — Enable or hot-reload EstiSketch Pro and community add-ons without restarting"
+            data-lightbox-group="screenshots"
+            role="button"
+            tabindex="0"
+          >
+            <div class="screenshot-media screenshot-media--contain">
+              <img
+                src="assets/screenshots/screenshot-addon-manager.png"
+                alt="EstiSketch Add-on Manager window showing EstiSketch Pro Material Estimator enabled and active"
+                width="811"
+                height="569"
+                loading="lazy"
+              />
+              <span class="zoom-hint">Click to enlarge</span>
+            </div>
+            <figcaption class="screenshot-caption">
+              <span class="feature-tag pro">Add-ons &amp; Pro</span>
+              <h3>Live Add-on Manager &amp; Pro Integration</h3>
+              <p>Install, enable, or hot-reload EstiSketch Pro and community add-ons immediately with zero restart.</p>
+            </figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
     <!-- Interactive Capability Explorer -->
-    <section id="capabilities" class="section section-alt">
+    <section id="capabilities" class="section">
       <div class="container">
         <div class="section-header">
           <span class="section-eyebrow">Full Feature Breakdown</span>
@@ -706,7 +821,12 @@ python run_dev.py</pre>
       <img id="lightbox-img" src="" alt="" />
       <div class="lightbox-bar">
         <span id="lightbox-caption" class="lightbox-caption"></span>
-        <button id="lightbox-close" class="lightbox-close" type="button">Close (Esc)</button>
+        <div class="lightbox-controls">
+          <button id="lightbox-prev" class="lightbox-nav" type="button" aria-label="Previous screenshot" hidden>&larr; Prev</button>
+          <span id="lightbox-counter" class="lightbox-counter" hidden></span>
+          <button id="lightbox-next" class="lightbox-nav" type="button" aria-label="Next screenshot" hidden>Next &rarr;</button>
+          <button id="lightbox-close" class="lightbox-close" type="button">Close (Esc)</button>
+        </div>
       </div>
     </div>
   </div>
