@@ -4,6 +4,7 @@
 //! system matching `SceneIR` schema version 1.
 
 pub mod assets;
+pub mod bvh;
 pub mod cabinets;
 pub(crate) mod electrical_fixtures;
 pub mod engine;
@@ -25,11 +26,16 @@ pub use assets::{
     load_glb_asset, load_gltf_file, load_obj_bytes, parse_glb_bytes, AssetImportOptions,
     AssetInspection, AssetLibrary, AssetMaterialSlotInfo, LoadedGlbAsset,
 };
+pub use bvh::{
+    benchmark_scene_bvh, build_glb_asset_bvhs, Aabb, BvhBenchmarkReport, BvhInstance, BvhNode,
+    BvhStats, InstanceHit, InstanceTlas, InterpolatedHit, LinearBvh, MeshBvh, Ray, SceneBvh,
+    SceneHit, ScenePartMeta, TriangleHit,
+};
 pub use engine::{SceneState, SceneSummary};
 pub use glb_export::{export_loaded_asset_to_glb, export_scene_mesh_to_glb, write_glb_file};
 pub use mesh::{
     BuiltSceneMesh, LevelBounds, MaterialDef, MaterialKey, MaterialStyle, MeshBuilder, MeshPart,
-    MeshStats, PartFlags, Vertex,
+    MeshStats, PartFlags, PbrMaterialParams, Vertex,
 };
 pub use mesher::{build_scene_mesh, build_scene_mesh_with_assets};
 pub use picking::{is_part_visible, PickFilter, PickHit, ScenePicker};

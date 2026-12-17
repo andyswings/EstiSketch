@@ -30,10 +30,6 @@
 
 #### Milestone v1.2.1 — Shared Scene Acceleration & Geometry Prep (`estisketch_3d_core`)
 
-- [ ] Audit Mesh & Material Buffers (`mesh.rs`, `materials.rs`): Expose clean, read-only slice access to triangle positions, normals, UVs, indices, and full PBR parameters (base color/texture, roughness, metallic, emission, and glass transmission) for ray-tracing consumption.
-- [ ] Implement Shared BVH Acceleration (`rust/crates/estisketch_3d_core/src/bvh.rs`): Build a Surface Area Heuristic (SAH) Bounding Volume Hierarchy over `mesher.rs` structural geometry and loaded `.glb` assets (`assets.rs`).
-- [ ] Upgrade 3D Viewport Picking (`picking.rs`): Route existing 3D viewport ray-cast object selection through the new BVH for near-instant picking on complex multi-story plans.
-- [ ] Unit & Benchmark Tests: Add ray-mesh intersection accuracy and BVH build/traversal benchmarks against `qa_test_plans/`.
 
 #### Milestone v1.2.2 — Core CPU Path Tracer (`estisketch_3d_rt`)
 
@@ -131,6 +127,11 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Implemented Native Ray Tracing Milestone v1.2.1 — Shared Scene Acceleration & Geometry Prep (`estisketch_3d_core`) (2026-12-17)**:
+  - Audited and extended `MaterialDef`, `MaterialKey`, `MeshPart`, `BuiltSceneMesh`, and `LoadedGlbPrimitive` (`rust/crates/estisketch_3d_core/src/mesh.rs`, `materials.rs`, `assets.rs`, `scene_ir.rs`) with `emission`, `transmission`, `ior`, `PbrMaterialParams`, architectural glass/emissive diffuser presets, glTF PBR extension parsing, and zero-copy read-only vertex/triangle/index slice accessors.
+  - Built shared binned-SAH BVH acceleration (`rust/crates/estisketch_3d_core/src/bvh.rs`) featuring 32-byte `BvhNode`, `LinearBvh`, `MeshBvh` BLAS (structural & `.glb` assets), `SceneBvh` two-level TLAS/BLAS with filtered closest-hit, occlusion, and `any_hit_filtered` glass traversal, `InstanceTlas`, and `benchmark_scene_bvh`.
+  - Upgraded `ScenePicker` (`rust/crates/estisketch_3d_core/src/picking.rs`) to trace rays through `SceneBvh` while preserving `PickHit` and `PickFilter` semantics, added `native_3d.benchmark_scene_bvh` (`estisketch_3d_py/src/lib.rs`, `src/EstiSketch/native_3d.py`), and verified parity & benchmarks in Rust unit tests and `tests/test_bvh.py`.
 
 - **2026-12-17**: Added local-only MCP (Model Context Protocol, JSON-RPC 2.0) endpoint (`EstiSketch.mcp`) with zero external dependencies, supporting both headless `stdio` / `stdio`-to-HTTP CLI (`python -m EstiSketch.mcp` / `estisketch --mcp`), an opt-in local Streamable HTTP server (`127.0.0.1`, Origin check, optional Bearer token, GTK main-thread marshaling), a Local MCP Server dialog under Tools and Integrations settings, and tools/resources for querying, rough framing, rooms, openings, cabinetry/fixtures, roofs, layout validation, wall cleanup, building units, and undo/redo (`tests/test_mcp.py`).
 

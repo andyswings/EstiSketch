@@ -294,6 +294,15 @@ class _NativeModuleProtocol(Protocol):
     def export_scene_glb(self, scene_json: str, output_path: str) -> int:
         ...
 
+    def benchmark_scene_bvh(
+        self,
+        scene_json: str,
+        asset_root: str | None = None,
+        ray_count: int = 4096,
+        verify_rays: int = 64,
+    ) -> str:
+        ...
+
     def inspect_3d_asset(self, path: str) -> str:
         ...
 
@@ -525,6 +534,44 @@ def export_scene_glb(scene: SceneIR | str, output_path: str | Path) -> int:
     mod = _require_native()
     payload = scene if isinstance(scene, str) else scene.to_json()
     return mod.export_scene_glb(payload, str(output_path))
+
+
+def benchmark_scene_bvh(
+    scene: SceneIR | str,
+    *,
+    asset_root: str | Path | None = None,
+    ray_count: int = 4096,
+    verify_rays: int = 64,
+) -> dict[str, int | float]:
+    """Build a SAH ``SceneBvh`` for ``scene``, trace ``ray_count`` rays, and verify parity.
+
+    Args:
+        scene: Compiled :class:`SceneIR` or pre-serialized SceneIR JSON string.
+        asset_root: Optional directory containing ``manifest.json`` and ``.glb`` assets.
+        ray_count: Number of deterministic rays to trace for throughput measurement.
+        verify_rays: Number of leading rays cross-checked against brute-force intersection.
+
+    Returns:
+        Dictionary matching Rust ``BvhBenchmarkReport`` (timings in **ms**, throughput in
+        ``Mrays/s``, node/triangle counts, and ``brute_force_mismatches``).
+    """
+    mod = _require_native()
+    payload = scene if isinstance(scene, str) else scene.to_json()
+    root_str = str(asset_root) if asset_root is not None else None
+    raw = mod.benchmark_scene_bvh(
+        payload,
+        asset_root=root_str,
+        ray_count=int(ray_count),
+        verify_rays=int(verify_rays),
+    )
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected JSON object from benchmark_scene_bvh")
+    out: dict[str, int | float] = {}
+    for k, v in parsed.items():
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[str(k)] = v
+    return out
 
 
 ASSETS_3D_DIR: Path = Path(__file__).resolve().parent / "assets_3d"

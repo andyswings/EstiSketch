@@ -304,6 +304,11 @@ pub fn apply_material_override(mat: &mut MaterialDef, ovr: &MaterialOverrideIR) 
         if let Some(parsed) = MaterialStyle::from_str_lossy(style_str) {
             mat.style = parsed;
             mat.transparent = parsed == MaterialStyle::Glass || mat.base_color[3] < 0.99;
+            if parsed == MaterialStyle::Glass {
+                mat.transmission = mat.transmission.max(0.85);
+            } else if !mat.transparent {
+                mat.transmission = 0.0;
+            }
         }
     }
     if let Some(scale) = ovr.pattern_scale {

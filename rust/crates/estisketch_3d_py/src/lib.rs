@@ -58,6 +58,28 @@ fn export_scene_glb(scene_json: &str, output_path: &str) -> PyResult<usize> {
 }
 
 #[pyfunction]
+#[pyo3(signature = (scene_json, asset_root = None, ray_count = 4096, verify_rays = 64))]
+fn benchmark_scene_bvh(
+    scene_json: &str,
+    asset_root: Option<&str>,
+    ray_count: usize,
+    verify_rays: usize,
+) -> PyResult<String> {
+    let scene: SceneIR = serde_json::from_str(scene_json).map_err(to_py_value_error)?;
+    let mut state = SceneState::new();
+    state.load_scene(scene).map_err(to_py_value_error)?;
+    let mut assets = match asset_root {
+        Some(root) if !root.trim().is_empty() => {
+            Some(AssetLibrary::load_from_dir(Path::new(root)).map_err(to_py_runtime_error)?)
+        }
+        _ => None,
+    };
+    let built = build_scene_mesh_with_assets(&state, assets.as_mut());
+    let report = estisketch_3d_core::benchmark_scene_bvh(&built, ray_count, verify_rays);
+    serde_json::to_string(&report).map_err(to_py_runtime_error)
+}
+
+#[pyfunction]
 fn inspect_3d_asset(path: &str) -> PyResult<String> {
     let info = inspect_3d_asset_file(Path::new(path)).map_err(to_py_runtime_error)?;
     serde_json::to_string(&info).map_err(to_py_runtime_error)
@@ -413,6 +435,7 @@ fn _native_3d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(summarize_scene_ir, m)?)?;
     m.add_function(wrap_pyfunction!(scene_mesh_stats, m)?)?;
     m.add_function(wrap_pyfunction!(export_scene_glb, m)?)?;
+    m.add_function(wrap_pyfunction!(benchmark_scene_bvh, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_3d_asset, m)?)?;
     m.add_function(wrap_pyfunction!(import_3d_asset_to_glb, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_3d_asset_with_options, m)?)?;

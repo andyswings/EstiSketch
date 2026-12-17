@@ -29,6 +29,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         }
     } else if lower.contains("stone") {
         MaterialDef {
@@ -41,6 +42,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         }
     } else if lower.contains("siding") || lower.contains("lap") || lower.contains("board") {
         MaterialDef {
@@ -53,6 +55,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         }
     } else if lower.contains("tile") {
         MaterialDef {
@@ -65,6 +68,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         }
     } else if lower.contains("concrete") {
         MaterialDef {
@@ -77,6 +81,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         }
     } else if lower.contains("wood") || lower.contains("cedar") {
         MaterialDef {
@@ -89,6 +94,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         }
     } else if lower.contains("stucco") {
         MaterialDef {
@@ -101,6 +107,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         }
     } else {
         MaterialDef {
@@ -117,6 +124,7 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         }
     }
 }
@@ -293,6 +301,7 @@ pub fn floor_material(pattern: &str, rotation_deg: f64, scale: f64) -> MaterialD
         pattern_rotation_deg: rotation_deg as f32,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -308,6 +317,7 @@ pub fn ceiling_material() -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -325,6 +335,7 @@ pub fn roof_material(material: &str) -> MaterialDef {
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         }
     } else if lower.contains("tile") || lower.contains("clay") {
         MaterialDef {
@@ -337,6 +348,7 @@ pub fn roof_material(material: &str) -> MaterialDef {
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         }
     } else {
         MaterialDef {
@@ -349,6 +361,7 @@ pub fn roof_material(material: &str) -> MaterialDef {
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         }
     }
 }
@@ -365,6 +378,7 @@ pub fn concrete_material() -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -380,6 +394,7 @@ pub fn trim_material() -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -397,6 +412,7 @@ pub fn door_leaf_material(style: &str) -> MaterialDef {
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         }
     } else {
         MaterialDef {
@@ -409,6 +425,7 @@ pub fn door_leaf_material(style: &str) -> MaterialDef {
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         }
     }
 }
@@ -425,6 +442,8 @@ pub fn glass_material() -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: true,
         albedo_texture: None,
+        transmission: 0.88,
+        ..MaterialDef::default()
     }
 }
 
@@ -440,6 +459,7 @@ pub fn stair_tread_material() -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -455,6 +475,7 @@ pub fn railing_material() -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -492,6 +513,7 @@ pub fn fixture_material(symbol_type: &str, rgb_override: Option<[f64; 3]>) -> Ma
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -521,6 +543,7 @@ pub fn countertop_material(name: &str, rgb_override: Option<[f64; 3]>) -> Materi
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -536,6 +559,7 @@ pub fn hardware_material() -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -551,6 +575,7 @@ pub fn chrome_material() -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -566,6 +591,7 @@ pub fn porcelain_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -581,6 +607,7 @@ pub fn stainless_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -596,6 +623,7 @@ pub fn appliance_glass_material() -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -611,6 +639,7 @@ pub fn upholstery_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -626,6 +655,7 @@ pub fn fabric_linen_material() -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -641,6 +671,8 @@ pub fn light_diffuser_material() -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        emission: [4.5, 4.1, 3.3],
+        ..MaterialDef::default()
     }
 }
 
@@ -656,6 +688,7 @@ pub fn vent_grille_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -671,6 +704,7 @@ pub fn wood_furniture_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -686,6 +720,7 @@ pub fn electrical_panel_material(rgb_override: Option<[f64; 3]>) -> MaterialDef 
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -701,6 +736,7 @@ pub fn brass_hardware_material(rgb_override: Option<[f64; 3]>) -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -718,6 +754,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "concrete" => MaterialDef {
             name: "ColumnConcrete".to_string(),
@@ -729,6 +766,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "brick" => MaterialDef {
             name: "ColumnBrick".to_string(),
@@ -740,6 +778,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "stone" => MaterialDef {
             name: "ColumnStone".to_string(),
@@ -751,6 +790,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "painted_wood" | "painted" | "white" => MaterialDef {
             name: "ColumnPaintedWood".to_string(),
@@ -762,6 +802,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "cedar" => MaterialDef {
             name: "ColumnCedar".to_string(),
@@ -773,6 +814,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         _ => MaterialDef {
             name: "ColumnWood".to_string(),
@@ -784,6 +826,7 @@ pub fn column_material(material: &str, rgb_override: Option<[f64; 3]>) -> Materi
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
     }
 }
@@ -802,6 +845,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "concrete" => MaterialDef {
             name: "BeamConcrete".to_string(),
@@ -813,6 +857,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "lvl" => MaterialDef {
             name: "BeamLVL".to_string(),
@@ -824,6 +869,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "glulam" => MaterialDef {
             name: "BeamGlulam".to_string(),
@@ -835,6 +881,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "cedar" => MaterialDef {
             name: "BeamCedar".to_string(),
@@ -846,6 +893,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "painted_wood" | "painted" | "white" => MaterialDef {
             name: "BeamPaintedWood".to_string(),
@@ -857,6 +905,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         _ => MaterialDef {
             name: "BeamWood".to_string(),
@@ -868,6 +917,7 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
     }
 }
@@ -886,6 +936,7 @@ pub fn railing_custom_material(material: &str, rgb_override: Option<[f64; 3]>) -
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "aluminum" => MaterialDef {
             name: "RailingAluminum".to_string(),
@@ -897,6 +948,7 @@ pub fn railing_custom_material(material: &str, rgb_override: Option<[f64; 3]>) -
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "vinyl" | "composite" => MaterialDef {
             name: "RailingVinyl".to_string(),
@@ -908,6 +960,7 @@ pub fn railing_custom_material(material: &str, rgb_override: Option<[f64; 3]>) -
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "cedar" => MaterialDef {
             name: "RailingCedar".to_string(),
@@ -919,6 +972,7 @@ pub fn railing_custom_material(material: &str, rgb_override: Option<[f64; 3]>) -
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         "painted_wood" | "painted" | "white" => MaterialDef {
             name: "RailingPaintedWood".to_string(),
@@ -930,6 +984,7 @@ pub fn railing_custom_material(material: &str, rgb_override: Option<[f64; 3]>) -
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
         _ => MaterialDef {
             name: "RailingWood".to_string(),
@@ -941,6 +996,7 @@ pub fn railing_custom_material(material: &str, rgb_override: Option<[f64; 3]>) -
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            ..MaterialDef::default()
         },
     }
 }
@@ -957,6 +1013,7 @@ pub fn cable_metal_material() -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
+        ..MaterialDef::default()
     }
 }
 
@@ -1098,5 +1155,26 @@ mod tests {
             floor_material("concrete_stipple", 0.0, 1.0).style,
             MaterialStyle::Concrete
         );
+    }
+
+    #[test]
+    fn glass_diffuser_and_opaque_materials_expose_pbr_flags() {
+        let glass = glass_material();
+        let glass_pbr = glass.pbr_params();
+        assert!(glass_pbr.is_glass);
+        assert!(glass_pbr.transmission > 0.5);
+        assert!(!glass_pbr.is_emissive);
+
+        let diffuser = light_diffuser_material();
+        let diff_pbr = diffuser.pbr_params();
+        assert!(diff_pbr.is_emissive);
+        assert!(diff_pbr.emission.iter().all(|&c| c > 0.0));
+        assert!(!diff_pbr.is_glass);
+
+        let drywall = wall_finish_material("Drywall", None);
+        let wall_pbr = drywall.pbr_params();
+        assert!(!wall_pbr.is_glass);
+        assert!(!wall_pbr.is_emissive);
+        assert_eq!(wall_pbr.transmission, 0.0);
     }
 }
