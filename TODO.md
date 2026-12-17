@@ -131,6 +131,9 @@
 
 ## Done ✅ (latest first)
 
+- [x] **Added `www.estisketch.com` Website Badge & Download Links to `README.md` (2026-12-16)**:
+  - Added a clickable `www.estisketch.com` shield badge, intro callout (`https://www.estisketch.com`), and prebuilt installer download link (`https://www.estisketch.com/#download`) to `README.md`.
+
 - [x] **Fixed AppImage Example Project Discovery, Expanded Showcase Examples to 8 Plans & Added Example Projects Gallery (2026-12-16)**:
   - Fixed `src/EstiSketch/sample_projects.py` (`find_examples_root()` now prioritizes valid populated `sys._MEIPASS`, `sys.executable/_internal/examples`, and `APPDIR/usr/share/estisketch/examples` bundles while skipping empty directories), updated `_CURATED_SAMPLES` for all 8 showcase files in `examples/demo_houses/`, and aligned `src/EstiSketch/help_content.py` tutorial sample links.
   - Added 5 showcase `.esk` plans (`curved_sunroom_bay_window`, `cathedral_sloped_chalet`, `modern_flat_roof_loft`, `two_story_open_foyer`, `three_story_spiral_tower`) into `examples/demo_houses/` so all installers bundle 8 showcase homes, and also staged `examples/demo_houses/` into `$APPDIR/usr/share/estisketch/examples/demo_houses/` in `packaging/build_pyinstaller_appimage.sh`.

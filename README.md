@@ -1,8 +1,10 @@
-# EstiSketch ![Version](https://img.shields.io/badge/Version-1.1.0-brightgreen)
+# EstiSketch ![Version](https://img.shields.io/badge/Version-1.1.0-brightgreen) [![Website](https://img.shields.io/badge/Website-www.estisketch.com-blue)](https://www.estisketch.com)
 
 > **EstiSketch v1.1.0**: Core 2D/3D architectural drafting, real-time native 3D viewport and Blender sync, roof and stair modeling, architectural fixtures, material takeoffs, and fit-to-page PDF printing are ready for production use. Please report any bugs or feedback on our issue tracker.
 
 EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation tool designed for contractors, builders, and designers to draft multi-story floor plans, inspect real-time 3D models, generate material takeoffs, and produce scaled PDF/SVG construction prints.
+
+**Website & Downloads:** Visit [www.estisketch.com](https://www.estisketch.com) for screenshots, feature overviews, documentation, and the latest installers.
 
 ## Current Features
 
@@ -42,6 +44,8 @@ EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation 
 ## Installation and Usage
 
 ### Prebuilt Packages (`.deb`, `AppImage`, `Flatpak`, Windows `.exe`, macOS `.pkg`)
+Download the latest installers for Linux, Windows, and macOS at [www.estisketch.com](https://www.estisketch.com/#download) (or [GitHub Releases](https://github.com/andyswings/EstiSketch/releases/latest)):
+
 - **Debian / Ubuntu (`.deb`):**
   ```bash
   sudo apt install ./dist/estisketch_1.1.0_amd64.deb
