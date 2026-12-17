@@ -31,55 +31,55 @@ class SampleProject:
 
 
 _CURATED_SAMPLES: dict[str, tuple[str, str, str]] = {
-    "demo_houses/house1_gable_2bed_1_5bath_1200sqft": (
+    "demo_houses/2 Bed 1.5 Bath 1200 sq ft": (
         "2-Bed 1.5-Bath Gable Home (1,200 sq ft)",
         "Demo Houses",
         "Single-story gable home with open kitchen/living area, 1.5 baths, and full fixtures.",
     ),
-    "demo_houses/house2_two_story_3bed_2bath_garage_1800sqft": (
+    "demo_houses/2 Story 3 Bed 2 Bath with Garage": (
         "2-Story 3-Bed 2-Bath with Garage (1,800 sq ft)",
         "Demo Houses",
-        "Two-story residence with U-shaped staircase, floor opening cutout, and attached garage.",
+        "Two-story residence with staircase, floor opening cutout, and attached 2-car garage.",
     ),
-    "demo_houses/house3_l_shape_2bed_2bath_office_1500sqft": (
-        "L-Shaped 2-Bed 2-Bath + Office (1,500 sq ft)",
+    "demo_houses/simple_two_story_colonial": (
+        "Two-Story Classic Colonial",
         "Demo Houses",
-        "L-shaped single-story plan with dedicated office, L-shaped kitchen, and asymmetric roof.",
+        "Traditional two-story colonial floor plan with multi-room layout and stairway.",
     ),
-    "bathroom_remodel/00_existing_bathroom": (
-        "00 — Existing Bathroom Layout",
+    "demo_houses/curved_sunroom_bay_window": (
+        "Curved Sunroom & Bay Window Plan",
+        "Demo Houses",
+        "Showcases 3-point curved arc walls, bay window openings, and curved roof integration.",
+    ),
+    "demo_houses/cathedral_sloped_chalet": (
+        "Cathedral Ceiling & Sloped-Wall Chalet",
+        "Demo Houses",
+        "Sloped rake walls, vaulted/cathedral room ceilings, and steep Alpine gable roof geometry.",
+    ),
+    "demo_houses/modern_flat_roof_loft": (
+        "Modern Low-Slope Studio Loft",
+        "Demo Houses",
+        "Contemporary minimalist floor plan with sculptural roof plane and open-concept interior.",
+    ),
+    "demo_houses/two_story_open_foyer": (
+        "Two-Story Open-to-Below Foyer Home",
+        "Demo Houses",
+        "Dramatic double-height foyer floor cutout paired with upper-floor railing overlook.",
+    ),
+    "demo_houses/three_story_spiral_tower": (
+        "3-Story Spiral Stair Tower Residence",
+        "Demo Houses",
+        "Multi-level home featuring a stacked three-story spiral staircase and compact tower plan.",
+    ),
+    "bathroom_remodel/Existing Bathroom": (
+        "Existing Bathroom Layout",
         "Bathroom Remodel Options",
         "Baseline existing bathroom footprint before remodel layout options.",
     ),
-    "bathroom_remodel/01_option1_dry_window_open": (
-        "01 — Option 1: Dry Window Open Plan",
+    "bathroom_remodel/Remodel Bathroom": (
+        "Remodel Bathroom Concept",
         "Bathroom Remodel Options",
-        "Open bathroom remodel layout keeping the window zone dry.",
-    ),
-    "bathroom_remodel/02_option2_partitioned_spa_shower": (
-        "02 — Option 2: Partitioned Spa Shower",
-        "Bathroom Remodel Options",
-        "Bathroom layout featuring a partitioned walk-in spa shower.",
-    ),
-    "bathroom_remodel/03_option3_bcd_shower_linen_wall": (
-        "03 — Option 3: Shower & Linen Wall",
-        "Bathroom Remodel Options",
-        "Remodel variant pairing a walk-in shower with a built-in linen wall.",
-    ),
-    "bathroom_remodel/04_option4_cd_vanity_bcd_shower": (
-        "04 — Option 4: Vanity & Alcove Shower",
-        "Bathroom Remodel Options",
-        "Compact alcove shower paired with an extended vanity run.",
-    ),
-    "bathroom_remodel/05_option5_de_vanity_bcd_shower": (
-        "05 — Option 5: Offset Vanity & Shower",
-        "Bathroom Remodel Options",
-        "Remodel study exploring an offset vanity and shower arrangement.",
-    ),
-    "bathroom_remodel/06_option6_bc_vanity_cde_shower": (
-        "06 — Option 6: Wide Vanity & Corner Shower",
-        "Bathroom Remodel Options",
-        "Wide vanity layout with corner shower enclosure.",
+        "Remodeled bathroom concept comparing upgraded vanity, shower, and fixture clearances.",
     ),
 }
 
@@ -90,28 +90,74 @@ def _prettify_name(raw_name: str) -> str:
     return " ".join(part.capitalize() for part in cleaned.split()) or raw_name
 
 
+def _dir_has_samples(path: Path) -> bool:
+    """Return ``True`` when ``path`` exists and holds at least one `.esk`/`.xml` file."""
+    if not path.is_dir():
+        return False
+    try:
+        for entry in path.rglob("*"):
+            if not entry.is_file():
+                continue
+            if entry.suffix.lower() not in _SUPPORTED_EXTENSIONS:
+                continue
+            if any(part.startswith(".") or part == "__pycache__" for part in entry.parts):
+                continue
+            return True
+    except OSError:
+        return False
+    return False
+
+
 def find_examples_root(explicit_root: str | Path | None = None) -> Path | None:
-    """Locate the directory containing bundled sample projects, or ``None``."""
-    candidates: list[Path] = []
+    """Locate the directory containing bundled sample projects, or ``None``.
+
+    Checks PyInstaller / AppImage bundle locations before OS system directories so
+    AppImage runs never pick up an empty or mismatched host install path first.
+    """
     if explicit_root is not None:
-        candidates.append(Path(explicit_root))
-    module_path = Path(__file__).resolve()
-    candidates.append(module_path.parents[2] / "examples")
-    candidates.append(module_path.parent / "examples")
+        exp = Path(explicit_root)
+        return exp if exp.is_dir() else None
+
+    candidates: list[Path] = []
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
         candidates.append(Path(meipass) / "examples")
+
+    appdir = os.environ.get("APPDIR", "").strip()
+    if appdir:
+        appdir_path = Path(appdir)
+        candidates.append(appdir_path / "usr" / "bin" / "estisketch" / "_internal" / "examples")
+        candidates.append(appdir_path / "usr" / "share" / "estisketch" / "examples")
+
+    if getattr(sys, "frozen", False) or meipass:
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.append(exe_dir / "_internal" / "examples")
+        candidates.append(exe_dir / "examples")
+
+    module_path = Path(__file__).resolve()
+    if len(module_path.parents) > 2:
+        candidates.append(module_path.parents[2] / "examples")
+    candidates.append(module_path.parent / "examples")
     candidates.append(Path(sys.prefix) / "share" / "estisketch" / "examples")
-    snap_root = os.environ.get("SNAP")
+
+    snap_root = os.environ.get("SNAP", "").strip()
     if snap_root:
         candidates.append(Path(snap_root) / "share" / "estisketch" / "examples")
     candidates.append(Path("/app/share/estisketch/examples"))
     candidates.append(Path("/usr/share/estisketch/examples"))
 
+    seen: set[str] = set()
+    first_dir: Path | None = None
     for candidate in candidates:
-        if candidate.is_dir():
+        norm = os.path.normcase(os.path.abspath(str(candidate)))
+        if norm in seen:
+            continue
+        seen.add(norm)
+        if _dir_has_samples(candidate):
             return candidate
-    return None
+        if first_dir is None and candidate.is_dir():
+            first_dir = candidate
+    return first_dir
 
 
 def discover_sample_projects(

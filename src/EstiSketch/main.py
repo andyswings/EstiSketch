@@ -37,6 +37,7 @@ from .Dialogs.update_dialog import (  # noqa: E402
     UpdateNotificationDialog,
     show_update_status_dialog,
 )
+from .Dialogs.sample_projects_dialog import SampleProjectsDialog  # noqa: E402
 from .Dialogs import bug_report_dialog  # noqa: E402
 from .Dialogs import image_export_dialog  # noqa: E402
 from .Dialogs import summary_panel  # noqa: E402
@@ -207,6 +208,7 @@ class EstimatorApp(Gtk.Application):
         self._welcome_panel: Optional[WelcomePanel] = None
         self._addon_manager_dialog: Optional[AddonManagerDialog] = None
         self._update_dialog: Optional[Gtk.Window] = None
+        self._sample_projects_dialog: Optional[SampleProjectsDialog] = None
         self._update_check_inflight: bool = False
         self.plugin_manager: Optional[PluginManager] = None
         self.plugin_context: Optional[PluginContext] = None
@@ -337,6 +339,11 @@ class EstimatorApp(Gtk.Application):
         )
         open_sample_action.connect("activate", self.on_open_sample_project)
         self.add_action(open_sample_action)
+
+        # Open Example Projects Gallery
+        browse_examples_action = Gio.SimpleAction.new("browse_examples", None)
+        browse_examples_action.connect("activate", self.on_browse_examples)
+        self.add_action(browse_examples_action)
 
         # Clear recent files
         clear_recent_action = Gio.SimpleAction.new("clear_recent", None)
@@ -2275,6 +2282,7 @@ class EstimatorApp(Gtk.Application):
             on_import_blueprint=lambda: self.on_import_blueprint(None, None),
             on_import_sh3d=lambda: self.on_import_sh3d(None, None),
             on_select_template=self._on_welcome_template_selected,
+            on_browse_examples=self.on_browse_examples,
             on_video_tutorials=self.on_video_tutorials_clicked,
             on_help_center=lambda: self.on_help_clicked(None),
             on_about=self.on_about_clicked,
@@ -2403,6 +2411,26 @@ class EstimatorApp(Gtk.Application):
             current_filepath=str(self.current_filepath or ""),
             window_size=(int(win_w), int(win_h)),
         )
+        dlg.present()
+
+    def on_browse_examples(self, *_args: object) -> None:
+        """Open or focus the searchable Example Projects Gallery dialog."""
+        if self._sample_projects_dialog is not None:
+            self._sample_projects_dialog.present()
+            return
+        dlg = SampleProjectsDialog(
+            self.window,
+            on_open_sample=self.open_sample_project,
+        )
+
+        def _clear_ref(*_args: object) -> bool:
+            if self._sample_projects_dialog is dlg:
+                self._sample_projects_dialog = None
+            return False
+
+        dlg.connect("close-request", _clear_ref)
+        dlg.connect("destroy", lambda *_a: _clear_ref())
+        self._sample_projects_dialog = dlg
         dlg.present()
 
     def on_open_sample_project(

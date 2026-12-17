@@ -73,7 +73,17 @@ fi
 
 # Create proper directory structure
 mkdir -p "$APPDIR/usr/share/applications"
+mkdir -p "$APPDIR/usr/share/estisketch/examples/demo_houses"
 mkdir -p "$APPDIR/usr/share/icons/hicolor/128x128/apps"
+
+shopt -s nullglob
+DEMO_SAMPLE_FILES=("$PROJECT_ROOT/examples/demo_houses"/*.esk "$PROJECT_ROOT/examples/demo_houses"/*.xml)
+if [ "${#DEMO_SAMPLE_FILES[@]}" -eq 0 ]; then
+    echo "ERROR: No .esk or .xml example files found in $PROJECT_ROOT/examples/demo_houses" >&2
+    exit 1
+fi
+cp -f "${DEMO_SAMPLE_FILES[@]}" "$APPDIR/usr/share/estisketch/examples/demo_houses/"
+shopt -u nullglob
 
 # Bundle a fallback Fontconfig tree (dereferencing symlinks) so conda-built
 # libfontconfig works even when host /etc/fonts/fonts.conf is absent.

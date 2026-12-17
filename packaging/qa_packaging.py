@@ -1053,6 +1053,7 @@ def run_preflight(
                     "src/EstiSketch/bug_report.py",
                     "src/EstiSketch/bug_report_capture.py",
                     "src/EstiSketch/Dialogs/bug_report_dialog.py",
+                    "src/EstiSketch/Dialogs/sample_projects_dialog.py",
                     "src/EstiSketch/Dialogs/update_dialog.py",
                     "src/EstiSketch/pro_license_migration.py",
                     "src/EstiSketch/sample_projects.py",

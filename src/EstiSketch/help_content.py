@@ -658,7 +658,7 @@ STARTER_TUTORIALS: tuple[StarterTutorial, ...] = (
         title="Tutorial 1: Draft Your First Room & Floor Plan",
         duration="~3 min",
         summary="Draw a closed exterior shell, auto-create a room, insert doors/windows, and inspect it in 3D.",
-        recommended_sample_id="demo_houses/house1_gable_2bed_1_5bath_1200sqft",
+        recommended_sample_id="demo_houses/2 Bed 1.5 Bath 1200 sq ft",
         steps=(
             TutorialStep(
                 step_number=1,
@@ -702,7 +702,7 @@ STARTER_TUTORIALS: tuple[StarterTutorial, ...] = (
         title="Tutorial 2: Kitchen Layout, Fixtures & 3D Paint Brush",
         duration="~3 min",
         summary="Drop a parametric kitchen layout, add fixtures, and paint room surfaces live in 3D.",
-        recommended_sample_id="demo_houses/house3_l_shape_2bed_2bath_office_1500sqft",
+        recommended_sample_id="demo_houses/simple_two_story_colonial",
         steps=(
             TutorialStep(
                 step_number=1,
@@ -738,7 +738,7 @@ STARTER_TUTORIALS: tuple[StarterTutorial, ...] = (
         title="Tutorial 3: Multi-Story Stairs, Blueprints & Roof Design",
         duration="~4 min",
         summary="Trace a scanned plan, connect two stories with stairs, and generate an asymmetric roof.",
-        recommended_sample_id="demo_houses/house2_two_story_3bed_2bath_garage_1800sqft",
+        recommended_sample_id="demo_houses/2 Story 3 Bed 2 Bath with Garage",
         steps=(
             TutorialStep(
                 step_number=1,

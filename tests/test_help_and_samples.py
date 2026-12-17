@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from EstiSketch import config
+from EstiSketch import config, sample_projects
 from EstiSketch.Canvas.canvas_area import CanvasArea
 from EstiSketch.Resources.tool_hints import TOOL_HINTS
 from EstiSketch.help_content import (
@@ -21,6 +21,7 @@ from EstiSketch.help_content import (
 from EstiSketch.project_io import open_project
 from EstiSketch.sample_projects import (
     discover_sample_projects,
+    find_examples_root,
     find_sample_by_id,
     group_samples_by_category,
 )
@@ -142,3 +143,64 @@ def test_discover_samples_prefers_esk_over_xml_same_stem(tmp_path: Path) -> None
     assert len(found) == 1
     assert found[0].sample_id == "demo_houses/plan"
     assert found[0].path == esk_path
+
+
+def test_curated_showcase_examples_and_appimage_root_discovery(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    """All 8 showcase demo houses resolve with curated descriptions and AppImage/MEIPASS roots."""
+    import pytest
+
+    mp = pytest.MonkeyPatch() if not hasattr(monkeypatch, "setattr") else monkeypatch
+    demo_samples = [
+        s for s in discover_sample_projects() if s.sample_id.startswith("demo_houses/")
+    ]
+    assert len(demo_samples) == 8
+    for sample in demo_samples:
+        assert not sample.description.startswith("Bundled sample project")
+
+    # Help tutorials must resolve to real bundled samples
+    for tutorial in STARTER_TUTORIALS:
+        assert tutorial.recommended_sample_id
+        assert find_sample_by_id(tutorial.recommended_sample_id) is not None
+
+    # Empty _MEIPASS/examples is skipped in favor of populated APPDIR fallback
+    meipass_dir = tmp_path / "meipass"
+    (meipass_dir / "examples").mkdir(parents=True)
+    appdir = tmp_path / "appdir"
+    appdir_demo = appdir / "usr" / "share" / "estisketch" / "examples" / "demo_houses"
+    appdir_demo.mkdir(parents=True)
+    (appdir_demo / "showcase.esk").write_bytes(b"PK\x03\x04test")
+
+    mp.setattr(sample_projects.sys, "_MEIPASS", str(meipass_dir), raising=False)
+    mp.setenv("APPDIR", str(appdir))
+    try:
+        resolved = find_examples_root()
+        assert resolved == appdir / "usr" / "share" / "estisketch" / "examples"
+        discovered = discover_sample_projects()
+        assert any(s.sample_id == "demo_houses/showcase" for s in discovered)
+    finally:
+        if hasattr(mp, "undo"):
+            mp.undo()
+
+
+def test_sample_projects_dialog_filter_and_open() -> None:
+    """SampleProjectsDialog filters showcase plans and invokes open callback."""
+    import gi
+
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+    from EstiSketch.Dialogs.sample_projects_dialog import SampleProjectsDialog
+
+    win = Gtk.Window()
+    opened: list[str] = []
+    dlg = SampleProjectsDialog(win, on_open_sample=lambda sid: opened.append(sid))
+    assert len(dlg._row_samples) >= 8
+
+    dlg.search_entry.set_text("spiral")
+    dlg._populate()
+    visible_ids = {s.sample_id for s in dlg._row_samples.values()}
+    assert "demo_houses/three_story_spiral_tower" in visible_ids
+    dlg.open_btn.emit("clicked")
+    assert opened == ["demo_houses/three_story_spiral_tower"]
+    win.close()

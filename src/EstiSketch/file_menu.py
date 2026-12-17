@@ -77,6 +77,7 @@ def build_file_menu_model(
     doc_sec.append("New", "app.new")
     doc_sec.append("Open", "app.open")
     doc_sec.append("Open Recent Project", "app.open_recent")
+    doc_sec.append("Example Projects Gallery...", "app.browse_examples")
     doc_sec.append_submenu("Sample Projects", _build_sample_projects_menu())
     for spec in by_section["file_new"]:
         doc_sec.append(spec.label, f"app.{spec.action_name}")

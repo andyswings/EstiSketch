@@ -131,6 +131,11 @@
 
 ## Done ✅ (latest first)
 
+- [x] **Fixed AppImage Example Project Discovery, Expanded Showcase Examples to 8 Plans & Added Example Projects Gallery (2026-12-16)**:
+  - Fixed `src/EstiSketch/sample_projects.py` (`find_examples_root()` now prioritizes valid populated `sys._MEIPASS`, `sys.executable/_internal/examples`, and `APPDIR/usr/share/estisketch/examples` bundles while skipping empty directories), updated `_CURATED_SAMPLES` for all 8 showcase files in `examples/demo_houses/`, and aligned `src/EstiSketch/help_content.py` tutorial sample links.
+  - Added 5 showcase `.esk` plans (`curved_sunroom_bay_window`, `cathedral_sloped_chalet`, `modern_flat_roof_loft`, `two_story_open_foyer`, `three_story_spiral_tower`) into `examples/demo_houses/` so all installers bundle 8 showcase homes, and also staged `examples/demo_houses/` into `$APPDIR/usr/share/estisketch/examples/demo_houses/` in `packaging/build_pyinstaller_appimage.sh`.
+  - Created searchable `SampleProjectsDialog` (`src/EstiSketch/Dialogs/sample_projects_dialog.py`) wired into `File -> Example Projects Gallery...` (`file_menu.py`, `main.py`) and the Welcome Panel (`Dialogs/welcome_panel.py`), with tests in `tests/test_help_and_samples.py`.
+
 - [x] **Bumped EstiSketch Release Version to `1.1.0` (2026-12-16)**:
   - Synchronized `1.1.0` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py`, verified by `python3 packaging/qa_packaging.py --preflight`.
 

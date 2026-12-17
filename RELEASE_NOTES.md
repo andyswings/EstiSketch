@@ -9,8 +9,10 @@
 - **Wall Cleanup, Auto-Heal & 3-Way T-Junctions:** Added `Tools -> Clean Up & Heal Walls...` to remove degenerate stubs, heal corner/T-junction gaps, and merge collinear wall chains, paired with upgraded 2D/3D T-junction and mixed-thickness miter joins.
 - **HVAC Registers, Diffusers & Controls:** Added 7 end-to-end HVAC symbols (`hvac_supply_*`, `hvac_return_*`, `thermostat_wall`, `mini_split_indoor`) across 2D drafting, 3D meshing, Blender sync, and `.sh3d` import.
 - **Update Notifications & Seamless In-Place Upgrades:** Added non-blocking new-release notifications (`Help -> Check for Updates...`) with download links, in-place replacement support for Windows (`.exe`) and macOS (`.pkg`) installers, and automatic same-major Pro license carry-over (while isolating cross-major boundaries).
+- **8 Showcase Example Plans & Example Projects Gallery:** Expanded `examples/demo_houses/` with curved sunroom, cathedral chalet, modern flat-roof loft, open-to-below foyer, and 3-story spiral tower showcase projects, fixed AppImage/frozen example discovery, and added `File -> Example Projects Gallery...`.
 
 ### Bug Fixes
+- Fixed `find_examples_root()` so frozen/AppImage builds always prioritize valid bundled `_internal/examples` and `$APPDIR/usr/share/estisketch/examples` paths (skipping empty directories), and updated Help Center tutorial sample links.
 - Auto-fallback to `GSK_RENDERER=cairo` in Linux VMs (VirtualBox/VMware) to prevent blank GTK windows on startup.
 - Bundled a dereferenced AppImage `$APPDIR/etc/fonts` fallback configuration to eliminate Fontconfig startup errors.
 - Fixed duplicate struct field initializations in Rust `mesher` tests.

@@ -328,6 +328,7 @@ class WelcomePanel(Gtk.Window):
         on_import_blueprint: Callable[[], None] | None = None,
         on_import_sh3d: Callable[[], None] | None = None,
         on_select_template: Callable[[WelcomeTemplateItem], None] | None = None,
+        on_browse_examples: Callable[[], None] | None = None,
         on_video_tutorials: Callable[[], None] | None = None,
         on_help_center: Callable[[], None] | None = None,
         on_about: Callable[[], None] | None = None,
@@ -426,6 +427,7 @@ class WelcomePanel(Gtk.Window):
                 on_help_center=on_help_center,
                 on_about=on_about,
                 on_visit_website=on_visit_website,
+                on_browse_examples=on_browse_examples,
             )
         )
         root.append(self._body_scroll)
@@ -658,6 +660,7 @@ class WelcomePanel(Gtk.Window):
         on_help_center: Callable[[], None] | None,
         on_about: Callable[[], None] | None,
         on_visit_website: Callable[[], None] | None = None,
+        on_browse_examples: Callable[[], None] | None = None,
     ) -> Gtk.Widget:
         """Build the responsive body (two-column or stacked on narrow viewports)."""
         body_orientation = (
@@ -798,7 +801,7 @@ class WelcomePanel(Gtk.Window):
         right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         right.set_hexpand(True)
 
-        right.append(_make_section_heading("START FROM A TEMPLATE"))
+        right.append(_make_section_heading("EXAMPLE PROJECTS & TEMPLATES"))
         scrolled = Gtk.ScrolledWindow()
         scrolled.add_css_class("welcome-template-scroll")
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -861,6 +864,18 @@ class WelcomePanel(Gtk.Window):
 
         scrolled.set_child(tpl_box)
         right.append(scrolled)
+
+        if callable(on_browse_examples):
+            self._browse_examples_btn = Gtk.Button(label="Browse All Example Projects...")
+            self._browse_examples_btn.add_css_class("welcome-compact-btn")
+            self._browse_examples_btn.set_tooltip_text(
+                "Open the searchable Example Projects Gallery"
+            )
+            self._browse_examples_btn.connect(
+                "clicked",
+                lambda _b: self._trigger_action(on_browse_examples),
+            )
+            right.append(self._browse_examples_btn)
 
         right.append(
             _make_section_heading(f"WHAT'S NEW IN v{self._release_info.version}")
