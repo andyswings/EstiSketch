@@ -131,6 +131,9 @@
 
 ## Done ✅ (latest first)
 
+- [x] **Moved Visible Mastodon Link from Website Header to Footer (`site/index.html`) (2026-12-16)**:
+  - Removed the visible Mastodon links from `<header>` (`.nav-links` and `#mobile-menu`) and placed `<a href="https://mastodon.social/@estisketch" target="_blank" rel="me noopener">Mastodon</a>` in `.footer-links` in `site/index.html`, while keeping `<link rel="me" href="https://mastodon.social/@estisketch" />` in `<head>` for verification and preserving the responsive navbar CSS tweaks in `site/styles.css`.
+
 - [x] **Added Mastodon `rel="me"` Verification Link to `site/index.html` (2026-12-16)**:
   - Placed `<link rel="me" href="https://mastodon.social/@estisketch" />` in `<head>` and `<a rel="me" href="https://mastodon.social/@estisketch">Mastodon</a>` in `<header>` (`.nav-links` and `#mobile-menu`) in `site/index.html` with responsive navbar wrapping adjustments in `site/styles.css`.
 
