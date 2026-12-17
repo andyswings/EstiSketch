@@ -139,7 +139,7 @@ HELP_TOPICS: tuple[HelpTopic, ...] = (
                     "overwrite an existing file."
                 ),
                 tips=(
-                    "Explore built-in homes and bathroom layouts under File > Sample Projects.",
+                    "Explore built-in example homes under File > Example Projects Gallery...",
                     "Configure auto-save intervals and backup retention in Settings (Ctrl+,).",
                 ),
             ),

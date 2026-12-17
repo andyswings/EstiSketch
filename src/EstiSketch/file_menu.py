@@ -9,13 +9,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gio", "2.0")
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gio, Gtk  # noqa: E402
 
 from .plugins.api import MenuItemSpec  # noqa: E402
-from .sample_projects import (  # noqa: E402
-    discover_sample_projects,
-    group_samples_by_category,
-)
 
 
 @dataclass(frozen=True)
@@ -44,28 +40,6 @@ def _partition_plugin_items(
     return by_section
 
 
-def _build_sample_projects_menu() -> Gio.Menu:
-    """Build the categorized ``Sample Projects`` submenu model."""
-    sample_menu = Gio.Menu()
-    samples = discover_sample_projects()
-    if not samples:
-        sample_menu.append("No Sample Projects Found", None)
-        return sample_menu
-
-    grouped = group_samples_by_category(samples)
-    for category, items in grouped.items():
-        section = Gio.Menu()
-        for sample in items:
-            menu_item = Gio.MenuItem.new(sample.title, None)
-            menu_item.set_action_and_target_value(
-                "app.open_sample_project",
-                GLib.Variant.new_string(sample.sample_id),
-            )
-            section.append_item(menu_item)
-        sample_menu.append_section(category, section)
-    return sample_menu
-
-
 def build_file_menu_model(
     plugin_items: Sequence[MenuItemSpec] = (),
 ) -> Gio.Menu:
@@ -78,7 +52,6 @@ def build_file_menu_model(
     doc_sec.append("Open", "app.open")
     doc_sec.append("Open Recent Project", "app.open_recent")
     doc_sec.append("Example Projects Gallery...", "app.browse_examples")
-    doc_sec.append_submenu("Sample Projects", _build_sample_projects_menu())
     for spec in by_section["file_new"]:
         doc_sec.append(spec.label, f"app.{spec.action_name}")
     menu_model.append_section(None, doc_sec)
