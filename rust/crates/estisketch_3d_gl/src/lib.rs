@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 use estisketch_3d_core::{
-    is_part_visible, BuiltSceneMesh, LevelBounds, MaterialDef, MaterialStyle, PickFilter,
-    SceneSummary, SunIR,
+    is_part_visible, sun_direction_from_time, BuiltSceneMesh, LevelBounds, MaterialDef,
+    MaterialStyle, PickFilter, SceneSummary, SunIR,
 };
 use glam::{Mat4, Vec3};
 use glow::HasContext;
@@ -751,11 +751,7 @@ impl GlRenderer {
 
     /// Compute normalized sun direction vector `[x, y, z]` toward sun from north angle + hour.
     pub fn active_sun_direction(&self) -> Vec3 {
-        let h = self.time_of_day_hour.clamp(6.0, 20.0);
-        let t = (h - 6.0) / 14.0; // 0 morning -> 1 evening
-        let elev = (std::f32::consts::PI * t).sin() * 0.92 + 0.22; // 12 deg .. 65 deg
-        let az = (-self.sun.north_angle_deg as f32).to_radians() + (-2.2 + t * 4.4);
-        Vec3::new(elev.cos() * az.cos(), elev.cos() * az.sin(), elev.sin()).normalize_or_zero()
+        sun_direction_from_time(self.sun.north_angle_deg, self.time_of_day_hour)
     }
 
     /// Compute active viewport aspect ratio (`width / height`).

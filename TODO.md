@@ -28,19 +28,6 @@
   - **Preview-tier output:** Preview-tier resolution (e.g., up to 720p) and standard sample settings.
   - **Opt-in per render:** Triggered explicitly by the user; never replaces the live OpenGL 3.3 viewport.
 
-#### Milestone v1.2.1 — Shared Scene Acceleration & Geometry Prep (`estisketch_3d_core`)
-
-
-#### Milestone v1.2.2 — Core CPU Path Tracer (`estisketch_3d_rt`)
-
-- [ ] Scaffold `rust/crates/estisketch_3d_rt`: Register the new crate in `rust/Cargo.toml` depending on `estisketch_3d_core` and `rayon` for multi-core CPU tile parallelism.
-- [ ] Camera Synchronization: Reuse camera projection and transform math from `estisketch_3d_gl/src/camera.rs` so rendered images match the active 3D viewport framing pixel-for-pixel.
-- [ ] Physical Sun & Sky Lighting: Implement a Hosek-Wilkie or Preetham procedural sky dome linked to EstiSketch's compass/north orientation and configurable sun elevation/azimuth.
-- [ ] Direct Lighting & PBR Shader Evaluation:
-  - [ ] Implement Cook-Torrance microfacet BRDF (Lambertian diffuse + GGX specular) with texture UV sampling.
-  - [ ] Implement shadow rays for directional sunlight and interior emissive light fixtures.
-  - [ ] Add transparent shadow-ray attenuation for architectural glass (`openings.rs` windows/doors and shower enclosures) so sunlight enters interiors cleanly without expensive caustics.
-
 #### Milestone v1.2.3 — Global Illumination & Interior Architectural Realism
 
 - [ ] Multi-Bounce Path Tracing: Support configurable bounce depth (default 3–4 bounces) with cosine-weighted hemisphere and GGX importance sampling for indirect diffuse/specular bounce light.
@@ -127,6 +114,10 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Implemented Native Ray Tracing Milestone v1.2.2 — Core CPU Path Tracer (`estisketch_3d_rt`) (2026-12-17)**:
+  - Shared `Camera3D`, `CameraMode`, `CameraPreset`, `sun_direction_from_time`, and `sun_direction_from_compass` in `rust/crates/estisketch_3d_core/src/camera.rs` (re-exported by `estisketch_3d_gl/src/camera.rs` so GL and RT framing match pixel-for-pixel).
+  - Scaffolded pure-Rust `rust/crates/estisketch_3d_rt` (`rayon` tile parallelism) with deterministic per-pixel/sample PRNG (`rng.rs`), `RtCamera` (`camera.rs`), Preetham physical sun & sky dome (`sky.rs`), bilinear sRGB-to-linear `CpuTexture` / `TextureLibrary` (`textures.rs`), Cook-Torrance GGX + Lambertian BRDF and two-face architectural glass shadow attenuation (`bsdf.rs`), power-weighted emissive triangle NEE (`lights.rs`), and cancellable tiled `render_image` / `render_image_cancellable` (`integrator.rs`), verified with 11 unit tests.
 
 - [x] **Implemented Native Ray Tracing Milestone v1.2.1 — Shared Scene Acceleration & Geometry Prep (`estisketch_3d_core`) (2026-12-17)**:
   - Audited and extended `MaterialDef`, `MaterialKey`, `MeshPart`, `BuiltSceneMesh`, and `LoadedGlbPrimitive` (`rust/crates/estisketch_3d_core/src/mesh.rs`, `materials.rs`, `assets.rs`, `scene_ir.rs`) with `emission`, `transmission`, `ior`, `PbrMaterialParams`, architectural glass/emissive diffuser presets, glTF PBR extension parsing, and zero-copy read-only vertex/triangle/index slice accessors.

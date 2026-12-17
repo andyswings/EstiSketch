@@ -1,0 +1,841 @@
+//! Multi-core tiled CPU direct-lighting path tracer (`rayon`).
+//!
+//! Coordinates and distances use centered **meters** in right-handed **Z-up** world space.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
+
+use estisketch_3d_core::bvh::interpolate_scene_hit;
+use estisketch_3d_core::mesh::linear_to_srgb;
+use estisketch_3d_core::{
+    is_part_visible, BuiltSceneMesh, Camera3D, PickFilter, Ray, SceneBvh, ScenePartMeta,
+};
+use glam::Vec3;
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::bsdf::{
+    dielectric_f0, evaluate_cook_torrance, fresnel_schlick, glass_shadow_transmittance_per_face,
+};
+use crate::camera::RtCamera;
+use crate::lights::EmissiveLightSet;
+use crate::rng::Rng;
+use crate::sky::{PreethamSky, SkyConfig};
+use crate::textures::{transform_uv, TextureLibrary};
+
+const RAY_ORIGIN_OFFSET_M: f32 = 1e-4;
+
+/// Compiled ray-tracing scene pairing [`BuiltSceneMesh`], [`SceneBvh`], textures, and lights.
+pub struct RtScene {
+    /// Compiled triangle meshes and materials.
+    pub mesh: BuiltSceneMesh,
+    /// Two-level SAH acceleration structure.
+    pub bvh: SceneBvh,
+    /// Registered RGBA8 textures referenced by material `albedo_texture` keys.
+    pub textures: TextureLibrary,
+    /// Power-weighted emissive triangle light set.
+    pub lights: EmissiveLightSet,
+    /// Visibility filter matching Dollhouse level and Auto-Hide Roofs state.
+    pub filter: PickFilter,
+}
+
+impl RtScene {
+    /// Build an [`RtScene`] from compiled mesh parts, CPU textures, and a visibility filter.
+    pub fn new(mesh: BuiltSceneMesh, textures: TextureLibrary, filter: PickFilter) -> Self {
+        let bvh = SceneBvh::from_mesh(&mesh);
+        let lights = EmissiveLightSet::from_mesh(&mesh, &filter);
+        Self {
+            mesh,
+            bvh,
+            textures,
+            lights,
+            filter,
+        }
+    }
+
+    /// Return `true` when `meta` is visible under [`Self::filter`].
+    #[inline]
+    pub fn is_visible(&self, meta: &ScenePartMeta) -> bool {
+        is_part_visible(
+            &meta.level_id,
+            meta.is_roof_or_ceiling,
+            meta.z_min_m,
+            meta.z_max_m,
+            &self.filter,
+        )
+    }
+}
+
+/// Configuration for [`render_image`] and [`render_image_cancellable`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RenderConfig {
+    /// Output width in **pixels** (`>= 1`).
+    pub width: u32,
+    /// Output height in **pixels** (`>= 1`).
+    pub height: u32,
+    /// Samples per pixel (`>= 1`).
+    pub samples: u32,
+    /// Square tile edge length in **pixels** (`>= 1`, default `32`).
+    pub tile_size: u32,
+    /// Number of emissive light NEE samples per shading point (`default 1`).
+    pub light_samples: u32,
+    /// Maximum architectural glass layers traversed along a single primary/shadow path.
+    pub max_glass_depth: u32,
+    /// Photographic exposure compensation in stops (`EV`, default `0.0`).
+    pub exposure_ev: f32,
+    /// Sky hemisphere ambient fill multiplier for direct-only preview shading (`default 0.18`).
+    pub sky_ambient_strength: f32,
+    /// Per-sample HDR luminance clamp (`<= 0.0` disables clamping, default `30.0`).
+    pub firefly_clamp: f32,
+    /// Deterministic PRNG seed.
+    pub seed: u64,
+    /// Physical sun & sky dome configuration.
+    pub sky: SkyConfig,
+}
+
+impl Default for RenderConfig {
+    fn default() -> Self {
+        Self {
+            width: 1280,
+            height: 720,
+            samples: 32,
+            tile_size: 32,
+            light_samples: 1,
+            max_glass_depth: 8,
+            exposure_ev: 0.0,
+            sky_ambient_strength: 0.18,
+            firefly_clamp: 30.0,
+            seed: 0,
+            sky: SkyConfig::default(),
+        }
+    }
+}
+
+/// Completed or cancelled render framebuffer in linear HDR and sRGB RGBA8.
+#[derive(Clone, Debug)]
+pub struct RenderOutput {
+    /// Image width in **pixels**.
+    pub width: u32,
+    /// Image height in **pixels**.
+    pub height: u32,
+    /// Requested samples per pixel.
+    pub samples: u32,
+    /// Linear-light RGB framebuffer (`width * height` entries, top-to-bottom).
+    pub hdr_rgb: Vec<[f32; 3]>,
+    /// Tone-mapped sRGB RGBA8 bytes (`width * height * 4` bytes, top-to-bottom).
+    pub rgba8: Vec<u8>,
+    /// Wall-clock render duration in **milliseconds**.
+    pub elapsed_ms: f64,
+    /// True if interrupted early by the cancellation flag.
+    pub cancelled: bool,
+}
+
+/// Trace a shadow ray from `origin` along unit `dir` up to `max_dist` **meters** and return
+/// linear RGB shadow transmittance (`Vec3::ZERO` if blocked by opaque geometry).
+pub fn trace_shadow_transmittance(
+    scene: &RtScene,
+    origin: Vec3,
+    dir: Vec3,
+    max_dist: f32,
+    ignore_tri: Option<(usize, u32)>,
+) -> Vec3 {
+    if max_dist <= RAY_ORIGIN_OFFSET_M {
+        return Vec3::ONE;
+    }
+    let Some(ray) = Ray::with_bounds(origin, dir, RAY_ORIGIN_OFFSET_M, max_dist) else {
+        return Vec3::ZERO;
+    };
+    let mut transmittance = Vec3::ONE;
+    let blocked = scene.bvh.any_hit_filtered(
+        &ray,
+        |meta| scene.is_visible(meta),
+        |hit| {
+            if let Some((ign_part, ign_tri)) = ignore_tri {
+                if hit.part_index == ign_part && hit.hit.tri_index == ign_tri {
+                    return false;
+                }
+            }
+            let Some(part) = scene.mesh.parts().get(hit.part_index) else {
+                return true;
+            };
+            let mat = part.material();
+            let pbr = mat.pbr_params();
+            if pbr.is_glass || (pbr.transparent && pbr.alpha < 0.95) {
+                let effective_t = if pbr.transmission > 0.05 {
+                    pbr.transmission
+                } else {
+                    (1.0 - pbr.alpha).clamp(0.4, 0.95)
+                };
+                let atten = glass_shadow_transmittance_per_face(
+                    Vec3::from_array(pbr.base_color_linear),
+                    effective_t,
+                    pbr.ior,
+                    hit.hit.geom_normal.dot(ray.dir).abs(),
+                );
+                transmittance *= atten;
+                transmittance.max_element() < 1e-3
+            } else {
+                true
+            }
+        },
+    );
+    if blocked {
+        Vec3::ZERO
+    } else {
+        transmittance
+    }
+}
+
+/// Evaluate one primary ray sample with transparent architectural glass pass-through,
+/// Cook-Torrance BRDF, Preetham sun/sky direct lighting, and emissive NEE.
+pub fn shade_primary_ray(
+    scene: &RtScene,
+    sky: &PreethamSky,
+    config: &RenderConfig,
+    primary_ray: &Ray,
+    rng: &mut Rng,
+) -> Vec3 {
+    let mut ray = *primary_ray;
+    let mut throughput = Vec3::ONE;
+    let mut accum = Vec3::ZERO;
+
+    for _depth in 0..=config.max_glass_depth {
+        let Some(hit) = scene
+            .bvh
+            .intersect_ray_filtered(&ray, |meta| scene.is_visible(meta))
+        else {
+            accum += throughput * sky.evaluate_background(ray.dir);
+            return clamp_firefly(accum, config.firefly_clamp);
+        };
+
+        let Some(part) = scene.mesh.parts().get(hit.part_index) else {
+            return clamp_firefly(accum, config.firefly_clamp);
+        };
+        let interp = interpolate_scene_hit(&scene.mesh, &hit);
+        let world_pos = interp.map_or_else(|| ray.at(hit.hit.t), |i| i.world_pos);
+        let mut geom_n = hit.hit.geom_normal;
+        if geom_n.dot(ray.dir) > 0.0 {
+            geom_n = -geom_n;
+        }
+        let mut shading_n = interp.map_or(geom_n, |i| i.shading_normal);
+        if shading_n.dot(ray.dir) > 0.0 {
+            shading_n = -shading_n;
+        }
+        let uv = interp.map_or([0.0, 0.0], |i| i.uv);
+
+        let pbr = part.material().pbr_params();
+        let mut albedo = Vec3::from_array(pbr.base_color_linear);
+        if let Some(tex_id) = pbr.albedo_texture {
+            if let Some(tex) = scene.textures.get(tex_id) {
+                let tuv = transform_uv(uv, pbr.pattern_scale, pbr.pattern_rotation_deg);
+                let sampled = tex.sample_linear(tuv[0], tuv[1]);
+                albedo *= Vec3::new(sampled[0], sampled[1], sampled[2]);
+            }
+        }
+
+        if pbr.is_glass || (pbr.transparent && pbr.alpha < 0.95) {
+            let effective_t = if pbr.transmission > 0.05 {
+                pbr.transmission
+            } else {
+                (1.0 - pbr.alpha).clamp(0.4, 0.95)
+            };
+            let cos_i = shading_n.dot(-ray.dir).clamp(0.0, 1.0);
+            let f = fresnel_schlick(cos_i, Vec3::splat(dielectric_f0(pbr.ior))).x;
+            let refl_dir = (ray.dir - 2.0 * ray.dir.dot(shading_n) * shading_n).normalize_or_zero();
+            accum += throughput * f * sky.sample_sky(refl_dir);
+            let face_t = glass_shadow_transmittance_per_face(albedo, effective_t, pbr.ior, cos_i);
+            throughput *= face_t;
+            if throughput.max_element() < 1e-3 {
+                return clamp_firefly(accum, config.firefly_clamp);
+            }
+            let next_origin = world_pos + ray.dir * RAY_ORIGIN_OFFSET_M;
+            ray = Ray::from_normalized(next_origin, ray.dir, RAY_ORIGIN_OFFSET_M, f32::INFINITY);
+            continue;
+        }
+
+        // Emissive surface self-contribution
+        if pbr.is_emissive {
+            accum += throughput * Vec3::from_array(pbr.emission);
+        }
+
+        let v = -ray.dir;
+        let shadow_origin = world_pos + geom_n * RAY_ORIGIN_OFFSET_M;
+
+        // Direct solar illumination
+        let sun_irrad = sky.sun_irradiance();
+        if sun_irrad.max_element() > 0.0 {
+            let sun_dir = if config.samples > 1 {
+                rng.sample_cone(sky.sun_direction(), sky.sun_cos_radius())
+            } else {
+                sky.sun_direction()
+            };
+            let n_dot_l = shading_n.dot(sun_dir);
+            if n_dot_l > 0.0 {
+                let vis =
+                    trace_shadow_transmittance(scene, shadow_origin, sun_dir, f32::INFINITY, None);
+                if vis.max_element() > 0.0 {
+                    let brdf = evaluate_cook_torrance(
+                        shading_n,
+                        v,
+                        sun_dir,
+                        albedo,
+                        pbr.roughness,
+                        pbr.metallic,
+                        pbr.ior,
+                    );
+                    accum += throughput * brdf * sun_irrad * vis * n_dot_l;
+                }
+            }
+        }
+
+        // Direct interior emissive light fixtures (NEE)
+        if !scene.lights.is_empty() && config.light_samples > 0 {
+            let n_lights = config.light_samples;
+            let inv_n = 1.0 / (n_lights as f32);
+            for _ in 0..n_lights {
+                let u0 = rng.next_f32();
+                let u1 = rng.next_f32();
+                let u2 = rng.next_f32();
+                if let Some(sample) = scene.lights.sample(u0, u1, u2) {
+                    if sample.part_index == hit.part_index && sample.tri_index == hit.hit.tri_index
+                    {
+                        continue;
+                    }
+                    let to_light = sample.pos - shadow_origin;
+                    let dist_sq = to_light.length_squared();
+                    if dist_sq <= 1e-6 {
+                        continue;
+                    }
+                    let dist = dist_sq.sqrt();
+                    let l_dir = to_light / dist;
+                    let cos_surf = shading_n.dot(l_dir);
+                    let cos_light = sample.normal.dot(-l_dir).abs();
+                    if cos_surf > 0.0 && cos_light > 1e-4 {
+                        let max_shadow_t = (dist - 1e-3).max(0.0);
+                        let vis = trace_shadow_transmittance(
+                            scene,
+                            shadow_origin,
+                            l_dir,
+                            max_shadow_t,
+                            Some((sample.part_index, sample.tri_index)),
+                        );
+                        if vis.max_element() > 0.0 {
+                            let pdf_solid_angle = sample.pdf_area * dist_sq / cos_light;
+                            if pdf_solid_angle > 1e-6 {
+                                let brdf = evaluate_cook_torrance(
+                                    shading_n,
+                                    v,
+                                    l_dir,
+                                    albedo,
+                                    pbr.roughness,
+                                    pbr.metallic,
+                                    pbr.ior,
+                                );
+                                accum += throughput
+                                    * brdf
+                                    * sample.emission
+                                    * vis
+                                    * (cos_surf / pdf_solid_angle)
+                                    * inv_n;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Gentle sky hemisphere fill (replaced by multi-bounce GI in v1.2.3)
+        if config.sky_ambient_strength > 0.0 {
+            let ambient_sky = sky.ambient_hemisphere(shading_n);
+            let kd = albedo * (1.0 - pbr.metallic * 0.85);
+            accum += throughput * kd * ambient_sky * config.sky_ambient_strength;
+        }
+
+        return clamp_firefly(accum, config.firefly_clamp);
+    }
+
+    accum += throughput * sky.evaluate_background(ray.dir);
+    clamp_firefly(accum, config.firefly_clamp)
+}
+
+#[inline]
+fn clamp_firefly(rgb: Vec3, max_lum: f32) -> Vec3 {
+    let clean = Vec3::new(
+        if rgb.x.is_finite() {
+            rgb.x.max(0.0)
+        } else {
+            0.0
+        },
+        if rgb.y.is_finite() {
+            rgb.y.max(0.0)
+        } else {
+            0.0
+        },
+        if rgb.z.is_finite() {
+            rgb.z.max(0.0)
+        } else {
+            0.0
+        },
+    );
+    if max_lum <= 0.0 {
+        return clean;
+    }
+    let lum = 0.2126 * clean.x + 0.7152 * clean.y + 0.0722 * clean.z;
+    if lum > max_lum {
+        clean * (max_lum / lum)
+    } else {
+        clean
+    }
+}
+
+/// Encode linear HDR RGB pixels into display-referred sRGB RGBA8 with exposure compensation.
+pub fn encode_rgba8_preview(hdr_rgb: &[[f32; 3]], exposure_ev: f32) -> Vec<u8> {
+    let gain = 2.0_f32.powf(exposure_ev.clamp(-10.0, 10.0));
+    let mut rgba = Vec::with_capacity(hdr_rgb.len() * 4);
+    for &[r, g, b] in hdr_rgb {
+        let map = |c: f32| {
+            let x = if c.is_finite() {
+                c.max(0.0) * gain
+            } else {
+                0.0
+            };
+            let tone = x / (1.0 + x);
+            (linear_to_srgb(tone).clamp(0.0, 1.0) * 255.0).round() as u8
+        };
+        rgba.push(map(r));
+        rgba.push(map(g));
+        rgba.push(map(b));
+        rgba.push(255);
+    }
+    rgba
+}
+
+/// Render `scene` from `camera` across all CPU cores using `rayon` tiles.
+pub fn render_image(
+    scene: &RtScene,
+    camera: &Camera3D,
+    config: &RenderConfig,
+) -> Result<RenderOutput, String> {
+    let cancel = AtomicBool::new(false);
+    render_image_cancellable(scene, camera, config, &cancel)
+}
+
+/// Render `scene` from `camera` across parallel `rayon` tiles with cooperative cancellation.
+pub fn render_image_cancellable(
+    scene: &RtScene,
+    camera: &Camera3D,
+    config: &RenderConfig,
+    cancel: &AtomicBool,
+) -> Result<RenderOutput, String> {
+    if config.width == 0 || config.height == 0 {
+        return Err(format!(
+            "Render dimensions must be positive (got {}x{})",
+            config.width, config.height
+        ));
+    }
+    if config.samples == 0 {
+        return Err("Render sample count must be at least 1".to_string());
+    }
+    if config.tile_size == 0 {
+        return Err("Render tile_size must be at least 1".to_string());
+    }
+
+    let pixel_count = (config.width as usize)
+        .checked_mul(config.height as usize)
+        .ok_or_else(|| "Render resolution overflows pixel count".to_string())?;
+
+    let rt_cam = RtCamera::new(camera, config.width, config.height)?;
+    let sky = PreethamSky::new(&config.sky);
+    let start = Instant::now();
+
+    let mut tiles: Vec<(u32, u32, u32, u32)> = Vec::new();
+    let ts = config.tile_size;
+    let mut ty = 0u32;
+    while ty < config.height {
+        let th = ts.min(config.height - ty);
+        let mut tx = 0u32;
+        while tx < config.width {
+            let tw = ts.min(config.width - tx);
+            tiles.push((tx, ty, tw, th));
+            tx += ts;
+        }
+        ty += ts;
+    }
+
+    type TileBuffer = (u32, u32, u32, u32, Vec<[f32; 3]>);
+    let inv_samples = 1.0 / (config.samples as f32);
+    let tile_outputs: Vec<Option<TileBuffer>> = tiles
+        .into_par_iter()
+        .map(|(tx, ty, tw, th)| {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            let mut tile_buf = vec![[0.0f32; 3]; (tw as usize) * (th as usize)];
+            for dy in 0..th {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let py = ty + dy;
+                for dx in 0..tw {
+                    let px = tx + dx;
+                    let mut sum = Vec3::ZERO;
+                    for s in 0..config.samples {
+                        let mut rng = Rng::for_pixel(px, py, s, config.seed);
+                        let (ju, jv) = if config.samples == 1 {
+                            (0.5, 0.5)
+                        } else {
+                            (rng.next_f32(), rng.next_f32())
+                        };
+                        let ray = rt_cam.generate_ray(px, py, ju, jv);
+                        sum += shade_primary_ray(scene, &sky, config, &ray, &mut rng);
+                    }
+                    let avg = sum * inv_samples;
+                    tile_buf[(dy as usize) * (tw as usize) + (dx as usize)] = avg.to_array();
+                }
+            }
+            Some((tx, ty, tw, th, tile_buf))
+        })
+        .collect();
+
+    let mut hdr_rgb = vec![[0.0f32; 3]; pixel_count];
+    let mut cancelled = cancel.load(Ordering::Relaxed);
+    for entry in tile_outputs {
+        let Some((tx, ty, tw, th, tile_buf)) = entry else {
+            cancelled = true;
+            continue;
+        };
+        for dy in 0..th {
+            let src_row = (dy as usize) * (tw as usize);
+            let dst_row = ((ty + dy) as usize) * (config.width as usize) + (tx as usize);
+            hdr_rgb[dst_row..dst_row + (tw as usize)]
+                .copy_from_slice(&tile_buf[src_row..src_row + (tw as usize)]);
+        }
+    }
+
+    let rgba8 = encode_rgba8_preview(&hdr_rgb, config.exposure_ev);
+    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+
+    Ok(RenderOutput {
+        width: config.width,
+        height: config.height,
+        samples: config.samples,
+        hdr_rgb,
+        rgba8,
+        elapsed_ms,
+        cancelled,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use estisketch_3d_core::materials::{
+        glass_material, light_diffuser_material, wall_finish_material,
+    };
+    use estisketch_3d_core::{
+        build_scene_mesh_with_assets, MaterialDef, MeshBuilder, PartFlags, SceneIR, SceneState,
+    };
+
+    use crate::sky::SunConfig;
+
+    fn make_floor_part(mat: MaterialDef) -> estisketch_3d_core::MeshPart {
+        let mut mb = MeshBuilder::new();
+        mb.push_oriented_box(
+            Vec3::new(0.0, 0.0, -0.05),
+            0.0,
+            Vec3::ZERO,
+            Vec3::new(4.0, 4.0, 0.1),
+        );
+        mb.into_part("floor", "room", "lvl_0", "Floor", PartFlags::default(), mat)
+            .unwrap()
+    }
+
+    fn make_wall_or_pane(y: f32, mat: MaterialDef) -> estisketch_3d_core::MeshPart {
+        let mut mb = MeshBuilder::new();
+        mb.push_oriented_box(
+            Vec3::new(0.0, y, 1.5),
+            0.0,
+            Vec3::ZERO,
+            Vec3::new(8.0, 0.1, 3.0),
+        );
+        mb.into_part(
+            "barrier",
+            "opening",
+            "lvl_0",
+            "Pane",
+            PartFlags::default(),
+            mat,
+        )
+        .unwrap()
+    }
+
+    fn trace_floor_pixel(scene: &RtScene, sky_cfg: &SkyConfig) -> Vec3 {
+        let cam = Camera3D {
+            mode: CameraMode::Orbit,
+            target: Vec3::new(0.0, 0.0, 0.0),
+            yaw_rad: -std::f32::consts::FRAC_PI_2,
+            pitch_rad: 1.45,
+            distance_m: 4.0,
+            ..Camera3D::default()
+        };
+        let cfg = RenderConfig {
+            width: 16,
+            height: 16,
+            samples: 4,
+            light_samples: 2,
+            sky_ambient_strength: 0.0,
+            sky: sky_cfg.clone(),
+            ..RenderConfig::default()
+        };
+        let out = render_image(scene, &cam, &cfg).unwrap();
+        let center = out.hdr_rgb[8 * 16 + 8];
+        Vec3::from_array(center)
+    }
+
+    use estisketch_3d_core::CameraMode;
+
+    #[test]
+    fn glass_window_transmits_sunlight_unlike_opaque_wall() {
+        let sky_cfg = SkyConfig {
+            sun: SunConfig::Angles {
+                north_angle_deg: 0.0,
+                azimuth_deg: 180.0,
+                elevation_deg: 45.0,
+            },
+            ..SkyConfig::default()
+        };
+
+        // Open floor
+        let open_mesh = BuiltSceneMesh {
+            parts: vec![make_floor_part(wall_finish_material("Drywall", None))],
+            ..BuiltSceneMesh::default()
+        };
+        let open_scene = RtScene::new(open_mesh, TextureLibrary::new(), PickFilter::default());
+        let rad_open = trace_floor_pixel(&open_scene, &sky_cfg);
+
+        // Floor behind glass pane blocking the sun ray from -Y (azimuth 180 deg)
+        let glass_mesh = BuiltSceneMesh {
+            parts: vec![
+                make_floor_part(wall_finish_material("Drywall", None)),
+                make_wall_or_pane(-1.5, glass_material()),
+            ],
+            ..BuiltSceneMesh::default()
+        };
+        let glass_scene = RtScene::new(glass_mesh, TextureLibrary::new(), PickFilter::default());
+        let rad_glass = trace_floor_pixel(&glass_scene, &sky_cfg);
+
+        // Floor behind opaque wall blocking the sun ray
+        let opaque_mesh = BuiltSceneMesh {
+            parts: vec![
+                make_floor_part(wall_finish_material("Drywall", None)),
+                make_wall_or_pane(-1.5, wall_finish_material("Brick", None)),
+            ],
+            ..BuiltSceneMesh::default()
+        };
+        let opaque_scene = RtScene::new(opaque_mesh, TextureLibrary::new(), PickFilter::default());
+        let rad_opaque = trace_floor_pixel(&opaque_scene, &sky_cfg);
+
+        assert!(rad_open.length() > rad_glass.length());
+        assert!(rad_glass.length() > 0.5 * rad_open.length());
+        assert!(rad_glass.length() > rad_opaque.length() + 0.5);
+        assert!(rad_opaque.length() < 1e-4);
+    }
+
+    #[test]
+    fn emissive_fixture_illuminates_dark_room_and_casts_shadows() {
+        let night_sky = SkyConfig {
+            sun: SunConfig::Angles {
+                north_angle_deg: 0.0,
+                azimuth_deg: 180.0,
+                elevation_deg: -15.0,
+            },
+            ..SkyConfig::default()
+        };
+
+        let mut light_mb = MeshBuilder::new();
+        light_mb.push_oriented_box(
+            Vec3::new(0.0, 0.0, 2.5),
+            0.0,
+            Vec3::ZERO,
+            Vec3::new(0.6, 0.6, 0.1),
+        );
+        let light_part = light_mb
+            .into_part(
+                "lamp",
+                "fixture",
+                "lvl_0",
+                "Diffuser",
+                PartFlags::default(),
+                light_diffuser_material(),
+            )
+            .unwrap();
+
+        let lit_mesh = BuiltSceneMesh {
+            parts: vec![
+                make_floor_part(wall_finish_material("Drywall", None)),
+                light_part.clone(),
+            ],
+            ..BuiltSceneMesh::default()
+        };
+        let lit_scene = RtScene::new(lit_mesh, TextureLibrary::new(), PickFilter::default());
+        let rad_lit = trace_floor_pixel(&lit_scene, &night_sky);
+        assert!(rad_lit.length() > 0.1);
+
+        // Place an opaque baffle between the ceiling light (z=2.5) and floor (z=0.0)
+        let mut baffle_mb = MeshBuilder::new();
+        baffle_mb.push_oriented_box(
+            Vec3::new(0.0, 0.0, 1.2),
+            0.0,
+            Vec3::ZERO,
+            Vec3::new(1.5, 1.5, 0.05),
+        );
+        let baffle_part = baffle_mb
+            .into_part(
+                "baffle",
+                "wall",
+                "lvl_0",
+                "Body",
+                PartFlags::default(),
+                wall_finish_material("Drywall", None),
+            )
+            .unwrap();
+
+        // Camera below baffle looking at center floor
+        let cam = Camera3D {
+            mode: CameraMode::Walkthrough,
+            walk_eye: Vec3::new(0.0, -1.5, 0.6),
+            walk_yaw_rad: std::f32::consts::FRAC_PI_2,
+            walk_pitch_rad: -0.35,
+            ..Camera3D::default()
+        };
+
+        let cfg = RenderConfig {
+            width: 16,
+            height: 16,
+            samples: 4,
+            light_samples: 2,
+            sky_ambient_strength: 0.0,
+            seed: 7,
+            sky: night_sky,
+            ..RenderConfig::default()
+        };
+
+        let unblocked_out = render_image(&lit_scene, &cam, &cfg).unwrap();
+        let blocked_mesh = BuiltSceneMesh {
+            parts: vec![
+                make_floor_part(wall_finish_material("Drywall", None)),
+                light_part,
+                baffle_part,
+            ],
+            ..BuiltSceneMesh::default()
+        };
+        let blocked_scene =
+            RtScene::new(blocked_mesh, TextureLibrary::new(), PickFilter::default());
+        let blocked_out = render_image(&blocked_scene, &cam, &cfg).unwrap();
+
+        let unblocked_lum: f32 = unblocked_out
+            .hdr_rgb
+            .iter()
+            .map(|c| c[0] + c[1] + c[2])
+            .sum();
+        let blocked_lum: f32 = blocked_out.hdr_rgb.iter().map(|c| c[0] + c[1] + c[2]).sum();
+        assert!(unblocked_lum > blocked_lum + 0.5);
+    }
+
+    #[test]
+    fn render_image_is_deterministic_cancellable_and_textured() {
+        let json_payload = r#"{
+            "schema_version": 1,
+            "plan_center_in": [0.0, 0.0],
+            "levels": [
+                {"id": "lvl_0", "name": "Floor 1", "elevation_m": 0.0, "height_m": 2.7, "floor_thickness_m": 0.2}
+            ],
+            "walls": [{
+                "id": "w1",
+                "level_id": "lvl_0",
+                "segments": [{
+                    "seg_index": 0,
+                    "start_m": [-2.0, 1.0],
+                    "end_m": [2.0, 1.0],
+                    "thickness_m": 0.15,
+                    "height_start_m": 2.7,
+                    "height_end_m": 2.7,
+                    "left_angle_rad": 0.0,
+                    "right_angle_rad": 0.0,
+                    "exterior": true,
+                    "left_finish": "Drywall",
+                    "right_finish": "Siding"
+                }]
+            }],
+            "rooms": [{
+                "id": "r1",
+                "level_id": "lvl_0",
+                "name": "Room",
+                "outer_m": [[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]],
+                "z_top_m": 0.0,
+                "thickness_m": 0.2,
+                "ceiling_z_m": 2.7
+            }]
+        }"#;
+        let scene_ir: SceneIR = serde_json::from_str(json_payload).unwrap();
+        let mut state = SceneState::new();
+        state.load_scene(scene_ir).unwrap();
+        let built = build_scene_mesh_with_assets(&state, None);
+
+        let rt_scene = RtScene::new(built, TextureLibrary::new(), PickFilter::default());
+        let mut cam = Camera3D::default();
+        cam.fit_bounds(rt_scene.mesh.bounds_min, rt_scene.mesh.bounds_max);
+        let cfg = RenderConfig {
+            width: 64,
+            height: 48,
+            samples: 4,
+            tile_size: 16,
+            ..RenderConfig::default()
+        };
+
+        let out_a = render_image(&rt_scene, &cam, &cfg).unwrap();
+        let out_b = render_image(&rt_scene, &cam, &cfg).unwrap();
+        assert!(!out_a.cancelled);
+        assert_eq!(out_a.rgba8.len(), 64 * 48 * 4);
+        assert_eq!(out_a.rgba8, out_b.rgba8);
+
+        let pre_cancel = AtomicBool::new(true);
+        let out_cancelled = render_image_cancellable(&rt_scene, &cam, &cfg, &pre_cancel).unwrap();
+        assert!(out_cancelled.cancelled);
+
+        let invalid_cfg = RenderConfig {
+            width: 0,
+            ..cfg.clone()
+        };
+        assert!(render_image(&rt_scene, &cam, &invalid_cfg).is_err());
+
+        // Textured surface modulation check
+        let mut tex_lib = TextureLibrary::new();
+        tex_lib
+            .insert_rgba8("blue_tex", 1, 1, vec![30, 80, 240, 255])
+            .unwrap();
+        let tex_mat = MaterialDef {
+            name: "BlueWall".to_string(),
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            albedo_texture: Some("blue_tex".to_string()),
+            ..MaterialDef::default()
+        };
+        let tex_mesh = BuiltSceneMesh {
+            parts: vec![make_floor_part(tex_mat)],
+            ..BuiltSceneMesh::default()
+        };
+        let tex_scene = RtScene::new(tex_mesh, tex_lib, PickFilter::default());
+        let px = trace_floor_pixel(
+            &tex_scene,
+            &SkyConfig {
+                sun: SunConfig::Angles {
+                    north_angle_deg: 0.0,
+                    azimuth_deg: 180.0,
+                    elevation_deg: 60.0,
+                },
+                ..SkyConfig::default()
+            },
+        );
+        assert!(px.z > px.x * 3.0);
+    }
+}
