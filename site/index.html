@@ -15,7 +15,7 @@
   <meta property="og:image" content="https://estisketch.com/assets/og-banner.jpg" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="EstiSketch — 2D/3D Floor Plan Drafting &amp; Material Takeoffs" />
-  <meta name="twitter:description" content="Open-core 2D/3D architectural drafting and estimation software for Linux and Windows." />
+  <meta name="twitter:description" content="Open-core 2D/3D architectural drafting and estimation software for Linux, Windows, and macOS." />
   <meta name="twitter:image" content="https://estisketch.com/assets/og-banner.jpg" />
 
   <link rel="icon" type="image/png" href="assets/favicon.png" />
@@ -73,7 +73,7 @@
           <div class="hero-content">
             <div class="hero-badge">
               <span class="badge-dot" aria-hidden="true"></span>
-              <span>v1.0 · Open-Core · Linux &amp; Windows</span>
+              <span>v1.1 · Open-Core · Linux, Windows &amp; macOS</span>
             </div>
             <h1>2D/3D Floor Plan Drafting, Live Visuals &amp; Material Takeoffs</h1>
             <p class="hero-sub">
@@ -87,7 +87,7 @@
             <div class="hero-meta">
               <span>MIT-Licensed Core</span>
               <span>No Ads or Watermarks</span>
-              <span>.deb · AppImage · Flatpak · Snap · Windows .exe</span>
+              <span>.deb · AppImage · Flatpak · Snap · Windows .exe · macOS .pkg</span>
             </div>
           </div>
         </div>
@@ -102,8 +102,8 @@
           <span>PyCairo 2D precision paired with an embedded Rust/OpenGL 3.3 viewport.</span>
         </div>
         <div class="highlight-item">
-          <strong>30+ Fixtures &amp; 15 Patterns</strong>
-          <span>Procedural cabinetry, appliances, Kitchen Wizard, and 2D/3D flooring shaders.</span>
+          <strong>147 Fixtures &amp; 28 PBR Materials</strong>
+          <span>14 categories of 2D/3D fixtures, furniture, electrical &amp; HVAC, 15 floor patterns, plus OBJ/GLB &amp; PBR import.</span>
         </div>
         <div class="highlight-item">
           <strong>Open Formats &amp; Blender Sync</strong>
@@ -139,7 +139,7 @@
               <ul class="check-list">
                 <li>Unified 2D toolbar with 0.25&quot;, face-flush, and endpoint snapping</li>
                 <li>Multi-level drafting with onion-skinning ghosting and dollhouse slicing</li>
-                <li>Rust/OpenGL 3.3 viewport with SSAO, shadows, Orbit &amp; WASD Walkthrough</li>
+                <li>Rust/OpenGL 3.3 viewport with Cook-Torrance GGX PBR shading, SSAO, shadows, Orbit &amp; WASD Walkthrough</li>
                 <li>Textured, Clay, Sketch, and X-Ray 3D display modes</li>
               </ul>
             </div>
@@ -159,7 +159,7 @@
                 <li>2x4 / 2x6 wall assemblies, sloped-top walls, and per-side finishes</li>
                 <li>Ground-floor wall footers, symbolic footer-only walls, and hatched slabs</li>
                 <li>Live Project Summary with Net/Gross sq ft, Ext/Int wall LF, and openings</li>
-                <li>Architectural Layout Checker auditing clearances, stairs, and egress</li>
+                <li>Wall Cleanup &amp; Auto-Heal plus Architectural Layout Checker auditing clearances, stairs, and egress</li>
               </ul>
             </div>
           </article>
@@ -175,7 +175,7 @@
               <h3>Live Add-on Manager &amp; EstiSketch Pro Material Estimator</h3>
               <p>Install, toggle, or reload plugins on the fly without restarting. The core 2D/3D drafting engine ships free and open source under MIT, while EstiSketch Pro installs straight through the Add-on Manager with offline Ed25519 licensing.</p>
               <ul class="check-list amber">
-                <li>Included in Free v1.0: Hot-reloadable Python Plugin Host API &amp; live Add-on Manager</li>
+                <li>Included in Free: Hot-reloadable Python Plugin Host API &amp; live Add-on Manager</li>
                 <li>EstiSketch Pro: Automated framing, floor joist/beam, roof, and foundation takeoffs with cut-list waste optimization</li>
                 <li>EstiSketch Pro: Persistent contractor price book, labor/markup bid pricing, and door/window/room schedules</li>
                 <li>EstiSketch Pro: Parametric Floor Plan Generator, DXF import/export, Excel workbooks, and scaled PDF construction sets</li>
@@ -196,7 +196,7 @@
               <ul class="check-list">
                 <li>Launch &ldquo;Open 3D in Blender...&rdquo; with automatic Ctrl+S delta sync back</li>
                 <li>Export sRGB-linear textured .glb 3D models and PNG/JPG snapshots</li>
-                <li>Import custom .glb, .gltf, and .obj 3D assets with 2D plan projections</li>
+                <li>Import editable multi-material .obj/.mtl &amp; .glb/.gltf fixtures and external PBR materials</li>
                 <li>Full Sweet Home 3D (.sh3d) import/export and calibrated blueprint tracing</li>
               </ul>
             </div>
@@ -367,17 +367,17 @@
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
-                <h4>Multi-Level &amp; Layers</h4>
+                <h4>Multi-Level, Layers &amp; Multi-Family</h4>
                 <span class="kbd">Ctrl+G</span>
               </div>
-              <p>Multi-story levels with onion-skinning ghosting (Below/Above), layer visibility/locking, object grouping, and searchable All Objects explorer.</p>
+              <p>Multi-story levels with onion-skinning ghosting, layer visibility/locking, mirrored/linked 1&ndash;4 unit multi-family mode, and All Objects explorer.</p>
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
-                <h4>Architectural Layout Checks</h4>
+                <h4>Wall Cleanup &amp; Layout Checks</h4>
                 <span class="kbd">Ctrl+Shift+L</span>
               </div>
-              <p>Non-modal audit checking door ingress/egress, bathroom enclosure, stair headroom/clearances across levels, window obstructions, and roof drainage.</p>
+              <p>Auto-heal corner and T-junction gaps, merge collinear walls, and audit door/stair clearances, bathroom enclosure, egress, and roof drainage.</p>
             </div>
           </div>
         </div>
@@ -416,9 +416,9 @@
             <div class="cap-card">
               <div class="cap-card-head">
                 <h4>Railings &amp; Stairwell Cutouts</h4>
-                <span class="kbd">2D + 3D</span>
+                <span class="kbd">Shift+G</span>
               </div>
-              <p>Automatic room hole cutouts above stairs paired with configurable 2D/3D guardrails and adjustable railing height with live sync.</p>
+              <p>Standalone 2D/3D guardrails in 5 styles (baluster, cable, glass, slats, half-wall) plus automatic room hole cutouts above stairs with live sync.</p>
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
@@ -435,17 +435,17 @@
           <div class="cap-grid">
             <div class="cap-card">
               <div class="cap-card-head">
-                <h4>Rust + OpenGL 3.3 Engine</h4>
+                <h4>Rust + OpenGL 3.3 PBR Engine</h4>
                 <span class="kbd">Native GPU</span>
               </div>
-              <p>Embedded Rust 3D viewport with triangle BVH raycast picking, MRT Screen-Space Ambient Occlusion (SSAO), directional shadows, and pinch zoom.</p>
+              <p>Embedded Rust 3D viewport with Cook-Torrance GGX PBR shading, triangle BVH raycast picking, SSAO, directional shadows, and pinch zoom.</p>
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
                 <h4>Direct 3D Editing &amp; Paint</h4>
                 <span class="kbd">Shift / Alt</span>
               </div>
-              <p>Slide openings along walls, drag wall heights and roof pitches directly in 3D, or use the 3D Material Brush with room fill and eyedropper.</p>
+              <p>Slide openings along walls, drag wall heights and roof pitches in 3D, or use the 3D Material Brush for walls, rooms, and per-part fixture painting.</p>
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
@@ -456,10 +456,10 @@
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
-                <h4>30-Symbol Fixture Catalog</h4>
-                <span class="kbd">AIA 2D + 3D</span>
+                <h4>147-Asset Fixture &amp; Furniture Library</h4>
+                <span class="kbd">14 Categories</span>
               </div>
-              <p>Procedural kitchen/bath cabinetry, parametric sink cutouts, countertops, plumbing, appliances, HVAC, and native lighting symbols.</p>
+              <p>Sculpted .glb &amp; parametric cabinetry, plumbing, appliances, furniture, electrical outlets/panels, HVAC registers, lighting, decor, and outdoor items with 2D symbols and 3D thumbnails.</p>
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
@@ -470,10 +470,10 @@
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
-                <h4>15 Procedural Floor Patterns</h4>
+                <h4>28 PBR Materials &amp; 15 Floor Patterns</h4>
                 <span class="kbd">GLSL + Cairo</span>
               </div>
-              <p>Herringbone, chevron, 1/2 &amp; 1/3 offset tile, hexagon, basketweave, carpet, and wide LVP plank rendered identically across 2D and 3D.</p>
+              <p>28 built-in PBR presets and 15 2D/3D floor patterns (herringbone, chevron, tile, LVP, carpet), plus external image texture, PBR folder, and .mtl library import.</p>
             </div>
           </div>
         </div>
@@ -493,7 +493,7 @@
                 <h4>Portable .esk Archives</h4>
                 <span class="kbd">ZIP Bundle</span>
               </div>
-              <p>Self-contained project files bundling XML geometry, views, 3D material overrides, blueprint underlays, and custom .glb assets.</p>
+              <p>Self-contained project files bundling XML geometry, views, 3D material overrides, blueprint underlays, and embedded .obj/.glb assets.</p>
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
@@ -511,17 +511,17 @@
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
-                <h4>Sample Plans &amp; Help Center</h4>
-                <span class="kbd">Quick Start</span>
+                <h4>Example Projects Gallery &amp; Help</h4>
+                <span class="kbd">8 Showcase Plans</span>
               </div>
-              <p>Start immediately from built-in sample house templates, import existing plans, and browse the searchable in-app Help Center.</p>
+              <p>Start immediately from 8 bundled showcase homes (colonial, curved sunroom, cathedral chalet, modern loft, spiral tower) and search the Help Center.</p>
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
-                <h4>Auto-Save &amp; Bug Reporter</h4>
+                <h4>Auto-Save, Updates &amp; Bug Reporter</h4>
                 <span class="kbd">Crash Safe</span>
               </div>
-              <p>Periodic auto-save with rolling backups, startup crash recovery, 5-category preferences, and one-click diagnostic zip bug reporting.</p>
+              <p>Periodic auto-save with rolling backups, startup crash recovery, built-in release update notifications, and one-click diagnostic zip bug reporting.</p>
             </div>
           </div>
         </div>
@@ -540,7 +540,7 @@
         <div class="pro-split-callout" role="note" aria-label="Open-Core separation">
           <div class="pro-split-col">
             <span class="feature-tag">EstiSketch Free (MIT Open Source)</span>
-            <p>Full 2D/3D architectural drafting, Rust/OpenGL 3.3 viewport, unified 3D roof solver, 30+ fixtures, Blender live sync, and basic single-view PDF/SVG export.</p>
+            <p>Full 2D/3D architectural drafting, Rust/OpenGL 3.3 PBR viewport, unified 3D roof solver, 147 fixtures &amp; 28 PBR materials, Blender live sync, and basic single-view PDF/SVG export.</p>
           </div>
           <div class="pro-split-col">
             <span class="feature-tag pro">EstiSketch Pro (Perpetual v1.x Add-on)</span>
@@ -660,7 +660,7 @@
               <li>Full 2D drafting, curved walls, multi-level layers &amp; ghosting</li>
               <li>Unified 3D roof solver, shed/porch roofs &amp; 5 stair geometries</li>
               <li>Real-time Rust/OpenGL 3D viewport, cutaways &amp; WASD walkthrough</li>
-              <li>30-symbol fixture catalog, Kitchen Wizard &amp; 15 floor patterns</li>
+              <li>147-asset fixture, furniture, electrical &amp; HVAC library, Kitchen Wizard &amp; 28 PBR materials</li>
               <li>Scaled PDF/SVG printing, .esk, .sh3d, .glb export &amp; Blender Live Sync</li>
               <li>Open Plugin Host API &amp; live Add-on Manager</li>
             </ul>
@@ -848,7 +848,7 @@ python run_dev.py</pre>
           Download <code>estisketch-pro-0.1.0-addon.zip</code> directly from your Polar purchase receipt or Customer Portal.
         </li>
         <li>
-          <strong>Install in EstiSketch:</strong> Open EstiSketch &rarr; <code>Add-on Manager</code> &rarr; <code>Install from .zip</code> and select the downloaded archive.
+          <strong>Install in EstiSketch:</strong> Open EstiSketch &rarr; <code>Add-on Manager</code> &rarr; <code>Install from Archive / .py...</code> and select the downloaded archive.
         </li>
         <li>
           <strong>Open License Dialog:</strong> Go to <code>Plugins &rarr; Pro License &amp; Activation</code> (or <code>Add-on Manager &rarr; EstiSketch Pro &rarr; Enter License Key</code>).

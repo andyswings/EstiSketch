@@ -131,6 +131,12 @@
 
 ## Done ✅ (latest first)
 
+- [x] **Added Mandatory Website Release Verification Rule to `AGENTS.md` (2026-12-16)**:
+  - Documented in Section 6 of `AGENTS.md` that `site/index.html` and `site/script.js` must be audited before every release for matching version strings, supported platform/installer lists, real asset/material/pattern/example counts, current feature/UI copy, screenshots, and valid HTML/JS/asset links.
+
+- [x] **Updated Website (`site/index.html`) to Reflect v1.1.0 Fixture Counts, macOS Installers & Feature Accuracy (2026-12-16)**:
+  - Updated fixture counts from `30+` / `30-symbol` to the real **147 fixtures across 14 categories**, added **macOS (`.pkg`)** alongside Linux and Windows in the hero badge, installer strip, and Twitter meta description, and refreshed feature/capability/comparison copy for GGX PBR shading, 28 PBR materials, `.obj`/`.mtl` import, Wall Cleanup & Auto-Heal, 5 railing styles, multi-family units, 8 showcase plans, update notifications, and the `Install from Archive / .py...` modal label.
+
 - [x] **Added In-App Screenshots Gallery to Website (`site/`) (2026-12-16)**:
   - Staged 4 native desktop screenshots into `site/assets/screenshots/` (`screenshot-2d-floorplan.png`, `screenshot-3d-dollhouse.jpg`, `screenshot-3d-walkthrough.jpg`, `screenshot-addon-manager.png`) and added a responsive `#screenshots` 2×2 gallery section + top-nav links in `site/index.html` and `site/styles.css`.
   - Upgraded the shared lightbox in `site/index.html`, `site/styles.css`, and `site/script.js` with `Prev`/`Next` gallery navigation, counter badge, and `Enter`/`Space`/`ArrowLeft`/`ArrowRight` keyboard support.

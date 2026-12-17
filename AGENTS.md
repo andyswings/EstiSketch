@@ -102,6 +102,13 @@ Mandatory standards for all LLM-generated and edited code in the EstiSketch repo
     - `construct.yaml` (top-level `version:` and pinned `- estisketch <pep440>` spec)
     - `pixi.toml` (`version = "..."`)
   - Run `python3 packaging/qa_packaging.py --preflight` before building to enforce version consistency across `version.py`, `conda-recipe/meta.yaml`, and `construct.yaml` (`pyproject.toml` and `packaging/build_deb.py` read `src/EstiSketch/version.py` automatically).
+- **Website Release Verification (`site/`)**:
+  - Before every release (alongside bumping the version and updating `RELEASE_NOTES.md`), audit and update `site/index.html` and `site/script.js` so everything matches the release:
+    - Version strings (hero badge, fallback download commands, and copy) match `src/EstiSketch/version.py`.
+    - Supported platforms and installer formats (Linux `.deb`/AppImage/Flatpak/Snap, Windows `.exe`, macOS `.pkg`) are listed consistently in page metadata, hero copy, and `#download` tabs.
+    - Published counts (fixture/asset catalog count & categories, PBR material presets, floor patterns, bundled example plans) match the actual codebase (`FIXTURE_CATALOG`, `assets_3d/manifest.json`, `BUILTIN_MATERIALS`, `FLOOR_PATTERNS`, `examples/demo_houses/`).
+    - Major new features, UI labels/instructions (e.g., Add-on Manager / activation modal steps), and screenshots in `site/assets/screenshots/` reflect the release.
+    - Verify HTML tag balance, local asset paths, and `site/script.js` syntax (`node --check site/script.js`) before tagging or shipping.
 - **TODO / Done tracking**: Every completed fix or feature must be recorded in `TODO.md` under `## Done ✅ (latest first)` (and checked off or removed from the backlog section if it was tracked there).
 - **Scoped changes**:
   - Keep diffs strictly scoped to the request. Do not leave debug `print` statements, scratch files, or commented-out dead code in the repository.
