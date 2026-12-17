@@ -13,8 +13,8 @@ use crate::materials::{
     floor_material, glass_material, railing_custom_material, railing_material, roof_material,
     stair_tread_material, trim_material, wall_finish_material,
 };
-use crate::mesh::{BuiltSceneMesh, LevelBounds, MeshBuilder, MeshPart, PartFlags};
-use crate::openings::emit_opening_meshes;
+use crate::mesh::{BuiltSceneMesh, LevelBounds, LightPortal, MeshBuilder, MeshPart, PartFlags};
+use crate::openings::{emit_opening_meshes, extract_opening_portal};
 use crate::scene_ir::{
     BeamIR, ColumnIR, FixtureIR, FooterIR, LevelIR, RailingIR, RimBandIR, RoofIR, RoomIR, StairIR,
     WallIR, WallSegmentIR,
@@ -32,6 +32,7 @@ pub fn build_scene_mesh_with_assets(
     mut assets: Option<&mut AssetLibrary>,
 ) -> BuiltSceneMesh {
     let mut parts: Vec<MeshPart> = Vec::new();
+    let mut portals: Vec<LightPortal> = Vec::new();
     let level_by_id: HashMap<&str, &LevelIR> =
         state.levels.values().map(|l| (l.id.as_str(), l)).collect();
 
@@ -71,6 +72,9 @@ pub fn build_scene_mesh_with_assets(
                     .get(wall.level_id.as_str())
                     .map_or(0.0, |l| l.elevation_m as f32);
                 emit_opening_meshes(opening, wall, seg, z_base, &mut parts);
+                if let Some(portal) = extract_opening_portal(opening, wall, seg, z_base) {
+                    portals.push(portal);
+                }
             }
         }
     }
@@ -195,6 +199,7 @@ pub fn build_scene_mesh_with_assets(
         bounds_min: [0.0; 3],
         bounds_max: [0.0; 3],
         levels,
+        portals,
     };
     built.recompute_bounds();
     built

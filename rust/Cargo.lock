@@ -109,6 +109,7 @@ version = "0.1.0"
 dependencies = [
  "estisketch_3d_core",
  "estisketch_3d_gl",
+ "estisketch_3d_rt",
  "pyo3",
  "pyo3-build-config",
  "serde_json",

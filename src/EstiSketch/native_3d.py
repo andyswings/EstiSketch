@@ -232,6 +232,19 @@ class NativeSceneSessionProtocol(Protocol):
         """Render the loaded 3D scene headlessly via EGL to tightly packed RGBA8 ``bytes``."""
         ...
 
+    def render_raytrace_rgba(
+        self,
+        width: int,
+        height: int,
+        samples: int = 8,
+        max_bounces: int = 4,
+        exposure_ev: float = 0.0,
+        tone_mapper: str = "aces",
+        seed: int = 0,
+    ) -> bytes:
+        """Render the active 3D view via ``estisketch_3d_rt`` CPU path tracing to RGBA8 ``bytes``."""
+        ...
+
     def screen_ray(
         self, ndc_x: float, ndc_y: float
     ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:

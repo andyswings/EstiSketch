@@ -1,4 +1,5 @@
-//! Multi-core tiled CPU direct-lighting path tracer (`rayon`).
+//! Multi-core tiled CPU path tracer (`rayon`) with global illumination, window light portals,
+//! and filmic tone mapping.
 //!
 //! Coordinates and distances use centered **meters** in right-handed **Z-up** world space.
 
@@ -6,7 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use estisketch_3d_core::bvh::interpolate_scene_hit;
-use estisketch_3d_core::mesh::linear_to_srgb;
 use estisketch_3d_core::{
     is_part_visible, BuiltSceneMesh, Camera3D, PickFilter, Ray, SceneBvh, ScenePartMeta,
 };
@@ -16,12 +16,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::bsdf::{
     dielectric_f0, evaluate_cook_torrance, fresnel_schlick, glass_shadow_transmittance_per_face,
+    pdf_cook_torrance, sample_cook_torrance,
 };
 use crate::camera::RtCamera;
 use crate::lights::EmissiveLightSet;
+use crate::portals::PortalSet;
 use crate::rng::Rng;
 use crate::sky::{PreethamSky, SkyConfig};
 use crate::textures::{transform_uv, TextureLibrary};
+use crate::tonemap::{encode_rgba8, ToneMapper};
 
 const RAY_ORIGIN_OFFSET_M: f32 = 1e-4;
 
@@ -35,6 +38,8 @@ pub struct RtScene {
     pub textures: TextureLibrary,
     /// Power-weighted emissive triangle light set.
     pub lights: EmissiveLightSet,
+    /// Exterior window and glazed door light portals for interior GI NEE.
+    pub portals: PortalSet,
     /// Visibility filter matching Dollhouse level and Auto-Hide Roofs state.
     pub filter: PickFilter,
 }
@@ -44,11 +49,13 @@ impl RtScene {
     pub fn new(mesh: BuiltSceneMesh, textures: TextureLibrary, filter: PickFilter) -> Self {
         let bvh = SceneBvh::from_mesh(&mesh);
         let lights = EmissiveLightSet::from_mesh(&mesh, &filter);
+        let portals = PortalSet::from_mesh(&mesh, &filter);
         Self {
             mesh,
             bvh,
             textures,
             lights,
+            portals,
             filter,
         }
     }
@@ -75,15 +82,21 @@ pub struct RenderConfig {
     pub height: u32,
     /// Samples per pixel (`>= 1`).
     pub samples: u32,
+    /// Maximum indirect GI path bounces (`1` = direct only, default `4`).
+    pub max_bounces: u32,
     /// Square tile edge length in **pixels** (`>= 1`, default `32`).
     pub tile_size: u32,
     /// Number of emissive light NEE samples per shading point (`default 1`).
     pub light_samples: u32,
+    /// Number of exterior window portal NEE samples per shading point (`default 1`).
+    pub portal_samples: u32,
     /// Maximum architectural glass layers traversed along a single primary/shadow path.
     pub max_glass_depth: u32,
+    /// Tone mapping curve applied when encoding HDR pixels to sRGB RGBA8.
+    pub tone_mapper: ToneMapper,
     /// Photographic exposure compensation in stops (`EV`, default `0.0`).
     pub exposure_ev: f32,
-    /// Sky hemisphere ambient fill multiplier for direct-only preview shading (`default 0.18`).
+    /// Optional sky hemisphere ambient fill multiplier (`default 0.0`, GI supplies indirect fill).
     pub sky_ambient_strength: f32,
     /// Per-sample HDR luminance clamp (`<= 0.0` disables clamping, default `30.0`).
     pub firefly_clamp: f32,
@@ -99,11 +112,14 @@ impl Default for RenderConfig {
             width: 1280,
             height: 720,
             samples: 32,
+            max_bounces: 4,
             tile_size: 32,
             light_samples: 1,
+            portal_samples: 1,
             max_glass_depth: 8,
+            tone_mapper: ToneMapper::AcesFilmic,
             exposure_ev: 0.0,
-            sky_ambient_strength: 0.18,
+            sky_ambient_strength: 0.0,
             firefly_clamp: 30.0,
             seed: 0,
             sky: SkyConfig::default(),
@@ -186,9 +202,21 @@ pub fn trace_shadow_transmittance(
     }
 }
 
-/// Evaluate one primary ray sample with transparent architectural glass pass-through,
-/// Cook-Torrance BRDF, Preetham sun/sky direct lighting, and emissive NEE.
-pub fn shade_primary_ray(
+#[inline]
+fn power_heuristic(pdf_a: f32, pdf_b: f32) -> f32 {
+    let a2 = pdf_a * pdf_a;
+    let b2 = pdf_b * pdf_b;
+    let denom = a2 + b2;
+    if denom > 1e-12 {
+        a2 / denom
+    } else {
+        0.0
+    }
+}
+
+/// Evaluate one full multi-bounce global-illumination path with Cook-Torrance BSDF importance
+/// sampling, Russian roulette, emissive NEE, and MIS-weighted window portal NEE.
+pub fn trace_path(
     scene: &RtScene,
     sky: &PreethamSky,
     config: &RenderConfig,
@@ -198,18 +226,37 @@ pub fn shade_primary_ray(
     let mut ray = *primary_ray;
     let mut throughput = Vec3::ONE;
     let mut accum = Vec3::ZERO;
+    let mut bounce = 0u32;
+    let mut glass_depth = 0u32;
+    let mut last_bsdf_pdf = 0.0f32;
+    let mut last_was_specular = true;
+    let max_bounces = config.max_bounces.max(1);
 
-    for _depth in 0..=config.max_glass_depth {
+    loop {
         let Some(hit) = scene
             .bvh
             .intersect_ray_filtered(&ray, |meta| scene.is_visible(meta))
         else {
-            accum += throughput * sky.evaluate_background(ray.dir);
-            return clamp_firefly(accum, config.firefly_clamp);
+            if last_was_specular {
+                accum += throughput * sky.evaluate_background(ray.dir);
+            } else {
+                let pdf_portal = if config.portal_samples > 0 {
+                    scene.portals.pdf_solid_angle(ray.origin, ray.dir)
+                } else {
+                    0.0
+                };
+                let w_mis = if pdf_portal > 0.0 {
+                    power_heuristic(last_bsdf_pdf, pdf_portal)
+                } else {
+                    1.0
+                };
+                accum += throughput * sky.sample_sky(ray.dir) * w_mis;
+            }
+            break;
         };
 
         let Some(part) = scene.mesh.parts().get(hit.part_index) else {
-            return clamp_firefly(accum, config.firefly_clamp);
+            break;
         };
         let interp = interpolate_scene_hit(&scene.mesh, &hit);
         let world_pos = interp.map_or_else(|| ray.at(hit.hit.t), |i| i.world_pos);
@@ -234,6 +281,9 @@ pub fn shade_primary_ray(
         }
 
         if pbr.is_glass || (pbr.transparent && pbr.alpha < 0.95) {
+            if glass_depth >= config.max_glass_depth {
+                break;
+            }
             let effective_t = if pbr.transmission > 0.05 {
                 pbr.transmission
             } else {
@@ -241,20 +291,45 @@ pub fn shade_primary_ray(
             };
             let cos_i = shading_n.dot(-ray.dir).clamp(0.0, 1.0);
             let f = fresnel_schlick(cos_i, Vec3::splat(dielectric_f0(pbr.ior))).x;
-            let refl_dir = (ray.dir - 2.0 * ray.dir.dot(shading_n) * shading_n).normalize_or_zero();
-            accum += throughput * f * sky.sample_sky(refl_dir);
-            let face_t = glass_shadow_transmittance_per_face(albedo, effective_t, pbr.ior, cos_i);
-            throughput *= face_t;
-            if throughput.max_element() < 1e-3 {
-                return clamp_firefly(accum, config.firefly_clamp);
+            let p_refl = f.clamp(0.04, 0.96);
+
+            if rng.next_f32() < p_refl {
+                let refl_dir =
+                    (ray.dir - 2.0 * ray.dir.dot(shading_n) * shading_n).normalize_or_zero();
+                throughput *= f / p_refl;
+                last_was_specular = true;
+                ray = Ray::from_normalized(
+                    world_pos + geom_n * RAY_ORIGIN_OFFSET_M,
+                    refl_dir,
+                    RAY_ORIGIN_OFFSET_M,
+                    f32::INFINITY,
+                );
+                bounce += 1;
+                if bounce >= max_bounces {
+                    break;
+                }
+            } else {
+                let pane_tint = Vec3::ONE.lerp(albedo.clamp(Vec3::splat(0.15), Vec3::ONE), 0.35);
+                let face_t = Vec3::new(pane_tint.x.sqrt(), pane_tint.y.sqrt(), pane_tint.z.sqrt())
+                    * effective_t.clamp(0.0, 0.99).sqrt();
+                throughput *= face_t;
+                last_was_specular = true;
+                ray = Ray::from_normalized(
+                    world_pos + ray.dir * RAY_ORIGIN_OFFSET_M,
+                    ray.dir,
+                    RAY_ORIGIN_OFFSET_M,
+                    f32::INFINITY,
+                );
+                glass_depth += 1;
             }
-            let next_origin = world_pos + ray.dir * RAY_ORIGIN_OFFSET_M;
-            ray = Ray::from_normalized(next_origin, ray.dir, RAY_ORIGIN_OFFSET_M, f32::INFINITY);
+            if throughput.max_element() < 1e-4 {
+                break;
+            }
             continue;
         }
 
-        // Emissive surface self-contribution
-        if pbr.is_emissive {
+        // Emissive surface self-contribution (skip diffuse indirect double-counting when NEE is active)
+        if pbr.is_emissive && (last_was_specular || config.light_samples == 0) {
             accum += throughput * Vec3::from_array(pbr.emission);
         }
 
@@ -344,18 +419,134 @@ pub fn shade_primary_ray(
             }
         }
 
-        // Gentle sky hemisphere fill (replaced by multi-bounce GI in v1.2.3)
-        if config.sky_ambient_strength > 0.0 {
+        // Exterior window light portal NEE with power-heuristic MIS
+        if config.portal_samples > 0 && !scene.portals.is_empty() {
+            let n_portals = config.portal_samples;
+            let inv_np = 1.0 / (n_portals as f32);
+            for _ in 0..n_portals {
+                let u0 = rng.next_f32();
+                let u1 = rng.next_f32();
+                let u2 = rng.next_f32();
+                if let Some(sample) = scene.portals.sample(u0, u1, u2) {
+                    let to_portal = sample.pos - shadow_origin;
+                    let dist_sq = to_portal.length_squared();
+                    if dist_sq <= 0.04 {
+                        continue;
+                    }
+                    let dist = dist_sq.sqrt();
+                    let l_dir = to_portal / dist;
+                    let cos_surf = shading_n.dot(l_dir);
+                    let cos_portal = sample.normal.dot(-l_dir).abs();
+                    if cos_surf > 0.0 && cos_portal > 1e-3 {
+                        let vis = trace_shadow_transmittance(
+                            scene,
+                            shadow_origin,
+                            l_dir,
+                            f32::INFINITY,
+                            None,
+                        );
+                        if vis.max_element() > 0.0 {
+                            let pdf_portal_omega = sample.pdf_area * dist_sq / cos_portal;
+                            if pdf_portal_omega > 1e-6 {
+                                let brdf = evaluate_cook_torrance(
+                                    shading_n,
+                                    v,
+                                    l_dir,
+                                    albedo,
+                                    pbr.roughness,
+                                    pbr.metallic,
+                                    pbr.ior,
+                                );
+                                let pdf_bsdf = pdf_cook_torrance(
+                                    shading_n,
+                                    v,
+                                    l_dir,
+                                    albedo,
+                                    pbr.roughness,
+                                    pbr.metallic,
+                                    pbr.ior,
+                                );
+                                let w_mis = power_heuristic(pdf_portal_omega, pdf_bsdf);
+                                accum += throughput
+                                    * brdf
+                                    * sky.sample_sky(l_dir)
+                                    * vis
+                                    * (cos_surf * w_mis / pdf_portal_omega)
+                                    * inv_np;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Optional direct-only ambient fill on primary bounce when enabled
+        if bounce == 0 && config.sky_ambient_strength > 0.0 {
             let ambient_sky = sky.ambient_hemisphere(shading_n);
             let kd = albedo * (1.0 - pbr.metallic * 0.85);
             accum += throughput * kd * ambient_sky * config.sky_ambient_strength;
         }
 
-        return clamp_firefly(accum, config.firefly_clamp);
+        if bounce + 1 >= max_bounces {
+            break;
+        }
+
+        if bounce >= 2 {
+            let p_survive = (0.2126 * throughput.x + 0.7152 * throughput.y + 0.0722 * throughput.z)
+                .clamp(0.05, 0.95);
+            if rng.next_f32() > p_survive {
+                break;
+            }
+            throughput /= p_survive;
+        }
+
+        let u0 = rng.next_f32();
+        let u1 = rng.next_f32();
+        let u2 = rng.next_f32();
+        let Some(bsdf_sample) = sample_cook_torrance(
+            shading_n,
+            v,
+            albedo,
+            pbr.roughness,
+            pbr.metallic,
+            pbr.ior,
+            u0,
+            u1,
+            u2,
+        ) else {
+            break;
+        };
+        let cos_next = shading_n.dot(bsdf_sample.dir);
+        if cos_next <= 0.0 || bsdf_sample.pdf <= 1e-6 {
+            break;
+        }
+        throughput *= bsdf_sample.f * (cos_next / bsdf_sample.pdf);
+        if !throughput.is_finite() || throughput.max_element() < 1e-4 {
+            break;
+        }
+        last_bsdf_pdf = bsdf_sample.pdf;
+        last_was_specular = false;
+        ray = Ray::from_normalized(
+            shadow_origin,
+            bsdf_sample.dir,
+            RAY_ORIGIN_OFFSET_M,
+            f32::INFINITY,
+        );
+        bounce += 1;
     }
 
-    accum += throughput * sky.evaluate_background(ray.dir);
     clamp_firefly(accum, config.firefly_clamp)
+}
+
+/// Evaluate one camera ray (delegates to [`trace_path`]).
+pub fn shade_primary_ray(
+    scene: &RtScene,
+    sky: &PreethamSky,
+    config: &RenderConfig,
+    primary_ray: &Ray,
+    rng: &mut Rng,
+) -> Vec3 {
+    trace_path(scene, sky, config, primary_ray, rng)
 }
 
 #[inline]
@@ -388,26 +579,9 @@ fn clamp_firefly(rgb: Vec3, max_lum: f32) -> Vec3 {
     }
 }
 
-/// Encode linear HDR RGB pixels into display-referred sRGB RGBA8 with exposure compensation.
+/// Encode linear HDR RGB pixels into display-referred sRGB RGBA8 using ACES Filmic tone mapping.
 pub fn encode_rgba8_preview(hdr_rgb: &[[f32; 3]], exposure_ev: f32) -> Vec<u8> {
-    let gain = 2.0_f32.powf(exposure_ev.clamp(-10.0, 10.0));
-    let mut rgba = Vec::with_capacity(hdr_rgb.len() * 4);
-    for &[r, g, b] in hdr_rgb {
-        let map = |c: f32| {
-            let x = if c.is_finite() {
-                c.max(0.0) * gain
-            } else {
-                0.0
-            };
-            let tone = x / (1.0 + x);
-            (linear_to_srgb(tone).clamp(0.0, 1.0) * 255.0).round() as u8
-        };
-        rgba.push(map(r));
-        rgba.push(map(g));
-        rgba.push(map(b));
-        rgba.push(255);
-    }
-    rgba
+    encode_rgba8(hdr_rgb, ToneMapper::AcesFilmic, exposure_ev)
 }
 
 /// Render `scene` from `camera` across all CPU cores using `rayon` tiles.
@@ -512,7 +686,7 @@ pub fn render_image_cancellable(
         }
     }
 
-    let rgba8 = encode_rgba8_preview(&hdr_rgb, config.exposure_ev);
+    let rgba8 = encode_rgba8(&hdr_rgb, config.tone_mapper, config.exposure_ev);
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
 
     Ok(RenderOutput {
@@ -582,7 +756,9 @@ mod tests {
             width: 16,
             height: 16,
             samples: 4,
+            max_bounces: 1,
             light_samples: 2,
+            portal_samples: 0,
             sky_ambient_strength: 0.0,
             sky: sky_cfg.clone(),
             ..RenderConfig::default()
@@ -837,5 +1013,200 @@ mod tests {
             },
         );
         assert!(px.z > px.x * 3.0);
+    }
+
+    #[test]
+    fn multi_bounce_gi_brightens_indirect_shadow() {
+        let night_sky = SkyConfig {
+            sun: SunConfig::Angles {
+                north_angle_deg: 0.0,
+                azimuth_deg: 180.0,
+                elevation_deg: -15.0,
+            },
+            ..SkyConfig::default()
+        };
+
+        // Light on the floor pointing upward at a white bounce wall/ceiling; a baffle blocks
+        // direct light from reaching the test patch on the right side of the floor.
+        let mut light_mb = MeshBuilder::new();
+        light_mb.push_oriented_box(
+            Vec3::new(-1.2, 0.0, 0.15),
+            0.0,
+            Vec3::ZERO,
+            Vec3::new(0.8, 1.5, 0.1),
+        );
+        let light_part = light_mb
+            .into_part(
+                "uplight",
+                "fixture",
+                "lvl_0",
+                "Diffuser",
+                PartFlags::default(),
+                light_diffuser_material(),
+            )
+            .unwrap();
+
+        let mut ceiling_mb = MeshBuilder::new();
+        ceiling_mb.push_oriented_box(
+            Vec3::new(0.0, 0.0, 2.5),
+            0.0,
+            Vec3::ZERO,
+            Vec3::new(4.0, 4.0, 0.1),
+        );
+        let ceiling_part = ceiling_mb
+            .into_part(
+                "ceil",
+                "room",
+                "lvl_0",
+                "Ceiling",
+                PartFlags::default(),
+                wall_finish_material("Drywall", None),
+            )
+            .unwrap();
+
+        let mut divider_mb = MeshBuilder::new();
+        divider_mb.push_oriented_box(
+            Vec3::new(0.0, 0.0, 0.75),
+            0.0,
+            Vec3::ZERO,
+            Vec3::new(0.1, 4.0, 1.5),
+        );
+        let divider_part = divider_mb
+            .into_part(
+                "div",
+                "wall",
+                "lvl_0",
+                "LeftFace",
+                PartFlags::default(),
+                wall_finish_material("Drywall", None),
+            )
+            .unwrap();
+
+        let mesh = BuiltSceneMesh {
+            parts: vec![
+                make_floor_part(wall_finish_material("Drywall", None)),
+                light_part,
+                ceiling_part,
+                divider_part,
+            ],
+            ..BuiltSceneMesh::default()
+        };
+        let scene = RtScene::new(mesh, TextureLibrary::new(), PickFilter::default());
+        let cam = Camera3D {
+            mode: CameraMode::Walkthrough,
+            walk_eye: Vec3::new(1.0, -1.5, 1.1),
+            walk_yaw_rad: std::f32::consts::FRAC_PI_2,
+            walk_pitch_rad: -0.6,
+            ..Camera3D::default()
+        };
+        let cfg_direct = RenderConfig {
+            width: 24,
+            height: 24,
+            samples: 16,
+            max_bounces: 1,
+            light_samples: 2,
+            portal_samples: 0,
+            sky_ambient_strength: 0.0,
+            sky: night_sky.clone(),
+            ..RenderConfig::default()
+        };
+        let cfg_gi = RenderConfig {
+            max_bounces: 4,
+            ..cfg_direct.clone()
+        };
+
+        let out_direct = render_image(&scene, &cam, &cfg_direct).unwrap();
+        let out_gi = render_image(&scene, &cam, &cfg_gi).unwrap();
+        let sum_direct: f32 = out_direct.hdr_rgb.iter().map(|c| c[0] + c[1] + c[2]).sum();
+        let sum_gi: f32 = out_gi.hdr_rgb.iter().map(|c| c[0] + c[1] + c[2]).sum();
+        assert!(sum_gi > sum_direct + 0.5);
+    }
+
+    #[test]
+    fn portal_nee_illuminates_interior_through_window() {
+        let json_payload = r#"{
+            "schema_version": 1,
+            "plan_center_in": [0.0, 0.0],
+            "levels": [
+                {"id": "lvl_0", "name": "Floor 1", "elevation_m": 0.0, "height_m": 2.7, "floor_thickness_m": 0.2}
+            ],
+            "walls": [
+                {
+                    "id": "w_north", "level_id": "lvl_0",
+                    "segments": [{
+                        "seg_index": 0, "start_m": [-2.0, 2.0], "end_m": [2.0, 2.0],
+                        "thickness_m": 0.15, "height_start_m": 2.7, "height_end_m": 2.7,
+                        "left_angle_rad": 0.0, "right_angle_rad": 0.0, "exterior": true,
+                        "left_finish": "Drywall", "right_finish": "Siding",
+                        "opening_cuts": [{"opening_id": "win_n", "x0_m": 1.2, "x1_m": 2.8, "z0_m": 0.8, "z1_m": 2.2}]
+                    }]
+                },
+                {
+                    "id": "w_south", "level_id": "lvl_0",
+                    "segments": [{
+                        "seg_index": 0, "start_m": [2.0, -2.0], "end_m": [-2.0, -2.0],
+                        "thickness_m": 0.15, "height_start_m": 2.7, "height_end_m": 2.7,
+                        "left_angle_rad": 0.0, "right_angle_rad": 0.0, "exterior": true,
+                        "left_finish": "Drywall", "right_finish": "Siding"
+                    }]
+                },
+                {
+                    "id": "w_east", "level_id": "lvl_0",
+                    "segments": [{
+                        "seg_index": 0, "start_m": [2.0, 2.0], "end_m": [2.0, -2.0],
+                        "thickness_m": 0.15, "height_start_m": 2.7, "height_end_m": 2.7,
+                        "left_angle_rad": 0.0, "right_angle_rad": 0.0, "exterior": true,
+                        "left_finish": "Drywall", "right_finish": "Siding"
+                    }]
+                },
+                {
+                    "id": "w_west", "level_id": "lvl_0",
+                    "segments": [{
+                        "seg_index": 0, "start_m": [-2.0, -2.0], "end_m": [-2.0, 2.0],
+                        "thickness_m": 0.15, "height_start_m": 2.7, "height_end_m": 2.7,
+                        "left_angle_rad": 0.0, "right_angle_rad": 0.0, "exterior": true,
+                        "left_finish": "Drywall", "right_finish": "Siding"
+                    }]
+                }
+            ],
+            "openings": [{
+                "id": "win_n", "kind": "window", "host_wall_id": "w_north", "host_seg_index": 0,
+                "x_local_m": 1.2, "z_local_m": 0.8, "width_m": 1.6, "depth_m": 0.15, "height_m": 1.4,
+                "style": "double_hung"
+            }],
+            "rooms": [{
+                "id": "r1", "level_id": "lvl_0", "name": "Room",
+                "outer_m": [[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]],
+                "z_top_m": 0.0, "thickness_m": 0.2, "ceiling_z_m": 2.7
+            }]
+        }"#;
+        let scene_ir: SceneIR = serde_json::from_str(json_payload).unwrap();
+        let mut state = SceneState::new();
+        state.load_scene(scene_ir).unwrap();
+        let built = build_scene_mesh_with_assets(&state, None);
+        assert_eq!(built.portals().len(), 1);
+
+        let rt_scene = RtScene::new(built, TextureLibrary::new(), PickFilter::default());
+        assert_eq!(rt_scene.portals.len(), 1);
+
+        let cam = Camera3D {
+            mode: CameraMode::Walkthrough,
+            walk_eye: Vec3::new(0.0, -1.2, 1.4),
+            walk_yaw_rad: std::f32::consts::FRAC_PI_2,
+            walk_pitch_rad: -0.25,
+            ..Camera3D::default()
+        };
+        let cfg = RenderConfig {
+            width: 32,
+            height: 24,
+            samples: 8,
+            max_bounces: 4,
+            portal_samples: 1,
+            sky_ambient_strength: 0.0,
+            ..RenderConfig::default()
+        };
+        let out = render_image(&rt_scene, &cam, &cfg).unwrap();
+        let total_lum: f32 = out.hdr_rgb.iter().map(|c| c[0] + c[1] + c[2]).sum();
+        assert!(total_lum > 1.0 && total_lum.is_finite());
     }
 }

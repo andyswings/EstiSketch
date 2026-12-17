@@ -38,10 +38,11 @@ pub use camera::{
 pub use engine::{SceneState, SceneSummary};
 pub use glb_export::{export_loaded_asset_to_glb, export_scene_mesh_to_glb, write_glb_file};
 pub use mesh::{
-    BuiltSceneMesh, LevelBounds, MaterialDef, MaterialKey, MaterialStyle, MeshBuilder, MeshPart,
-    MeshStats, PartFlags, PbrMaterialParams, Vertex,
+    BuiltSceneMesh, LevelBounds, LightPortal, MaterialDef, MaterialKey, MaterialStyle, MeshBuilder,
+    MeshPart, MeshStats, PartFlags, PbrMaterialParams, Vertex,
 };
 pub use mesher::{build_scene_mesh, build_scene_mesh_with_assets};
+pub use openings::extract_opening_portal;
 pub use picking::{is_part_visible, PickFilter, PickHit, ScenePicker};
 pub use scene_ir::{
     CustomAssetIR, FixtureIR, FooterIR, GableInfillIR, LevelIR, MaterialOverrideIR, OpeningCutIR,

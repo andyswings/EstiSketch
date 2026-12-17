@@ -7,6 +7,10 @@ use estisketch_3d_core::{
     ScenePicker, SceneState, SCENE_IR_SCHEMA_VERSION,
 };
 use estisketch_3d_gl::{CameraMode, CameraPreset, GlRenderer, RenderStyle};
+use estisketch_3d_rt::{
+    render_image as rt_render_image, RenderConfig, RtScene, SkyConfig, SunConfig, TextureLibrary,
+    ToneMapper,
+};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -372,6 +376,51 @@ impl NativeSceneSession {
             .render_offscreen_rgba(width, height)
             .map_err(to_py_runtime_error)?;
         Ok(PyBytes::new(py, &img.rgba))
+    }
+
+    #[pyo3(signature = (width, height, samples = 8, max_bounces = 4, exposure_ev = 0.0, tone_mapper = "aces", seed = 0))]
+    #[allow(clippy::too_many_arguments)]
+    fn render_raytrace_rgba<'py>(
+        &mut self,
+        py: Python<'py>,
+        width: u32,
+        height: u32,
+        samples: u32,
+        max_bounces: u32,
+        exposure_ev: f32,
+        tone_mapper: &str,
+        seed: u64,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let parsed_mapper = ToneMapper::parse(tone_mapper).map_err(to_py_value_error)?;
+        let built = self.ensure_mesh(!self.has_loaded_once).clone();
+        let mut textures = TextureLibrary::new();
+        for (tex_id, (tw, th, rgba)) in self.renderer.registered_textures() {
+            textures
+                .insert_rgba8(tex_id.clone(), *tw, *th, rgba.clone())
+                .map_err(to_py_runtime_error)?;
+        }
+        let filter = self.renderer.active_pick_filter();
+        let rt_scene = RtScene::new(built, textures, filter);
+        let config = RenderConfig {
+            width,
+            height,
+            samples,
+            max_bounces,
+            tone_mapper: parsed_mapper,
+            exposure_ev,
+            seed,
+            sky: SkyConfig {
+                sun: SunConfig::TimeOfDay {
+                    north_angle_deg: self.state.sun.north_angle_deg,
+                    hour: self.renderer.time_of_day_hour,
+                },
+                ..SkyConfig::default()
+            },
+            ..RenderConfig::default()
+        };
+        let out = rt_render_image(&rt_scene, &self.renderer.camera, &config)
+            .map_err(to_py_runtime_error)?;
+        Ok(PyBytes::new(py, &out.rgba8))
     }
 
     fn screen_ray(&self, ndc_x: f32, ndc_y: f32) -> ([f32; 3], [f32; 3]) {

@@ -28,13 +28,6 @@
   - **Preview-tier output:** Preview-tier resolution (e.g., up to 720p) and standard sample settings.
   - **Opt-in per render:** Triggered explicitly by the user; never replaces the live OpenGL 3.3 viewport.
 
-#### Milestone v1.2.3 — Global Illumination & Interior Architectural Realism
-
-- [ ] Multi-Bounce Path Tracing: Support configurable bounce depth (default 3–4 bounces) with cosine-weighted hemisphere and GGX importance sampling for indirect diffuse/specular bounce light.
-- [ ] Window Light Portals / Next Event Estimation (NEE): Extract exterior window/opening bounds from `openings.rs` to guide interior indirect rays toward natural light entry points and reduce indoor variance.
-- [ ] Tone Mapping & Color Pipeline: Add ACES Filmic / AgX tone mapping, exposure control, and linear-to-sRGB gamma encoding so bright exterior views do not clip interior shadows.
-- [ ] Visual Regression Suite: Render reference thumbnails for key `qa_test_plans/` scenes (e.g., `01_tiny_studio_cabin.esk`, `16_two_story_open_to_below_foyer.esk`) to verify lighting and material parity.
-
 #### Milestone v1.2.4 — PyO3 Foreground Tile Rendering & GTK 4 Photo Render UI
 
 - [ ] Foreground Modal Tile Renderer in `estisketch_3d_py`: Render the single active view in 32×32 or 64×64 pixel tiles across `rayon` worker threads with a thread-safe progress/framebuffer handle and cancellation flag while a modal dialog waits for completion (keeps GTK 4 repainting and Cancel responsive without adding a background worker queue).
@@ -114,6 +107,11 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Implemented Native Ray Tracing Milestone v1.2.3 — Global Illumination & Interior Architectural Realism (2026-12-17)**:
+  - Extracted exterior window and glazed/open exterior door `LightPortal` quads in `rust/crates/estisketch_3d_core/src/openings.rs`, `mesh.rs`, and `mesher.rs`, paired with `PortalSet` area-weighted sampling and solid-angle MIS PDFs (`rust/crates/estisketch_3d_rt/src/portals.rs`).
+  - Added cosine-hemisphere + GGX BSDF importance sampling (`sample_cook_torrance`, `pdf_cook_torrance` in `bsdf.rs`), multi-bounce GI path tracing (`trace_path` with Russian roulette, Fresnel glass reflection/transmission, and power-heuristic portal MIS in `integrator.rs`), and ACES Filmic, AgX, and Reinhard tone mapping + exposure control (`tonemap.rs`).
+  - Added thin `NativeSceneSession.render_raytrace_rgba` binding (`estisketch_3d_py/src/lib.rs`, `src/EstiSketch/native_3d.py`) and headless visual regression suite (`tests/test_rt_render.py`) rendering `01_tiny_studio_cabin.esk`, `16_two_story_open_to_below_foyer.esk`, and `house1_gable_2bed_1_5bath_1200sqft.xml` plus interior GI, determinism, tone-mapper, and exposure checks.
 
 - [x] **Implemented Native Ray Tracing Milestone v1.2.2 — Core CPU Path Tracer (`estisketch_3d_rt`) (2026-12-17)**:
   - Shared `Camera3D`, `CameraMode`, `CameraPreset`, `sun_direction_from_time`, and `sun_direction_from_compass` in `rust/crates/estisketch_3d_core/src/camera.rs` (re-exported by `estisketch_3d_gl/src/camera.rs` so GL and RT framing match pixel-for-pixel).

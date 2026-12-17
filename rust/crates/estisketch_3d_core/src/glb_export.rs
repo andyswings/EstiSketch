@@ -328,6 +328,7 @@ mod tests {
             bounds_min: [0.0; 3],
             bounds_max: [0.0; 3],
             levels: vec![],
+            portals: vec![],
         };
         scene_mesh.recompute_bounds();
         let bytes = export_scene_mesh_to_glb(&scene_mesh, &SunIR::default()).expect("glb");

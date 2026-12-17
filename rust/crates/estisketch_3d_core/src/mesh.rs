@@ -424,6 +424,31 @@ pub struct MeshStats {
     pub bounds_max: [f32; 3],
 }
 
+/// Oriented exterior opening quad used as a light portal for interior GI importance sampling.
+///
+/// All coordinates and dimensions are in centered **meters** (right-handed **Z-up**).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LightPortal {
+    /// Source `OpeningIR` identifier.
+    pub opening_id: String,
+    /// Owning floor level identifier.
+    pub level_id: String,
+    /// Portal center `[x, y, z]` in world **meters**.
+    pub center_m: [f32; 3],
+    /// Unit tangent vector along the portal's horizontal width axis.
+    pub tangent_u: [f32; 3],
+    /// Unit tangent vector along the portal's vertical height axis.
+    pub tangent_v: [f32; 3],
+    /// Unit portal plane normal `[nx, ny, nz]`.
+    pub normal: [f32; 3],
+    /// Clear portal aperture width in **meters**.
+    pub width_m: f32,
+    /// Clear portal aperture height in **meters**.
+    pub height_m: f32,
+    /// Portal surface area (`width_m * height_m`) in **square meters**.
+    pub area_m2: f32,
+}
+
 /// Complete triangulated scene output from [`crate::build_scene_mesh`].
 #[derive(Clone, Debug, Default)]
 pub struct BuiltSceneMesh {
@@ -435,6 +460,8 @@ pub struct BuiltSceneMesh {
     pub bounds_max: [f32; 3],
     /// Level elevation spans sorted by ascending `elevation_m`.
     pub levels: Vec<LevelBounds>,
+    /// Exterior window and glazed door light portals extracted for CPU path tracing.
+    pub portals: Vec<LightPortal>,
 }
 
 impl BuiltSceneMesh {
@@ -446,6 +473,11 @@ impl BuiltSceneMesh {
     /// Read-only slice of vertical [`LevelBounds`] sorted by ascending `elevation_m`.
     pub fn levels(&self) -> &[LevelBounds] {
         &self.levels
+    }
+
+    /// Read-only slice of extracted exterior [`LightPortal`] quads.
+    pub fn portals(&self) -> &[LightPortal] {
+        &self.portals
     }
 
     /// Compute aggregate vertex, triangle, and bounding-box statistics.

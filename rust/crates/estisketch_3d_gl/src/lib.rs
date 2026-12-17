@@ -673,6 +673,11 @@ impl GlRenderer {
         Ok(())
     }
 
+    /// Read-only access to registered RGBA8 textures `(width, height, rgba_bytes)`.
+    pub fn registered_textures(&self) -> &HashMap<String, (u32, u32, Vec<u8>)> {
+        &self.registered_textures
+    }
+
     /// Render the current scene headlessly via EGL to tightly packed RGBA8 pixels.
     pub fn render_offscreen_rgba(
         &mut self,
