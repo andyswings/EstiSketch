@@ -7,10 +7,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use estisketch_3d_core::bvh::interpolate_scene_hit;
+use estisketch_3d_core::mesh::srgb_to_linear;
 use estisketch_3d_core::{
     is_part_visible, BuiltSceneMesh, Camera3D, PickFilter, Ray, SceneBvh, ScenePartMeta,
 };
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -21,6 +22,7 @@ use crate::bsdf::{
 use crate::camera::RtCamera;
 use crate::lights::EmissiveLightSet;
 use crate::portals::PortalSet;
+use crate::procedural::evaluate_procedural_srgb;
 use crate::rng::Rng;
 use crate::sky::{PreethamSky, SkyConfig};
 use crate::textures::{transform_uv, TextureLibrary};
@@ -42,6 +44,8 @@ pub struct RtScene {
     pub portals: PortalSet,
     /// Visibility filter matching Dollhouse level and Auto-Hide Roofs state.
     pub filter: PickFilter,
+    /// World Z elevation of the virtual shadow-receiving ground plane in **meters**.
+    pub ground_z_m: f32,
 }
 
 impl RtScene {
@@ -50,6 +54,7 @@ impl RtScene {
         let bvh = SceneBvh::from_mesh(&mesh);
         let lights = EmissiveLightSet::from_mesh(&mesh, &filter);
         let portals = PortalSet::from_mesh(&mesh, &filter);
+        let ground_z_m = bvh.bounds().map_or(0.0, |b| b.min.z) - 0.002;
         Self {
             mesh,
             bvh,
@@ -57,6 +62,7 @@ impl RtScene {
             lights,
             portals,
             filter,
+            ground_z_m,
         }
     }
 
@@ -100,6 +106,8 @@ pub struct RenderConfig {
     pub sky_ambient_strength: f32,
     /// Per-sample HDR luminance clamp (`<= 0.0` disables clamping, default `30.0`).
     pub firefly_clamp: f32,
+    /// Render an infinite shadow-receiving ground plane at `scene.ground_z_m` (`default true`).
+    pub ground_plane: bool,
     /// Deterministic PRNG seed.
     pub seed: u64,
     /// Physical sun & sky dome configuration.
@@ -121,6 +129,7 @@ impl Default for RenderConfig {
             exposure_ev: 0.0,
             sky_ambient_strength: 0.0,
             firefly_clamp: 30.0,
+            ground_plane: true,
             seed: 0,
             sky: SkyConfig::default(),
         }
@@ -233,104 +242,192 @@ pub fn trace_path(
     let max_bounces = config.max_bounces.max(1);
 
     loop {
-        let Some(hit) = scene
+        let bvh_hit = scene
             .bvh
-            .intersect_ray_filtered(&ray, |meta| scene.is_visible(meta))
-        else {
-            if last_was_specular {
-                accum += throughput * sky.evaluate_background(ray.dir);
+            .intersect_ray_filtered(&ray, |meta| scene.is_visible(meta));
+        let ground_t = if config.ground_plane && ray.dir.z < -1e-4 {
+            let t = (scene.ground_z_m - ray.origin.z) / ray.dir.z;
+            if t > ray.t_min && t < 200.0 && bvh_hit.as_ref().is_none_or(|h| t < h.hit.t) {
+                Some(t)
             } else {
-                let pdf_portal = if config.portal_samples > 0 {
-                    scene.portals.pdf_solid_angle(ray.origin, ray.dir)
-                } else {
-                    0.0
-                };
-                let w_mis = if pdf_portal > 0.0 {
-                    power_heuristic(last_bsdf_pdf, pdf_portal)
-                } else {
-                    1.0
-                };
-                accum += throughput * sky.sample_sky(ray.dir) * w_mis;
+                None
             }
-            break;
+        } else {
+            None
         };
 
-        let Some(part) = scene.mesh.parts().get(hit.part_index) else {
-            break;
-        };
-        let interp = interpolate_scene_hit(&scene.mesh, &hit);
-        let world_pos = interp.map_or_else(|| ray.at(hit.hit.t), |i| i.world_pos);
-        let mut geom_n = hit.hit.geom_normal;
-        if geom_n.dot(ray.dir) > 0.0 {
-            geom_n = -geom_n;
-        }
-        let mut shading_n = interp.map_or(geom_n, |i| i.shading_normal);
-        if shading_n.dot(ray.dir) > 0.0 {
-            shading_n = -shading_n;
-        }
-        let uv = interp.map_or([0.0, 0.0], |i| i.uv);
-
-        let pbr = part.material().pbr_params();
-        let mut albedo = Vec3::from_array(pbr.base_color_linear);
-        if let Some(tex_id) = pbr.albedo_texture {
-            if let Some(tex) = scene.textures.get(tex_id) {
-                let tuv = transform_uv(uv, pbr.pattern_scale, pbr.pattern_rotation_deg);
-                let sampled = tex.sample_linear(tuv[0], tuv[1]);
-                albedo *= Vec3::new(sampled[0], sampled[1], sampled[2]);
-            }
-        }
-
-        if pbr.is_glass || (pbr.transparent && pbr.alpha < 0.95) {
-            if glass_depth >= config.max_glass_depth {
-                break;
-            }
-            let effective_t = if pbr.transmission > 0.05 {
-                pbr.transmission
-            } else {
-                (1.0 - pbr.alpha).clamp(0.4, 0.95)
-            };
-            let cos_i = shading_n.dot(-ray.dir).clamp(0.0, 1.0);
-            let f = fresnel_schlick(cos_i, Vec3::splat(dielectric_f0(pbr.ior))).x;
-            let p_refl = f.clamp(0.04, 0.96);
-
-            if rng.next_f32() < p_refl {
-                let refl_dir =
-                    (ray.dir - 2.0 * ray.dir.dot(shading_n) * shading_n).normalize_or_zero();
-                throughput *= f / p_refl;
-                last_was_specular = true;
-                ray = Ray::from_normalized(
-                    world_pos + geom_n * RAY_ORIGIN_OFFSET_M,
-                    refl_dir,
-                    RAY_ORIGIN_OFFSET_M,
-                    f32::INFINITY,
-                );
-                bounce += 1;
-                if bounce >= max_bounces {
+        let (
+            world_pos,
+            geom_n,
+            shading_n,
+            albedo,
+            roughness,
+            metallic,
+            ior,
+            is_ground,
+            self_emission,
+            hit_part_tri,
+        ) = if let Some(tg) = ground_t {
+            let wp = ray.at(tg);
+            if last_was_specular && bounce == 0 {
+                let dist_xy = Vec2::new(wp.x - ray.origin.x, wp.y - ray.origin.y).length();
+                let fade = (-dist_xy * 0.018).exp();
+                accum += throughput * (1.0 - fade) * sky.sample_sky(ray.dir);
+                throughput *= fade;
+                if throughput.max_element() < 1e-4 {
                     break;
                 }
-            } else {
-                let pane_tint = Vec3::ONE.lerp(albedo.clamp(Vec3::splat(0.15), Vec3::ONE), 0.35);
-                let face_t = Vec3::new(pane_tint.x.sqrt(), pane_tint.y.sqrt(), pane_tint.z.sqrt())
-                    * effective_t.clamp(0.0, 0.99).sqrt();
-                throughput *= face_t;
-                last_was_specular = true;
-                ray = Ray::from_normalized(
-                    world_pos + ray.dir * RAY_ORIGIN_OFFSET_M,
-                    ray.dir,
-                    RAY_ORIGIN_OFFSET_M,
-                    f32::INFINITY,
-                );
-                glass_depth += 1;
             }
-            if throughput.max_element() < 1e-4 {
+            (
+                wp,
+                Vec3::Z,
+                Vec3::Z,
+                Vec3::from_array(config.sky.ground_albedo),
+                0.92,
+                0.0,
+                1.5,
+                true,
+                None,
+                None,
+            )
+        } else {
+            let Some(hit) = bvh_hit else {
+                if last_was_specular {
+                    accum += throughput * sky.evaluate_background(ray.dir);
+                } else {
+                    let pdf_portal = if config.portal_samples > 0 {
+                        scene.portals.pdf_solid_angle(ray.origin, ray.dir)
+                    } else {
+                        0.0
+                    };
+                    let w_mis = if pdf_portal > 0.0 {
+                        power_heuristic(last_bsdf_pdf, pdf_portal)
+                    } else {
+                        1.0
+                    };
+                    accum += throughput * sky.sample_sky(ray.dir) * w_mis;
+                }
                 break;
+            };
+
+            let Some(part) = scene.mesh.parts().get(hit.part_index) else {
+                break;
+            };
+            let interp = interpolate_scene_hit(&scene.mesh, &hit);
+            let world_pos = interp.map_or_else(|| ray.at(hit.hit.t), |i| i.world_pos);
+            let mut geom_n = hit.hit.geom_normal;
+            if geom_n.dot(ray.dir) > 0.0 {
+                geom_n = -geom_n;
             }
-            continue;
-        }
+            let mut shading_n = interp.map_or(geom_n, |i| i.shading_normal);
+            if shading_n.dot(ray.dir) > 0.0 {
+                shading_n = -shading_n;
+            }
+            let uv = interp.map_or([0.0, 0.0], |i| i.uv);
+
+            let mat = part.material();
+            let pbr = mat.pbr_params();
+            let mut rough_mod = 0.0f32;
+            let mut albedo = Vec3::from_array(pbr.base_color_linear);
+            if let Some(tex_id) = pbr
+                .albedo_texture
+                .and_then(|id| scene.textures.get(id).map(|t| (id, t)))
+            {
+                let tuv = transform_uv(uv, pbr.pattern_scale, pbr.pattern_rotation_deg);
+                let sampled = tex_id.1.sample_linear(tuv[0], tuv[1]);
+                albedo *= Vec3::new(sampled[0], sampled[1], sampled[2]);
+            } else {
+                let base_srgb = Vec3::new(mat.base_color[0], mat.base_color[1], mat.base_color[2]);
+                let (proc_srgb, rmod) = evaluate_procedural_srgb(
+                    base_srgb,
+                    pbr.style,
+                    uv,
+                    world_pos,
+                    shading_n,
+                    pbr.pattern_scale,
+                    pbr.pattern_rotation_deg,
+                );
+                rough_mod = rmod;
+                albedo = Vec3::new(
+                    srgb_to_linear(proc_srgb.x),
+                    srgb_to_linear(proc_srgb.y),
+                    srgb_to_linear(proc_srgb.z),
+                );
+            }
+            let roughness = (pbr.roughness + rough_mod).clamp(0.06, 0.98);
+
+            if pbr.is_glass || (pbr.transparent && pbr.alpha < 0.95) {
+                if glass_depth >= config.max_glass_depth {
+                    break;
+                }
+                let effective_t = if pbr.transmission > 0.05 {
+                    pbr.transmission
+                } else {
+                    (1.0 - pbr.alpha).clamp(0.4, 0.95)
+                };
+                let cos_i = shading_n.dot(-ray.dir).clamp(0.0, 1.0);
+                let f = fresnel_schlick(cos_i, Vec3::splat(dielectric_f0(pbr.ior))).x;
+                let p_refl = f.clamp(0.04, 0.96);
+
+                if rng.next_f32() < p_refl {
+                    let refl_dir =
+                        (ray.dir - 2.0 * ray.dir.dot(shading_n) * shading_n).normalize_or_zero();
+                    throughput *= f / p_refl;
+                    last_was_specular = true;
+                    ray = Ray::from_normalized(
+                        world_pos + geom_n * RAY_ORIGIN_OFFSET_M,
+                        refl_dir,
+                        RAY_ORIGIN_OFFSET_M,
+                        f32::INFINITY,
+                    );
+                    bounce += 1;
+                    if bounce >= max_bounces {
+                        break;
+                    }
+                } else {
+                    let pane_tint =
+                        Vec3::ONE.lerp(albedo.clamp(Vec3::splat(0.15), Vec3::ONE), 0.35);
+                    let face_t =
+                        Vec3::new(pane_tint.x.sqrt(), pane_tint.y.sqrt(), pane_tint.z.sqrt())
+                            * effective_t.clamp(0.0, 0.99).sqrt();
+                    throughput *= face_t;
+                    last_was_specular = true;
+                    ray = Ray::from_normalized(
+                        world_pos + ray.dir * RAY_ORIGIN_OFFSET_M,
+                        ray.dir,
+                        RAY_ORIGIN_OFFSET_M,
+                        f32::INFINITY,
+                    );
+                    glass_depth += 1;
+                }
+                if throughput.max_element() < 1e-4 {
+                    break;
+                }
+                continue;
+            }
+
+            let emission = if pbr.is_emissive && (last_was_specular || config.light_samples == 0) {
+                Some(Vec3::from_array(pbr.emission))
+            } else {
+                None
+            };
+            (
+                world_pos,
+                geom_n,
+                shading_n,
+                albedo,
+                roughness,
+                pbr.metallic,
+                pbr.ior,
+                false,
+                emission,
+                Some((hit.part_index, hit.hit.tri_index)),
+            )
+        };
 
         // Emissive surface self-contribution (skip diffuse indirect double-counting when NEE is active)
-        if pbr.is_emissive && (last_was_specular || config.light_samples == 0) {
-            accum += throughput * Vec3::from_array(pbr.emission);
+        if let Some(emit) = self_emission {
+            accum += throughput * emit;
         }
 
         let v = -ray.dir;
@@ -350,13 +447,7 @@ pub fn trace_path(
                     trace_shadow_transmittance(scene, shadow_origin, sun_dir, f32::INFINITY, None);
                 if vis.max_element() > 0.0 {
                     let brdf = evaluate_cook_torrance(
-                        shading_n,
-                        v,
-                        sun_dir,
-                        albedo,
-                        pbr.roughness,
-                        pbr.metallic,
-                        pbr.ior,
+                        shading_n, v, sun_dir, albedo, roughness, metallic, ior,
                     );
                     accum += throughput * brdf * sun_irrad * vis * n_dot_l;
                 }
@@ -364,7 +455,7 @@ pub fn trace_path(
         }
 
         // Direct interior emissive light fixtures (NEE)
-        if !scene.lights.is_empty() && config.light_samples > 0 {
+        if !is_ground && !scene.lights.is_empty() && config.light_samples > 0 {
             let n_lights = config.light_samples;
             let inv_n = 1.0 / (n_lights as f32);
             for _ in 0..n_lights {
@@ -372,7 +463,8 @@ pub fn trace_path(
                 let u1 = rng.next_f32();
                 let u2 = rng.next_f32();
                 if let Some(sample) = scene.lights.sample(u0, u1, u2) {
-                    if sample.part_index == hit.part_index && sample.tri_index == hit.hit.tri_index
+                    if hit_part_tri
+                        .is_some_and(|(pi, ti)| sample.part_index == pi && sample.tri_index == ti)
                     {
                         continue;
                     }
@@ -398,13 +490,7 @@ pub fn trace_path(
                             let pdf_solid_angle = sample.pdf_area * dist_sq / cos_light;
                             if pdf_solid_angle > 1e-6 {
                                 let brdf = evaluate_cook_torrance(
-                                    shading_n,
-                                    v,
-                                    l_dir,
-                                    albedo,
-                                    pbr.roughness,
-                                    pbr.metallic,
-                                    pbr.ior,
+                                    shading_n, v, l_dir, albedo, roughness, metallic, ior,
                                 );
                                 accum += throughput
                                     * brdf
@@ -420,7 +506,7 @@ pub fn trace_path(
         }
 
         // Exterior window light portal NEE with power-heuristic MIS
-        if config.portal_samples > 0 && !scene.portals.is_empty() {
+        if !is_ground && config.portal_samples > 0 && !scene.portals.is_empty() {
             let n_portals = config.portal_samples;
             let inv_np = 1.0 / (n_portals as f32);
             for _ in 0..n_portals {
@@ -449,22 +535,10 @@ pub fn trace_path(
                             let pdf_portal_omega = sample.pdf_area * dist_sq / cos_portal;
                             if pdf_portal_omega > 1e-6 {
                                 let brdf = evaluate_cook_torrance(
-                                    shading_n,
-                                    v,
-                                    l_dir,
-                                    albedo,
-                                    pbr.roughness,
-                                    pbr.metallic,
-                                    pbr.ior,
+                                    shading_n, v, l_dir, albedo, roughness, metallic, ior,
                                 );
                                 let pdf_bsdf = pdf_cook_torrance(
-                                    shading_n,
-                                    v,
-                                    l_dir,
-                                    albedo,
-                                    pbr.roughness,
-                                    pbr.metallic,
-                                    pbr.ior,
+                                    shading_n, v, l_dir, albedo, roughness, metallic, ior,
                                 );
                                 let w_mis = power_heuristic(pdf_portal_omega, pdf_bsdf);
                                 accum += throughput
@@ -483,7 +557,7 @@ pub fn trace_path(
         // Optional direct-only ambient fill on primary bounce when enabled
         if bounce == 0 && config.sky_ambient_strength > 0.0 {
             let ambient_sky = sky.ambient_hemisphere(shading_n);
-            let kd = albedo * (1.0 - pbr.metallic * 0.85);
+            let kd = albedo * (1.0 - metallic * 0.85);
             accum += throughput * kd * ambient_sky * config.sky_ambient_strength;
         }
 
@@ -503,17 +577,9 @@ pub fn trace_path(
         let u0 = rng.next_f32();
         let u1 = rng.next_f32();
         let u2 = rng.next_f32();
-        let Some(bsdf_sample) = sample_cook_torrance(
-            shading_n,
-            v,
-            albedo,
-            pbr.roughness,
-            pbr.metallic,
-            pbr.ior,
-            u0,
-            u1,
-            u2,
-        ) else {
+        let Some(bsdf_sample) =
+            sample_cook_torrance(shading_n, v, albedo, roughness, metallic, ior, u0, u1, u2)
+        else {
             break;
         };
         let cos_next = shading_n.dot(bsdf_sample.dir);
@@ -1208,5 +1274,123 @@ mod tests {
         let out = render_image(&rt_scene, &cam, &cfg).unwrap();
         let total_lum: f32 = out.hdr_rgb.iter().map(|c| c[0] + c[1] + c[2]).sum();
         assert!(total_lum > 1.0 && total_lum.is_finite());
+    }
+
+    #[test]
+    fn procedural_material_adds_surface_variation_and_ground_plane_casts_shadows() {
+        use estisketch_3d_core::materials::roof_material;
+
+        // Render a roof shingle plane closely so tab/course variation is visible across pixels
+        let mut mb = MeshBuilder::new();
+        mb.push_oriented_box(
+            Vec3::new(0.0, 0.0, 1.0),
+            0.0,
+            Vec3::ZERO,
+            Vec3::new(4.0, 4.0, 0.2),
+        );
+        let shingle_part = mb
+            .into_part(
+                "roof_1",
+                "roof",
+                "lvl_0",
+                "Deck",
+                PartFlags::default(),
+                roof_material("asphalt_shingle"),
+            )
+            .unwrap();
+        let mut mesh = BuiltSceneMesh {
+            parts: vec![shingle_part],
+            ..BuiltSceneMesh::default()
+        };
+        mesh.recompute_bounds();
+        let scene = RtScene::new(mesh, TextureLibrary::new(), PickFilter::default());
+
+        let cam = Camera3D {
+            mode: CameraMode::Orbit,
+            target: Vec3::new(0.0, 0.0, 1.1),
+            yaw_rad: -std::f32::consts::FRAC_PI_2,
+            pitch_rad: 1.4,
+            distance_m: 3.5,
+            ..Camera3D::default()
+        };
+        let cfg = RenderConfig {
+            width: 32,
+            height: 32,
+            samples: 4,
+            max_bounces: 1,
+            ground_plane: false,
+            ..RenderConfig::default()
+        };
+        let out = render_image(&scene, &cam, &cfg).unwrap();
+        let first = out.hdr_rgb[0];
+        let max_diff = out
+            .hdr_rgb
+            .iter()
+            .map(|c| {
+                (c[0] - first[0])
+                    .abs()
+                    .max((c[1] - first[1]).abs())
+                    .max((c[2] - first[2]).abs())
+            })
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_diff > 0.01,
+            "expected shingle procedural variation across pixels"
+        );
+
+        // Virtual ground plane receives a crisp shadow behind an opaque structure
+        let mut box_mb = MeshBuilder::new();
+        box_mb.push_oriented_box(
+            Vec3::new(0.0, 0.0, 1.0),
+            0.0,
+            Vec3::ZERO,
+            Vec3::new(2.0, 2.0, 2.0),
+        );
+        let box_part = box_mb
+            .into_part(
+                "house",
+                "wall",
+                "lvl_0",
+                "LeftFace",
+                PartFlags::default(),
+                wall_finish_material("Drywall", None),
+            )
+            .unwrap();
+        let mut ground_mesh = BuiltSceneMesh {
+            parts: vec![box_part],
+            ..BuiltSceneMesh::default()
+        };
+        ground_mesh.recompute_bounds();
+        let ground_scene = RtScene::new(ground_mesh, TextureLibrary::new(), PickFilter::default());
+
+        let sky = PreethamSky::new(&SkyConfig {
+            sun: SunConfig::Angles {
+                north_angle_deg: 0.0,
+                azimuth_deg: 180.0,
+                elevation_deg: 35.0,
+            },
+            ..SkyConfig::default()
+        });
+        let ground_cfg = RenderConfig {
+            max_bounces: 1,
+            ground_plane: true,
+            sky: SkyConfig {
+                sun: SunConfig::Angles {
+                    north_angle_deg: 0.0,
+                    azimuth_deg: 180.0,
+                    elevation_deg: 35.0,
+                },
+                ..SkyConfig::default()
+            },
+            ..RenderConfig::default()
+        };
+        let mut rng_a = Rng::from_seed(1);
+        let mut rng_b = Rng::from_seed(1);
+        // Sun comes from -Y, so +Y (0, +2.0) is in shadow and -Y (0, -2.5) is sunlit
+        let r_shadow = Ray::new(Vec3::new(0.0, 2.0, 2.0), Vec3::NEG_Z).unwrap();
+        let r_sunlit = Ray::new(Vec3::new(0.0, -2.5, 2.0), Vec3::NEG_Z).unwrap();
+        let col_shadow = trace_path(&ground_scene, &sky, &ground_cfg, &r_shadow, &mut rng_a);
+        let col_sunlit = trace_path(&ground_scene, &sky, &ground_cfg, &r_sunlit, &mut rng_b);
+        assert!(col_sunlit.length() > col_shadow.length() * 2.0);
     }
 }

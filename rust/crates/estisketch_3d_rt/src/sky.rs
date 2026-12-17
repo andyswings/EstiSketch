@@ -8,7 +8,7 @@ use estisketch_3d_core::{sun_direction_from_compass, sun_direction_from_time};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
-const SKY_RADIANCE_SCALE: f32 = 0.22;
+const SKY_RADIANCE_SCALE: f32 = 0.09;
 
 /// Solar position specification synchronized with EstiSketch's viewport or compass controls.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -75,7 +75,7 @@ impl Default for SkyConfig {
         Self {
             sun: SunConfig::default(),
             turbidity: 2.5,
-            ground_albedo: [0.18, 0.19, 0.16],
+            ground_albedo: [0.42, 0.44, 0.39],
             sun_angular_radius_deg: 0.266,
         }
     }
@@ -213,8 +213,8 @@ impl PreethamSky {
             return Vec3::ZERO;
         }
         let low_sun = 1.0 - smoothstep(0.0, 0.45, self.sun_dir.z);
-        let midday = Vec3::new(12.0, 11.4, 10.2);
-        let golden = Vec3::new(11.5, 7.6, 4.2);
+        let midday = Vec3::new(5.5, 5.2, 4.6);
+        let golden = Vec3::new(6.0, 3.8, 2.0);
         midday.lerp(golden, low_sun) * self.sun_fade
     }
 
@@ -231,7 +231,7 @@ impl PreethamSky {
         }
         let horizon_col = self.sample_upper_hemisphere(Vec3::new(d.x, d.y, 0.01).normalize());
         let ground_lit = self.ground_albedo
-            * (0.35 * horizon_col + Vec3::splat(0.03))
+            * (0.65 * horizon_col + Vec3::splat(0.04))
             * (0.15 + 0.85 * self.horizon_fade);
         let blend = smoothstep(-0.22, 0.0, d.z);
         ground_lit.lerp(horizon_col, blend)

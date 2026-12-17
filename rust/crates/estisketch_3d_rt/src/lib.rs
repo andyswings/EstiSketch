@@ -12,6 +12,7 @@ pub mod integrator;
 pub mod job;
 pub mod lights;
 pub mod portals;
+pub mod procedural;
 pub mod rng;
 pub mod sky;
 pub mod textures;
@@ -30,6 +31,7 @@ pub use integrator::{
 pub use job::{RenderJob, RenderProgress};
 pub use lights::{EmissiveLightSet, EmissiveTriangle, LightSample};
 pub use portals::{PortalSample, PortalSet};
+pub use procedural::evaluate_procedural_srgb;
 pub use rng::{orthonormal_basis, Rng};
 pub use sky::{PreethamSky, SkyConfig, SunConfig};
 pub use textures::{transform_uv, CpuTexture, TextureLibrary};
