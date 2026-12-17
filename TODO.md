@@ -132,7 +132,7 @@
 ## Done ✅ (latest first)
 
 - [x] **Added Mastodon `rel="me"` Verification Link to `site/index.html` (2026-12-16)**:
-  - Added `<a rel="me" href="https://mastodon.social/@estisketch">Mastodon</a>` to `.footer-links` in `site/index.html`.
+  - Placed `<link rel="me" href="https://mastodon.social/@estisketch" />` in `<head>` and `<a rel="me" href="https://mastodon.social/@estisketch">Mastodon</a>` in `<header>` (`.nav-links` and `#mobile-menu`) in `site/index.html` with responsive navbar wrapping adjustments in `site/styles.css`.
 
 - [x] **Added Mandatory Website Release Verification Rule to `AGENTS.md` (2026-12-16)**:
   - Documented in Section 6 of `AGENTS.md` that `site/index.html` and `site/script.js` must be audited before every release for matching version strings, supported platform/installer lists, real asset/material/pattern/example counts, current feature/UI copy, screenshots, and valid HTML/JS/asset links.

@@ -108,13 +108,14 @@ a:hover {
 .nav-links {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 18px;
 }
 
 .nav-links a {
   color: var(--text-muted);
   font-size: 0.94rem;
   font-weight: 500;
+  white-space: nowrap;
   transition: color 0.15s ease;
 }
 
@@ -1163,7 +1164,7 @@ a:hover {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 1080px) {
   .nav-links,
   .nav-actions {
     display: none;
@@ -1171,6 +1172,9 @@ a:hover {
   .nav-toggle {
     display: inline-flex;
   }
+}
+
+@media (max-width: 720px) {
   .highlights-grid,
   .pro-showcase-grid,
   .cap-grid {
