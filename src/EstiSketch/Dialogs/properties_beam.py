@@ -16,6 +16,7 @@ from ..components import (  # noqa: E402
     Beam,
 )
 from ..geometry.beams import format_beam_callout  # noqa: E402
+from ..measurement_utils import format_length_compact  # noqa: E402
 
 
 class BeamPropertiesWidget(Gtk.Box):
@@ -227,11 +228,14 @@ class BeamPropertiesWidget(Gtk.Box):
             self.span_label.set_text('Span: —')
             return
         first = self.current_beams[0]
+        top_txt = format_length_compact(first.top_elevation, imperial_decimals=2)
+        span_txt = format_length_compact(first.span_length, imperial_decimals=2)
+        tot_txt = format_length_compact(first.total_length, imperial_decimals=2)
         self.top_elev_label.set_text(
-            f'Top Elev: {first.top_elevation:.2f}" (Callout: {format_beam_callout(first)})'
+            f"Top Elev: {top_txt} (Callout: {format_beam_callout(first)})"
         )
         self.span_label.set_text(
-            f'Span: {first.span_length:.2f}"  |  Total: {first.total_length:.2f}"'
+            f"Span: {span_txt}  |  Total: {tot_txt}"
         )
 
     def _refresh_layers_combo(self, active_layer_id: str) -> None:

@@ -15,6 +15,7 @@ from ..geometry.columns import (  # noqa: E402
     get_constraints_for_column,
     solve_column_constraints,
 )
+from ..measurement_utils import format_metric, is_metric  # noqa: E402
 
 
 class ColumnPropertiesWidget(Gtk.Box):
@@ -249,8 +250,9 @@ class ColumnPropertiesWidget(Gtk.Box):
                 did = getattr(door, "identifier", "")
                 if not did:
                     continue
-                w_in = int(getattr(door, "width", 36))
-                cname = getattr(door, "custom_name", "") or f'Door #{idx + 1} ({w_in}")'
+                w_in = float(getattr(door, "width", 36) or 36)
+                w_txt = format_metric(w_in) if is_metric() else f'{int(w_in)}"'
+                cname = getattr(door, "custom_name", "") or f"Door #{idx + 1} ({w_txt})"
                 self._door_options.append((did, cname))
                 self.door_combo.append(did, cname)
             for idx, entry in enumerate(getattr(self.canvas, "windows", []) or []):
@@ -260,8 +262,9 @@ class ColumnPropertiesWidget(Gtk.Box):
                 wid = getattr(win, "identifier", "")
                 if not wid:
                     continue
-                w_in = int(getattr(win, "width", 36))
-                cname = getattr(win, "custom_name", "") or f'Window #{idx + 1} ({w_in}")'
+                w_in = float(getattr(win, "width", 36) or 36)
+                w_txt = format_metric(w_in) if is_metric() else f'{int(w_in)}"'
+                cname = getattr(win, "custom_name", "") or f"Window #{idx + 1} ({w_txt})"
                 self._door_options.append((wid, cname))
                 self.door_combo.append(wid, cname)
 

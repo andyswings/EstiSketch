@@ -11,6 +11,12 @@ from dataclasses import dataclass
 import math
 from typing import Sequence
 
+from ..measurement_utils import (
+    format_area_sqft,
+    format_linear_ft,
+    is_metric,
+    sqft_to_display_area,
+)
 from .arc_wall import arc_wall_length, is_curved_wall
 from .room_holes import (
     room_floor_area_sqft,
@@ -73,14 +79,16 @@ class ProjectBasicSummary:
 
     def format_text_report(self) -> str:
         """Render a plain-text summary suitable for clipboard copy."""
+        dec = 2 if is_metric() else 1
         lines = [
             "EstiSketch Basic Project Summary",
             "=" * 34,
-            f"Net Room Area:   {self.total_room_net_sqft:,.1f} sq ft "
-            f"(Gross: {self.total_room_gross_sqft:,.1f} sq ft)",
-            f"Room Perimeter:  {self.total_room_perimeter_ft:,.1f} ft",
-            f"Total Walls:     {self.total_wall_lf:,.1f} LF "
-            f"(Ext: {self.exterior_wall_lf:,.1f} LF | Int: {self.interior_wall_lf:,.1f} LF)",
+            f"Net Room Area:   {format_area_sqft(self.total_room_net_sqft)} "
+            f"(Gross: {format_area_sqft(self.total_room_gross_sqft)})",
+            f"Room Perimeter:  {format_linear_ft(self.total_room_perimeter_ft)}",
+            f"Total Walls:     {format_linear_ft(self.total_wall_lf, imperial_suffix='LF')} "
+            f"(Ext: {format_linear_ft(self.exterior_wall_lf, imperial_suffix='LF')} | "
+            f"Int: {format_linear_ft(self.interior_wall_lf, imperial_suffix='LF')})",
             f"Openings:        {self.door_count} doors, {self.window_count} windows",
         ]
         if self.levels:
@@ -89,8 +97,8 @@ class ProjectBasicSummary:
             for lv in self.levels:
                 lines.append(
                     f"  - {lv.level_name}: {lv.room_count} rooms, "
-                    f"{lv.total_room_net_sqft:,.1f} sq ft, "
-                    f"{lv.total_wall_lf:,.1f} LF walls, "
+                    f"{format_area_sqft(lv.total_room_net_sqft)}, "
+                    f"{format_linear_ft(lv.total_wall_lf, imperial_suffix='LF')} walls, "
                     f"{lv.door_count}D / {lv.window_count}W"
                 )
         if self.rooms:
@@ -98,15 +106,17 @@ class ProjectBasicSummary:
             lines.append("Rooms:")
             for rm in self.rooms:
                 prefix = f"{rm.room_number} " if rm.room_number else ""
+                gross_disp = sqft_to_display_area(rm.gross_area_sqft)
+                deduct_disp = sqft_to_display_area(rm.hole_deduction_sqft)
                 deduct = (
-                    f" (gross {rm.gross_area_sqft:,.1f}, -{rm.hole_deduction_sqft:,.1f} cutout)"
+                    f" (gross {gross_disp:,.{dec}f}, -{deduct_disp:,.{dec}f} cutout)"
                     if rm.hole_deduction_sqft > 0.05
                     else ""
                 )
                 lines.append(
                     f"  - {prefix}{rm.name} [{rm.level_name}]: "
-                    f"{rm.net_area_sqft:,.1f} sq ft{deduct}, "
-                    f"Perim {rm.perimeter_ft:,.1f} ft"
+                    f"{format_area_sqft(rm.net_area_sqft)}{deduct}, "
+                    f"Perim {format_linear_ft(rm.perimeter_ft)}"
                 )
         return "\n".join(lines)
 
@@ -301,11 +311,11 @@ def format_room_tag_lines(
 
     if show_area:
         net_sqft = room_floor_area_sqft(room)
-        lines.append(f"{net_sqft:,.1f} sq ft")
+        lines.append(format_area_sqft(net_sqft))
 
     if show_perimeter:
         perim_ft = room_perimeter_feet(room)
-        lines.append(f"Perim: {perim_ft:,.1f} ft")
+        lines.append(f"Perim: {format_linear_ft(perim_ft)}")
 
     return lines
 

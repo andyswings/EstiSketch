@@ -1,6 +1,7 @@
 import math
 
 from .geometry.wall_joins import face_flush_offsets
+from .measurement_utils import major_unit_inches
 from .geometry.arc_wall import (
     angle_in_arc,
     arc_arc_intersections,
@@ -633,14 +634,17 @@ class SnappingManager:
         """Quantize the distance from (base_x, base_y) to (target_x, target_y) along its angle.
 
         Applies ``WALL_LENGTH_SNAP_INCREMENT`` (default 0.25") when snapping is enabled,
-        and checks ``WALL_NEAR_FOOT_TOLERANCE`` (default 0.5") for proximity to a whole foot.
-        When ``WALL_NEAR_FOOT_BEHAVIOR == "auto"`` and ``apply_near_foot_auto`` is True,
-        lengths within the tolerance of a whole foot (>= 12") automatically snap to that foot.
+        and checks ``WALL_NEAR_FOOT_TOLERANCE`` (default 0.5") for proximity to a whole
+        major unit (12" in imperial, 1 m in metric). When
+        ``WALL_NEAR_FOOT_BEHAVIOR == "auto"`` and ``apply_near_foot_auto`` is True,
+        lengths within the tolerance of a whole major unit (>= 1 major unit)
+        automatically snap to that value.
 
         Returns:
             tuple: ((qx, qy), final_length, near_foot_info)
             where ``near_foot_info`` is ``None`` or a dict
-            ``{"nearest_foot": float, "raw_length": float, "snapped_length": float, "auto_applied": bool}``.
+            ``{"nearest_foot": float, "raw_length": float, "snapped_length": float,
+            "auto_applied": bool}``.
         """
         dx = target_x - base_x
         dy = target_y - base_y
@@ -660,11 +664,12 @@ class SnappingManager:
         tol = float(getattr(self.config, "WALL_NEAR_FOOT_TOLERANCE", 0.5) or 0.0) if self.config else 0.5
         behavior = getattr(self.config, "WALL_NEAR_FOOT_BEHAVIOR", "auto") if self.config else "auto"
 
-        nearest_foot = round(raw_len / 12.0) * 12.0
+        major_step = major_unit_inches()
+        nearest_foot = round(raw_len / major_step) * major_step
         is_near_foot = (
-            nearest_foot >= 12.0
-            and tol > 0
-            and (abs(raw_len - nearest_foot) <= tol or abs(snapped_len - nearest_foot) <= tol)
+            nearest_foot >= major_step and
+            tol > 0 and
+            (abs(raw_len - nearest_foot) <= tol or abs(snapped_len - nearest_foot) <= tol)
         )
 
         near_foot_info = None

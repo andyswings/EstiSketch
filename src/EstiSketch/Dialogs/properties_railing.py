@@ -18,7 +18,7 @@ from ..geometry.railings import (  # noqa: E402
     compute_railing_post_positions,
     format_railing_callout,
 )
-from ..measurement_utils import MeasurementConverter  # noqa: E402
+from ..measurement_utils import MeasurementConverter, format_length_compact  # noqa: E402
 
 
 class RailingPropertiesWidget(Gtk.Box):
@@ -91,9 +91,9 @@ class RailingPropertiesWidget(Gtk.Box):
         dim_box = _make_section("Height, Elevation & Dimensions")
 
         preset_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        self._preset_36_btn = Gtk.Button(label='36" (Res.)')
+        self._preset_36_btn = Gtk.Button(label=f"{format_length_compact(36.0)} (Res.)")
         self._preset_36_btn.connect("clicked", lambda _b: self._apply_height_preset(36.0))
-        self._preset_42_btn = Gtk.Button(label='42" (Deck)')
+        self._preset_42_btn = Gtk.Button(label=f"{format_length_compact(42.0)} (Deck)")
         self._preset_42_btn.connect("clicked", lambda _b: self._apply_height_preset(42.0))
         preset_row.append(self._preset_36_btn)
         preset_row.append(self._preset_42_btn)
@@ -219,6 +219,12 @@ class RailingPropertiesWidget(Gtk.Box):
         self.summary_label.set_text(
             f"Length: {len_str}  |  Posts: {n_posts}  |  {format_railing_callout(first)}"
         )
+
+    def refresh_unit_labels(self) -> None:
+        """Refresh railing preset button labels and summary readout for the active unit system."""
+        self._preset_36_btn.set_label(f"{format_length_compact(36.0)} (Res.)")
+        self._preset_42_btn.set_label(f"{format_length_compact(42.0)} (Deck)")
+        self._refresh_readouts()
 
     def _refresh_layers_combo(self, active_layer_id: str) -> None:
         self.layer_combo.remove_all()

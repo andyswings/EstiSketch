@@ -209,6 +209,8 @@ def show_basic_print_dialog(
     gi.require_version("Gtk", "4.0")
     from gi.repository import Gio, GLib, Gtk
 
+    from .Dialogs.unit_widgets import LengthSpinAdapter
+
     parent_win = parent if isinstance(parent, Gtk.Window) else None
     win = Gtk.Window(title="Print / Export PDF", transient_for=parent_win, modal=True)
     win.set_default_size(400, -1)
@@ -238,6 +240,16 @@ def show_basic_print_dialog(
     margin_spin = Gtk.SpinButton.new_with_range(0.25, 1.5, 0.25)
     margin_spin.set_digits(2)
     margin_spin.set_value(0.5)
+    margin_adapter = LengthSpinAdapter(
+        margin_spin,
+        0.25,
+        1.5,
+        0.25,
+        2,
+        initial_in=0.5,
+        label=margin_lbl,
+        label_template="Margin ({unit}):",
+    )
     margin_row.append(margin_spin)
     root.append(margin_row)
 
@@ -276,7 +288,7 @@ def show_basic_print_dialog(
             win,
             canvas,
             landscape=landscape,
-            margin_in=float(margin_spin.get_value()),
+            margin_in=margin_adapter.read_inches(),
             job_name=os.path.basename(default_name or "EstiSketch Plan"),
         )
         status_lbl.set_text(msg)
@@ -311,7 +323,7 @@ def show_basic_print_dialog(
                     canvas,
                     path,
                     landscape=landscape,
-                    margin_in=float(margin_spin.get_value()),
+                    margin_in=margin_adapter.read_inches(),
                 )
                 status_lbl.set_text(f"Saved {pages} page(s) to {path}")
             except Exception as exc:

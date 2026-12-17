@@ -16,6 +16,7 @@ from ..geometry.wall_cleanup import (  # noqa: E402
     cleanup_and_heal_walls,
 )
 from .layout_checks_dialog import _pan_canvas_to  # noqa: E402
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
 
 _ISSUE_LABELS: dict[str, str] = {
     "degenerate": "Stub",
@@ -111,12 +112,32 @@ class WallCleanupDialog(Gtk.Window):
         self.endpoint_tol_spin = Gtk.SpinButton.new_with_range(0.25, 12.0, 0.25)
         self.endpoint_tol_spin.set_digits(2)
         self.endpoint_tol_spin.set_value(2.0)
+        self._endpoint_tol_adapter = LengthSpinAdapter(
+            self.endpoint_tol_spin,
+            0.25,
+            12.0,
+            0.25,
+            2,
+            initial_in=2.0,
+            label=ep_lbl,
+            label_template="Endpoint gap tol ({unit}):",
+        )
         self.endpoint_tol_spin.connect("value-changed", lambda _s: self.refresh())
 
         tj_lbl = Gtk.Label(label="T-junction tol (in):")
         self.tjunc_tol_spin = Gtk.SpinButton.new_with_range(0.25, 12.0, 0.25)
         self.tjunc_tol_spin.set_digits(2)
         self.tjunc_tol_spin.set_value(2.0)
+        self._tjunc_tol_adapter = LengthSpinAdapter(
+            self.tjunc_tol_spin,
+            0.25,
+            12.0,
+            0.25,
+            2,
+            initial_in=2.0,
+            label=tj_lbl,
+            label_template="T-junction tol ({unit}):",
+        )
         self.tjunc_tol_spin.connect("value-changed", lambda _s: self.refresh())
 
         for w in (ep_lbl, self.endpoint_tol_spin, tj_lbl, self.tjunc_tol_spin):
@@ -169,9 +190,9 @@ class WallCleanupDialog(Gtk.Window):
             merge_overlaps=bool(self.merge_overlaps_chk.get_active()),
             merge_contiguous=bool(self.merge_contiguous_chk.get_active()),
             heal_endpoint_gaps=bool(self.heal_endpoints_chk.get_active()),
-            gap_tolerance_in=float(self.endpoint_tol_spin.get_value()),
+            gap_tolerance_in=self._endpoint_tol_adapter.read_inches(),
             heal_t_junctions=bool(self.heal_t_junctions_chk.get_active()),
-            t_junction_tolerance_in=float(self.tjunc_tol_spin.get_value()),
+            t_junction_tolerance_in=self._tjunc_tol_adapter.read_inches(),
         )
 
     def refresh(self) -> None:

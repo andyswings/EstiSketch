@@ -2,6 +2,7 @@ import math
 from gi.repository import Gtk, GLib
 from typing import List, Optional, Tuple
 from ..components import Wall
+from ..measurement_utils import major_unit_inches
 from ..Resources.tool_hints import TOOL_HINTS
 
 from ..Dialogs.length_input_dialog import (
@@ -491,15 +492,16 @@ class CanvasWallMixin:
         dialog.present()
 
     def snap_selected_walls_to_nearest_foot(self, popover=None) -> int:
-        """Snap all currently selected walls to their nearest whole-foot length (>= 1')."""
+        """Snap selected walls to their nearest whole major unit (1 ft imperial / 1 m metric)."""
         count = 0
+        major_step = major_unit_inches()
         for item in getattr(self, "selected_items", []):
             if item.get("type") == "wall":
                 w = item.get("object")
                 if w is None or self.is_object_on_locked_layer(w):
                     continue
                 cur_len = math.hypot(w.end[0] - w.start[0], w.end[1] - w.start[1])
-                nearest_foot = max(12.0, round(cur_len / 12.0) * 12.0)
+                nearest_foot = max(major_step, round(cur_len / major_step) * major_step)
                 if abs(cur_len - nearest_foot) > 1e-4:
                     if self.adjust_wall_to_length(w, nearest_foot):
                         count += 1

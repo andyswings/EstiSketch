@@ -1,9 +1,12 @@
 """
 Stair properties widget for EstiSketch.
 """
-from gi.repository import Gtk, GObject
 import gi
-gi.require_version('Gtk', '4.0')
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import GObject, Gtk  # noqa: E402
+
+from ..measurement_utils import format_length_compact  # noqa: E402
 
 
 class StairPropertiesWidget(Gtk.Box):
@@ -386,11 +389,17 @@ class StairPropertiesWidget(Gtk.Box):
         # Simple check - this logic should ideally match CanvasStairEventsMixin logic
         warnings = []
         if stair.riser_height > 7.75:
-            warnings.append(f"• Riser height {stair.riser_height:.2f}\" > 7.75\"")
+            riser_txt = format_length_compact(stair.riser_height, imperial_decimals=2)
+            max_riser_txt = format_length_compact(7.75, imperial_decimals=2)
+            warnings.append(f"• Riser height {riser_txt} > {max_riser_txt}")
         if stair.tread_depth < 10.0:
-            warnings.append(f"• Tread depth {stair.tread_depth:.2f}\" < 10\"")
+            tread_txt = format_length_compact(stair.tread_depth, imperial_decimals=2)
+            min_tread_txt = format_length_compact(10.0, imperial_decimals=0)
+            warnings.append(f"• Tread depth {tread_txt} < {min_tread_txt}")
         if stair.width < 36.0:
-            warnings.append(f"• Width {stair.width:.2f}\" < 36\"")
+            width_txt = format_length_compact(stair.width, imperial_decimals=2)
+            min_width_txt = format_length_compact(36.0, imperial_decimals=0)
+            warnings.append(f"• Width {width_txt} < {min_width_txt}")
             
         if not warnings:
             self.lbl_compliance.set_markup("<span foreground=\"green\">✓ Compliant (IRC)</span>")

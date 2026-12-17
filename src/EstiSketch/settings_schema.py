@@ -10,6 +10,16 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterator, Literal
 
+from .measurement_utils import (
+    UNITS_CENTIMETERS,
+    UNITS_METERS,
+    UNITS_MILLIMETERS,
+    inches_to_unit,
+    is_metric_system,
+    metric_spin_step_digits,
+    unit_label,
+)
+
 SettingKind = Literal["int", "float", "bool", "choice", "string", "file_path"]
 
 
@@ -28,6 +38,7 @@ class SettingField:
     choices: tuple[tuple[str, str], ...] = ()
     depends_on: str | None = None
     placeholder: str = ""
+    is_length: bool = False
 
 
 @dataclass(frozen=True)
@@ -330,6 +341,7 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=48.0,
                         step=0.5,
                         digits=1,
+                        is_length=True,
                     ),
                     SettingField(
                         key="WALL_JOIN_TOLERANCE",
@@ -340,6 +352,7 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=48.0,
                         step=0.5,
                         digits=1,
+                        is_length=True,
                     ),
                     SettingField(
                         key="JOINT_SNAP_TOLERANCE",
@@ -350,6 +363,7 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=24.0,
                         step=0.25,
                         digits=2,
+                        is_length=True,
                     ),
                     SettingField(
                         key="SNAP_TO_ANGLE_INCREMENT",
@@ -375,6 +389,7 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=12.0,
                         step=0.25,
                         digits=2,
+                        is_length=True,
                     ),
                     SettingField(
                         key="WALL_NEAR_FOOT_TOLERANCE",
@@ -385,6 +400,7 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=6.0,
                         step=0.1,
                         digits=2,
+                        is_length=True,
                     ),
                     SettingField(
                         key="WALL_NEAR_FOOT_BEHAVIOR",
@@ -418,6 +434,7 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=360.0,
                         step=1.0,
                         digits=1,
+                        is_length=True,
                     ),
                     SettingField(
                         key="DEFAULT_WALL_WIDTH",
@@ -428,6 +445,7 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=36.0,
                         step=0.5,
                         digits=2,
+                        is_length=True,
                     ),
                     SettingField(
                         key="DEFAULT_LEVEL_HEIGHT",
@@ -438,6 +456,7 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=360.0,
                         step=1.0,
                         digits=1,
+                        is_length=True,
                     ),
                     SettingField(
                         key="POLYLINE_TYPE",
@@ -477,6 +496,7 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=240.0,
                         step=1.0,
                         digits=1,
+                        is_length=True,
                     ),
                     SettingField(
                         key="DEFAULT_DOOR_HEIGHT",
@@ -486,6 +506,7 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=144.0,
                         step=1.0,
                         digits=1,
+                        is_length=True,
                     ),
                 ),
             ),
@@ -510,6 +531,7 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=240.0,
                         step=1.0,
                         digits=1,
+                        is_length=True,
                     ),
                     SettingField(
                         key="DEFAULT_WINDOW_HEIGHT",
@@ -519,6 +541,7 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=144.0,
                         step=1.0,
                         digits=1,
+                        is_length=True,
                     ),
                 ),
             ),
@@ -594,6 +617,85 @@ def iter_setting_fields() -> Iterator[SettingField]:
 def all_exposed_setting_keys() -> set[str]:
     """Return the set of all setting keys exposed in the Settings UI."""
     return {field.key for field in iter_setting_fields()}
+
+
+def length_spin_spec(
+    field: SettingField,
+    unit_system: str,
+) -> tuple[float, float, float, int]:
+    """Return ``(min, max, step, digits)`` for displaying a length ``field``.
+
+    Bounds are converted from stored inches into ``unit_system``.
+    """
+    min_in = 0.0 if field.min_value is None else float(field.min_value)
+    max_in = 10000.0 if field.max_value is None else float(field.max_value)
+    base_step = float(field.step or 1.0)
+    if not is_metric_system(unit_system):
+        return (min_in, max_in, base_step, int(field.digits))
+
+    min_disp = inches_to_unit(min_in, unit_system)
+    max_disp = inches_to_unit(max_in, unit_system)
+    step_disp, digits = metric_spin_step_digits(base_step, unit_system)
+    return (min_disp, max_disp, step_disp, digits)
+
+
+def format_field_label(field: SettingField, unit_system: str) -> str:
+    """Return the Settings UI label for ``field`` in ``unit_system``."""
+    if not is_metric_system(unit_system):
+        return field.label
+    lbl = unit_label(unit_system)
+    if field.key == "WALL_NEAR_FOOT_TOLERANCE":
+        return f"Near-meter tolerance ({lbl})"
+    if field.key == "WALL_NEAR_FOOT_BEHAVIOR":
+        return "Near-meter length fix"
+    if field.is_length:
+        if field.label.endswith(" (inches)"):
+            return f"{field.label[:-len(' (inches)')]} ({lbl})"
+        return f"{field.label} ({lbl})"
+    return field.label
+
+
+def format_field_tooltip(field: SettingField, unit_system: str) -> str:
+    """Return the Settings UI tooltip for ``field`` in ``unit_system``."""
+    if not is_metric_system(unit_system):
+        return field.tooltip
+    lbl = unit_label(unit_system)
+    wall_width_examples = {
+        UNITS_MILLIMETERS: "140 mm",
+        UNITS_CENTIMETERS: "14 cm",
+        UNITS_METERS: "0.14 m",
+    }
+    metric_tooltips: dict[str, str] = {
+        "SNAP_THRESHOLD": f"Maximum cursor distance in {lbl} for snap capture.",
+        "WALL_LENGTH_SNAP_INCREMENT": (
+            f"Quantize drawn wall lengths to this {lbl} increment (0 = off)."
+        ),
+        "WALL_NEAR_FOOT_TOLERANCE": (
+            f"Distance in {lbl} from an exact whole meter considered 'near-meter'."
+        ),
+        "WALL_NEAR_FOOT_BEHAVIOR": "How walls drawn close to a whole meter are handled.",
+        "DEFAULT_WALL_HEIGHT": f"Default height in {lbl} for newly drawn walls.",
+        "DEFAULT_WALL_WIDTH": (
+            f"Default wall thickness in {lbl} "
+            f"(e.g., {wall_width_examples.get(unit_system, lbl)})."
+        ),
+        "DEFAULT_LEVEL_HEIGHT": f"Default story height in {lbl} when adding new levels.",
+    }
+    return metric_tooltips.get(field.key, field.tooltip)
+
+
+def format_field_choices(
+    field: SettingField,
+    unit_system: str,
+) -> tuple[tuple[str, str], ...]:
+    """Return ``(choice_id, choice_label)`` tuples for ``field`` in ``unit_system``."""
+    if field.key == "WALL_NEAR_FOOT_BEHAVIOR" and is_metric_system(unit_system):
+        return (
+            ("auto", "Auto-Snap to Nearest Meter"),
+            ("prompt", "Prompt Before Snapping"),
+            ("off", "Off"),
+        )
+    return field.choices
 
 
 def _clamp_number(value: float, field: SettingField) -> float:

@@ -11,6 +11,17 @@ from .properties_railing import RailingPropertiesWidget  # noqa: E402
 from .properties_column import ColumnPropertiesWidget
 from .properties_stair import StairPropertiesWidget
 from .summary_panel import BasicSummaryPanel
+from .unit_widgets import LengthSpinAdapter, PitchSpinAdapter  # noqa: E402
+from ..measurement_utils import (  # noqa: E402
+    area_unit_label,
+    format_area_sqft,
+    format_length_compact,
+    format_linear_ft,
+    format_metric,
+    format_pitch,
+    is_metric,
+    linear_unit_label,
+)
 from ..models.building_units import assign_unit, unit_id_of  # noqa: E402
 from ..ui.properties_panel import bind_roof_overhang, bind_plane_pitch
 from ..Canvas.floor_patterns import FLOOR_PATTERNS
@@ -78,7 +89,18 @@ class RoofLinePropertiesWidget(Gtk.Box):
         self.pitch_spin = Gtk.SpinButton.new_with_range(0, 24, 1)
         self.pitch_spin.connect("value-changed", self.on_pitch_changed)
         row.append(self.pitch_spin)
-        row.append(Gtk.Label(label="/12"))
+        pitch_unit_lbl = Gtk.Label(label="/12")
+        row.append(pitch_unit_lbl)
+        self._pitch_adapter = PitchSpinAdapter(
+            self.pitch_spin,
+            0.0,
+            24.0,
+            1.0,
+            0,
+            label=pitch_unit_lbl,
+            imperial_label="/12",
+            metric_label="°",
+        )
         box.append(row)
 
         # Overhang Override
@@ -87,8 +109,28 @@ class RoofLinePropertiesWidget(Gtk.Box):
         self.overhang_spin = Gtk.SpinButton.new_with_range(0, 100, 1)
         self.overhang_spin.connect("value-changed", self.on_overhang_changed)
         row.append(self.overhang_spin)
-        row.append(Gtk.Label(label="in"))
+        overhang_unit_lbl = Gtk.Label(label="in")
+        row.append(overhang_unit_lbl)
+        self._overhang_adapter = LengthSpinAdapter(
+            self.overhang_spin,
+            0.0,
+            100.0,
+            1.0,
+            0,
+            label=overhang_unit_lbl,
+            label_template="{unit}",
+        )
         box.append(row)
+
+    def refresh_unit_labels(self) -> None:
+        """Refresh roof-line pitch and overhang controls for the active unit system."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            self._pitch_adapter.refresh_units()
+            self._overhang_adapter.refresh_units()
+        finally:
+            self._block_updates = was_blocked
 
     def set_lines(self, lines, canvas=None):
         self._block_updates = True
@@ -102,9 +144,9 @@ class RoofLinePropertiesWidget(Gtk.Box):
         if hasattr(first, 'line_type') and first.line_type in self.line_types:
             self.type_combo.set_active(self.line_types.index(first.line_type))
         if hasattr(first, 'pitch_rise') and first.pitch_rise is not None:
-            self.pitch_spin.set_value(first.pitch_rise)
+            self._pitch_adapter.set_rise(float(first.pitch_rise))
         if hasattr(first, 'overhang') and first.overhang is not None:
-            self.overhang_spin.set_value(first.overhang)
+            self._overhang_adapter.set_inches(float(first.overhang))
         self._block_updates = False
 
     def on_type_changed(self, combo):
@@ -145,7 +187,7 @@ class RoofLinePropertiesWidget(Gtk.Box):
     def on_pitch_changed(self, spin):
         if self._block_updates or not self.current_lines:
             return
-        val = spin.get_value()
+        val = self._pitch_adapter.read_rise()
         for line in self.current_lines:
             if hasattr(line, 'pitch_rise'):
                 line.pitch_rise = val
@@ -187,7 +229,7 @@ class RoofLinePropertiesWidget(Gtk.Box):
     def on_overhang_changed(self, spin):
         if self._block_updates or not self.current_lines:
             return
-        val = spin.get_value()
+        val = self._overhang_adapter.read_inches()
         for line in self.current_lines:
             if hasattr(line, 'overhang'):
                 line.overhang = val
@@ -238,15 +280,27 @@ class RoofPropertiesWidget(Gtk.Box):
         self.pitch_rise_spin = Gtk.SpinButton.new_with_range(0.5, 24.0, 0.5)
         self.pitch_rise_spin.connect("value-changed", self.on_pitch_changed)
         row.append(self.pitch_rise_spin)
-        row.append(Gtk.Label(label="/"))
-        
+        pitch_slash_lbl = Gtk.Label(label="/")
+        row.append(pitch_slash_lbl)
+
         # Pitch Run (12 or 10)
         self.pitch_run_combo = Gtk.ComboBoxText()
         self.pitch_run_combo.append_text("12")
         self.pitch_run_combo.append_text("10")
-        self.pitch_run_combo.set_active(0) # Default to 12
+        self.pitch_run_combo.set_active(0)  # Default to 12
         self.pitch_run_combo.connect("changed", self.on_pitch_changed)
         row.append(self.pitch_run_combo)
+        pitch_deg_lbl = Gtk.Label(label="°")
+        row.append(pitch_deg_lbl)
+        self._pitch_adapter = PitchSpinAdapter(
+            self.pitch_rise_spin,
+            0.5,
+            24.0,
+            0.5,
+            1,
+            imperial_only_widgets=(pitch_slash_lbl, self.pitch_run_combo),
+            metric_only_widgets=(pitch_deg_lbl,),
+        )
         box.append(row)
 
         # Pitch Distribution Mode (Uniform vs Asymmetric)
@@ -267,7 +321,18 @@ class RoofPropertiesWidget(Gtk.Box):
         self.eave_height_spin = Gtk.SpinButton.new_with_range(24.0, 360.0, 1.0)
         self.eave_height_spin.connect("value-changed", self.on_eave_height_changed)
         eave_h_row.append(self.eave_height_spin)
-        eave_h_row.append(Gtk.Label(label="in"))
+        eave_h_unit_lbl = Gtk.Label(label="in")
+        eave_h_row.append(eave_h_unit_lbl)
+        self._eave_height_adapter = LengthSpinAdapter(
+            self.eave_height_spin,
+            24.0,
+            360.0,
+            1.0,
+            1,
+            initial_in=96.0,
+            label=eave_h_unit_lbl,
+            label_template="{unit}",
+        )
         self.shed_box.append(eave_h_row)
 
         shed_dir_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -283,13 +348,24 @@ class RoofPropertiesWidget(Gtk.Box):
 
         # Dual / Asymmetric Pitch Controls
         self.asym_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        
+
         row_a = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         row_a.append(Gtk.Label(label="Side A (Eave 1) Pitch:"))
         self.pitch_a_spin = Gtk.SpinButton.new_with_range(0.5, 24.0, 0.5)
         self.pitch_a_spin.connect("value-changed", self.on_side_pitch_changed)
         row_a.append(self.pitch_a_spin)
-        row_a.append(Gtk.Label(label="/12"))
+        pitch_a_lbl = Gtk.Label(label="/12")
+        row_a.append(pitch_a_lbl)
+        self._pitch_a_adapter = PitchSpinAdapter(
+            self.pitch_a_spin,
+            0.5,
+            24.0,
+            0.5,
+            1,
+            label=pitch_a_lbl,
+            imperial_label="/12",
+            metric_label="°",
+        )
         self.asym_box.append(row_a)
 
         row_b = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -297,19 +373,40 @@ class RoofPropertiesWidget(Gtk.Box):
         self.pitch_b_spin = Gtk.SpinButton.new_with_range(0.5, 24.0, 0.5)
         self.pitch_b_spin.connect("value-changed", self.on_side_pitch_changed)
         row_b.append(self.pitch_b_spin)
-        row_b.append(Gtk.Label(label="/12"))
+        pitch_b_lbl = Gtk.Label(label="/12")
+        row_b.append(pitch_b_lbl)
+        self._pitch_b_adapter = PitchSpinAdapter(
+            self.pitch_b_spin,
+            0.5,
+            24.0,
+            0.5,
+            1,
+            label=pitch_b_lbl,
+            imperial_label="/12",
+            metric_label="°",
+        )
         self.asym_box.append(row_b)
-        
+
         self.asym_box.set_visible(False)
         box.append(self.asym_box)
 
         # Overhang
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         row.append(Gtk.Label(label="Overhang:"))
-        self.overhang_spin = Gtk.SpinButton.new_with_range(0, 100, 1) # Inches
+        self.overhang_spin = Gtk.SpinButton.new_with_range(0, 100, 1)  # Inches
         self.overhang_spin.connect("value-changed", self.on_overhang_changed)
         row.append(self.overhang_spin)
-        row.append(Gtk.Label(label="in"))
+        overhang_unit_lbl = Gtk.Label(label="in")
+        row.append(overhang_unit_lbl)
+        self._overhang_adapter = LengthSpinAdapter(
+            self.overhang_spin,
+            0.0,
+            100.0,
+            1.0,
+            0,
+            label=overhang_unit_lbl,
+            label_template="{unit}",
+        )
         box.append(row)
         
         # Material
@@ -353,7 +450,10 @@ class RoofPropertiesWidget(Gtk.Box):
             solved = self.canvas.solve_active_roof(roof)
             if solved:
                 total_area = sum(p.get("area_3d_sqft", 0.0) for p in solved.roof_planes)
-                self.summary_label.set_text(f"Solved: {len(solved.solved_lines)} lines, {total_area:.1f} sq ft 3D area")
+                lines_cnt = len(getattr(solved, "solved_lines", []))
+                self.summary_label.set_text(
+                    f"Solved: {lines_cnt} lines, {format_area_sqft(total_area)} 3D area"
+                )
                 self.refresh_slopes_list(solved)
 
     def _get_asymmetric_eave_groups(self, roof):
@@ -380,10 +480,10 @@ class RoofPropertiesWidget(Gtk.Box):
     def on_pitch_changed(self, widget):
         if self._block_updates or not self.current_roofs:
             return
-            
-        rise = float(self.pitch_rise_spin.get_value())
+
         run_text = self.pitch_run_combo.get_active_text()
         run = float(run_text) if run_text else 12.0
+        rise = self._pitch_adapter.read_rise(run)
         
         mode = self.pitch_mode_combo.get_active() # 0: Uniform, 1: Asymmetric
         
@@ -413,7 +513,10 @@ class RoofPropertiesWidget(Gtk.Box):
             first = self.current_roofs[0]
             if hasattr(first, 'roof_planes') and first.roof_planes:
                 total_area = sum(p.get("area_3d_sqft", 0.0) for p in first.roof_planes)
-                self.summary_label.set_text(f"Solved: {len(getattr(first, 'solved_lines', []))} lines, {total_area:.1f} sq ft 3D area")
+                lines_cnt = len(getattr(first, "solved_lines", []))
+                self.summary_label.set_text(
+                    f"Solved: {lines_cnt} lines, {format_area_sqft(total_area)} 3D area"
+                )
             self.refresh_slopes_list(first)
 
     def on_pitch_mode_changed(self, combo):
@@ -424,10 +527,12 @@ class RoofPropertiesWidget(Gtk.Box):
         
         if not is_asym:
             # Revert to uniform base pitch
-            base_pitch = float(self.pitch_rise_spin.get_value())
+            run_text = self.pitch_run_combo.get_active_text()
+            run = float(run_text) if run_text else 12.0
+            base_pitch = self._pitch_adapter.read_rise(run)
             self._block_updates = True
-            self.pitch_a_spin.set_value(base_pitch)
-            self.pitch_b_spin.set_value(base_pitch)
+            self._pitch_a_adapter.set_rise(base_pitch, run)
+            self._pitch_b_adapter.set_rise(base_pitch, run)
             self._block_updates = False
             for roof in self.current_roofs:
                 for edge in getattr(roof, 'edges', []):
@@ -442,7 +547,10 @@ class RoofPropertiesWidget(Gtk.Box):
                 first = self.current_roofs[0]
                 if hasattr(first, 'roof_planes') and first.roof_planes:
                     total_area = sum(p.get("area_3d_sqft", 0.0) for p in first.roof_planes)
-                    self.summary_label.set_text(f"Solved: {len(getattr(first, 'solved_lines', []))} lines, {total_area:.1f} sq ft 3D area")
+                    lines_cnt = len(getattr(first, "solved_lines", []))
+                    self.summary_label.set_text(
+                        f"Solved: {lines_cnt} lines, {format_area_sqft(total_area)} 3D area"
+                    )
                 self.refresh_slopes_list(first)
         else:
             self.on_side_pitch_changed(None)
@@ -450,8 +558,8 @@ class RoofPropertiesWidget(Gtk.Box):
     def on_side_pitch_changed(self, widget):
         if self._block_updates or not self.current_roofs:
             return
-        pitch_a = self.pitch_a_spin.get_value()
-        pitch_b = self.pitch_b_spin.get_value()
+        pitch_a = self._pitch_a_adapter.read_rise()
+        pitch_b = self._pitch_b_adapter.read_rise()
 
         for roof in self.current_roofs:
             side_a, side_b = self._get_asymmetric_eave_groups(roof)
@@ -481,7 +589,10 @@ class RoofPropertiesWidget(Gtk.Box):
             first = self.current_roofs[0]
             if hasattr(first, 'roof_planes') and first.roof_planes:
                 total_area = sum(p.get("area_3d_sqft", 0.0) for p in first.roof_planes)
-                self.summary_label.set_text(f"Solved: {len(getattr(first, 'solved_lines', []))} lines, {total_area:.1f} sq ft 3D area")
+                lines_cnt = len(getattr(first, "solved_lines", []))
+                self.summary_label.set_text(
+                    f"Solved: {lines_cnt} lines, {format_area_sqft(total_area)} 3D area"
+                )
             self.refresh_slopes_list(first)
 
     def refresh_slopes_list(self, roof=None):
@@ -517,7 +628,9 @@ class RoofPropertiesWidget(Gtk.Box):
             name_lbl.set_hexpand(True)
             row.append(name_lbl)
 
-            detail_lbl = Gtk.Label(label=f"{p_pitch:g}/12 pitch  •  {p_area:.1f} sq ft")
+            pitch_run = float(getattr(roof, "pitch_run", 12.0) or 12.0)
+            pitch_txt = format_pitch(p_pitch, pitch_run)
+            detail_lbl = Gtk.Label(label=f"{pitch_txt} pitch  •  {format_area_sqft(p_area)}")
             detail_lbl.set_xalign(1.0)
             row.append(detail_lbl)
 
@@ -526,8 +639,8 @@ class RoofPropertiesWidget(Gtk.Box):
     def on_overhang_changed(self, spin):
         if self._block_updates or not self.current_roofs:
             return
-            
-        overhang = spin.get_value()
+
+        overhang = self._overhang_adapter.read_inches()
         for roof in self.current_roofs:
             roof.overhang = overhang
             if hasattr(self, "canvas") and self.canvas:
@@ -541,7 +654,10 @@ class RoofPropertiesWidget(Gtk.Box):
             first = self.current_roofs[0]
             if hasattr(first, 'roof_planes') and first.roof_planes:
                 total_area = sum(p.get("area_3d_sqft", 0.0) for p in first.roof_planes)
-                self.summary_label.set_text(f"Solved: {len(getattr(first, 'solved_lines', []))} lines, {total_area:.1f} sq ft 3D area")
+                lines_cnt = len(getattr(first, "solved_lines", []))
+                self.summary_label.set_text(
+                    f"Solved: {lines_cnt} lines, {format_area_sqft(total_area)} 3D area"
+                )
             self.refresh_slopes_list(first)
 
     def on_material_changed(self, combo):
@@ -559,7 +675,7 @@ class RoofPropertiesWidget(Gtk.Box):
     def on_eave_height_changed(self, spin: Gtk.SpinButton) -> None:
         if self._block_updates or not self.current_roofs:
             return
-        eave_h = float(spin.get_value())
+        eave_h = self._eave_height_adapter.read_inches()
         for roof in self.current_roofs:
             roof.eave_height = eave_h
         if hasattr(self, "canvas") and self.canvas:
@@ -611,8 +727,9 @@ class RoofPropertiesWidget(Gtk.Box):
         first = roofs[0]
 
         # Pitch
-        self.pitch_rise_spin.set_value(first.pitch_rise)
-        
+        pitch_run = float(getattr(first, "pitch_run", 12.0) or 12.0)
+        self._pitch_adapter.set_rise(float(first.pitch_rise), pitch_run)
+
         run_str = str(first.pitch_run)
         found = False
         model = self.pitch_run_combo.get_model()
@@ -622,7 +739,7 @@ class RoofPropertiesWidget(Gtk.Box):
                 found = True
                 break
         if not found:
-             self.pitch_run_combo.set_active(0) # Default 12
+            self.pitch_run_combo.set_active(0)  # Default 12
 
         is_shed = (getattr(first, "roof_type", "") == "shed")
         self.pitch_mode_row.set_visible(not is_shed)
@@ -630,14 +747,14 @@ class RoofPropertiesWidget(Gtk.Box):
         if is_shed:
             self.asym_box.set_visible(False)
             eave_h = getattr(first, "eave_height", None)
-            self.eave_height_spin.set_value(float(eave_h if eave_h is not None else 96.0))
+            self._eave_height_adapter.set_inches(float(eave_h if eave_h is not None else 96.0))
         else:
             # Check for asymmetric pitch on opposite eave sides
             side_a, side_b = self._get_asymmetric_eave_groups(first)
             p_a = side_a[0].pitch_rise if (side_a and side_a[0].pitch_rise is not None) else first.pitch_rise
             p_b = side_b[0].pitch_rise if (side_b and side_b[0].pitch_rise is not None) else first.pitch_rise
-            self.pitch_a_spin.set_value(p_a)
-            self.pitch_b_spin.set_value(p_b)
+            self._pitch_a_adapter.set_rise(float(p_a), pitch_run)
+            self._pitch_b_adapter.set_rise(float(p_b), pitch_run)
 
             if abs(p_a - p_b) > 0.01:
                 self.pitch_mode_combo.set_active(1)  # Asymmetric
@@ -647,7 +764,7 @@ class RoofPropertiesWidget(Gtk.Box):
                 self.asym_box.set_visible(False)
 
         # Overhang
-        self.overhang_spin.set_value(first.overhang)
+        self._overhang_adapter.set_inches(float(first.overhang))
         
         # Material
         mat = getattr(first, 'material', 'asphalt_shingle')
@@ -664,12 +781,40 @@ class RoofPropertiesWidget(Gtk.Box):
         # Update summary label
         if hasattr(first, 'roof_planes') and first.roof_planes:
             total_area = sum(p.get("area_3d_sqft", 0.0) for p in first.roof_planes)
-            self.summary_label.set_text(f"Solved: {len(getattr(first, 'solved_lines', []))} lines, {total_area:.1f} sq ft 3D area")
+            lines_cnt = len(getattr(first, "solved_lines", []))
+            self.summary_label.set_text(
+                f"Solved: {lines_cnt} lines, {format_area_sqft(total_area)} 3D area"
+            )
         else:
             self.summary_label.set_text("Click Solve to compute roof topology.")
 
         self._block_updates = False
         self.refresh_slopes_list(first)
+
+    def refresh_unit_labels(self) -> None:
+        """Refresh roof pitch/length spinbuttons, slope readouts, and summary labels."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            first = self.current_roofs[0] if self.current_roofs else None
+            run = float(getattr(first, "pitch_run", 12.0) or 12.0) if first else 12.0
+            self._pitch_adapter.refresh_units(run=run)
+            self._pitch_a_adapter.refresh_units(run=run)
+            self._pitch_b_adapter.refresh_units(run=run)
+            self._eave_height_adapter.refresh_units()
+            self._overhang_adapter.refresh_units()
+            self.line_widget.refresh_unit_labels()
+        finally:
+            self._block_updates = was_blocked
+        if self.current_roofs:
+            first = self.current_roofs[0]
+            if getattr(first, "roof_planes", None):
+                total_area = sum(p.get("area_3d_sqft", 0.0) for p in first.roof_planes)
+                lines_cnt = len(getattr(first, "solved_lines", []))
+                self.summary_label.set_text(
+                    f"Solved: {lines_cnt} lines, {format_area_sqft(total_area)} 3D area"
+                )
+            self.refresh_slopes_list(first)
 
 
 
@@ -2826,7 +2971,10 @@ class DoorPropertiesWidget(Gtk.Box):
         from ..geometry.wall_chain import pocket_door_total_width
         from ..measurement_utils import format_ft_in
         total_w = pocket_door_total_width(pocket_doors[0].width)
-        self.pocket_width_label.set_text(f'{format_ft_in(total_w)} ({total_w:g}")')
+        if is_metric():
+            self.pocket_width_label.set_text(format_metric(total_w))
+        else:
+            self.pocket_width_label.set_text(f'{format_ft_in(total_w)} ({total_w:g}")')
         self.pocket_width_row.set_visible(True)
 
     def on_type_changed(self, combo):
@@ -3331,11 +3479,13 @@ class RoomPropertiesWidget(Gtk.Box):
         self.show_tag_check.set_active(True)
         tag_box.append(self.show_tag_check)
 
-        self.show_area_check = Gtk.CheckButton(label="Show Net Area (sq ft)")
+        self.show_area_check = Gtk.CheckButton(label=f"Show Net Area ({area_unit_label()})")
         self.show_area_check.set_active(True)
         tag_box.append(self.show_area_check)
 
-        self.show_perimeter_check = Gtk.CheckButton(label="Show Perimeter (ft)")
+        self.show_perimeter_check = Gtk.CheckButton(
+            label=f"Show Perimeter ({linear_unit_label()})"
+        )
         self.show_perimeter_check.set_active(False)
         tag_box.append(self.show_perimeter_check)
 
@@ -3380,27 +3530,61 @@ class RoomPropertiesWidget(Gtk.Box):
         self.ceiling_params_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
 
         self.ceiling_drop_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self.ceiling_drop_row.append(Gtk.Label(label="Ceiling Drop (in):"))
+        drop_lbl = Gtk.Label(label="Ceiling Drop (in):")
+        self.ceiling_drop_row.append(drop_lbl)
         self.ceiling_drop_spin = Gtk.SpinButton.new_with_range(1.0, 72.0, 1.0)
         self.ceiling_drop_spin.set_digits(1)
         self.ceiling_drop_spin.set_value(12.0)
         self.ceiling_drop_row.append(self.ceiling_drop_spin)
+        self._ceiling_drop_adapter = LengthSpinAdapter(
+            self.ceiling_drop_spin,
+            1.0,
+            72.0,
+            1.0,
+            1,
+            initial_in=12.0,
+            label=drop_lbl,
+            label_template="Ceiling Drop ({unit}):",
+        )
         self.ceiling_params_box.append(self.ceiling_drop_row)
 
         self.tray_border_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self.tray_border_row.append(Gtk.Label(label="Tray Border Width (in):"))
+        tray_lbl = Gtk.Label(label="Tray Border Width (in):")
+        self.tray_border_row.append(tray_lbl)
         self.tray_border_spin = Gtk.SpinButton.new_with_range(6.0, 72.0, 2.0)
         self.tray_border_spin.set_digits(1)
         self.tray_border_spin.set_value(24.0)
         self.tray_border_row.append(self.tray_border_spin)
+        self._tray_border_adapter = LengthSpinAdapter(
+            self.tray_border_spin,
+            6.0,
+            72.0,
+            2.0,
+            1,
+            initial_in=24.0,
+            label=tray_lbl,
+            label_template="Tray Border Width ({unit}):",
+        )
         self.ceiling_params_box.append(self.tray_border_row)
 
         self.vault_pitch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self.vault_pitch_row.append(Gtk.Label(label="Vault Pitch (/12):"))
+        vpitch_lbl = Gtk.Label(label="Vault Pitch (/12):")
+        self.vault_pitch_row.append(vpitch_lbl)
         self.vault_pitch_spin = Gtk.SpinButton.new_with_range(1.0, 12.0, 0.5)
         self.vault_pitch_spin.set_digits(1)
         self.vault_pitch_spin.set_value(4.0)
         self.vault_pitch_row.append(self.vault_pitch_spin)
+        self._vault_pitch_adapter = PitchSpinAdapter(
+            self.vault_pitch_spin,
+            1.0,
+            12.0,
+            0.5,
+            1,
+            initial_rise=4.0,
+            label=vpitch_lbl,
+            imperial_label="Vault Pitch (/12):",
+            metric_label="Vault Pitch (°):",
+        )
         self.ceiling_params_box.append(self.vault_pitch_row)
 
         self.vault_dir_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -3413,11 +3597,22 @@ class RoomPropertiesWidget(Gtk.Box):
         self.ceiling_params_box.append(self.vault_dir_row)
 
         self.vault_peak_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self.vault_peak_row.append(Gtk.Label(label="Flat Peak Width (in):"))
+        vpeak_lbl = Gtk.Label(label="Flat Peak Width (in):")
+        self.vault_peak_row.append(vpeak_lbl)
         self.vault_peak_spin = Gtk.SpinButton.new_with_range(0.0, 120.0, 6.0)
         self.vault_peak_spin.set_digits(1)
         self.vault_peak_spin.set_value(0.0)
         self.vault_peak_row.append(self.vault_peak_spin)
+        self._vault_peak_adapter = LengthSpinAdapter(
+            self.vault_peak_spin,
+            0.0,
+            120.0,
+            6.0,
+            1,
+            initial_in=0.0,
+            label=vpeak_lbl,
+            label_template="Flat Peak Width ({unit}):",
+        )
         self.ceiling_params_box.append(self.vault_peak_row)
 
         self.ceiling_summary_label = Gtk.Label(label="")
@@ -3610,27 +3805,31 @@ class RoomPropertiesWidget(Gtk.Box):
             return
         h = float(getattr(room, "height", 96.0) or 96.0)
         if norm == "dropped":
-            eff_h = effective_dropped_height(h, float(self.ceiling_drop_spin.get_value()))
-            self.ceiling_summary_label.set_text(f'Dropped ceiling height: {eff_h:.1f}"')
+            eff_h = effective_dropped_height(h, self._ceiling_drop_adapter.read_inches())
+            eff_txt = format_length_compact(eff_h, imperial_decimals=1)
+            self.ceiling_summary_label.set_text(f"Dropped ceiling height: {eff_txt}")
         elif norm == "tray":
-            eff_h = effective_dropped_height(h, float(self.ceiling_drop_spin.get_value()))
+            eff_h = effective_dropped_height(h, self._ceiling_drop_adapter.read_inches())
+            h_txt = format_length_compact(h, imperial_decimals=1)
+            eff_txt = format_length_compact(eff_h, imperial_decimals=1)
             self.ceiling_summary_label.set_text(
-                f'Tray center: {h:.1f}" | Soffit border: {eff_h:.1f}"'
+                f"Tray center: {h_txt} | Soffit border: {eff_txt}"
             )
         elif norm == "vaulted":
             pts = getattr(room, "points", ()) or ()
             vdir = normalize_vault_direction(self.vault_dir_combo.get_active_id() or "auto")
             _, _, s_min, s_max = resolve_vault_frame(pts, vdir)
             span = max(0.0, s_max - s_min)
-            pitch = float(self.vault_pitch_spin.get_value())
-            flat_w = float(self.vault_peak_spin.get_value())
+            pitch = self._vault_pitch_adapter.read_rise()
+            flat_w = self._vault_peak_adapter.read_inches()
             if vdir == "single_slope":
                 rise = (pitch / 12.0) * span
             else:
                 half_span = 0.5 * span
                 half_flat = min(0.5 * flat_w, max(0.0, half_span - 2.0))
                 rise = (pitch / 12.0) * max(0.0, half_span - half_flat)
-            self.ceiling_summary_label.set_text(f'Vault peak: ~{h + rise:.1f}"')
+            peak_txt = format_length_compact(h + rise, imperial_decimals=1)
+            self.ceiling_summary_label.set_text(f"Vault peak: ~{peak_txt}")
         else:
             self.ceiling_summary_label.set_text("")
 
@@ -3647,11 +3846,11 @@ class RoomPropertiesWidget(Gtk.Box):
     def on_ceiling_params_changed(self, *_args) -> None:
         if self._block_updates or not self.current_rooms:
             return
-        drop = float(self.ceiling_drop_spin.get_value())
-        border = float(self.tray_border_spin.get_value())
-        vpitch = float(self.vault_pitch_spin.get_value())
+        drop = self._ceiling_drop_adapter.read_inches()
+        border = self._tray_border_adapter.read_inches()
+        vpitch = self._vault_pitch_adapter.read_rise()
         vdir = normalize_vault_direction(self.vault_dir_combo.get_active_id() or "auto")
-        vpeak = float(self.vault_peak_spin.get_value())
+        vpeak = self._vault_peak_adapter.read_inches()
         for room in self.current_rooms:
             room.ceiling_drop = drop
             room.tray_border_width = border
@@ -3765,25 +3964,21 @@ class RoomPropertiesWidget(Gtk.Box):
 
         if hasattr(self, "canvas") and self.canvas:
             sync_stair_holes(self.canvas)
-        net_total = sum(room_floor_area_sqft(rm) for rm in room_objs)
-        perim_total = sum(room_perimeter_feet(rm) for rm in room_objs)
-        self.metrics_label.set_text(
-            f"Net Area: {net_total:,.1f} sq ft | Perim: {perim_total:,.1f} ft"
-        )
+        self.refresh_unit_labels()
         self.type_combo.set_active(self._find_combo_index(self.type_combo, first_room.room_type or "undefined"))
         self.floor_combo.set_active(self._find_combo_index(self.floor_combo, first_room.floor_type or "default"))
         ctype = normalize_ceiling_type(getattr(first_room, "ceiling_type", "flat"))
         if not self.ceiling_type_combo.set_active_id(ctype):
             self.ceiling_type_combo.set_active_id("flat")
-        self.ceiling_drop_spin.set_value(float(getattr(first_room, "ceiling_drop", 12.0) or 12.0))
-        self.tray_border_spin.set_value(
+        self._ceiling_drop_adapter.set_inches(float(getattr(first_room, "ceiling_drop", 12.0) or 12.0))
+        self._tray_border_adapter.set_inches(
             float(getattr(first_room, "tray_border_width", 24.0) or 24.0)
         )
-        self.vault_pitch_spin.set_value(float(getattr(first_room, "vault_pitch", 4.0) or 4.0))
+        self._vault_pitch_adapter.set_rise(float(getattr(first_room, "vault_pitch", 4.0) or 4.0))
         vdir = normalize_vault_direction(getattr(first_room, "vault_direction", "auto"))
         if not self.vault_dir_combo.set_active_id(vdir):
             self.vault_dir_combo.set_active_id("auto")
-        self.vault_peak_spin.set_value(float(getattr(first_room, "vault_flat_peak", 0.0) or 0.0))
+        self._vault_peak_adapter.set_inches(float(getattr(first_room, "vault_flat_peak", 0.0) or 0.0))
         self._update_ceiling_controls_visibility(ctype, first_room=first_room)
         pat = getattr(first_room, "floor_pattern", "none") or "none"
         if not self.pattern_combo.set_active_id(pat):
@@ -3807,6 +4002,30 @@ class RoomPropertiesWidget(Gtk.Box):
             self.edge_combo, getattr(first_room, 'slab_edge_type', 'thickened')))
 
         self._block_updates = False
+
+    def refresh_unit_labels(self) -> None:
+        """Refresh unit-dependent room checkboxes, ceiling inputs, and metrics."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            self._ceiling_drop_adapter.refresh_units()
+            self._tray_border_adapter.refresh_units()
+            self._vault_pitch_adapter.refresh_units()
+            self._vault_peak_adapter.refresh_units()
+        finally:
+            self._block_updates = was_blocked
+        self.show_area_check.set_label(f"Show Net Area ({area_unit_label()})")
+        self.show_perimeter_check.set_label(f"Show Perimeter ({linear_unit_label()})")
+        rooms = getattr(self, "current_rooms", None) or []
+        if rooms:
+            net_total = sum(room_floor_area_sqft(rm) for rm in rooms)
+            perim_total = sum(room_perimeter_feet(rm) for rm in rooms)
+            self.metrics_label.set_text(
+                f"Net Area: {format_area_sqft(net_total)} | "
+                f"Perim: {format_linear_ft(perim_total)}"
+            )
+            ctype = normalize_ceiling_type(self.ceiling_type_combo.get_active_id() or "flat")
+            self._update_ceiling_controls_visibility(ctype, first_room=rooms[0])
 
 
 class FloorOpeningPropertiesWidget(Gtk.Box):
@@ -3893,7 +4112,7 @@ class FloorOpeningPropertiesWidget(Gtk.Box):
         box.append(rail_row)
 
         # Read-only area readout
-        self.area_label = Gtk.Label(label="Area: 0.0 sq ft", xalign=0)
+        self.area_label = Gtk.Label(label=f"Area: {format_area_sqft(0.0)}", xalign=0)
         self.area_label.add_css_class("dim-label")
         box.append(self.area_label)
 
@@ -3998,7 +4217,7 @@ class FloorOpeningPropertiesWidget(Gtk.Box):
         self.railing_check.set_sensitive(not ceil_only)
         self.rail_height_spin.set_sensitive((not ceil_only) and has_rail)
         total_sqin = sum(polygon_area(getattr(op, "points", [])) for op in openings)
-        self.area_label.set_label(f"Area: {total_sqin / 144.0:.1f} sq ft")
+        self.area_label.set_label(f"Area: {format_area_sqft(total_sqin / 144.0)}")
         self._block_updates = False
 
 
@@ -4977,8 +5196,11 @@ class PropertiesDock(Gtk.Box):
         props_label.set_hexpand(True)
         properties_header.append(props_label)
 
-        self.manage_units_btn = Gtk.Button(label="Units...")
-        self.manage_units_btn.set_tooltip_text("Manage Multi-Family Building Units (1-4)")
+        self.manage_units_btn = Gtk.Button(label="Building Units...")
+        self.manage_units_btn.set_tooltip_text(
+            "Manage multi-family building units / apartments (1–4). "
+            "Change measurement units (imperial/metric) in Settings."
+        )
         self.manage_units_btn.connect("clicked", self._on_manage_units_clicked)
         properties_header.append(self.manage_units_btn)
 
@@ -4988,7 +5210,7 @@ class PropertiesDock(Gtk.Box):
         self.unit_assign_bar.set_margin_start(4)
         self.unit_assign_bar.set_margin_end(4)
         self.unit_assign_bar.set_margin_bottom(4)
-        unit_lbl = Gtk.Label(label="Unit:")
+        unit_lbl = Gtk.Label(label="Building unit:")
         unit_lbl.set_xalign(0.0)
         unit_lbl.add_css_class("dim-label")
         self.unit_assign_bar.append(unit_lbl)
@@ -5070,6 +5292,7 @@ class PropertiesDock(Gtk.Box):
         if hasattr(canvas, "connect"):
             canvas.connect("content-changed", lambda _c: self.summary_panel.refresh())
             canvas.connect("content-changed", lambda _c: self._sync_unit_assign_bar())
+            canvas.connect("config-changed", lambda _c: self._refresh_unit_labels())
 
         self.stack.add_titled(empty_page, "empty", "Project Summary")
 
@@ -5656,6 +5879,39 @@ class PropertiesDock(Gtk.Box):
         root = self.get_root() if hasattr(self, "get_root") else None
         parent = root if isinstance(root, Gtk.Window) else None
         show_building_units_dialog(parent, self.canvas)
+
+    def _refresh_unit_labels(self) -> None:
+        """Refresh summary and active property page readouts after unit settings change."""
+        if hasattr(self, "summary_panel"):
+            self.summary_panel.refresh()
+        if hasattr(self, "room_page") and hasattr(self.room_page, "refresh_unit_labels"):
+            self.room_page.refresh_unit_labels()
+        if hasattr(self, "floor_opening_page"):
+            openings = getattr(self.floor_opening_page, "current_openings", None) or []
+            if openings:
+                total_sqin = sum(polygon_area(getattr(op, "points", [])) for op in openings)
+                self.floor_opening_page.area_label.set_label(
+                    f"Area: {format_area_sqft(total_sqin / 144.0)}"
+                )
+            else:
+                self.floor_opening_page.area_label.set_label(f"Area: {format_area_sqft(0.0)}")
+        if hasattr(self, "door_page") and hasattr(self.door_page, "_update_pocket_width_label"):
+            self.door_page._update_pocket_width_label()
+        if hasattr(self, "roof_page") and hasattr(self.roof_page, "refresh_unit_labels"):
+            self.roof_page.refresh_unit_labels()
+        if hasattr(self, "beam_page") and hasattr(self.beam_page, "_refresh_readouts"):
+            self.beam_page._refresh_readouts()
+        if hasattr(self, "railing_page"):
+            if hasattr(self.railing_page, "refresh_unit_labels"):
+                self.railing_page.refresh_unit_labels()
+            elif hasattr(self.railing_page, "_refresh_readouts"):
+                self.railing_page._refresh_readouts()
+        if hasattr(self, "column_page") and hasattr(self.column_page, "_refresh_constraint_ui"):
+            self.column_page._refresh_constraint_ui()
+        if hasattr(self, "stair_page"):
+            stairs = getattr(self.stair_page, "current_stairs", None) or []
+            if stairs and hasattr(self.stair_page, "_update_compliance_display"):
+                self.stair_page._update_compliance_display(stairs[0])
 
     def _set_active_tab(self, active_name):
         """Set the active tab while blocking signal handlers to prevent recursion."""

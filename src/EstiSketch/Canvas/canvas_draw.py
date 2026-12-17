@@ -11,7 +11,12 @@ from . import render_columns as rcol
 from .label_utils import upright_angle
 from .compass import draw_north_arrow
 from .stroke_utils import resolve_stroke_width
-from ..measurement_utils import format_ruler_label
+from ..measurement_utils import (
+    format_metric,
+    format_pitch,
+    format_ruler_label,
+    is_metric,
+)
 
 
 class CanvasDrawMixin:
@@ -85,7 +90,10 @@ class CanvasDrawMixin:
             y_positions.append(n * major_spacing)
         return x_positions, y_positions
 
-    def inches_to_feet_inches(self, inches):
+    def inches_to_feet_inches(self, inches: float) -> str:
+        """Format a length in inches in the active unit system (used for door/window labels)."""
+        if is_metric():
+            return format_metric(inches)
         feet = int(inches // 12)
         inch = inches % 12
         return f"{feet}'-{inch:.0f}\""
@@ -3095,11 +3103,13 @@ class CanvasDrawMixin:
                 if not any(abs(val - existing) <= 0.05 for existing in eave_pitches):
                     eave_pitches.append(val)
             if len(eave_pitches) >= 2:
-                pitch_text = f"{eave_pitches[0]:g}/{roof.pitch_run:.0f} & {eave_pitches[1]:g}/{roof.pitch_run:.0f}"
+                p0 = format_pitch(eave_pitches[0], roof.pitch_run)
+                p1 = format_pitch(eave_pitches[1], roof.pitch_run)
+                pitch_text = f"{p0} & {p1}"
             elif len(eave_pitches) == 1:
-                pitch_text = f"{eave_pitches[0]:g}/{roof.pitch_run:.0f}"
+                pitch_text = format_pitch(eave_pitches[0], roof.pitch_run)
             else:
-                pitch_text = f"{roof.pitch_rise:g}/{roof.pitch_run:.0f}"
+                pitch_text = format_pitch(roof.pitch_rise, roof.pitch_run)
 
             mid_x, mid_y = None, None
             if roof.ridge_lines:

@@ -8,6 +8,7 @@ and extract closed 3D roof plane polygons for takeoff estimation.
 
 import math
 from typing import Any, List, Tuple, Dict, Optional, Set
+from ..measurement_utils import format_pitch
 from ..roof_components import Roof, RoofLine, RoofEdge
 from ..geometry.roof_solver import (
     build_plane_equations,
@@ -193,8 +194,13 @@ def extract_3d_roof_planes(
                 pitch = eave.pitch_rise if eave.pitch_rise is not None else default_pitch
                 area_2d_sqft = area_2d_sqin / 144.0
                 mult = slope_multiplier(pitch, 12.0)
+                pitch_txt = (
+                    format_pitch(pitch, 12.0)
+                    if "/" not in format_pitch(pitch, 12.0)
+                    else f"{pitch:.1f}/12"
+                )
                 planes.append({
-                    "name": f"Roof Slope #{idx} (Pitch {pitch:.1f}/12)",
+                    "name": f"Roof Slope #{idx} (Pitch {pitch_txt})",
                     "pitch": pitch,
                     "polygon_2d": facet_pts,
                     "area_2d_sqft": area_2d_sqft,
@@ -216,8 +222,13 @@ def extract_3d_roof_planes(
         area_2d_sqin = _polygon_area_2d(sorted_verts)
         area_2d_sqft = area_2d_sqin / 144.0
         mult = slope_multiplier(default_pitch, 12.0)
+        pitch_txt = (
+            format_pitch(default_pitch, 12.0)
+            if "/" not in format_pitch(default_pitch, 12.0)
+            else f"{default_pitch:.1f}/12"
+        )
         planes.append({
-            "name": f"Main Roof Slope (Pitch {default_pitch:.1f}/12)",
+            "name": f"Main Roof Slope (Pitch {pitch_txt})",
             "pitch": default_pitch,
             "polygon_2d": sorted_verts,
             "area_2d_sqft": area_2d_sqft,

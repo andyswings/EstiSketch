@@ -165,8 +165,9 @@ HELP_TOPICS: tuple[HelpTopic, ...] = (
                     "and press Esc to finish the chain."
                 ),
                 tips=(
-                    "Near-foot snapping automatically nudges lengths within tolerance (default 0.5\") "
-                    "to the nearest whole foot; customize this behavior in Settings > Snapping & Precision.",
+                    "Near-foot (imperial) / near-meter (metric) snapping automatically nudges "
+                    "lengths within tolerance (default 0.5\" / 12.7 mm) to the nearest whole foot "
+                    "or meter; customize this behavior in Settings > Snapping & Precision.",
                 ),
             ),
             HelpSection(

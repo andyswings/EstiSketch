@@ -23,7 +23,12 @@
 
 ### Native Rust Ray Tracing Renderer (`estisketch_3d_rt`)
 
-*Architecture Policy: Keep `estisketch_3d_gl` (OpenGL) as the real-time interactive 3D viewport and keep `blender_bridge` (`estisketch_to_blender.py`, Live Sync, and `.glb` export) fully intact as the advanced/studio Cycles workflow. Introduce `estisketch_3d_rt` as a zero-dependency, one-click photo rendering option for users without Blender installed.*
+*Architecture Policy (post-v1.0 / pre-v2.0): Keep `estisketch_3d_gl` (**OpenGL 3.3 interactive viewport**) as the default and permanent fallback for live drafting on older or modest hardware. Keep `blender_bridge` (`estisketch_to_blender.py`, Live Sync, and `.glb` export) fully intact as our versatile stop-gap/escape hatch for users who need advanced offline rendering (Blender Cycles). Introduce `estisketch_3d_rt` strictly as an opt-in, zero-dependency preview renderer for users without Blender installed.*
+
+- **Free-Tier Scope:**
+  - **Foreground / modal execution:** Renders a single active view while the user waits for completion (no non-blocking background render queue).
+  - **Preview-tier output:** Preview-tier resolution (e.g., up to 720p) and standard sample settings.
+  - **Opt-in per render:** Triggered explicitly by the user; never replaces the live OpenGL 3.3 viewport.
 
 #### Milestone v1.2.1 — Shared Scene Acceleration & Geometry Prep (`estisketch_3d_core`)
 
@@ -49,21 +54,19 @@
 - [ ] Tone Mapping & Color Pipeline: Add ACES Filmic / AgX tone mapping, exposure control, and linear-to-sRGB gamma encoding so bright exterior views do not clip interior shadows.
 - [ ] Visual Regression Suite: Render reference thumbnails for key `qa_test_plans/` scenes (e.g., `01_tiny_studio_cabin.esk`, `16_two_story_open_to_below_foyer.esk`) to verify lighting and material parity.
 
-#### Milestone v1.2.4 — PyO3 Tile Streaming & GTK 4 Photo Render UI
+#### Milestone v1.2.4 — PyO3 Foreground Tile Rendering & GTK 4 Photo Render UI
 
-- [ ] Async Tile Renderer in `estisketch_3d_py`: Render in 32×32 or 64×64 pixel tiles across `rayon` worker threads with a thread-safe progress/framebuffer handle and cancellation flag so the GTK 4 main thread remains responsive.
+- [ ] Foreground Modal Tile Renderer in `estisketch_3d_py`: Render the single active view in 32×32 or 64×64 pixel tiles across `rayon` worker threads with a thread-safe progress/framebuffer handle and cancellation flag while a modal dialog waits for completion (keeps GTK 4 repainting and Cancel responsive without adding a background worker queue).
 - [ ] Build `PhotoRenderDialog` (`src/EstiSketch/View3D/`):
-  - [ ] Add a "Render Image" action alongside "Open in Blender" in the 3D toolbar (`View3D/editor.py` / `View3D/viewport.py`).
-  - [ ] Stream progressive tile updates into a `Gtk.Picture` / `Gdk.Texture` preview widget with live sample counter, elapsed time, and Cancel button.
-  - [ ] Add quality presets: Draft (32 spp), Standard (128 spp), and Presentation (512 spp), plus resolution selectors (1080p, 1440p, 4K) and PNG/JPEG export.
-  - [ ] Expose sun angle/time-of-day and exposure controls directly in the render dialog.
+  - [ ] Add an opt-in "Render Image" action alongside "Open in Blender" in the 3D toolbar (`View3D/editor.py` / `View3D/viewport.py`); never replaces the live OpenGL 3.3 viewport.
+  - [ ] Stream progressive tile updates for the single active view into a modal `Gtk.Picture` / `Gdk.Texture` preview dialog with live sample counter, elapsed time, and Cancel button (user waits for completion).
+  - [ ] Scope output to preview-tier resolution (e.g., up to 720p) and standard sample settings (e.g., Draft 32 spp, Standard 128 spp) with PNG/JPEG export.
+  - [ ] Expose basic exposure control reusing the active scene's sun/sky orientation.
 
-#### Milestone v1.2.5 — Denoising & Cross-Platform Packaging Polish
+#### Milestone v1.2.5 — Cross-Platform Packaging & Documentation Polish
 
-- [ ] Auxiliary AOV Buffers: Output first-hit Albedo and World Normal buffers alongside the beauty pass.
-- [ ] Optional Intel Open Image Denoise (`oidn`) Integration: Wire `oidn` behind a Cargo feature flag (`--features denoiser`) to denoise low-sample renders in seconds.
-- [ ] Packaging & CI Verification: Bundle any required native denoiser libraries in `packaging/build_pyinstaller_appimage.sh`, `packaging/build_deb.py`, `packaging/build_windows_installer.ps1`, and `packaging/qa_packaging.py`.
-- [ ] Documentation & Release Notes: Document native rendering vs. Blender Cycles workflows in `help_content.py` and `README.md`.
+- [ ] Packaging & CI Verification: Verify core `estisketch_3d_rt` builds cleanly and passes checks in `packaging/build_pyinstaller_appimage.sh`, `packaging/build_deb.py`, `packaging/build_windows_installer.ps1`, and `packaging/qa_packaging.py` (no bundled denoiser libraries required in Free).
+- [ ] Documentation & Release Notes: Document the OpenGL 3.3 default viewport, opt-in native preview rendering, Blender 3D export / Cycles for advanced offline rendering, and Pro production rendering capabilities in `help_content.py` and `README.md`.
 
 
 
@@ -130,6 +133,20 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Metric Roof Pitches, Roof Measurements, Callouts & Standalone Dialogs (2026-12-17)**:
+  - Added pitch degree/rise conversion (`pitch_rise_to_degrees`, `degrees_to_pitch_rise`, `format_pitch`), `format_length_compact`, and shared `metric_spin_step_digits` helpers (`measurement_utils.py`, `settings_schema.py`), plus reusable GTK4 `LengthSpinAdapter` / `PitchSpinAdapter` controls (`Dialogs/unit_widgets.py`).
+  - Updated roof pitch annotations (`Canvas/canvas_draw.py`, `Canvas/roof_solver.py`, `View3D/editor.py`) and roof/roof-line/vaulted-ceiling controls and slope lists (`Dialogs/properties_dock.py`) to display and edit in degrees (`°`) and active metric length units when metric mode is selected.
+  - Updated beam/railing/cleanup callouts (`geometry/beams.py`, `geometry/railings.py`, `geometry/wall_cleanup.py`), `LayersPanel`, `Select Object` menu labels, `FixtureBrowser` dimensions, `Beam`/`Column`/`Railing`/`Stair` property readouts, `BuildingUnitsDialog`, `LengthInputDialog`, `WallCleanupDialog`, and `basic_print.py` margin inputs to follow the active unit system, with tests in `tests/test_metric_units.py` and `tests/test_room_tags_and_summary.py`.
+
+- [x] **Metric Support for Door/Window Labels, Room Tags, Project Summary & Property Readouts (2026-12-17)**:
+  - Added architectural area (`m²`/`sq ft`) and summary linear (`m`/`ft`/`LF`) formatting helpers (`measurement_utils.py`).
+  - Updated canvas door/window dimension labels (`Canvas/canvas_draw.py`), on-canvas room tags and plain-text reports (`geometry/room_summary.py`, `models/building_units.py`), live Project Summary panel/dialog (`Dialogs/summary_panel.py`), and readouts/labels across `Dialogs/properties_dock.py`, `Dialogs/layers_panel.py`, and `Canvas/events_selection.py` to honor the active measurement unit and refresh immediately on `config-changed`, with tests in `tests/test_metric_units.py` and `tests/test_room_tags_and_summary.py`.
+
+- [x] **Unit-Aware Settings Dialog, Near-Meter Snapping & Building Units Button Disambiguation (2026-12-17)**:
+  - Disambiguated the Properties dock `"Units..."` button and assignment label as `"Building Units..."` / `"Building unit:"` with a tooltip pointing to Settings for measurement units (`src/EstiSketch/Dialogs/properties_dock.py`).
+  - Added scalar unit conversion and major-unit helpers (`measurement_utils.py`), `is_length` field metadata and unit-aware label/tooltip/choice/spinbox formatting (`settings_schema.py`), and live unit-aware spinbuttons/labels in `Dialogs/settings_ui.py` without rounding drift on untouched fields (while keeping internal storage in inches).
+  - Updated near-foot wall snapping (`snapping_manager.py`, `Canvas/events_wall.py`), context menu button (`Canvas/events_selection.py`), confirmation dialog (`Dialogs/length_input_dialog.py`), and help tip (`help_content.py`) to snap to and reference the nearest whole meter in metric modes, with unit tests in `tests/test_metric_units.py`, `tests/test_settings_and_schema.py`, and `tests/test_wall_length_snapping.py`.
 
 - [x] **Moved Visible Mastodon Link from Website Header to Footer (`site/index.html`) (2026-12-16)**:
   - Removed the visible Mastodon links from `<header>` (`.nav-links` and `#mobile-menu`) and placed `<a href="https://mastodon.social/@estisketch" target="_blank" rel="me noopener">Mastodon</a>` in `.footer-links` in `site/index.html`, while keeping `<link rel="me" href="https://mastodon.social/@estisketch" />` in `<head>` for verification and preserving the responsive navbar CSS tweaks in `site/styles.css`.

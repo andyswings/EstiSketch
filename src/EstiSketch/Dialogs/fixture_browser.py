@@ -18,6 +18,7 @@ from ..fixtures_catalog import (  # noqa: E402
     LAYOUT_PRESETS,
     generate_kitchen_or_vanity_layout,
 )
+from ..measurement_utils import format_metric, is_metric  # noqa: E402
 
 
 def _load_fixture_pref_list(key: str) -> list[str]:
@@ -380,10 +381,17 @@ class FixtureBrowserDialog(Gtk.Window):
                 title.set_ellipsize(Pango.EllipsizeMode.END)
                 card.append(title)
 
-                dims = (
-                    f"{spec['width']:g}\"×{spec['depth']:g}\"×"
-                    f"{spec['height']:.0f}\""
-                )
+                if is_metric():
+                    dims = (
+                        f"{format_metric(spec['width'])}×"
+                        f"{format_metric(spec['depth'])}×"
+                        f"{format_metric(spec['height'])}"
+                    )
+                else:
+                    dims = (
+                        f"{spec['width']:g}\"×{spec['depth']:g}\"×"
+                        f"{spec['height']:.0f}\""
+                    )
                 sub = Gtk.Label(label=dims, xalign=0.5)
                 sub.add_css_class("dim-label")
                 card.append(sub)
@@ -410,12 +418,21 @@ class FixtureBrowserDialog(Gtk.Window):
                 row_title.add_css_class("heading")
                 vbox.append(row_title)
 
-                row_dims = (
-                    f"{spec['width']:g}\"W × {spec['depth']:g}\"D × "
-                    f"{spec['height']:.1f}\"H"
-                )
-                if spec["elevation"] > 0:
-                    row_dims += f"  |  Elev: {spec['elevation']:.0f}\""
+                if is_metric():
+                    row_dims = (
+                        f"{format_metric(spec['width'])}W × "
+                        f"{format_metric(spec['depth'])}D × "
+                        f"{format_metric(spec['height'])}H"
+                    )
+                    if spec["elevation"] > 0:
+                        row_dims += f"  |  Elev: {format_metric(spec['elevation'])}"
+                else:
+                    row_dims = (
+                        f"{spec['width']:g}\"W × {spec['depth']:g}\"D × "
+                        f"{spec['height']:.1f}\"H"
+                    )
+                    if spec["elevation"] > 0:
+                        row_dims += f"  |  Elev: {spec['elevation']:.0f}\""
                 if spec["has_countertop"]:
                     row_dims += "  |  Countertop"
                 if spec.get("source_type") == "user":
@@ -630,9 +647,11 @@ class KitchenLayoutDialog(Gtk.Window):
             min_y, max_y = min(ys), max(ys)
             span_x = max(12.0, max_x - min_x)
             span_y = max(12.0, max_y - min_y)
-            self.preview_dims_label.set_text(
-                f'{span_x:.0f}" × {span_y:.0f}" ({len(items)} items)'
-            )
+            if is_metric():
+                dims_lbl = f"{format_metric(span_x)} × {format_metric(span_y)}"
+            else:
+                dims_lbl = f'{span_x:.0f}" × {span_y:.0f}"'
+            self.preview_dims_label.set_text(f"{dims_lbl} ({len(items)} items)")
 
             pad = 14.0
             avail_w = max(20.0, float(width) - 2.0 * pad)

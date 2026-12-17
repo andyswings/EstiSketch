@@ -7,6 +7,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
+from ..measurement_utils import format_length_compact  # noqa: E402
 from ..models.building_units import (  # noqa: E402
     MAX_BUILDING_UNITS,
     BuildingUnit,
@@ -21,6 +22,9 @@ from ..models.building_units import (  # noqa: E402
     sync_linked_units,
     unit_id_of,
 )
+
+
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
 
 
 def _selected_unlocked_objects(canvas: object) -> list[object]:
@@ -280,9 +284,11 @@ class BuildingUnitsPanel(Gtk.Box):
         vbox.append(axis_row)
 
         coord_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        coord_row.append(Gtk.Label(label="Mirror Coord (in):", xalign=0.0))
+        coord_lbl = Gtk.Label(label="Mirror Coord (in):", xalign=0.0)
+        coord_row.append(coord_lbl)
+        init_coord = suggest_mirror_coord(self.canvas, unit.id, axis="x")
         coord_adj = Gtk.Adjustment(
-            value=suggest_mirror_coord(self.canvas, unit.id, axis="x"),
+            value=init_coord,
             lower=-100000.0,
             upper=100000.0,
             step_increment=6.0,
@@ -291,11 +297,21 @@ class BuildingUnitsPanel(Gtk.Box):
         coord_spin = Gtk.SpinButton(adjustment=coord_adj, climb_rate=1.0, digits=2)
         coord_spin.set_hexpand(True)
         coord_row.append(coord_spin)
+        coord_adapter = LengthSpinAdapter(
+            coord_spin,
+            -100000.0,
+            100000.0,
+            6.0,
+            2,
+            initial_in=init_coord,
+            label=coord_lbl,
+            label_template="Mirror Coord ({unit}):",
+        )
         vbox.append(coord_row)
 
         def _on_axis_changed(_dd: Gtk.DropDown, _pspec: object) -> None:
             ax = "x" if axis_dd.get_selected() == 0 else "y"
-            coord_spin.set_value(suggest_mirror_coord(self.canvas, unit.id, axis=ax))
+            coord_adapter.set_inches(suggest_mirror_coord(self.canvas, unit.id, axis=ax))
 
         axis_dd.connect("notify::selected", _on_axis_changed)
 
@@ -313,7 +329,7 @@ class BuildingUnitsPanel(Gtk.Box):
 
         def _do_mirror(_b: Gtk.Button) -> None:
             ax = "x" if axis_dd.get_selected() == 0 else "y"
-            coord = float(coord_spin.get_value())
+            coord = coord_adapter.read_inches()
             linked = bool(link_switch.get_active())
             _ensure_undo_baseline(self.canvas)
             duplicate_unit_mirrored(
@@ -399,8 +415,9 @@ class BuildingUnitsPanel(Gtk.Box):
         if unit.linked and unit.linked_source_id:
             src_name = unit_names.get(unit.linked_source_id, unit.linked_source_id)
             ax_lbl = unit.mirror_axis.upper() or "X"
+            coord_txt = format_length_compact(unit.mirror_coord)
             link_lbl = Gtk.Label(
-                label=f"Linked: Mirrors {src_name} @ {ax_lbl}={unit.mirror_coord:g}\"",
+                label=f"Linked: Mirrors {src_name} @ {ax_lbl}={coord_txt}",
                 xalign=0.0,
             )
             link_lbl.add_css_class("dim-label")

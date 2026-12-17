@@ -1,6 +1,14 @@
-from gi.repository import Gtk
 import gi
-gi.require_version('Gtk', '4.0')
+
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk  # noqa: E402
+
+from ..measurement_utils import (  # noqa: E402
+    UNITS_CENTIMETERS,
+    UNITS_METERS,
+    get_unit_system,
+    is_metric,
+)
 
 
 class LengthInputDialog(Gtk.Dialog):
@@ -18,7 +26,17 @@ class LengthInputDialog(Gtk.Dialog):
         box.set_margin_end(20)
         content_area.append(box)
 
-        label = Gtk.Label(label="Length (e.g. 10' or 120):")
+        unit_sys = get_unit_system()
+        if is_metric():
+            if unit_sys == UNITS_METERS:
+                prompt = "Length (e.g. 3.0 m or 3000 mm):"
+            elif unit_sys == UNITS_CENTIMETERS:
+                prompt = "Length (e.g. 300 cm or 3.0 m):"
+            else:
+                prompt = "Length (e.g. 3000 mm or 3.0 m):"
+        else:
+            prompt = "Length (e.g. 10' or 120):"
+        label = Gtk.Label(label=prompt)
         box.append(label)
 
         self.entry = Gtk.Entry()
@@ -41,10 +59,11 @@ def create_length_input_dialog(parent):
 
 
 class NearFootConfirmDialog(Gtk.Dialog):
-    """Confirmation dialog asking whether to snap a near-whole-foot wall length to the nearest foot."""
+    """Confirmation dialog asking whether to snap a wall to the nearest foot or meter."""
 
     def __init__(self, parent=None, drawn_str: str = "", target_str: str = ""):
-        super().__init__(title="Snap Wall to Nearest Foot?", transient_for=parent)
+        title = "Snap Wall to Nearest Meter?" if is_metric() else "Snap Wall to Nearest Foot?"
+        super().__init__(title=title, transient_for=parent)
         self.set_modal(True)
         self.set_default_size(360, 120)
 

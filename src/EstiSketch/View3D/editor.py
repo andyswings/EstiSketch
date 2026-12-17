@@ -22,7 +22,7 @@ from ..geometry.wall_chain import (
     resolve_opening_on_chain,
 )
 from ..material_library import get_all_materials
-from ..measurement_utils import MeasurementConverter
+from ..measurement_utils import MeasurementConverter, format_pitch
 from ..native_3d import PickHit
 from ..scene_ir.parsed import INCH_TO_M
 
@@ -2196,7 +2196,7 @@ class Editor3DController:
             handled=True,
             needs_render=True,
             selected_ids=ids,
-            hud_message=f"Roof Pitch: {orig_pitch:g}/12 (Drag up/down)",
+            hud_message=f"Roof Pitch: {format_pitch(orig_pitch)} (Drag up/down)",
         )
 
     def _update_roof_pitch_drag(
@@ -2225,5 +2225,5 @@ class Editor3DController:
             mutated=drag.changed,
             needs_mesh_sync=drag.changed,
             needs_render=True,
-            hud_message=f"Roof Pitch: {new_pitch:g}/12",
+            hud_message=f"Roof Pitch: {format_pitch(new_pitch)}",
         )

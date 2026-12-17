@@ -11,6 +11,13 @@ from ..geometry.room_summary import (  # noqa: E402
     ProjectBasicSummary,
     compute_basic_project_summary,
 )
+from ..measurement_utils import (  # noqa: E402
+    format_area_sqft,
+    format_linear_ft,
+    ft_to_display_linear,
+    is_metric,
+    sqft_to_display_area,
+)
 from ..models.building_units import compute_multi_unit_takeoff  # noqa: E402
 
 
@@ -178,18 +185,22 @@ class BasicSummaryPanel(Gtk.Box):
         summary = compute_basic_project_summary(self.canvas, level_id=filter_level)
         self._last_summary = summary
 
+        dec = 2 if is_metric() else 1
         if abs(summary.total_room_gross_sqft - summary.total_room_net_sqft) > 0.05:
+            gross_disp = sqft_to_display_area(summary.total_room_gross_sqft)
             self._area_val.set_text(
-                f"{summary.total_room_net_sqft:,.1f} sq ft "
-                f"(gross {summary.total_room_gross_sqft:,.1f})"
+                f"{format_area_sqft(summary.total_room_net_sqft)} "
+                f"(gross {gross_disp:,.{dec}f})"
             )
         else:
-            self._area_val.set_text(f"{summary.total_room_net_sqft:,.1f} sq ft")
+            self._area_val.set_text(format_area_sqft(summary.total_room_net_sqft))
 
-        self._perim_val.set_text(f"{summary.total_room_perimeter_ft:,.1f} ft")
+        self._perim_val.set_text(format_linear_ft(summary.total_room_perimeter_ft))
+        ext_disp = ft_to_display_linear(summary.exterior_wall_lf)
+        int_disp = ft_to_display_linear(summary.interior_wall_lf)
         self._wall_val.set_text(
-            f"{summary.total_wall_lf:,.1f} LF "
-            f"(Ext {summary.exterior_wall_lf:,.1f} | Int {summary.interior_wall_lf:,.1f})"
+            f"{format_linear_ft(summary.total_wall_lf, imperial_suffix='LF')} "
+            f"(Ext {ext_disp:,.{dec}f} | Int {int_disp:,.{dec}f})"
         )
         self._open_val.set_text(
             f"{len(summary.rooms)} rooms · {summary.door_count}D / {summary.window_count}W"
@@ -230,13 +241,17 @@ class BasicSummaryPanel(Gtk.Box):
                 left_lbl.set_wrap(True)
                 row_box.append(left_lbl)
 
+                deduct_disp = sqft_to_display_area(rm.hole_deduction_sqft)
                 deduct_txt = (
-                    f" (-{rm.hole_deduction_sqft:,.1f})"
+                    f" (-{deduct_disp:,.{dec}f})"
                     if rm.hole_deduction_sqft > 0.05
                     else ""
                 )
                 right_lbl = Gtk.Label(
-                    label=f"{rm.net_area_sqft:,.1f} sq ft{deduct_txt} · {rm.perimeter_ft:,.1f} ft"
+                    label=(
+                        f"{format_area_sqft(rm.net_area_sqft)}{deduct_txt} · "
+                        f"{format_linear_ft(rm.perimeter_ft)}"
+                    )
                 )
                 right_lbl.set_xalign(1.0)
                 right_lbl.add_css_class("dim-label")
@@ -289,12 +304,14 @@ class BasicSummaryPanel(Gtk.Box):
         for item in takeoff.units:
             _append_row(
                 item.name,
-                f"{item.net_floor_area_sqft:,.1f} sq ft · {item.total_wall_lf:,.1f} LF · "
+                f"{format_area_sqft(item.net_floor_area_sqft)} · "
+                f"{format_linear_ft(item.total_wall_lf, imperial_suffix='LF')} · "
                 f"~{item.estimated_studs} studs · {item.door_count}D/{item.window_count}W",
             )
         _append_row(
             "Combined",
-            f"{takeoff.total_net_floor_area_sqft:,.1f} sq ft · {takeoff.total_wall_lf:,.1f} LF · "
+            f"{format_area_sqft(takeoff.total_net_floor_area_sqft)} · "
+            f"{format_linear_ft(takeoff.total_wall_lf, imperial_suffix='LF')} · "
             f"~{takeoff.total_estimated_studs} studs · "
             f"{takeoff.total_door_count}D/{takeoff.total_window_count}W",
             bold=True,
@@ -339,16 +356,18 @@ def show_summary_dialog(
     footer.append(close_btn)
     root.append(footer)
 
-    handler_id: int | None = None
+    handler_ids: list[int] = []
     if hasattr(canvas, "connect"):
-        handler_id = canvas.connect("content-changed", lambda _c: panel.refresh())
+        handler_ids.append(canvas.connect("content-changed", lambda _c: panel.refresh()))
+        handler_ids.append(canvas.connect("config-changed", lambda _c: panel.refresh()))
 
     def _on_close(_w: Gtk.Window) -> bool:
-        if handler_id is not None and hasattr(canvas, "disconnect"):
-            try:
-                canvas.disconnect(handler_id)
-            except (TypeError, ValueError):
-                pass
+        if hasattr(canvas, "disconnect"):
+            for hid in handler_ids:
+                try:
+                    canvas.disconnect(hid)
+                except (TypeError, ValueError):
+                    pass
         return False
 
     win.connect("close-request", _on_close)

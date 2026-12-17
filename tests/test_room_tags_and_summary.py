@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import math
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,12 +10,29 @@ import xml.etree.ElementTree as ET
 
 import cairo
 import numpy as np
+import pytest
 
 from EstiSketch import config
 from EstiSketch.Canvas.canvas_area import CanvasArea
 from EstiSketch.Canvas.wall_room_renderer import draw_room_tags
+from EstiSketch.Dialogs.layers_panel import LayersPanel
+from EstiSketch.Dialogs.length_input_dialog import LengthInputDialog
 from EstiSketch.Dialogs.properties_dock import PropertiesDock
-from EstiSketch.components import Door, FloorOpening, Layer, Level, Room, Wall, Window
+from EstiSketch.Dialogs.summary_panel import show_summary_dialog
+from EstiSketch.Dialogs.wall_cleanup_dialog import WallCleanupDialog
+from EstiSketch.components import (
+    Beam,
+    Door,
+    FloorOpening,
+    Layer,
+    Level,
+    Railing,
+    Room,
+    Wall,
+    Window,
+)
+from EstiSketch.geometry.beams import format_beam_callout
+from EstiSketch.geometry.railings import format_railing_callout
 from EstiSketch.geometry.room_summary import (
     _point_in_polygon,
     compute_basic_project_summary,
@@ -23,7 +41,20 @@ from EstiSketch.geometry.room_summary import (
     room_perimeter_feet,
     room_perimeter_inches,
 )
+from EstiSketch.measurement_utils import set_unit_system
+from EstiSketch.models.building_units import (
+    add_building_unit,
+    assign_unit,
+    compute_multi_unit_takeoff,
+)
 from EstiSketch.project_io import open_project, save_project
+
+
+@pytest.fixture(autouse=True)
+def _reset_units() -> Iterator[None]:
+    set_unit_system("feet_inches")
+    yield
+    set_unit_system("feet_inches")
 
 
 def _make_canvas() -> CanvasArea:
@@ -281,3 +312,161 @@ def test_room_tags_and_snap_indicator_leave_no_stray_cursor_line() -> None:
         mid_off = 135 * stride + 185 * 4
         b, g, r = data[mid_off], data[mid_off + 1], data[mid_off + 2]
         assert (r, g, b) == (255, 255, 255)
+
+
+def test_metric_room_tags_openings_summary_and_live_refresh() -> None:
+    canvas = _make_canvas()
+    room = Room(
+        [(0.0, 0.0), (120.0, 0.0), (120.0, 120.0), (0.0, 120.0)],
+        identifier="rm-metric",
+        layer_id=canvas.active_layer_id,
+    )
+    room.name = "Kitchen"
+    room.room_number = "102"
+    room.show_tag = True
+    room.show_area = True
+    room.show_perimeter = True
+    canvas.rooms.append(room)
+
+    w1 = Wall(
+        (0.0, 0.0), (120.0, 0.0), 5.5, 96.0, identifier="wm-1", layer_id=canvas.active_layer_id
+    )
+    w1.exterior_wall = True
+    canvas.wall_sets.append([w1])
+    door = Door("single", 36.0, 80.0, "left", "in", identifier="dm-1", layer_id=canvas.active_layer_id)
+    win = Window(48.0, 36.0, "sliding", identifier="wnm-1", layer_id=canvas.active_layer_id)
+    canvas.doors.append((w1, door, 0.25))
+    canvas.windows.append((w1, win, 0.75))
+
+    opening = FloorOpening(
+        [(0.0, 0.0), (60.0, 0.0), (60.0, 60.0), (0.0, 60.0)],
+        identifier="fo-m",
+        layer_id=canvas.active_layer_id,
+    )
+    canvas.floor_openings.append(opening)
+
+    dock = PropertiesDock(canvas, canvas.config)
+    dock.room_page.set_room([room])
+    summary_win = show_summary_dialog(None, canvas)
+    layers_panel = LayersPanel(canvas)
+    try:
+        # Imperial defaults first
+        assert canvas.inches_to_feet_inches(36.0) == "3'-0\""
+        assert dock.summary_panel._area_val.get_text() == "75.0 sq ft (gross 100.0)"
+
+        # Switch to millimeters and emit config-changed
+        set_unit_system("millimeters")
+        canvas.emit("config-changed")
+
+        assert canvas.inches_to_feet_inches(36.0) == "914 mm"
+        assert format_room_tag_lines(
+            room, show_name=True, show_number=True, show_area=True, show_perimeter=True
+        ) == ["102 · Kitchen", "6.97 m²", "Perim: 12.19 m"]
+
+        summary = compute_basic_project_summary(canvas)
+        report = summary.format_text_report()
+        assert "6.97 m²" in report
+        assert "9.29 m²" in report
+        assert "12.19 m" in report
+        assert "sq ft" not in report
+        assert " LF" not in report
+
+        unit_a = add_building_unit(canvas.building_units, "Unit A")
+        assign_unit([room, w1, door, win], unit_a.id, canvas.building_units)
+        takeoff_report = compute_multi_unit_takeoff(canvas).format_text_report()
+        assert "6.97 m²" in takeoff_report
+        assert "sq ft" not in takeoff_report
+        assert " LF" not in takeoff_report
+
+        assert dock.summary_panel._area_val.get_text() == "6.97 m² (gross 9.29)"
+        assert "12.19 m" in dock.summary_panel._perim_val.get_text()
+        assert dock.room_page.show_area_check.get_label() == "Show Net Area (m²)"
+        assert dock.room_page.show_perimeter_check.get_label() == "Show Perimeter (m)"
+        assert dock.room_page.metrics_label.get_text() == "Net Area: 6.97 m² | Perim: 12.19 m"
+
+        # Standalone summary window also updated on config-changed
+        panel = summary_win.get_child().get_first_child()
+        assert "6.97 m²" in panel._area_val.get_text()
+
+        assert layers_panel._get_object_display_name("door", door) == "Door - 914 mm×2032 mm"
+        assert layers_panel._get_object_display_name("window", win) == "Window - 1219 mm×914 mm"
+        assert "2.32 m²" in layers_panel._get_object_display_name("floor_opening", opening)
+
+        # Meters unit system for door/window label formatting
+        set_unit_system("meters")
+        assert canvas.inches_to_feet_inches(36.0) == "0.914 m"
+    finally:
+        summary_win.close()
+
+
+def test_metric_roof_pitch_ceiling_callouts_and_dialogs() -> None:
+    canvas = _make_canvas()
+    w1 = Wall((0.0, 0.0), (240.0, 0.0), 5.5, 96.0, identifier="rw-1", layer_id=canvas.active_layer_id)
+    w2 = Wall((240.0, 0.0), (240.0, 240.0), 5.5, 96.0, identifier="rw-2", layer_id=canvas.active_layer_id)
+    w3 = Wall((240.0, 240.0), (0.0, 240.0), 5.5, 96.0, identifier="rw-3", layer_id=canvas.active_layer_id)
+    w4 = Wall((0.0, 240.0), (0.0, 0.0), 5.5, 96.0, identifier="rw-4", layer_id=canvas.active_layer_id)
+    canvas.wall_sets.append([w1, w2, w3, w4])
+    canvas.mark_walls_as_eave([w1, w3])
+    canvas.mark_walls_as_gable([w2, w4])
+    roof = canvas.generate_roof_from_marked_walls(pitch_rise=6, overhang=12.0)
+
+    room = Room(
+        [(0.0, 0.0), (240.0, 0.0), (240.0, 240.0), (0.0, 240.0)],
+        identifier="rm-ceil",
+        layer_id=canvas.active_layer_id,
+    )
+    room.ceiling_type = "vaulted"
+    room.vault_pitch = 6.0
+    canvas.rooms.append(room)
+
+    dock = PropertiesDock(canvas, canvas.config)
+    dock.roof_page.set_roof([roof])
+    dock.room_page.set_room([room])
+
+    # Switch to millimeters and emit config-changed
+    set_unit_system("millimeters")
+    canvas.emit("config-changed")
+
+    # Roof pitch spin displays ~26.6 deg, run combo hidden, overhang displays ~305 mm
+    assert dock.roof_page.pitch_rise_spin.get_value() == pytest.approx(26.565, abs=0.2)
+    assert dock.roof_page.pitch_run_combo.get_visible() is False
+    assert dock.roof_page.overhang_spin.get_value() == pytest.approx(12.0 * 25.4, abs=1.0)
+    assert "m²" in dock.roof_page.summary_label.get_text()
+    assert "sq ft" not in dock.roof_page.summary_label.get_text()
+
+    slope_row = dock.roof_page.slopes_box.get_first_child()
+    assert slope_row is not None
+    slope_detail = slope_row.get_last_child().get_label()
+    assert "26.6°" in slope_detail
+    assert "m²" in slope_detail
+    assert "/12" not in slope_detail
+
+    # Editing pitch to 45.0 deg in metric mode writes ~12.0 pitch_rise back to roof
+    dock.roof_page.pitch_rise_spin.set_value(45.0)
+    assert roof.pitch_rise == pytest.approx(12.0, abs=0.1)
+
+    # Vaulted ceiling controls & summary switch to deg / mm
+    vault_lbl = dock.room_page.vault_pitch_row.get_first_child().get_label()
+    assert vault_lbl == "Vault Pitch (°):"
+    assert dock.room_page.vault_pitch_spin.get_value() == pytest.approx(26.565, abs=0.2)
+    assert "mm" in dock.room_page.ceiling_summary_label.get_text()
+
+    # Beam & railing callouts in metric
+    beam = Beam((0.0, 0.0), (120.0, 0.0), width=6.0, depth=12.0, layer_id=canvas.active_layer_id)
+    railing = Railing((0.0, 0.0), (120.0, 0.0), height=36.0, layer_id=canvas.active_layer_id)
+    assert format_beam_callout(beam) == "152 mm×305 mm WOOD (LB)"
+    assert format_railing_callout(railing) == "914 mm WOOD RAIL"
+
+    # LengthInputDialog & WallCleanupDialog
+    len_dlg = LengthInputDialog(None)
+    cleanup_dlg = WallCleanupDialog(None, canvas)
+    try:
+        prompt_lbl = len_dlg.get_content_area().get_first_child().get_first_child().get_label()
+        assert "mm" in prompt_lbl
+        assert cleanup_dlg.endpoint_tol_spin.get_value() == pytest.approx(2.0 * 25.4, abs=1.0)
+        cleanup_dlg.endpoint_tol_spin.set_value(100.0)
+        opts = cleanup_dlg.build_options()
+        assert opts.gap_tolerance_in == pytest.approx(100.0 / 25.4, rel=1e-4)
+    finally:
+        len_dlg.destroy()
+        cleanup_dlg.close()

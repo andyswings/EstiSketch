@@ -6,6 +6,7 @@ lengths are displayed and how unit-less typed numbers are interpreted.
 
 from __future__ import annotations
 
+import math
 import re
 
 UNITS_FEET_INCHES = "feet_inches"
@@ -22,6 +23,8 @@ UNIT_SYSTEMS: tuple[str, ...] = (
 
 # Inches per metric unit (exact: 1 in == 25.4 mm).
 _INCHES_PER_METRIC: dict[str, float] = {"mm": 1 / 25.4, "cm": 1 / 2.54, "m": 100 / 2.54}
+FT_TO_M: float = 0.3048
+SQFT_TO_SQM: float = FT_TO_M * FT_TO_M
 # unit system -> (suffix, decimals shown)
 _METRIC_SYSTEMS: dict[str, tuple[str, int]] = {
     UNITS_METERS: ("m", 3),
@@ -50,9 +53,281 @@ def get_unit_system() -> str:
     return _active_unit_system
 
 
+def _resolve_unit_system(unit_system: str | None = None) -> str:
+    """Return ``unit_system`` (or the active system if None), validating it."""
+    system = _active_unit_system if unit_system is None else unit_system
+    if system not in UNIT_SYSTEMS:
+        raise ValueError(f"Unknown unit system: {system!r}")
+    return system
+
+
+def is_metric_system(unit_system: str | None = None) -> bool:
+    """Return True when the given (or active) unit system is metric.
+
+    Args:
+        unit_system: Optional unit system identifier from ``UNIT_SYSTEMS``.
+    """
+    return _resolve_unit_system(unit_system) in _METRIC_SYSTEMS
+
+
 def is_metric() -> bool:
     """Return True when the active unit system is metric."""
-    return _active_unit_system in _METRIC_SYSTEMS
+    return is_metric_system()
+
+
+def unit_suffix(unit_system: str | None = None) -> str:
+    """Return the short unit suffix (``'in'``, ``'m'``, ``'cm'``, or ``'mm'``).
+
+    Args:
+        unit_system: Optional unit system identifier from ``UNIT_SYSTEMS``.
+    """
+    system = _resolve_unit_system(unit_system)
+    if system in _METRIC_SYSTEMS:
+        return _METRIC_SYSTEMS[system][0]
+    return "in"
+
+
+def unit_label(unit_system: str | None = None) -> str:
+    """Return the display label for scalar lengths (``'inches'``, ``'m'``, ``'cm'``, ``'mm'``).
+
+    Args:
+        unit_system: Optional unit system identifier from ``UNIT_SYSTEMS``.
+    """
+    system = _resolve_unit_system(unit_system)
+    if system in _METRIC_SYSTEMS:
+        return _METRIC_SYSTEMS[system][0]
+    return "inches"
+
+
+def inches_to_unit(inches: float, unit_system: str | None = None) -> float:
+    """Convert an internal length in inches into the target unit system.
+
+    Args:
+        inches: Length in inches.
+        unit_system: Target unit system identifier; defaults to the active system.
+
+    Returns:
+        Length expressed in inches (imperial) or meters/centimeters/millimeters.
+    """
+    system = _resolve_unit_system(unit_system)
+    if system in _METRIC_SYSTEMS:
+        suffix = _METRIC_SYSTEMS[system][0]
+        return float(inches) / _INCHES_PER_METRIC[suffix]
+    return float(inches)
+
+
+def unit_to_inches(value: float, unit_system: str | None = None) -> float:
+    """Convert a scalar length in the given unit system back into inches.
+
+    Args:
+        value: Length in inches (imperial) or meters/centimeters/millimeters.
+        unit_system: Source unit system identifier; defaults to the active system.
+
+    Returns:
+        Equivalent length in inches.
+    """
+    system = _resolve_unit_system(unit_system)
+    if system in _METRIC_SYSTEMS:
+        suffix = _METRIC_SYSTEMS[system][0]
+        return float(value) * _INCHES_PER_METRIC[suffix]
+    return float(value)
+
+
+def major_unit_inches(unit_system: str | None = None) -> float:
+    """Return one major drafting unit in inches (12.0 in = 1 ft, or 1 m in metric).
+
+    Args:
+        unit_system: Optional unit system identifier from ``UNIT_SYSTEMS``.
+    """
+    if is_metric_system(unit_system):
+        return _INCHES_PER_METRIC["m"]
+    return 12.0
+
+
+def major_unit_name(unit_system: str | None = None) -> str:
+    """Return the singular name of the major drafting unit (``'foot'`` or ``'meter'``).
+
+    Args:
+        unit_system: Optional unit system identifier from ``UNIT_SYSTEMS``.
+    """
+    return "meter" if is_metric_system(unit_system) else "foot"
+
+
+def area_unit_label(unit_system: str | None = None) -> str:
+    """Return the architectural area unit suffix (``'m²'`` in metric, ``'sq ft'`` in imperial).
+
+    Args:
+        unit_system: Optional unit system identifier from ``UNIT_SYSTEMS``.
+    """
+    return "m²" if is_metric_system(unit_system) else "sq ft"
+
+
+def linear_unit_label(unit_system: str | None = None, *, imperial: str = "ft") -> str:
+    """Return the architectural summary linear unit suffix (``'m'`` in metric).
+
+    Args:
+        unit_system: Optional unit system identifier from ``UNIT_SYSTEMS``.
+        imperial: Suffix used in imperial mode (typically ``'ft'`` or ``'LF'``).
+    """
+    return "m" if is_metric_system(unit_system) else imperial
+
+
+def sqft_to_display_area(sqft: float, unit_system: str | None = None) -> float:
+    """Convert an area in square feet into square meters (metric) or square feet (imperial).
+
+    Args:
+        sqft: Area in square feet.
+        unit_system: Optional unit system identifier from ``UNIT_SYSTEMS``.
+    """
+    if is_metric_system(unit_system):
+        return float(sqft) * SQFT_TO_SQM
+    return float(sqft)
+
+
+def ft_to_display_linear(feet: float, unit_system: str | None = None) -> float:
+    """Convert a length in feet into meters (metric) or feet (imperial).
+
+    Args:
+        feet: Length in feet.
+        unit_system: Optional unit system identifier from ``UNIT_SYSTEMS``.
+    """
+    if is_metric_system(unit_system):
+        return float(feet) * FT_TO_M
+    return float(feet)
+
+
+def format_area_sqft(
+    sqft: float,
+    unit_system: str | None = None,
+    *,
+    decimals: int | None = None,
+) -> str:
+    """Format an area stored in square feet using the active or specified unit system.
+
+    Args:
+        sqft: Area in square feet.
+        unit_system: Optional unit system identifier from ``UNIT_SYSTEMS``.
+        decimals: Optional decimal precision override (defaults to 2 for metric, 1 for imperial).
+    """
+    metric = is_metric_system(unit_system)
+    d = (2 if metric else 1) if decimals is None else decimals
+    val = sqft_to_display_area(sqft, unit_system)
+    return f"{val:,.{d}f} {area_unit_label(unit_system)}"
+
+
+def format_linear_ft(
+    feet: float,
+    unit_system: str | None = None,
+    *,
+    imperial_suffix: str = "ft",
+    decimals: int | None = None,
+) -> str:
+    """Format a length stored in feet as ``ft``/``LF`` (imperial) or ``m`` (metric).
+
+    Args:
+        feet: Length in feet.
+        unit_system: Optional unit system identifier from ``UNIT_SYSTEMS``.
+        imperial_suffix: Suffix used in imperial mode (e.g. ``'ft'`` or ``'LF'``).
+        decimals: Optional decimal precision override (defaults to 2 for metric, 1 for imperial).
+    """
+    metric = is_metric_system(unit_system)
+    d = (2 if metric else 1) if decimals is None else decimals
+    val = ft_to_display_linear(feet, unit_system)
+    return f"{val:,.{d}f} {linear_unit_label(unit_system, imperial=imperial_suffix)}"
+
+
+def pitch_rise_to_degrees(rise: float, run: float = 12.0) -> float:
+    """Convert a roof pitch ``rise / run`` into slope angle in degrees.
+
+    Args:
+        rise: Vertical rise per ``run`` units (e.g. ``6.0`` in ``6/12``).
+        run: Horizontal run base (defaults to ``12.0``; non-positive falls back to ``12.0``).
+    """
+    effective_run = float(run) if float(run) > 0.0 else 12.0
+    return math.degrees(math.atan2(float(rise), effective_run))
+
+
+def degrees_to_pitch_rise(degrees: float, run: float = 12.0) -> float:
+    """Convert a roof slope angle in degrees back into ``rise`` over ``run``.
+
+    Args:
+        degrees: Slope angle in degrees (clamped to ``[0.0, 89.0]``).
+        run: Horizontal run base (defaults to ``12.0``; non-positive falls back to ``12.0``).
+    """
+    clamped = max(0.0, min(89.0, float(degrees)))
+    effective_run = float(run) if float(run) > 0.0 else 12.0
+    return effective_run * math.tan(math.radians(clamped))
+
+
+def format_pitch(
+    rise: float,
+    run: float = 12.0,
+    unit_system: str | None = None,
+) -> str:
+    """Format a roof pitch as ``rise/run`` (imperial) or degrees (metric).
+
+    Args:
+        rise: Vertical rise per ``run`` units.
+        run: Horizontal run base (defaults to ``12.0``).
+        unit_system: Optional unit system identifier from ``UNIT_SYSTEMS``.
+    """
+    if is_metric_system(unit_system):
+        return f"{pitch_rise_to_degrees(rise, run):.1f}°"
+    effective_run = float(run) if float(run) > 0.0 else 12.0
+    return f"{float(rise):g}/{effective_run:.0f}"
+
+
+def format_length_compact(
+    inches: float,
+    unit_system: str | None = None,
+    *,
+    imperial_decimals: int | None = None,
+) -> str:
+    """Format a compact dimension in inches using ``\"`` (imperial) or active metric unit.
+
+    Args:
+        inches: Length in inches.
+        unit_system: Optional unit system identifier from ``UNIT_SYSTEMS``.
+        imperial_decimals: Fixed decimal places in imperial mode; when ``None``,
+            trailing zeros up to 2 decimal places are stripped (e.g. ``6\"`` or ``5.5\"``).
+    """
+    system = _resolve_unit_system(unit_system)
+    if is_metric_system(system):
+        return format_metric(inches, system)
+    if imperial_decimals is not None:
+        return f'{float(inches):.{imperial_decimals}f}"'
+    rounded = round(float(inches), 2)
+    if abs(rounded - round(rounded)) < 1e-3:
+        return f'{int(round(rounded))}"'
+    return f'{rounded:g}"'
+
+
+def metric_spin_step_digits(base_step_in: float, unit_system: str) -> tuple[float, int]:
+    """Return ``(step_display, digits)`` for a metric spinbutton given its imperial step.
+
+    Args:
+        base_step_in: Nominal step increment in inches.
+        unit_system: Target metric unit system identifier.
+    """
+    if unit_system == UNITS_MILLIMETERS:
+        if base_step_in >= 1.0:
+            return (10.0, 0)
+        if base_step_in >= 0.5:
+            return (5.0, 0)
+        return (1.0, 1)
+    if unit_system == UNITS_CENTIMETERS:
+        if base_step_in >= 1.0:
+            return (1.0, 1)
+        if base_step_in >= 0.5:
+            return (0.5, 1)
+        return (0.5, 2)
+    if unit_system == UNITS_METERS:
+        if base_step_in >= 1.0:
+            return (0.05, 3)
+        if base_step_in >= 0.5:
+            return (0.01, 3)
+        return (0.005, 3)
+    return (float(base_step_in), 2)
 
 
 def format_metric(inches: float, unit_system: str | None = None) -> str:

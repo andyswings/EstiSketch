@@ -2,21 +2,46 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 import json
 import math
 from types import SimpleNamespace
 
 import cairo
+import gi
 
-from EstiSketch import config
-from EstiSketch.Canvas.canvas_draw import CanvasDrawMixin
-from EstiSketch.Canvas.canvas_state import CanvasStateMixin
-from EstiSketch.settings_schema import (
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gtk  # noqa: E402
+import pytest  # noqa: E402
+
+from EstiSketch import config  # noqa: E402
+from EstiSketch.Canvas.canvas_draw import CanvasDrawMixin  # noqa: E402
+from EstiSketch.Canvas.canvas_state import CanvasStateMixin  # noqa: E402
+from EstiSketch.Dialogs.length_input_dialog import NearFootConfirmDialog  # noqa: E402
+from EstiSketch.Dialogs.settings_ui import create_settings_dialog  # noqa: E402
+from EstiSketch.measurement_utils import (  # noqa: E402
+    UNIT_SYSTEMS,
+    get_unit_system,
+    set_unit_system,
+)
+from EstiSketch.settings_schema import (  # noqa: E402
     SETTINGS_PAGES,
     all_exposed_setting_keys,
+    format_field_choices,
+    format_field_label,
+    format_field_tooltip,
+    iter_setting_fields,
+    length_spin_spec,
     normalize_settings,
 )
-from EstiSketch.snapping_manager import SnappingManager, build_allowed_angles
+from EstiSketch.snapping_manager import SnappingManager, build_allowed_angles  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _reset_units_fixture() -> Iterator[None]:
+    set_unit_system("feet_inches")
+    yield
+    set_unit_system("feet_inches")
 
 
 def test_settings_schema_keys_exist_and_dead_keys_excluded() -> None:
@@ -196,3 +221,166 @@ def test_show_rulers_and_measurement_hints_toggles() -> None:
     canvas_off.on_draw(None, cr, 200, 200)
     assert canvas_off.rulers_drawn == 0
     assert canvas_off.hints_drawn == 0
+
+
+def test_length_fields_classification_and_metric_formatting() -> None:
+    expected_length_keys = {
+        "SNAP_THRESHOLD",
+        "WALL_JOIN_TOLERANCE",
+        "JOINT_SNAP_TOLERANCE",
+        "WALL_LENGTH_SNAP_INCREMENT",
+        "WALL_NEAR_FOOT_TOLERANCE",
+        "DEFAULT_WALL_HEIGHT",
+        "DEFAULT_WALL_WIDTH",
+        "DEFAULT_LEVEL_HEIGHT",
+        "DEFAULT_DOOR_WIDTH",
+        "DEFAULT_DOOR_HEIGHT",
+        "DEFAULT_WINDOW_WIDTH",
+        "DEFAULT_WINDOW_HEIGHT",
+    }
+    fields_by_key = {field.key: field for field in iter_setting_fields()}
+    actual_length_keys = {key for key, field in fields_by_key.items() if field.is_length}
+    assert actual_length_keys == expected_length_keys
+
+    for non_length_key in (
+        "PIXELS_PER_INCH",
+        "GRID_SPACING",
+        "DEFAULT_ZOOM_LEVEL",
+        "SNAP_TO_ANGLE_INCREMENT",
+    ):
+        assert fields_by_key[non_length_key].is_length is False
+
+    for unit_sys in UNIT_SYSTEMS:
+        for key in expected_length_keys | {"WALL_NEAR_FOOT_BEHAVIOR"}:
+            field = fields_by_key[key]
+            label = format_field_label(field, unit_sys)
+            tooltip = format_field_tooltip(field, unit_sys)
+            choices = format_field_choices(field, unit_sys)
+            if unit_sys != "feet_inches":
+                assert "inch" not in label.lower(), f"{key} label leaked inches: {label}"
+                assert "foot" not in label.lower(), f"{key} label leaked foot: {label}"
+                assert "inch" not in tooltip.lower(), f"{key} tooltip leaked inches: {tooltip}"
+                assert "foot" not in tooltip.lower(), f"{key} tooltip leaked foot: {tooltip}"
+                for _cid, choice_lbl in choices:
+                    assert "foot" not in choice_lbl.lower()
+
+        lo_mm, hi_mm, step_mm, digits_mm = length_spin_spec(
+            fields_by_key["DEFAULT_WALL_HEIGHT"], unit_sys
+        )
+        assert hi_mm > lo_mm
+        assert step_mm > 0.0
+        assert digits_mm >= 0
+
+
+def _collect_dialog_controls(
+    root: Gtk.Widget,
+) -> dict[str, tuple[Gtk.Label, Gtk.Widget]]:
+    """Map setting labels in ``Gtk.Grid`` rows to ``(label_widget, input_widget)``."""
+    found: dict[str, tuple[Gtk.Label, Gtk.Widget]] = {}
+
+    def _walk(node: Gtk.Widget) -> None:
+        if isinstance(node, Gtk.Grid):
+            row = 0
+            while True:
+                lbl_w = node.get_child_at(0, row)
+                val_w = node.get_child_at(1, row)
+                if lbl_w is None or val_w is None:
+                    break
+                if isinstance(lbl_w, Gtk.Label):
+                    found[lbl_w.get_label()] = (lbl_w, val_w)
+                row += 1
+        child = node.get_first_child()
+        while child is not None:
+            _walk(child)
+            child = child.get_next_sibling()
+
+    _walk(root)
+    return found
+
+
+def test_settings_dialog_opens_in_metric_without_rounding_drift() -> None:
+    cfg = SimpleNamespace(**config.DEFAULT_SETTINGS)
+    cfg.UNITS = "millimeters"
+    cfg.DEFAULT_WALL_HEIGHT = 96.0
+    set_unit_system("millimeters")
+    canvas = SimpleNamespace()
+    dlg = create_settings_dialog(None, cfg, canvas)
+    try:
+        controls = _collect_dialog_controls(dlg)
+        assert "Default wall height (mm)" in controls
+        assert "Near-meter tolerance (mm)" in controls
+        assert "Near-meter length fix" in controls
+
+        _lbl, wall_spin = controls["Default wall height (mm)"]
+        assert isinstance(wall_spin, Gtk.SpinButton)
+        assert wall_spin.get_value() == pytest.approx(96.0 * 25.4, abs=1.0)
+
+        _nf_lbl, nf_combo = controls["Near-meter length fix"]
+        assert isinstance(nf_combo, Gtk.ComboBoxText)
+        assert nf_combo.get_active_text() == "Auto-Snap to Nearest Meter"
+
+        dlg.response(Gtk.ResponseType.OK)
+        assert cfg.DEFAULT_WALL_HEIGHT == 96.0
+    finally:
+        dlg.destroy()
+
+
+def test_settings_dialog_live_unit_switch_and_edit() -> None:
+    cfg = SimpleNamespace(**config.DEFAULT_SETTINGS)
+    cfg.UNITS = "feet_inches"
+    cfg.DEFAULT_WALL_HEIGHT = 96.0
+    canvas = SimpleNamespace()
+    dlg = create_settings_dialog(None, cfg, canvas)
+    try:
+        controls = _collect_dialog_controls(dlg)
+        _units_lbl, units_combo = controls["Measurement units"]
+        assert isinstance(units_combo, Gtk.ComboBoxText)
+        units_combo.set_active_id("millimeters")
+
+        controls = _collect_dialog_controls(dlg)
+        assert "Default wall height (mm)" in controls
+        _lbl, wall_spin = controls["Default wall height (mm)"]
+        assert isinstance(wall_spin, Gtk.SpinButton)
+        wall_spin.set_value(2500.0)
+
+        dlg.response(Gtk.ResponseType.OK)
+        assert cfg.UNITS == "millimeters"
+        assert get_unit_system() == "millimeters"
+        assert cfg.DEFAULT_WALL_HEIGHT == pytest.approx(2500.0 / 25.4, rel=1e-4)
+    finally:
+        dlg.destroy()
+
+
+def test_settings_dialog_cancel_preserves_units() -> None:
+    cfg = SimpleNamespace(**config.DEFAULT_SETTINGS)
+    cfg.UNITS = "feet_inches"
+    set_unit_system("feet_inches")
+    canvas = SimpleNamespace()
+    dlg = create_settings_dialog(None, cfg, canvas)
+    try:
+        controls = _collect_dialog_controls(dlg)
+        _units_lbl, units_combo = controls["Measurement units"]
+        assert isinstance(units_combo, Gtk.ComboBoxText)
+        units_combo.set_active_id("millimeters")
+        dlg.response(Gtk.ResponseType.CANCEL)
+
+        assert cfg.UNITS == "feet_inches"
+        assert get_unit_system() == "feet_inches"
+    finally:
+        dlg.destroy()
+
+
+def test_near_foot_confirm_dialog_title_respects_unit_system() -> None:
+    set_unit_system("feet_inches")
+    imp_dlg = NearFootConfirmDialog(None, drawn_str="9' 11.8\"", target_str="10' 0.0\"")
+    try:
+        assert imp_dlg.get_title() == "Snap Wall to Nearest Foot?"
+    finally:
+        imp_dlg.destroy()
+
+    set_unit_system("millimeters")
+    met_dlg = NearFootConfirmDialog(None, drawn_str="2990 mm", target_str="3000 mm")
+    try:
+        assert met_dlg.get_title() == "Snap Wall to Nearest Meter?"
+    finally:
+        met_dlg.destroy()

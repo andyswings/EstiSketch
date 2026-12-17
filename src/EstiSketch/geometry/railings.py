@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from typing import Iterable, Protocol, Sequence
 
+from ..measurement_utils import format_metric, is_metric
+
 Point = tuple[float, float]
 
 
@@ -252,7 +254,10 @@ def format_railing_callout(railing: RailingLike) -> str:
     if custom:
         return custom
     h = float(getattr(railing, "height", 36.0) or 36.0)
-    h_str = f'{h:.0f}"' if abs(h - round(h)) < 0.05 else f'{h:.1f}"'
+    if is_metric():
+        h_str = format_metric(h)
+    else:
+        h_str = f'{h:.0f}"' if abs(h - round(h)) < 0.05 else f'{h:.1f}"'
     mat = str(getattr(railing, "material", "wood") or "wood").lower()
     mat_tag = _RAILING_MAT_TAGS.get(mat, mat.upper())
     style = str(getattr(railing, "style", "baluster") or "baluster").lower()

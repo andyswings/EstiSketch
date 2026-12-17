@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 import math
 from typing import Any, Literal
 
+from ..measurement_utils import format_length_compact
+
 Point = tuple[float, float]
 Opening = tuple[Any, Any, float]
 
@@ -433,7 +435,10 @@ def analyze_wall_topology(
                             location=mid,
                             wall_ids=(_wall_id(w),),
                             measure_in=length,
-                            description=f"Zero/short wall stub ({length:.2f}\")",
+                            description=(
+                                f"Zero/short wall stub "
+                                f"({format_length_compact(length, imperial_decimals=2)})"
+                            ),
                         )
                     )
                 continue
@@ -467,7 +472,10 @@ def analyze_wall_topology(
                                 location=loc,
                                 wall_ids=(_wall_id(wa), _wall_id(wb)),
                                 measure_in=ov,
-                                description=f"Overlapping collinear walls ({ov:.2f}\" overlap)",
+                                description=(
+                                    f"Overlapping collinear walls "
+                                    f"({format_length_compact(ov, imperial_decimals=2)} overlap)"
+                                ),
                             )
                         )
                 elif is_contiguous and opts.merge_contiguous:
@@ -519,7 +527,10 @@ def analyze_wall_topology(
                                 location=mid,
                                 wall_ids=(_wall_id(wa), _wall_id(wb)),
                                 measure_in=d,
-                                description=f"Near-miss endpoint gap ({d:.2f}\")",
+                                description=(
+                                    f"Near-miss endpoint gap "
+                                    f"({format_length_compact(d, imperial_decimals=2)})"
+                                ),
                             )
                         )
 
@@ -547,7 +558,10 @@ def analyze_wall_topology(
                                 location=proj_pt,
                                 wall_ids=(_wall_id(w), _wall_id(host)),
                                 measure_in=measure,
-                                description=f"Near-miss T-junction gap ({measure:.2f}\")",
+                                description=(
+                                    f"Near-miss T-junction gap "
+                                    f"({format_length_compact(measure, imperial_decimals=2)})"
+                                ),
                             )
                         )
 
@@ -577,7 +591,10 @@ def _remove_degenerate_stubs(
                 else:
                     removed_walls.add(id(w))
                     report.degenerate_removed += 1
-                    report.details.append(f"Removed degenerate stub {_wall_id(w)} ({length:.2f}\")")
+                    report.details.append(
+                        f"Removed degenerate stub {_wall_id(w)} "
+                        f"({format_length_compact(length, imperial_decimals=2)})"
+                    )
             else:
                 kept.append(w)
         wall_set[:] = kept
@@ -664,7 +681,8 @@ def _heal_endpoint_gaps_pass(
             healed_eps.add((id(wb), b_end))
             report.endpoint_gaps_healed += 1
             report.details.append(
-                f"Healed {d:.2f}\" endpoint gap between {_wall_id(wa)} and {_wall_id(wb)}"
+                f"Healed {format_length_compact(d, imperial_decimals=2)} "
+                f"endpoint gap between {_wall_id(wa)} and {_wall_id(wb)}"
             )
     return healed_eps
 
@@ -711,7 +729,8 @@ def _heal_t_junctions_pass(
                 healed_eps.add((id(w), is_end))
                 report.t_junctions_healed += 1
                 report.details.append(
-                    f"Healed {measure:.2f}\" T-junction gap on {_wall_id(w)} onto {_wall_id(host)}"
+                    f"Healed {format_length_compact(measure, imperial_decimals=2)} "
+                    f"T-junction gap on {_wall_id(w)} onto {_wall_id(host)}"
                 )
 
 

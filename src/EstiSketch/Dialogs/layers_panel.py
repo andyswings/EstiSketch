@@ -11,6 +11,7 @@ Provides UI for:
 
 from gi.repository import Gtk, GObject, Pango, GLib
 
+from ..measurement_utils import format_area_sqft, format_metric, is_metric
 from ..models.building_units import assign_unit, unit_id_of
 
 
@@ -1447,19 +1448,25 @@ class LayersPanel(Gtk.Box):
             from ..geometry.room_holes import polygon_area
             lbl = getattr(obj, 'display_label', '') or 'Floor Opening'
             area_sqft = polygon_area(getattr(obj, 'points', []) or []) / 144.0
-            return f"Opening - {lbl} ({area_sqft:.1f} sq ft)"
+            return f"Opening - {lbl} ({format_area_sqft(area_sqft)})"
 
         elif type_name == "fixture":
             from ..fixtures_catalog import get_fixture_spec
             spec = get_fixture_spec(getattr(obj, 'symbol_type', 'base_cabinet'))
-            w = round(getattr(obj, 'width', 0))
-            d = round(getattr(obj, 'depth', 0))
-            return f"{spec['label']} - {w}\"×{d}\""
+            w = float(getattr(obj, 'width', 0) or 0)
+            d = float(getattr(obj, 'depth', 0) or 0)
+            if is_metric():
+                return f"{spec['label']} - {format_metric(w)}×{format_metric(d)}"
+            return f"{spec['label']} - {round(w)}\"×{round(d)}\""
 
         elif type_name == "column":
             shape = getattr(obj, "shape", "square")
             w = float(getattr(obj, "width", 5.5))
             d = float(getattr(obj, "depth", 5.5))
+            if is_metric():
+                if shape == "round":
+                    return f"Column (Round {format_metric(w)}Ø)"
+                return f"Column ({shape.title()} {format_metric(w)}×{format_metric(d)})"
             if shape == "round":
                 return f'Column (Round {w:.1f}"Ø)'
             return f'Column ({shape.title()} {w:.1f}"×{d:.1f}")'
@@ -1478,11 +1485,15 @@ class LayersPanel(Gtk.Box):
         elif type_name == "door":
             width = getattr(obj, 'width', 36)
             height = getattr(obj, 'height', 80)
+            if is_metric():
+                return f"Door - {format_metric(width)}×{format_metric(height)}"
             return f"Door - {int(width)}\"×{int(height)}\""
 
         elif type_name == "window":
             width = getattr(obj, 'width', 36)
             height = getattr(obj, 'height', 48)
+            if is_metric():
+                return f"Window - {format_metric(width)}×{format_metric(height)}"
             return f"Window - {int(width)}\"×{int(height)}\""
 
         elif type_name == "circle":

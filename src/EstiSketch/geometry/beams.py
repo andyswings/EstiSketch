@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from typing import Iterable, Protocol
 
+from ..measurement_utils import format_length_compact
+
 Point = tuple[float, float]
 
 
@@ -183,11 +185,8 @@ def snap_beam_endpoint_to_supports(
 
 
 def _fmt_dim(value_in: float) -> str:
-    """Format a compact inch dimension removing trailing zeroes."""
-    rounded = round(float(value_in), 2)
-    if abs(rounded - round(rounded)) < 1e-3:
-        return f'{int(round(rounded))}"'
-    return f'{rounded:g}"'
+    """Format a compact dimension using ``\"`` (imperial) or the active metric unit."""
+    return format_length_compact(value_in)
 
 
 def format_beam_callout(beam: BeamLike) -> str:

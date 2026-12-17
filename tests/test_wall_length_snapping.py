@@ -9,11 +9,12 @@ import pytest  # noqa: E402
 from EstiSketch import config  # noqa: E402
 from EstiSketch.Canvas.canvas_area import CanvasArea  # noqa: E402
 from EstiSketch.components import Wall  # noqa: E402
-from EstiSketch.measurement_utils import MeasurementConverter  # noqa: E402
+from EstiSketch.measurement_utils import MeasurementConverter, set_unit_system  # noqa: E402
 
 
 @pytest.fixture
 def canvas(monkeypatch):
+    set_unit_system("feet_inches")
     cfg = SimpleNamespace(**config.load_config())
     cfg.WALL_LENGTH_SNAP_INCREMENT = 0.25
     cfg.WALL_NEAR_FOOT_TOLERANCE = 0.5
@@ -24,7 +25,10 @@ def canvas(monkeypatch):
     c.offset_y = 0.0
     c.snap_manager.snap_enabled = True
     c.set_tool_mode("draw_walls")
-    return c
+    try:
+        yield c
+    finally:
+        set_unit_system("feet_inches")
 
 
 def _dev(canvas, model_x, model_y):
@@ -318,3 +322,40 @@ def test_single_wall_endpoint_drag_stays_90_degrees_to_target_wall(canvas):
     canvas.on_drag_update(None, 3.0 * T, -8.5 * T)
     assert vert.end == pytest.approx((80.0, 0.0))
     assert canvas.snap_type == "wall_centerline"
+
+
+def test_metric_near_meter_snapping_and_selected_wall_snap(canvas):
+    """In metric mode, near-major-unit snapping targets whole meters (1000 mm), not feet."""
+    set_unit_system("millimeters")
+    canvas.config.WALL_NEAR_FOOT_BEHAVIOR = "auto"
+    canvas.config.WALL_NEAR_FOOT_TOLERANCE = 0.5  # 12.7 mm
+    canvas.config.WALL_LENGTH_SNAP_INCREMENT = 0.0
+
+    # 2990 mm (~117.717") is within 10 mm (< 12.7 mm) of 3000 mm (3 m) -> snaps to 3000 mm
+    len_2990_in = 2990.0 / 25.4
+    len_3000_in = 3000.0 / 25.4
+    (qx, _qy), final_len, info = canvas.snap_manager.quantize_wall_length(
+        0.0, 0.0, len_2990_in, 0.0, apply_near_foot_auto=True
+    )
+    assert qx == pytest.approx(len_3000_in)
+    assert final_len == pytest.approx(len_3000_in)
+    assert info is not None
+    assert info["nearest_foot"] == pytest.approx(len_3000_in)
+    assert info["auto_applied"] is True
+
+    # 300 mm (~11.811") is near 1 ft (304.8 mm) but < 1 m -> must NOT snap to 1 ft in metric mode
+    len_300_in = 300.0 / 25.4
+    (qx2, _qy2), final_len2, info2 = canvas.snap_manager.quantize_wall_length(
+        0.0, 0.0, len_300_in, 0.0, apply_near_foot_auto=True
+    )
+    assert qx2 == pytest.approx(len_300_in)
+    assert final_len2 == pytest.approx(len_300_in)
+    assert info2 is None
+
+    # Context-menu snap action also snaps to nearest whole meter (3990 mm -> 4000 mm)
+    w = Wall((0.0, 0.0), (3990.0 / 25.4, 0.0), 5.5, 96.0, identifier="wall-m")
+    canvas.wall_sets = [[w]]
+    canvas.selected_items = [{"type": "wall", "object": w}]
+    count = canvas.snap_selected_walls_to_nearest_foot()
+    assert count == 1
+    assert w.end == pytest.approx((4000.0 / 25.4, 0.0))

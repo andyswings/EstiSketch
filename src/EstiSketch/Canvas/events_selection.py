@@ -2,6 +2,7 @@ import math
 from typing import Any, List, Dict, Tuple, Optional
 from gi.repository import Gtk, Gdk
 from ..components import is_layer_on_ground_floor
+from ..measurement_utils import is_metric, major_unit_inches
 from .door_window_renderer import get_point_on_wall, get_wall_direction
 
 
@@ -3629,18 +3630,24 @@ class CanvasSelectionMixin:
                     "clicked", lambda btn: self.merge_selected_walls(parent_popover))
                 box.append(merge_button)
 
-        # Snap Length to Nearest Foot button (when any selected wall is not already a whole foot)
+        # Snap Length to Nearest Foot/Meter button (when not already an exact major unit)
         if len(selected_walls) > 0 and hasattr(self, "snap_selected_walls_to_nearest_foot"):
-            any_non_whole_foot = False
+            major_step = major_unit_inches()
+            any_non_whole_major = False
             for w_item in selected_walls:
                 w_obj = w_item["object"]
                 w_len = math.hypot(w_obj.end[0] - w_obj.start[0], w_obj.end[1] - w_obj.start[1])
-                nearest_ft = max(12.0, round(w_len / 12.0) * 12.0)
-                if abs(w_len - nearest_ft) > 1e-4:
-                    any_non_whole_foot = True
+                nearest_major = max(major_step, round(w_len / major_step) * major_step)
+                if abs(w_len - nearest_major) > 1e-4:
+                    any_non_whole_major = True
                     break
-            if any_non_whole_foot:
-                snap_ft_button = Gtk.Button(label="Snap Length to Nearest Foot")
+            if any_non_whole_major:
+                btn_label = (
+                    "Snap Length to Nearest Meter"
+                    if is_metric()
+                    else "Snap Length to Nearest Foot"
+                )
+                snap_ft_button = Gtk.Button(label=btn_label)
                 snap_ft_button.connect(
                     "clicked", lambda btn: self.snap_selected_walls_to_nearest_foot(parent_popover))
                 box.append(snap_ft_button)
@@ -4978,7 +4985,12 @@ class CanvasSelectionMixin:
 
     def _format_selectable_item_label(self, item: Dict[str, Any]) -> str:
         """Return a concise human-readable label for a candidate in the Select Object menu."""
-        from ..measurement_utils import MeasurementConverter
+        from ..measurement_utils import (
+            MeasurementConverter,
+            format_metric,
+            format_pitch,
+            is_metric,
+        )
         itype = item.get("type", "")
         obj = item.get("object")
         prefix = "\u2713 " if self._selection_contains_item(item) else ""
@@ -4988,21 +5000,29 @@ class CanvasSelectionMixin:
             cname = getattr(door, "custom_name", "") or ""
             dtype = getattr(door, "door_type", "door") or "door"
             w = float(getattr(door, "width", 36.0) or 36.0)
-            label = f"Door: {cname}" if cname else f'Door ({dtype}, {w:.0f}")'
+            w_txt = format_metric(w) if is_metric() else f'{w:.0f}"'
+            label = f"Door: {cname}" if cname else f"Door ({dtype}, {w_txt})"
         elif itype == "window" and isinstance(obj, tuple) and len(obj) == 3:
             win = obj[1]
             cname = getattr(win, "custom_name", "") or ""
             wtype = getattr(win, "window_type", "window") or "window"
             w = float(getattr(win, "width", 36.0) or 36.0)
             h = float(getattr(win, "height", 48.0) or 48.0)
-            label = f"Window: {cname}" if cname else f'Window ({wtype}, {w:.0f}"\u00d7{h:.0f}")'
+            dim_txt = (
+                f"{format_metric(w)}\u00d7{format_metric(h)}"
+                if is_metric()
+                else f'{w:.0f}"\u00d7{h:.0f}"'
+            )
+            label = f"Window: {cname}" if cname else f"Window ({wtype}, {dim_txt})"
         elif itype == "fixture":
             name = getattr(obj, "custom_name", "") or getattr(obj, "name", "") or getattr(obj, "symbol_type", "Fixture")
             label = f"Fixture: {name}"
         elif itype == "column":
             cname = getattr(obj, "custom_name", "") or ""
             shape = getattr(obj, "shape", "square") or "square"
-            label = f"Column: {cname}" if cname else f'Column ({shape}, {float(getattr(obj, "width", 5.5)):.1f}")'
+            col_w = float(getattr(obj, "width", 5.5) or 5.5)
+            w_txt = format_metric(col_w) if is_metric() else f'{col_w:.1f}"'
+            label = f"Column: {cname}" if cname else f"Column ({shape}, {w_txt})"
         elif itype == "beam":
             from ..geometry.beams import format_beam_callout
             label = f"Beam: {format_beam_callout(obj)}"
@@ -5032,9 +5052,13 @@ class CanvasSelectionMixin:
             style = getattr(obj, "style", "solid") or "solid"
             label = f"Polyline ({style}, {MeasurementConverter.format_measurement(length)})"
         elif itype == "circle":
-            label = f'Circle (r={float(getattr(obj, "radius", 0.0)):.1f}")'
+            r_val = float(getattr(obj, "radius", 0.0) or 0.0)
+            r_txt = format_metric(r_val) if is_metric() else f'{r_val:.1f}"'
+            label = f"Circle (r={r_txt})"
         elif itype == "arc":
-            label = f'Arc (r={float(getattr(obj, "radius", 0.0)):.1f}")'
+            r_val = float(getattr(obj, "radius", 0.0) or 0.0)
+            r_txt = format_metric(r_val) if is_metric() else f'{r_val:.1f}"'
+            label = f"Arc (r={r_txt})"
         elif itype == "wall":
             cname = getattr(obj, "custom_name", "") or ""
             length = math.hypot(obj.end[0] - obj.start[0], obj.end[1] - obj.start[1])
@@ -5062,7 +5086,9 @@ class CanvasSelectionMixin:
         elif itype == "roof":
             rtype = getattr(obj, "roof_type", "roof") or "roof"
             pitch = float(getattr(obj, "pitch_rise", 6.0) or 6.0)
-            label = f"Roof ({rtype}, {pitch:.0f}/12)"
+            pitch_run = float(getattr(obj, "pitch_run", 12.0) or 12.0)
+            pitch_txt = format_pitch(pitch, pitch_run) if is_metric() else f"{pitch:.0f}/12"
+            label = f"Roof ({rtype}, {pitch_txt})"
         else:
             label = str(itype).replace("_", " ").title()
         return f"{prefix}{label}"

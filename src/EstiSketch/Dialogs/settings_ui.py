@@ -11,13 +11,23 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from .. import config as app_config  # noqa: E402
-from ..measurement_utils import set_unit_system  # noqa: E402
+from ..measurement_utils import (  # noqa: E402
+    UNITS_FEET_INCHES,
+    UNIT_SYSTEMS,
+    inches_to_unit,
+    set_unit_system,
+    unit_to_inches,
+)
 from ..settings_schema import (  # noqa: E402
     SETTINGS_PAGES,
     SettingField,
     SettingGroup,
     coerce_setting_value,
+    format_field_choices,
+    format_field_label,
+    format_field_tooltip,
     iter_setting_fields,
+    length_spin_spec,
 )
 
 _SettingGetter = Callable[[], object]
@@ -28,9 +38,74 @@ def _build_field_control(
     dialog: Gtk.Dialog,
     field: SettingField,
     current_value: object,
+    unit_system: str = UNITS_FEET_INCHES,
+    unit_refreshers: list[Callable[[str], None]] | None = None,
 ) -> tuple[Gtk.Widget, _SettingGetter, _SettingSetter, Gtk.Widget]:
     """Create the GTK4 input widget, getter/setter, and sensitivity target for ``field``."""
     if field.kind in ("int", "float"):
+        if field.is_length:
+            min_in = 0.0 if field.min_value is None else float(field.min_value)
+            canonical_inches = [float(coerce_setting_value(field, current_value, min_in))]
+            dirty = [False]
+            updating = [False]
+            current_unit = [unit_system]
+
+            lo, hi, step, digits = length_spin_spec(field, unit_system)
+            adj = Gtk.Adjustment(
+                value=inches_to_unit(canonical_inches[0], unit_system),
+                lower=lo,
+                upper=hi,
+                step_increment=step,
+                page_increment=step * 5.0,
+                page_size=0.0,
+            )
+            spin = Gtk.SpinButton(
+                adjustment=adj,
+                climb_rate=step,
+                digits=digits,
+            )
+            spin.set_numeric(True)
+            spin.set_width_chars(8)
+            spin.set_halign(Gtk.Align.END)
+
+            def _on_spin_value_changed(_spin: Gtk.SpinButton) -> None:
+                if not updating[0]:
+                    dirty[0] = True
+
+            spin.connect("value-changed", _on_spin_value_changed)
+
+            def _refresh_length_spin(new_unit: str) -> None:
+                if dirty[0]:
+                    canonical_inches[0] = unit_to_inches(spin.get_value(), current_unit[0])
+                new_lo, new_hi, new_step, new_digits = length_spin_spec(field, new_unit)
+                display_val = inches_to_unit(canonical_inches[0], new_unit)
+                updating[0] = True
+                try:
+                    spin.set_digits(new_digits)
+                    spin.set_climb_rate(new_step)
+                    adj.configure(display_val, new_lo, new_hi, new_step, new_step * 5.0, 0.0)
+                    current_unit[0] = new_unit
+                finally:
+                    updating[0] = False
+
+            if unit_refreshers is not None:
+                unit_refreshers.append(_refresh_length_spin)
+
+            def _get_len() -> int | float:
+                inches_val = (
+                    unit_to_inches(spin.get_value(), current_unit[0])
+                    if dirty[0]
+                    else canonical_inches[0]
+                )
+                return int(round(inches_val)) if field.kind == "int" else float(inches_val)
+
+            def _set_len(val: object) -> None:
+                canonical_inches[0] = float(coerce_setting_value(field, val, min_in))
+                dirty[0] = False
+                _refresh_length_spin(current_unit[0])
+
+            return spin, _get_len, _set_len, spin
+
         min_v = 0.0 if field.min_value is None else float(field.min_value)
         max_v = 10000.0 if field.max_value is None else float(field.max_value)
         step = float(field.step or 1.0)
@@ -69,26 +144,32 @@ def _build_field_control(
 
     if field.kind == "choice":
         combo = Gtk.ComboBoxText()
-        for choice_id, choice_label in field.choices:
+        choices = format_field_choices(field, unit_system)
+        for choice_id, choice_label in choices:
             combo.append(choice_id, choice_label)
-        coerced = str(
-            coerce_setting_value(
-                field,
-                current_value,
-                field.choices[0][0] if field.choices else "",
-            )
-        )
+        fallback = choices[0][0] if choices else ""
+        coerced = str(coerce_setting_value(field, current_value, fallback))
         combo.set_active_id(coerced)
         combo.set_halign(Gtk.Align.END)
+
+        if field.key == "WALL_NEAR_FOOT_BEHAVIOR" and unit_refreshers is not None:
+            def _refresh_choice(new_unit: str) -> None:
+                active_id = combo.get_active_id()
+                combo.remove_all()
+                new_choices = format_field_choices(field, new_unit)
+                for cid, clabel in new_choices:
+                    combo.append(cid, clabel)
+                combo.set_active_id(active_id if active_id is not None else fallback)
+
+            unit_refreshers.append(_refresh_choice)
 
         def _get() -> str:
             active_id = combo.get_active_id()
             if active_id is not None:
                 return str(active_id)
-            return field.choices[0][0] if field.choices else ""
+            return fallback
 
         def _set(val: object) -> None:
-            fallback = field.choices[0][0] if field.choices else ""
             combo.set_active_id(str(coerce_setting_value(field, val, fallback)))
 
         return combo, _get, _set, combo
@@ -157,6 +238,8 @@ def _create_group_widget(
     widgets_by_key: dict[str, Gtk.Widget],
     labels_by_key: dict[str, Gtk.Label],
     defaults: dict[str, object] | None = None,
+    unit_system: str = UNITS_FEET_INCHES,
+    unit_refreshers: list[Callable[[str], None]] | None = None,
 ) -> Gtk.Box:
     """Build a titled settings section card/grid for one ``SettingGroup``."""
     section_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -180,21 +263,44 @@ def _create_group_widget(
 
     resolved_defaults = defaults if defaults is not None else app_config.DEFAULT_SETTINGS
     for row_idx, field in enumerate(group.fields):
-        lbl = Gtk.Label(label=field.label)
+        lbl = Gtk.Label(label=format_field_label(field, unit_system))
         lbl.set_xalign(0.0)
         lbl.set_hexpand(True)
         lbl.set_wrap(True)
-        if field.tooltip:
-            lbl.set_tooltip_text(field.tooltip)
+        tooltip = format_field_tooltip(field, unit_system)
+        if tooltip:
+            lbl.set_tooltip_text(tooltip)
         grid.attach(lbl, 0, row_idx, 1, 1)
 
         current = getattr(config_constants, field.key, resolved_defaults.get(field.key))
         widget, getter, setter, sensitive_target = _build_field_control(
-            dialog, field, current
+            dialog,
+            field,
+            current,
+            unit_system=unit_system,
+            unit_refreshers=unit_refreshers,
         )
-        if field.tooltip:
-            widget.set_tooltip_text(field.tooltip)
+        if tooltip:
+            widget.set_tooltip_text(tooltip)
         grid.attach(widget, 1, row_idx, 1, 1)
+
+        if unit_refreshers is not None and (
+            field.is_length or field.key == "WALL_NEAR_FOOT_BEHAVIOR"
+        ):
+            def _make_label_refresher(
+                target_field: SettingField,
+                target_lbl: Gtk.Label,
+                target_widget: Gtk.Widget,
+            ) -> Callable[[str], None]:
+                def _refresh_label(new_unit: str) -> None:
+                    target_lbl.set_label(format_field_label(target_field, new_unit))
+                    new_tip = format_field_tooltip(target_field, new_unit)
+                    target_lbl.set_tooltip_text(new_tip or None)
+                    target_widget.set_tooltip_text(new_tip or None)
+
+                return _refresh_label
+
+            unit_refreshers.append(_make_label_refresher(field, lbl, widget))
 
         getters[field.key] = getter
         setters[field.key] = setter
@@ -277,6 +383,10 @@ def create_settings_dialog(
     if extra_defaults:
         defaults.update(extra_defaults)
 
+    raw_units = str(getattr(config_constants, "UNITS", defaults.get("UNITS", UNITS_FEET_INCHES)))
+    initial_units = raw_units if raw_units in UNIT_SYSTEMS else UNITS_FEET_INCHES
+    unit_refreshers: list[Callable[[str], None]] = []
+
     all_fields: list[SettingField] = list(iter_setting_fields())
 
     def _add_page(page_id: str, title: str) -> Gtk.Box:
@@ -311,6 +421,8 @@ def create_settings_dialog(
                     widgets_by_key,
                     labels_by_key,
                     defaults=defaults,
+                    unit_system=initial_units,
+                    unit_refreshers=unit_refreshers,
                 )
             )
 
@@ -335,6 +447,8 @@ def create_settings_dialog(
                 widgets_by_key,
                 labels_by_key,
                 defaults=defaults,
+                unit_system=initial_units,
+                unit_refreshers=unit_refreshers,
             )
         )
         all_fields.extend(group.fields)
@@ -421,8 +535,32 @@ def create_settings_dialog(
 
     _sync_dependencies()
 
+    def _refresh_units(new_unit: str) -> None:
+        if new_unit not in UNIT_SYSTEMS:
+            return
+        for refresher in unit_refreshers:
+            refresher(new_unit)
+
+    units_widget = widgets_by_key.get("UNITS")
+    if isinstance(units_widget, Gtk.ComboBoxText):
+        def _on_units_changed(combo: Gtk.ComboBoxText) -> None:
+            selected = combo.get_active_id()
+            if selected is not None and selected in UNIT_SYSTEMS:
+                _refresh_units(str(selected))
+
+        units_widget.connect("changed", _on_units_changed)
+
     def _on_restore_defaults(_btn: Gtk.Button) -> None:
+        default_units = str(defaults.get("UNITS", UNITS_FEET_INCHES))
+        if default_units not in UNIT_SYSTEMS:
+            default_units = UNITS_FEET_INCHES
+        units_setter = setters.get("UNITS")
+        if units_setter is not None:
+            units_setter(default_units)
+        _refresh_units(default_units)
         for field in all_fields:
+            if field.key == "UNITS":
+                continue
             setter = setters.get(field.key)
             if setter is not None:
                 setter(defaults.get(field.key))

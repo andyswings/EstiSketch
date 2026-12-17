@@ -21,6 +21,12 @@ from ..geometry.room_holes import (
     sync_stair_holes,
 )
 from ..geometry.room_summary import room_perimeter_feet
+from ..measurement_utils import (
+    format_area_sqft,
+    format_linear_ft,
+    ft_to_display_linear,
+    is_metric,
+)
 
 MAX_BUILDING_UNITS = 4
 DEFAULT_UNIT_COLORS: tuple[tuple[float, float, float], ...] = (
@@ -117,24 +123,32 @@ class MultiUnitTakeoffSummary:
 
     def format_text_report(self) -> str:
         """Render a human-readable plain-text multi-unit takeoff breakdown."""
+        metric = is_metric()
+        lin_dec = 2 if metric else 1
+        drywall_dec = 1 if metric else 0
         lines: list[str] = ["Multi-Unit Takeoff Summary", "=" * 26]
         for item in self.units:
+            ext_disp = ft_to_display_linear(item.exterior_wall_lf)
+            int_disp = ft_to_display_linear(item.interior_wall_lf)
             lines.append(
                 f"{item.name}: "
-                f"{item.net_floor_area_sqft:,.1f} sq ft ({item.room_count} rooms) | "
-                f"Walls {item.total_wall_lf:,.1f} LF "
-                f"(Ext {item.exterior_wall_lf:,.1f} / Int {item.interior_wall_lf:,.1f}) | "
-                f"Studs ~{item.estimated_studs} | Plates {item.plate_lf:,.1f} LF | "
-                f"Drywall {item.drywall_sqft:,.0f} sq ft | "
+                f"{format_area_sqft(item.net_floor_area_sqft)} ({item.room_count} rooms) | "
+                f"Walls {format_linear_ft(item.total_wall_lf, imperial_suffix='LF')} "
+                f"(Ext {ext_disp:,.{lin_dec}f} / Int {int_disp:,.{lin_dec}f}) | "
+                f"Studs ~{item.estimated_studs} | "
+                f"Plates {format_linear_ft(item.plate_lf, imperial_suffix='LF')} | "
+                f"Drywall {format_area_sqft(item.drywall_sqft, decimals=drywall_dec)} | "
                 f"{item.door_count}D / {item.window_count}W / {item.fixture_count} fix"
             )
         lines.append("-" * 26)
         lines.append(
             f"Combined Total: "
-            f"{self.total_net_floor_area_sqft:,.1f} sq ft ({self.total_room_count} rooms) | "
-            f"Walls {self.total_wall_lf:,.1f} LF | "
-            f"Studs ~{self.total_estimated_studs} | Plates {self.total_plate_lf:,.1f} LF | "
-            f"Drywall {self.total_drywall_sqft:,.0f} sq ft | "
+            f"{format_area_sqft(self.total_net_floor_area_sqft)} "
+            f"({self.total_room_count} rooms) | "
+            f"Walls {format_linear_ft(self.total_wall_lf, imperial_suffix='LF')} | "
+            f"Studs ~{self.total_estimated_studs} | "
+            f"Plates {format_linear_ft(self.total_plate_lf, imperial_suffix='LF')} | "
+            f"Drywall {format_area_sqft(self.total_drywall_sqft, decimals=drywall_dec)} | "
             f"{self.total_door_count}D / {self.total_window_count}W / "
             f"{self.total_fixture_count} fix"
         )
