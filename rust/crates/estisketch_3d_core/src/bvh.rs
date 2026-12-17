@@ -984,9 +984,20 @@ pub struct InterpolatedHit {
     pub shading_normal: Vec3,
     /// Interpolated planar texture coordinates `[u, v]`.
     pub uv: [f32; 2],
+    /// Unit surface tangent aligned with `+u` and orthogonalized against `shading_normal`.
+    pub tangent: Vec3,
+    /// Unit surface bitangent aligned with `+v` and orthogonal to `(shading_normal, tangent)`.
+    pub bitangent: Vec3,
 }
 
-/// Interpolate vertex position, smooth normal, and UVs at `hit` on `mesh`.
+fn fallback_tangent_frame(n: Vec3) -> (Vec3, Vec3) {
+    let up = if n.z.abs() < 0.999 { Vec3::Z } else { Vec3::X };
+    let tangent = up.cross(n).normalize();
+    let bitangent = n.cross(tangent);
+    (tangent, bitangent)
+}
+
+/// Interpolate vertex position, smooth normal, UVs, and tangent frame at `hit` on `mesh`.
 pub fn interpolate_scene_hit(mesh: &BuiltSceneMesh, hit: &SceneHit) -> Option<InterpolatedHit> {
     let part = mesh.parts().get(hit.part_index)?;
     let [v0, v1, v2] = part.triangle_vertices(hit.hit.tri_index as usize)?;
@@ -1013,10 +1024,37 @@ pub fn interpolate_scene_hit(mesh: &BuiltSceneMesh, hit: &SceneHit) -> Option<In
         v0.uv[0] * w0 + v1.uv[0] * u + v2.uv[0] * v,
         v0.uv[1] * w0 + v1.uv[1] * u + v2.uv[1] * v,
     ];
+
+    let dp1 = p1 - p0;
+    let dp2 = p2 - p0;
+    let du1 = v1.uv[0] - v0.uv[0];
+    let dv1 = v1.uv[1] - v0.uv[1];
+    let du2 = v2.uv[0] - v0.uv[0];
+    let dv2 = v2.uv[1] - v0.uv[1];
+    let det = du1 * dv2 - du2 * dv1;
+    let (tangent, bitangent) = if det.abs() > 1e-8 {
+        let inv_det = 1.0 / det;
+        let raw_t = (dp1 * dv2 - dp2 * dv1) * inv_det;
+        let raw_b = (dp2 * du1 - dp1 * du2) * inv_det;
+        let t_ortho = raw_t - shading_normal * raw_t.dot(shading_normal);
+        if t_ortho.length_squared() > 1e-10 {
+            let t = t_ortho.normalize();
+            let cross_b = shading_normal.cross(t);
+            let sign = if cross_b.dot(raw_b) < 0.0 { -1.0 } else { 1.0 };
+            (t, cross_b * sign)
+        } else {
+            fallback_tangent_frame(shading_normal)
+        }
+    } else {
+        fallback_tangent_frame(shading_normal)
+    };
+
     Some(InterpolatedHit {
         world_pos,
         shading_normal,
         uv,
+        tangent,
+        bitangent,
     })
 }
 

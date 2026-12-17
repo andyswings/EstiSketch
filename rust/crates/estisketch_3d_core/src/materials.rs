@@ -15,100 +15,144 @@ fn color3(rgb: Option<[f64; 3]>, fallback: [f32; 3]) -> [f32; 4] {
     }
 }
 
+fn with_builtin_pbr(mut mat: MaterialDef, id: &str, tile_scale_m: f32, tint: bool) -> MaterialDef {
+    mat.albedo_texture = Some(format!("builtin/{id}/albedo"));
+    mat.normal_texture = Some(format!("builtin/{id}/normal"));
+    mat.roughness_texture = Some(format!("builtin/{id}/roughness"));
+    mat.albedo_texture_is_tinted = tint;
+    mat.pattern_scale = tile_scale_m;
+    mat
+}
+
 /// Resolve an EstiSketch wall finish name & optional RGB tint into a [`MaterialDef`].
 pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> MaterialDef {
     let lower = finish.trim().to_lowercase();
     if lower.contains("brick") {
-        MaterialDef {
-            name: finish.to_string(),
-            base_color: color3(rgb_override, [0.58, 0.29, 0.23]),
-            roughness: 0.85,
-            metallic: 0.0,
-            style: MaterialStyle::Brick,
-            pattern_scale: 1.0,
-            pattern_rotation_deg: 0.0,
-            transparent: false,
-            albedo_texture: None,
-            ..MaterialDef::default()
-        }
+        with_builtin_pbr(
+            MaterialDef {
+                name: finish.to_string(),
+                base_color: color3(rgb_override, [0.58, 0.29, 0.23]),
+                roughness: 0.85,
+                metallic: 0.0,
+                style: MaterialStyle::Brick,
+                pattern_scale: 1.0,
+                pattern_rotation_deg: 0.0,
+                transparent: false,
+                albedo_texture: None,
+                ..MaterialDef::default()
+            },
+            "brick",
+            1.2,
+            rgb_override.is_some(),
+        )
     } else if lower.contains("stone") {
-        MaterialDef {
-            name: finish.to_string(),
-            base_color: color3(rgb_override, [0.56, 0.54, 0.50]),
-            roughness: 0.88,
-            metallic: 0.0,
-            style: MaterialStyle::Stone,
-            pattern_scale: 1.0,
-            pattern_rotation_deg: 0.0,
-            transparent: false,
-            albedo_texture: None,
-            ..MaterialDef::default()
-        }
+        with_builtin_pbr(
+            MaterialDef {
+                name: finish.to_string(),
+                base_color: color3(rgb_override, [0.56, 0.54, 0.50]),
+                roughness: 0.88,
+                metallic: 0.0,
+                style: MaterialStyle::Stone,
+                pattern_scale: 1.0,
+                pattern_rotation_deg: 0.0,
+                transparent: false,
+                albedo_texture: None,
+                ..MaterialDef::default()
+            },
+            "stone",
+            1.5,
+            rgb_override.is_some(),
+        )
     } else if lower.contains("siding") || lower.contains("lap") || lower.contains("board") {
-        MaterialDef {
-            name: finish.to_string(),
-            base_color: color3(rgb_override, [0.64, 0.68, 0.65]),
-            roughness: 0.78,
-            metallic: 0.0,
-            style: MaterialStyle::Siding,
-            pattern_scale: 1.0,
-            pattern_rotation_deg: 0.0,
-            transparent: false,
-            albedo_texture: None,
-            ..MaterialDef::default()
-        }
+        with_builtin_pbr(
+            MaterialDef {
+                name: finish.to_string(),
+                base_color: color3(rgb_override, [0.64, 0.68, 0.65]),
+                roughness: 0.78,
+                metallic: 0.0,
+                style: MaterialStyle::Siding,
+                pattern_scale: 1.0,
+                pattern_rotation_deg: 0.0,
+                transparent: false,
+                albedo_texture: None,
+                ..MaterialDef::default()
+            },
+            "siding",
+            1.2,
+            true,
+        )
     } else if lower.contains("tile") {
-        MaterialDef {
-            name: finish.to_string(),
-            base_color: color3(rgb_override, [0.85, 0.84, 0.80]),
-            roughness: 0.42,
-            metallic: 0.0,
-            style: MaterialStyle::Tile,
-            pattern_scale: 1.0,
-            pattern_rotation_deg: 0.0,
-            transparent: false,
-            albedo_texture: None,
-            ..MaterialDef::default()
-        }
+        with_builtin_pbr(
+            MaterialDef {
+                name: finish.to_string(),
+                base_color: color3(rgb_override, [0.85, 0.84, 0.80]),
+                roughness: 0.42,
+                metallic: 0.0,
+                style: MaterialStyle::Tile,
+                pattern_scale: 1.0,
+                pattern_rotation_deg: 0.0,
+                transparent: false,
+                albedo_texture: None,
+                ..MaterialDef::default()
+            },
+            "tile_ceramic",
+            1.2,
+            true,
+        )
     } else if lower.contains("concrete") {
-        MaterialDef {
-            name: finish.to_string(),
-            base_color: color3(rgb_override, [0.64, 0.64, 0.62]),
-            roughness: 0.88,
-            metallic: 0.0,
-            style: MaterialStyle::Concrete,
-            pattern_scale: 1.0,
-            pattern_rotation_deg: 0.0,
-            transparent: false,
-            albedo_texture: None,
-            ..MaterialDef::default()
-        }
+        with_builtin_pbr(
+            MaterialDef {
+                name: finish.to_string(),
+                base_color: color3(rgb_override, [0.64, 0.64, 0.62]),
+                roughness: 0.88,
+                metallic: 0.0,
+                style: MaterialStyle::Concrete,
+                pattern_scale: 1.0,
+                pattern_rotation_deg: 0.0,
+                transparent: false,
+                albedo_texture: None,
+                ..MaterialDef::default()
+            },
+            "concrete",
+            2.0,
+            rgb_override.is_some(),
+        )
     } else if lower.contains("wood") || lower.contains("cedar") {
-        MaterialDef {
-            name: finish.to_string(),
-            base_color: color3(rgb_override, [0.58, 0.41, 0.27]),
-            roughness: 0.68,
-            metallic: 0.0,
-            style: MaterialStyle::Wood,
-            pattern_scale: 1.0,
-            pattern_rotation_deg: 0.0,
-            transparent: false,
-            albedo_texture: None,
-            ..MaterialDef::default()
-        }
+        with_builtin_pbr(
+            MaterialDef {
+                name: finish.to_string(),
+                base_color: color3(rgb_override, [0.58, 0.41, 0.27]),
+                roughness: 0.68,
+                metallic: 0.0,
+                style: MaterialStyle::Wood,
+                pattern_scale: 1.0,
+                pattern_rotation_deg: 0.0,
+                transparent: false,
+                albedo_texture: None,
+                ..MaterialDef::default()
+            },
+            "wood_plank",
+            1.5,
+            rgb_override.is_some(),
+        )
     } else if lower.contains("stucco") {
-        MaterialDef {
-            name: finish.to_string(),
-            base_color: color3(rgb_override, [0.87, 0.83, 0.76]),
-            roughness: 0.88,
-            metallic: 0.0,
-            style: MaterialStyle::Solid,
-            pattern_scale: 1.0,
-            pattern_rotation_deg: 0.0,
-            transparent: false,
-            albedo_texture: None,
-            ..MaterialDef::default()
-        }
+        with_builtin_pbr(
+            MaterialDef {
+                name: finish.to_string(),
+                base_color: color3(rgb_override, [0.87, 0.83, 0.76]),
+                roughness: 0.88,
+                metallic: 0.0,
+                style: MaterialStyle::Solid,
+                pattern_scale: 1.0,
+                pattern_rotation_deg: 0.0,
+                transparent: false,
+                albedo_texture: None,
+                ..MaterialDef::default()
+            },
+            "stucco",
+            1.5,
+            true,
+        )
     } else {
         MaterialDef {
             name: if finish.is_empty() {
@@ -291,7 +335,7 @@ pub fn floor_material(pattern: &str, rotation_deg: f64, scale: f64) -> MaterialD
             base_scale,
         ),
     };
-    MaterialDef {
+    let mut mat = MaterialDef {
         name: format!("Floor:{pattern}"),
         base_color: base,
         roughness: rough,
@@ -302,7 +346,30 @@ pub fn floor_material(pattern: &str, rotation_deg: f64, scale: f64) -> MaterialD
         transparent: false,
         albedo_texture: None,
         ..MaterialDef::default()
+    };
+    let pbr_spec: Option<(&str, f32, bool)> = match lower.as_str() {
+        "wood_plank" => Some(("wood_plank", 1.5 * base_scale, false)),
+        "vinyl_plank" => Some(("vinyl_plank", 1.5 * base_scale, false)),
+        "tile_12" => Some(("tile_ceramic", 1.2192 * base_scale, true)),
+        "tile_18" => Some(("tile_ceramic", 1.8288 * base_scale, true)),
+        "tile_24" => Some(("tile_ceramic", 2.4384 * base_scale, true)),
+        "tile_hex" => Some(("tile_hex", 1.0 * base_scale, true)),
+        "carpet_stipple" => Some(("carpet_plush", 0.8 * base_scale, true)),
+        "concrete_stipple" => Some(("concrete", 2.0 * base_scale, false)),
+        _ => match style {
+            MaterialStyle::Wood => Some(("wood_plank", 1.5 * base_scale, false)),
+            MaterialStyle::VinylPlank => Some(("vinyl_plank", 1.5 * base_scale, false)),
+            MaterialStyle::Tile => Some(("tile_ceramic", 1.2 * base_scale, true)),
+            MaterialStyle::TileHex => Some(("tile_hex", 1.0 * base_scale, true)),
+            MaterialStyle::CarpetPlush => Some(("carpet_plush", 0.8 * base_scale, true)),
+            MaterialStyle::Concrete => Some(("concrete", 2.0 * base_scale, false)),
+            _ => None,
+        },
+    };
+    if let Some((id, pbr_scale, tint)) = pbr_spec {
+        mat = with_builtin_pbr(mat, id, pbr_scale, tint);
     }
+    mat
 }
 
 /// Ceiling surface material (soft matte architectural white).
@@ -325,18 +392,23 @@ pub fn ceiling_material() -> MaterialDef {
 pub fn roof_material(material: &str) -> MaterialDef {
     let lower = material.trim().to_lowercase();
     if lower.contains("metal") || lower.contains("standing") {
-        MaterialDef {
-            name: material.to_string(),
-            base_color: [0.33, 0.37, 0.40, 1.0],
-            roughness: 0.38,
-            metallic: 0.65,
-            style: MaterialStyle::Siding,
-            pattern_scale: 1.0,
-            pattern_rotation_deg: 0.0,
-            transparent: false,
-            albedo_texture: None,
-            ..MaterialDef::default()
-        }
+        with_builtin_pbr(
+            MaterialDef {
+                name: material.to_string(),
+                base_color: [0.33, 0.37, 0.40, 1.0],
+                roughness: 0.38,
+                metallic: 0.65,
+                style: MaterialStyle::Siding,
+                pattern_scale: 1.0,
+                pattern_rotation_deg: 0.0,
+                transparent: false,
+                albedo_texture: None,
+                ..MaterialDef::default()
+            },
+            "roof_metal",
+            1.2,
+            true,
+        )
     } else if lower.contains("tile") || lower.contains("clay") {
         MaterialDef {
             name: material.to_string(),
@@ -351,35 +423,45 @@ pub fn roof_material(material: &str) -> MaterialDef {
             ..MaterialDef::default()
         }
     } else {
-        MaterialDef {
-            name: material.to_string(),
-            base_color: [0.27, 0.28, 0.30, 1.0],
-            roughness: 0.88,
-            metallic: 0.0,
-            style: MaterialStyle::Shingle,
-            pattern_scale: 1.0,
-            pattern_rotation_deg: 0.0,
-            transparent: false,
-            albedo_texture: None,
-            ..MaterialDef::default()
-        }
+        with_builtin_pbr(
+            MaterialDef {
+                name: material.to_string(),
+                base_color: [0.27, 0.28, 0.30, 1.0],
+                roughness: 0.88,
+                metallic: 0.0,
+                style: MaterialStyle::Shingle,
+                pattern_scale: 1.0,
+                pattern_rotation_deg: 0.0,
+                transparent: false,
+                albedo_texture: None,
+                ..MaterialDef::default()
+            },
+            "shingle",
+            1.2,
+            false,
+        )
     }
 }
 
 /// Poured concrete foundation footer material.
 pub fn concrete_material() -> MaterialDef {
-    MaterialDef {
-        name: "Concrete".to_string(),
-        base_color: [0.58, 0.58, 0.56, 1.0],
-        roughness: 0.90,
-        metallic: 0.0,
-        style: MaterialStyle::Concrete,
-        pattern_scale: 1.2,
-        pattern_rotation_deg: 0.0,
-        transparent: false,
-        albedo_texture: None,
-        ..MaterialDef::default()
-    }
+    with_builtin_pbr(
+        MaterialDef {
+            name: "Concrete".to_string(),
+            base_color: [0.58, 0.58, 0.56, 1.0],
+            roughness: 0.90,
+            metallic: 0.0,
+            style: MaterialStyle::Concrete,
+            pattern_scale: 1.2,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+            albedo_texture: None,
+            ..MaterialDef::default()
+        },
+        "concrete",
+        2.0,
+        false,
+    )
 }
 
 /// Trim, casing, and painted baseboard material.

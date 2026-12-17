@@ -1160,6 +1160,12 @@ unsafe fn draw_gpu_part(
     if let Some(loc) = gl.get_uniform_location(prog, "u_alpha_override") {
         gl.uniform_1_f32(Some(&loc), alpha_ovr);
     }
+    if let Some(loc) = gl.get_uniform_location(prog, "u_tint_albedo_tex") {
+        gl.uniform_1_i32(
+            Some(&loc),
+            i32::from(part.material.albedo_texture_is_tinted),
+        );
+    }
     let tex_handle = part
         .material
         .albedo_texture
@@ -1175,6 +1181,40 @@ unsafe fn draw_gpu_part(
             gl.uniform_1_i32(Some(&loc), 1);
         }
     } else if let Some(loc) = gl.get_uniform_location(prog, "u_has_albedo_tex") {
+        gl.uniform_1_i32(Some(&loc), 0);
+    }
+    let norm_handle = part
+        .material
+        .normal_texture
+        .as_deref()
+        .and_then(|id| textures.get(id).copied());
+    if let Some(tex) = norm_handle {
+        gl.active_texture(glow::TEXTURE2);
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        if let Some(loc) = gl.get_uniform_location(prog, "u_normal_tex") {
+            gl.uniform_1_i32(Some(&loc), 2);
+        }
+        if let Some(loc) = gl.get_uniform_location(prog, "u_has_normal_tex") {
+            gl.uniform_1_i32(Some(&loc), 1);
+        }
+    } else if let Some(loc) = gl.get_uniform_location(prog, "u_has_normal_tex") {
+        gl.uniform_1_i32(Some(&loc), 0);
+    }
+    let rough_handle = part
+        .material
+        .roughness_texture
+        .as_deref()
+        .and_then(|id| textures.get(id).copied());
+    if let Some(tex) = rough_handle {
+        gl.active_texture(glow::TEXTURE3);
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        if let Some(loc) = gl.get_uniform_location(prog, "u_roughness_tex") {
+            gl.uniform_1_i32(Some(&loc), 3);
+        }
+        if let Some(loc) = gl.get_uniform_location(prog, "u_has_roughness_tex") {
+            gl.uniform_1_i32(Some(&loc), 1);
+        }
+    } else if let Some(loc) = gl.get_uniform_location(prog, "u_has_roughness_tex") {
         gl.uniform_1_i32(Some(&loc), 0);
     }
     gl.bind_vertex_array(Some(part.vao));

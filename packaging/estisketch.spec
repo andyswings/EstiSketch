@@ -62,6 +62,7 @@ a = Analysis(
         (os.path.join(SRC_DIR, 'EstiSketch', 'Icons'), os.path.join('EstiSketch', 'Icons')),
         (os.path.join(SRC_DIR, 'EstiSketch', 'Resources'), os.path.join('EstiSketch', 'Resources')),
         (os.path.join(SRC_DIR, 'EstiSketch', 'assets_3d'), os.path.join('EstiSketch', 'assets_3d')),
+        (os.path.join(SRC_DIR, 'EstiSketch', 'textures'), os.path.join('EstiSketch', 'textures')),
         (os.path.join(SRC_DIR, 'EstiSketch', 'settings.json'), 'EstiSketch'),
         (os.path.join(ROOT_DIR, 'RELEASE_NOTES.md'), '.'),
         *demo_house_datas,

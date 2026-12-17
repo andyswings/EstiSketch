@@ -41,6 +41,12 @@ fn material_to_gltf(mat: &MaterialDef) -> Value {
     if let Some(ref tex) = mat.albedo_texture {
         extras["estisketch_albedo_texture"] = json!(tex);
     }
+    if let Some(ref tex) = mat.normal_texture {
+        extras["estisketch_normal_texture"] = json!(tex);
+    }
+    if let Some(ref tex) = mat.roughness_texture {
+        extras["estisketch_roughness_texture"] = json!(tex);
+    }
     let mut m = json!({
         "name": mat.name,
         "pbrMetallicRoughness": {

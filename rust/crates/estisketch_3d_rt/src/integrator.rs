@@ -327,15 +327,17 @@ pub fn trace_path(
 
             let mat = part.material();
             let pbr = mat.pbr_params();
+            let tuv = transform_uv(uv, pbr.pattern_scale, pbr.pattern_rotation_deg);
             let mut rough_mod = 0.0f32;
             let mut albedo = Vec3::from_array(pbr.base_color_linear);
-            if let Some(tex_id) = pbr
-                .albedo_texture
-                .and_then(|id| scene.textures.get(id).map(|t| (id, t)))
-            {
-                let tuv = transform_uv(uv, pbr.pattern_scale, pbr.pattern_rotation_deg);
-                let sampled = tex_id.1.sample_linear(tuv[0], tuv[1]);
-                albedo *= Vec3::new(sampled[0], sampled[1], sampled[2]);
+            if let Some(tex) = pbr.albedo_texture.and_then(|id| scene.textures.get(id)) {
+                let sampled = tex.sample_linear(tuv[0], tuv[1]);
+                let sampled_rgb = Vec3::new(sampled[0], sampled[1], sampled[2]);
+                if pbr.albedo_texture_is_tinted {
+                    albedo *= sampled_rgb;
+                } else {
+                    albedo = sampled_rgb;
+                }
             } else {
                 let base_srgb = Vec3::new(mat.base_color[0], mat.base_color[1], mat.base_color[2]);
                 let (proc_srgb, rmod) = evaluate_procedural_srgb(
@@ -354,7 +356,36 @@ pub fn trace_path(
                     srgb_to_linear(proc_srgb.z),
                 );
             }
-            let roughness = (pbr.roughness + rough_mod).clamp(0.06, 0.98);
+            let roughness =
+                if let Some(rtex) = pbr.roughness_texture.and_then(|id| scene.textures.get(id)) {
+                    rtex.sample_raw_linear(tuv[0], tuv[1])[0].clamp(0.06, 0.98)
+                } else {
+                    (pbr.roughness + rough_mod).clamp(0.06, 0.98)
+                };
+            if let Some(ntex) = pbr.normal_texture.and_then(|id| scene.textures.get(id)) {
+                if let Some(i) = interp {
+                    let raw = ntex.sample_raw_linear(tuv[0], tuv[1]);
+                    // Top-to-bottom RGBA8 row order (v=0 at top) requires negating OpenGL +Y.
+                    let mx = raw[0] * 2.0 - 1.0;
+                    let my = -(raw[1] * 2.0 - 1.0);
+                    let mz = raw[2] * 2.0 - 1.0;
+                    let (sin_r, cos_r) = pbr.pattern_rotation_deg.to_radians().sin_cos();
+                    let rot_t = i.tangent * cos_r - i.bitangent * sin_r;
+                    let rot_b = i.tangent * sin_r + i.bitangent * cos_r;
+                    let perturbed = (rot_t * mx + rot_b * my + shading_n * mz).normalize_or_zero();
+                    if perturbed.length_squared() > 0.5 {
+                        if perturbed.dot(geom_n) > 1e-4 {
+                            shading_n = perturbed;
+                        } else {
+                            let clamped = (perturbed - geom_n * (perturbed.dot(geom_n) - 1e-3))
+                                .normalize_or_zero();
+                            if clamped.dot(geom_n) > 1e-4 {
+                                shading_n = clamped;
+                            }
+                        }
+                    }
+                }
+            }
 
             if pbr.is_glass || (pbr.transparent && pbr.alpha < 0.95) {
                 if glass_depth >= config.max_glass_depth {
@@ -1079,6 +1110,129 @@ mod tests {
             },
         );
         assert!(px.z > px.x * 3.0);
+
+        // Untinted albedo_texture_is_tinted = false ignores dark base_color
+        let mut tex_lib_untint = TextureLibrary::new();
+        tex_lib_untint
+            .insert_rgba8("white_tex", 1, 1, vec![255, 255, 255, 255])
+            .unwrap();
+        let untinted_mat = MaterialDef {
+            name: "UntintedBrick".to_string(),
+            base_color: [0.05, 0.05, 0.05, 1.0],
+            albedo_texture: Some("white_tex".to_string()),
+            albedo_texture_is_tinted: false,
+            ..MaterialDef::default()
+        };
+        let untinted_mesh = BuiltSceneMesh {
+            parts: vec![make_floor_part(untinted_mat)],
+            ..BuiltSceneMesh::default()
+        };
+        let untinted_scene = RtScene::new(untinted_mesh, tex_lib_untint, PickFilter::default());
+        let sun_60 = SkyConfig {
+            sun: SunConfig::Angles {
+                north_angle_deg: 0.0,
+                azimuth_deg: 180.0,
+                elevation_deg: 60.0,
+            },
+            ..SkyConfig::default()
+        };
+        let px_untinted = trace_floor_pixel(&untinted_scene, &sun_60);
+        assert!(
+            px_untinted.x > 0.25,
+            "untinted texture should ignore dark base_color, got {px_untinted:?}"
+        );
+
+        // Roughness & OpenGL +Y normal map perturbation check:
+        // Height drop along +v (downward row) in OpenGL +Y has G < 128 -> tilts toward +bitangent (+Y),
+        // brightening when sun is in +Y (azimuth 0) compared to flat or -Y-tilted normal.
+        let mut nrm_lib = TextureLibrary::new();
+        nrm_lib
+            .insert_rgba8("slope_pos_v", 1, 1, vec![128, 30, 210, 255])
+            .unwrap();
+        nrm_lib
+            .insert_rgba8("gloss_rough", 1, 1, vec![20, 20, 20, 255])
+            .unwrap();
+        let flat_mat = MaterialDef {
+            name: "FlatRef".to_string(),
+            base_color: [0.7, 0.7, 0.7, 1.0],
+            roughness: 0.9,
+            ..MaterialDef::default()
+        };
+        let tilted_mat = MaterialDef {
+            name: "TiltedNorm".to_string(),
+            base_color: [0.7, 0.7, 0.7, 1.0],
+            roughness: 0.9,
+            normal_texture: Some("slope_pos_v".to_string()),
+            roughness_texture: Some("gloss_rough".to_string()),
+            ..MaterialDef::default()
+        };
+        let low_north_sun = SkyConfig {
+            sun: SunConfig::Angles {
+                north_angle_deg: 0.0,
+                azimuth_deg: 0.0,
+                elevation_deg: 20.0,
+            },
+            ..SkyConfig::default()
+        };
+        let flat_scene = RtScene::new(
+            BuiltSceneMesh {
+                parts: vec![make_floor_part(flat_mat)],
+                ..BuiltSceneMesh::default()
+            },
+            TextureLibrary::new(),
+            PickFilter::default(),
+        );
+        let tilted_scene = RtScene::new(
+            BuiltSceneMesh {
+                parts: vec![make_floor_part(tilted_mat)],
+                ..BuiltSceneMesh::default()
+            },
+            nrm_lib,
+            PickFilter::default(),
+        );
+        let px_flat = trace_floor_pixel(&flat_scene, &low_north_sun);
+        let px_tilted = trace_floor_pixel(&tilted_scene, &low_north_sun);
+        assert!(
+            px_tilted.length() > px_flat.length() * 1.15,
+            "OpenGL +Y G<128 normal must tilt toward +Y (+bitangent), flat={px_flat:?} tilted={px_tilted:?}"
+        );
+
+        // Degenerate UVs (all [0, 0]) with normal_texture must not produce NaN
+        let mut deg_mb = MeshBuilder::new();
+        let a = Vec3::new(-2.0, -2.0, 0.0);
+        let b = Vec3::new(2.0, -2.0, 0.0);
+        let c = Vec3::new(2.0, 2.0, 0.0);
+        let d = Vec3::new(-2.0, 2.0, 0.0);
+        deg_mb.push_tri(a, b, c, [[0.0, 0.0]; 3]);
+        deg_mb.push_tri(a, c, d, [[0.0, 0.0]; 3]);
+        let mut deg_lib = TextureLibrary::new();
+        deg_lib
+            .insert_rgba8("nrm", 1, 1, vec![200, 50, 220, 255])
+            .unwrap();
+        let deg_part = deg_mb
+            .into_part(
+                "deg",
+                "floor",
+                "lvl_0",
+                "Deg",
+                PartFlags::default(),
+                MaterialDef {
+                    name: "Deg".to_string(),
+                    normal_texture: Some("nrm".to_string()),
+                    ..MaterialDef::default()
+                },
+            )
+            .unwrap();
+        let deg_scene = RtScene::new(
+            BuiltSceneMesh {
+                parts: vec![deg_part],
+                ..BuiltSceneMesh::default()
+            },
+            deg_lib,
+            PickFilter::default(),
+        );
+        let px_deg = trace_floor_pixel(&deg_scene, &sun_60);
+        assert!(px_deg.is_finite());
     }
 
     #[test]

@@ -676,6 +676,51 @@ def benchmark_scene_bvh(
 
 
 ASSETS_3D_DIR: Path = Path(__file__).resolve().parent / "assets_3d"
+TEXTURES_DIR: Path = Path(__file__).resolve().parent / "textures"
+_BUILTIN_TEXTURE_CACHE: dict[str, tuple[int, int, bytes]] = {}
+
+
+def register_builtin_textures(session: NativeSceneSessionProtocol) -> int:
+    """Register bundled MaterialCraft structural PBR maps onto ``session``.
+
+    Reads ``TEXTURES_DIR / "manifest.json"`` and uploads each material's
+    ``albedo``, ``normal``, and ``roughness`` channels under
+    ``builtin/<id>/<channel>``. Decoded RGBA8 payloads are cached in-process.
+    """
+    manifest_path = TEXTURES_DIR / "manifest.json"
+    if not manifest_path.is_file():
+        return 0
+
+    from .material_library import decode_texture_rgba
+
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    entries = raw.get("materials") if isinstance(raw, dict) else None
+    if not isinstance(entries, list):
+        return 0
+
+    registered = 0
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        mat_id = str(entry.get("id") or "").strip()
+        if not mat_id:
+            continue
+        for channel in ("albedo", "normal", "roughness"):
+            rel_path = str(entry.get(channel) or "").strip()
+            if not rel_path:
+                continue
+            tex_id = f"builtin/{mat_id}/{channel}"
+            cached = _BUILTIN_TEXTURE_CACHE.get(tex_id)
+            if cached is None:
+                img_path = TEXTURES_DIR / rel_path
+                if not img_path.is_file():
+                    continue
+                cached = decode_texture_rgba(img_path, max_dim=1024)
+                _BUILTIN_TEXTURE_CACHE[tex_id] = cached
+            w, h, rgba = cached
+            session.register_texture_rgba(tex_id, w, h, rgba)
+            registered += 1
+    return registered
 
 
 def create_native_session() -> NativeSceneSessionProtocol:
@@ -688,6 +733,7 @@ def create_native_session() -> NativeSceneSessionProtocol:
     user_assets_dir = Path(get_config_dir()) / "assets_3d" / "user"
     if user_assets_dir.is_dir():
         session.add_asset_root(str(user_assets_dir))
+    register_builtin_textures(session)
     return session
 
 

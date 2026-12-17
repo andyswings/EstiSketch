@@ -1556,6 +1556,18 @@ fn extract_gltf_material(mats: Option<&Vec<Value>>, prim: &Value) -> MaterialDef
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
+    let normal_texture = extras
+        .and_then(|e| e.get("estisketch_normal_texture"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let roughness_texture = extras
+        .and_then(|e| e.get("estisketch_roughness_texture"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
 
     let extensions = mj.get("extensions");
     let emissive_strength = extensions
@@ -1610,9 +1622,12 @@ fn extract_gltf_material(mats: Option<&Vec<Value>>, prim: &Value) -> MaterialDef
         pattern_rotation_deg,
         transparent,
         albedo_texture,
+        normal_texture,
+        roughness_texture,
         emission,
         transmission,
         ior,
+        ..MaterialDef::default()
     }
 }
 

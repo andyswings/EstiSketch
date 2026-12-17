@@ -163,8 +163,15 @@ pub struct MaterialDef {
     pub pattern_rotation_deg: f32,
     /// True when rendered in the alpha-blended transparent pass.
     pub transparent: bool,
-    /// Optional registered albedo texture key (`TEXTURE1`) for imported raster/PBR materials.
+    /// Optional registered albedo texture key (`TEXTURE1`) for imported or built-in PBR materials.
     pub albedo_texture: Option<String>,
+    /// Optional registered OpenGL (+Y) tangent-space normal map key (`TEXTURE2`).
+    pub normal_texture: Option<String>,
+    /// Optional registered linear roughness map key (`TEXTURE3`, sampled from `.r`).
+    pub roughness_texture: Option<String>,
+    /// When `true`, shaders multiply `albedo_texture * base_color`; when `false`, `albedo_texture`
+    /// is used directly (with `base_color` preserved as the procedural fallback).
+    pub albedo_texture_is_tinted: bool,
     /// Linear-light RGB emissive radiance (`[0.0, 0.0, 0.0]` for non-emissive surfaces).
     pub emission: [f32; 3],
     /// Optical transmission factor in `0.0..=1.0` (`0.0` opaque, `> 0.5` architectural glass).
@@ -185,6 +192,9 @@ impl Default for MaterialDef {
             pattern_rotation_deg: 0.0,
             transparent: false,
             albedo_texture: None,
+            normal_texture: None,
+            roughness_texture: None,
+            albedo_texture_is_tinted: true,
             emission: [0.0, 0.0, 0.0],
             transmission: 0.0,
             ior: 1.5,
@@ -199,9 +209,9 @@ pub type MaterialKey = (
     u16,
     u16,
     u32,
-    bool,
+    [bool; 2],
     [i32; 2],
-    Option<String>,
+    [Option<String>; 3],
     [u32; 3],
     u16,
     u16,
@@ -240,6 +250,12 @@ pub struct PbrMaterialParams<'a> {
     pub pattern_rotation_deg: f32,
     /// Optional registered albedo texture key.
     pub albedo_texture: Option<&'a str>,
+    /// Optional registered OpenGL (+Y) tangent-space normal map key.
+    pub normal_texture: Option<&'a str>,
+    /// Optional registered linear roughness map key.
+    pub roughness_texture: Option<&'a str>,
+    /// Whether `albedo_texture` is multiplied by `base_color_linear`.
+    pub albedo_texture_is_tinted: bool,
 }
 
 /// Flags classifying mesh part visibility in Dollhouse and X-Ray modes.
@@ -293,6 +309,9 @@ impl MaterialDef {
             pattern_scale: self.pattern_scale,
             pattern_rotation_deg: self.pattern_rotation_deg,
             albedo_texture: self.albedo_texture.as_deref(),
+            normal_texture: self.normal_texture.as_deref(),
+            roughness_texture: self.roughness_texture.as_deref(),
+            albedo_texture_is_tinted: self.albedo_texture_is_tinted,
         }
     }
 
@@ -311,12 +330,16 @@ impl MaterialDef {
             q(self.roughness),
             q(self.metallic),
             self.style as u32,
-            self.transparent,
+            [self.transparent, self.albedo_texture_is_tinted],
             [
                 (self.pattern_scale * 1000.0).round() as i32,
                 (self.pattern_rotation_deg * 10.0).round() as i32,
             ],
-            self.albedo_texture.clone(),
+            [
+                self.albedo_texture.clone(),
+                self.normal_texture.clone(),
+                self.roughness_texture.clone(),
+            ],
             [
                 qe(self.emission[0]),
                 qe(self.emission[1]),

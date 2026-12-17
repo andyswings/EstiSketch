@@ -42,8 +42,22 @@ impl CpuTexture {
         self.height
     }
 
-    /// Bilinearly sample linear-light `[r, g, b, alpha]` using `REPEAT` wrap coordinates.
+    /// Bilinearly sample linear-light `[r, g, b, alpha]` (applying sRGB-to-linear on RGB)
+    /// using `REPEAT` wrap coordinates.
     pub fn sample_linear(&self, u: f32, v: f32) -> [f32; 4] {
+        self.sample_bilinear(u, v, |x, y| self.texel_linear(x, y))
+    }
+
+    /// Bilinearly sample raw normalized `[r, g, b, alpha]` in `0.0..=1.0` without sRGB
+    /// gamma decoding (for tangent-space normal and linear roughness maps).
+    pub fn sample_raw_linear(&self, u: f32, v: f32) -> [f32; 4] {
+        self.sample_bilinear(u, v, |x, y| self.texel_raw(x, y))
+    }
+
+    fn sample_bilinear<F>(&self, u: f32, v: f32, fetch: F) -> [f32; 4]
+    where
+        F: Fn(u32, u32) -> [f32; 4],
+    {
         let u_wrap = u.rem_euclid(1.0);
         let v_wrap = v.rem_euclid(1.0);
         let fx = u_wrap * (self.width as f32) - 0.5;
@@ -61,10 +75,10 @@ impl CpuTexture {
         let y0 = y0_i.rem_euclid(h) as u32;
         let y1 = (y0_i + 1).rem_euclid(h) as u32;
 
-        let c00 = self.texel_linear(x0, y0);
-        let c10 = self.texel_linear(x1, y0);
-        let c01 = self.texel_linear(x0, y1);
-        let c11 = self.texel_linear(x1, y1);
+        let c00 = fetch(x0, y0);
+        let c10 = fetch(x1, y0);
+        let c01 = fetch(x0, y1);
+        let c11 = fetch(x1, y1);
 
         let mut out = [0.0f32; 4];
         for i in 0..4 {
@@ -73,6 +87,17 @@ impl CpuTexture {
             out[i] = top * (1.0 - ty) + bot * ty;
         }
         out
+    }
+
+    #[inline]
+    fn texel_raw(&self, x: u32, y: u32) -> [f32; 4] {
+        let idx = ((y as usize) * (self.width as usize) + (x as usize)) * 4;
+        [
+            self.rgba_srgb[idx] as f32 / 255.0,
+            self.rgba_srgb[idx + 1] as f32 / 255.0,
+            self.rgba_srgb[idx + 2] as f32 / 255.0,
+            self.rgba_srgb[idx + 3] as f32 / 255.0,
+        ]
     }
 
     #[inline]
@@ -160,6 +185,12 @@ mod tests {
         assert!((c_right[0] - 1.0).abs() < 1e-4);
         assert!(c_right[1] < 1e-4);
         assert!((c_right[3] - 128.0 / 255.0).abs() < 1e-4);
+
+        // Raw linear sampling must NOT apply sRGB gamma decoding
+        let raw_left = tex.sample_raw_linear(0.25, 0.5);
+        assert!((raw_left[0] - 128.0 / 255.0).abs() < 1e-4);
+        assert!((raw_left[1] - 128.0 / 255.0).abs() < 1e-4);
+        assert!((raw_left[3] - 1.0).abs() < 1e-4);
     }
 
     #[test]
