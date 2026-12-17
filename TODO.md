@@ -19,8 +19,6 @@
 
 *Goal: Local MCP integration, and the native Rust ray-tracing renderer (`estisketch_3d_rt`)*
 
-- [x] Add a local MCP endpoint to EstiSketch for generating rough framing layouts, room additions, model queries via natural language, and other EstiSketch operations.
-
 ### Native Rust Ray Tracing Renderer (`estisketch_3d_rt`)
 
 *Architecture Policy (post-v1.0 / pre-v2.0): Keep `estisketch_3d_gl` (**OpenGL 3.3 interactive viewport**) as the default and permanent fallback for live drafting on older or modest hardware. Keep `blender_bridge` (`estisketch_to_blender.py`, Live Sync, and `.glb` export) fully intact as our versatile stop-gap/escape hatch for users who need advanced offline rendering (Blender Cycles). Introduce `estisketch_3d_rt` strictly as an opt-in, zero-dependency preview renderer for users without Blender installed.*
