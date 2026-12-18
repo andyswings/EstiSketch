@@ -109,7 +109,8 @@ Mandatory standards for all LLM-generated and edited code in the EstiSketch repo
     - Published counts (fixture/asset catalog count & categories, PBR material presets, floor patterns, bundled example plans) match the actual codebase (`FIXTURE_CATALOG`, `assets_3d/manifest.json`, `BUILTIN_MATERIALS`, `FLOOR_PATTERNS`, `examples/demo_houses/`).
     - Major new features, UI labels/instructions (e.g., Add-on Manager / activation modal steps), and screenshots in `site/assets/screenshots/` reflect the release.
     - Verify HTML tag balance, local asset paths, and `site/script.js` syntax (`node --check site/script.js`) before tagging or shipping.
-- **TODO / Done tracking**: Every completed fix or feature must be recorded in `TODO.md` under `## Done ✅ (latest first)` (and checked off or removed from the backlog section if it was tracked there).
+- **TODO / Backlog hygiene (`TODO.md`)**:
+  - Whenever an item from `TODO.md` is implemented, you must **both** add a dated summary entry at the top of `## Done ✅ (latest first)` (matching the existing format) **and** remove the completed item from the upper open TODO/backlog section—never just flip `[ ]` to `[x]` and leave it in place.
 - **Scoped changes**:
   - Keep diffs strictly scoped to the request. Do not leave debug `print` statements, scratch files, or commented-out dead code in the repository.
   - Never commit or track generated build/packaging artifacts (`dist/`, `build/`, `build_deb/`, `build_pyinstaller/`, `.venv/`, `__pycache__/`, `rust/target/`, `src/EstiSketch/_native_3d*.{so,pyd,dylib}`).

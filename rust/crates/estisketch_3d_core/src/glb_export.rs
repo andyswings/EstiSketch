@@ -41,6 +41,12 @@ fn material_to_gltf(mat: &MaterialDef) -> Value {
     if let Some(ref tex) = mat.albedo_texture {
         extras["estisketch_albedo_texture"] = json!(tex);
     }
+    if let Some(ref tex) = mat.normal_texture {
+        extras["estisketch_normal_texture"] = json!(tex);
+    }
+    if let Some(ref tex) = mat.roughness_texture {
+        extras["estisketch_roughness_texture"] = json!(tex);
+    }
     let mut m = json!({
         "name": mat.name,
         "pbrMetallicRoughness": {
@@ -328,6 +334,7 @@ mod tests {
             bounds_min: [0.0; 3],
             bounds_max: [0.0; 3],
             levels: vec![],
+            portals: vec![],
         };
         scene_mesh.recompute_bounds();
         let bytes = export_scene_mesh_to_glb(&scene_mesh, &SunIR::default()).expect("glb");

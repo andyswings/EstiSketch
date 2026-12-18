@@ -97,6 +97,7 @@ class Viewport3DWidget(Gtk.Overlay):
         canvas: object,
         on_export_glb: Callable[[], None] | None = None,
         on_export_image: Callable[[], None] | None = None,
+        on_render_image: Callable[[], None] | None = None,
     ) -> None:
         """Initialize the 3D overlay widget bound to an EstiSketch 2D ``canvas``.
 
@@ -104,11 +105,13 @@ class Viewport3DWidget(Gtk.Overlay):
             canvas: Source ``CanvasArea`` instance read via ``build_scene_ir_from_canvas``.
             on_export_glb: Optional callback invoked when the user clicks ``Export .glb``.
             on_export_image: Optional callback invoked when the user clicks ``Snapshot``.
+            on_render_image: Optional callback invoked when the user clicks ``Render``.
         """
         super().__init__()
         self._canvas = canvas
         self._on_export_glb = on_export_glb
         self._on_export_image = on_export_image
+        self._on_render_image = on_render_image
         self._session: native_3d.NativeSceneSessionProtocol | None = None
         self._editor = Editor3DController()
         self._last_ir: SceneIR | None = None
@@ -475,6 +478,17 @@ class Viewport3DWidget(Gtk.Overlay):
         )
         hud.append(self._export_btn)
 
+        if self._on_render_image is not None:
+            render_btn = Gtk.Button(label="Render")
+            render_btn.set_tooltip_text(
+                "Render a preview ray-traced image of the active 3D view"
+            )
+            render_btn.connect(
+                "clicked",
+                lambda _btn: (self._close_hud_panel(), self._trigger_render_image())[1],
+            )
+            hud.append(render_btn)
+
         self._hud_bar = hud
         self.add_overlay(hud)
 
@@ -603,6 +617,18 @@ class Viewport3DWidget(Gtk.Overlay):
                 lambda _btn: (self._close_hud_panel(), self._trigger_export_image())[1],
             )
             box.append(snap_btn)
+
+        if self._on_render_image is not None:
+            rt_btn = Gtk.Button(label="Render Image (Ray Trace)...")
+            rt_btn.add_css_class("flat")
+            rt_btn.set_tooltip_text(
+                "Render a preview ray-traced image of the active 3D view"
+            )
+            rt_btn.connect(
+                "clicked",
+                lambda _btn: (self._close_hud_panel(), self._trigger_render_image())[1],
+            )
+            box.append(rt_btn)
         return box
 
     def _build_brush_panel(self) -> Gtk.Box:
@@ -1611,6 +1637,26 @@ class Viewport3DWidget(Gtk.Overlay):
     def _trigger_export_image(self) -> None:
         if self._on_export_image is not None:
             self._on_export_image()
+
+    def _trigger_render_image(self) -> None:
+        if self._on_render_image is not None:
+            self._on_render_image()
+
+    def prepare_native_session(self) -> native_3d.NativeSceneSessionProtocol:
+        """Compile/sync the current 3D scene and textures and return the native session."""
+        session = self._ensure_session()
+        if session is None:
+            raise RuntimeError("Native 3D engine is unavailable")
+        if self._dirty or self._last_ir is None:
+            curr = build_scene_ir_from_canvas(self._canvas)
+            self._last_ir = curr
+            self._dirty = False
+            self.register_user_asset_roots()
+            self._sync_scene_textures(session)
+            session.load_scene(curr.to_json())
+        else:
+            self._sync_scene_textures(session)
+        return session
 
     def render_snapshot_rgba(self, width: int = 1280, height: int = 720) -> bytes:
         """Render current 3D scene headlessly via EGL and return straight RGBA8 bytes."""

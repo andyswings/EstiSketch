@@ -111,6 +111,80 @@ def parse_pick_hit(raw_json: str | None) -> PickHit | None:
     )
 
 
+@dataclass(frozen=True)
+class RenderProgress:
+    """Progress snapshot returned by :class:`PyRenderJobProtocol`."""
+
+    width: int
+    height: int
+    completed_samples: int
+    target_samples: int
+    completed_tiles: int
+    total_tiles: int
+    pass_index: int
+    total_passes: int
+    elapsed_ms: float
+    is_done: bool
+    cancelled: bool
+    dirty: bool
+    error: str | None = None
+
+
+def parse_render_progress(raw_json: str) -> RenderProgress:
+    """Parse a JSON ``RenderProgress`` string from ``PyRenderJob``."""
+    parsed = json.loads(raw_json)
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected JSON object for RenderProgress")
+    err_raw = parsed.get("error")
+    return RenderProgress(
+        width=int(parsed.get("width", 0)),
+        height=int(parsed.get("height", 0)),
+        completed_samples=int(parsed.get("completed_samples", 0)),
+        target_samples=int(parsed.get("target_samples", 0)),
+        completed_tiles=int(parsed.get("completed_tiles", 0)),
+        total_tiles=int(parsed.get("total_tiles", 0)),
+        pass_index=int(parsed.get("pass_index", 0)),
+        total_passes=int(parsed.get("total_passes", 0)),
+        elapsed_ms=float(parsed.get("elapsed_ms", 0.0)),
+        is_done=bool(parsed.get("is_done", False)),
+        cancelled=bool(parsed.get("cancelled", False)),
+        dirty=bool(parsed.get("dirty", False)),
+        error=str(err_raw) if isinstance(err_raw, str) and err_raw else None,
+    )
+
+
+class PyRenderJobProtocol(Protocol):
+    """Typed interface exposed by ``_native_3d.PyRenderJob``."""
+
+    def width(self) -> int:
+        """Return render width in pixels."""
+        ...
+
+    def height(self) -> int:
+        """Return render height in pixels."""
+        ...
+
+    def poll_json(self) -> str:
+        """Return serialized ``RenderProgress`` JSON snapshot."""
+        ...
+
+    def copy_tonemapped_rgba(
+        self,
+        exposure_ev: float | None = None,
+        tone_mapper: str | None = None,
+    ) -> bytes:
+        """Copy tone-mapped sRGB RGBA8 pixels from the current accumulation buffer."""
+        ...
+
+    def cancel(self) -> None:
+        """Request cooperative cancellation across tile workers."""
+        ...
+
+    def wait_json(self) -> str:
+        """Block without holding the GIL until workers finish and return final JSON status."""
+        ...
+
+
 class NativeSceneSessionProtocol(Protocol):
     """Typed interface exposed by ``_native_3d.NativeSceneSession``."""
 
@@ -232,6 +306,33 @@ class NativeSceneSessionProtocol(Protocol):
         """Render the loaded 3D scene headlessly via EGL to tightly packed RGBA8 ``bytes``."""
         ...
 
+    def render_raytrace_rgba(
+        self,
+        width: int,
+        height: int,
+        samples: int = 8,
+        max_bounces: int = 4,
+        exposure_ev: float = 0.0,
+        tone_mapper: str = "aces",
+        seed: int = 0,
+    ) -> bytes:
+        """Render the active 3D view via ``estisketch_3d_rt`` CPU path tracing to RGBA8 ``bytes``."""
+        ...
+
+    def start_photo_render(
+        self,
+        width: int,
+        height: int,
+        samples: int = 32,
+        max_bounces: int = 4,
+        tile_size: int = 32,
+        exposure_ev: float = 0.0,
+        tone_mapper: str = "aces",
+        seed: int = 0,
+    ) -> PyRenderJobProtocol:
+        """Launch a progressive foreground CPU path-tracing job for the active 3D view."""
+        ...
+
     def screen_ray(
         self, ndc_x: float, ndc_y: float
     ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
@@ -292,6 +393,15 @@ class _NativeModuleProtocol(Protocol):
         ...
 
     def export_scene_glb(self, scene_json: str, output_path: str) -> int:
+        ...
+
+    def benchmark_scene_bvh(
+        self,
+        scene_json: str,
+        asset_root: str | None = None,
+        ray_count: int = 4096,
+        verify_rays: int = 64,
+    ) -> str:
         ...
 
     def inspect_3d_asset(self, path: str) -> str:
@@ -527,7 +637,90 @@ def export_scene_glb(scene: SceneIR | str, output_path: str | Path) -> int:
     return mod.export_scene_glb(payload, str(output_path))
 
 
+def benchmark_scene_bvh(
+    scene: SceneIR | str,
+    *,
+    asset_root: str | Path | None = None,
+    ray_count: int = 4096,
+    verify_rays: int = 64,
+) -> dict[str, int | float]:
+    """Build a SAH ``SceneBvh`` for ``scene``, trace ``ray_count`` rays, and verify parity.
+
+    Args:
+        scene: Compiled :class:`SceneIR` or pre-serialized SceneIR JSON string.
+        asset_root: Optional directory containing ``manifest.json`` and ``.glb`` assets.
+        ray_count: Number of deterministic rays to trace for throughput measurement.
+        verify_rays: Number of leading rays cross-checked against brute-force intersection.
+
+    Returns:
+        Dictionary matching Rust ``BvhBenchmarkReport`` (timings in **ms**, throughput in
+        ``Mrays/s``, node/triangle counts, and ``brute_force_mismatches``).
+    """
+    mod = _require_native()
+    payload = scene if isinstance(scene, str) else scene.to_json()
+    root_str = str(asset_root) if asset_root is not None else None
+    raw = mod.benchmark_scene_bvh(
+        payload,
+        asset_root=root_str,
+        ray_count=int(ray_count),
+        verify_rays=int(verify_rays),
+    )
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected JSON object from benchmark_scene_bvh")
+    out: dict[str, int | float] = {}
+    for k, v in parsed.items():
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[str(k)] = v
+    return out
+
+
 ASSETS_3D_DIR: Path = Path(__file__).resolve().parent / "assets_3d"
+TEXTURES_DIR: Path = Path(__file__).resolve().parent / "textures"
+_BUILTIN_TEXTURE_CACHE: dict[str, tuple[int, int, bytes]] = {}
+
+
+def register_builtin_textures(session: NativeSceneSessionProtocol) -> int:
+    """Register bundled MaterialCraft structural PBR maps onto ``session``.
+
+    Reads ``TEXTURES_DIR / "manifest.json"`` and uploads each material's
+    ``albedo``, ``normal``, and ``roughness`` channels under
+    ``builtin/<id>/<channel>``. Decoded RGBA8 payloads are cached in-process.
+    """
+    manifest_path = TEXTURES_DIR / "manifest.json"
+    if not manifest_path.is_file():
+        return 0
+
+    from .material_library import decode_texture_rgba
+
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    entries = raw.get("materials") if isinstance(raw, dict) else None
+    if not isinstance(entries, list):
+        return 0
+
+    registered = 0
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        mat_id = str(entry.get("id") or "").strip()
+        if not mat_id:
+            continue
+        for channel in ("albedo", "normal", "roughness"):
+            rel_path = str(entry.get(channel) or "").strip()
+            if not rel_path:
+                continue
+            tex_id = f"builtin/{mat_id}/{channel}"
+            cached = _BUILTIN_TEXTURE_CACHE.get(tex_id)
+            if cached is None:
+                img_path = TEXTURES_DIR / rel_path
+                if not img_path.is_file():
+                    continue
+                cached = decode_texture_rgba(img_path, max_dim=1024)
+                _BUILTIN_TEXTURE_CACHE[tex_id] = cached
+            w, h, rgba = cached
+            session.register_texture_rgba(tex_id, w, h, rgba)
+            registered += 1
+    return registered
 
 
 def create_native_session() -> NativeSceneSessionProtocol:
@@ -540,6 +733,7 @@ def create_native_session() -> NativeSceneSessionProtocol:
     user_assets_dir = Path(get_config_dir()) / "assets_3d" / "user"
     if user_assets_dir.is_dir():
         session.add_asset_root(str(user_assets_dir))
+    register_builtin_textures(session)
     return session
 
 

@@ -28,39 +28,6 @@
   - **Preview-tier output:** Preview-tier resolution (e.g., up to 720p) and standard sample settings.
   - **Opt-in per render:** Triggered explicitly by the user; never replaces the live OpenGL 3.3 viewport.
 
-#### Milestone v1.2.1 — Shared Scene Acceleration & Geometry Prep (`estisketch_3d_core`)
-
-- [ ] Audit Mesh & Material Buffers (`mesh.rs`, `materials.rs`): Expose clean, read-only slice access to triangle positions, normals, UVs, indices, and full PBR parameters (base color/texture, roughness, metallic, emission, and glass transmission) for ray-tracing consumption.
-- [ ] Implement Shared BVH Acceleration (`rust/crates/estisketch_3d_core/src/bvh.rs`): Build a Surface Area Heuristic (SAH) Bounding Volume Hierarchy over `mesher.rs` structural geometry and loaded `.glb` assets (`assets.rs`).
-- [ ] Upgrade 3D Viewport Picking (`picking.rs`): Route existing 3D viewport ray-cast object selection through the new BVH for near-instant picking on complex multi-story plans.
-- [ ] Unit & Benchmark Tests: Add ray-mesh intersection accuracy and BVH build/traversal benchmarks against `qa_test_plans/`.
-
-#### Milestone v1.2.2 — Core CPU Path Tracer (`estisketch_3d_rt`)
-
-- [ ] Scaffold `rust/crates/estisketch_3d_rt`: Register the new crate in `rust/Cargo.toml` depending on `estisketch_3d_core` and `rayon` for multi-core CPU tile parallelism.
-- [ ] Camera Synchronization: Reuse camera projection and transform math from `estisketch_3d_gl/src/camera.rs` so rendered images match the active 3D viewport framing pixel-for-pixel.
-- [ ] Physical Sun & Sky Lighting: Implement a Hosek-Wilkie or Preetham procedural sky dome linked to EstiSketch's compass/north orientation and configurable sun elevation/azimuth.
-- [ ] Direct Lighting & PBR Shader Evaluation:
-  - [ ] Implement Cook-Torrance microfacet BRDF (Lambertian diffuse + GGX specular) with texture UV sampling.
-  - [ ] Implement shadow rays for directional sunlight and interior emissive light fixtures.
-  - [ ] Add transparent shadow-ray attenuation for architectural glass (`openings.rs` windows/doors and shower enclosures) so sunlight enters interiors cleanly without expensive caustics.
-
-#### Milestone v1.2.3 — Global Illumination & Interior Architectural Realism
-
-- [ ] Multi-Bounce Path Tracing: Support configurable bounce depth (default 3–4 bounces) with cosine-weighted hemisphere and GGX importance sampling for indirect diffuse/specular bounce light.
-- [ ] Window Light Portals / Next Event Estimation (NEE): Extract exterior window/opening bounds from `openings.rs` to guide interior indirect rays toward natural light entry points and reduce indoor variance.
-- [ ] Tone Mapping & Color Pipeline: Add ACES Filmic / AgX tone mapping, exposure control, and linear-to-sRGB gamma encoding so bright exterior views do not clip interior shadows.
-- [ ] Visual Regression Suite: Render reference thumbnails for key `qa_test_plans/` scenes (e.g., `01_tiny_studio_cabin.esk`, `16_two_story_open_to_below_foyer.esk`) to verify lighting and material parity.
-
-#### Milestone v1.2.4 — PyO3 Foreground Tile Rendering & GTK 4 Photo Render UI
-
-- [ ] Foreground Modal Tile Renderer in `estisketch_3d_py`: Render the single active view in 32×32 or 64×64 pixel tiles across `rayon` worker threads with a thread-safe progress/framebuffer handle and cancellation flag while a modal dialog waits for completion (keeps GTK 4 repainting and Cancel responsive without adding a background worker queue).
-- [ ] Build `PhotoRenderDialog` (`src/EstiSketch/View3D/`):
-  - [ ] Add an opt-in "Render Image" action alongside "Open in Blender" in the 3D toolbar (`View3D/editor.py` / `View3D/viewport.py`); never replaces the live OpenGL 3.3 viewport.
-  - [ ] Stream progressive tile updates for the single active view into a modal `Gtk.Picture` / `Gdk.Texture` preview dialog with live sample counter, elapsed time, and Cancel button (user waits for completion).
-  - [ ] Scope output to preview-tier resolution (e.g., up to 720p) and standard sample settings (e.g., Draft 32 spp, Standard 128 spp) with PNG/JPEG export.
-  - [ ] Expose basic exposure control reusing the active scene's sun/sky orientation.
-
 #### Milestone v1.2.5 — Cross-Platform Packaging & Documentation Polish
 
 - [ ] Packaging & CI Verification: Verify core `estisketch_3d_rt` builds cleanly and passes checks in `packaging/build_pyinstaller_appimage.sh`, `packaging/build_deb.py`, `packaging/build_windows_installer.ps1`, and `packaging/qa_packaging.py` (no bundled denoiser libraries required in Free).
@@ -131,6 +98,25 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Implemented Native Ray Tracing Milestone v1.2.4 — PyO3 Foreground Tile Rendering & GTK 4 Photo Render UI (2026-12-17)**:
+  - Added progressive foreground `RenderJob` and `RenderProgress` (`rust/crates/estisketch_3d_rt/src/job.rs`) rendering `32×32` tiles across `rayon` worker threads in `[1, 1, 2, 4, 8, ...]` passes with per-pixel sample normalization, cooperative cancellation, and instantaneous re-exposure / tone-map updates.
+  - Exposed `PyRenderJob` (`poll_json`, `copy_tonemapped_rgba`, `cancel`, GIL-free `wait_json`) and `NativeSceneSession.start_photo_render` (`rust/crates/estisketch_3d_py/src/lib.rs`, `src/EstiSketch/native_3d.py`).
+  - Built modal GTK 4 `PhotoRenderDialog` (`src/EstiSketch/View3D/photo_render_dialog.py`) streaming progressive `Gdk.MemoryTexture` updates into `Gtk.Picture` (preview-tier resolutions up to `1280×720`, `Draft 32 spp` / `Standard 128 spp`, `ACES Filmic` / `AgX` / `Reinhard`, `-3.0..+3.0 EV` exposure slider, Cancel button, and PNG/JPEG save via `image_export.write_image_from_rgba`), wired into the 3D HUD bar/Export panel (`View3D/viewport.py`), `File -> Export -> Render Image (Ray Trace)...` (`file_menu.py`, `main.py`), and verified in `tests/test_photo_render.py`.
+
+- [x] **Implemented Native Ray Tracing Milestone v1.2.3 — Global Illumination & Interior Architectural Realism (2026-12-17)**:
+  - Extracted exterior window and glazed/open exterior door `LightPortal` quads in `rust/crates/estisketch_3d_core/src/openings.rs`, `mesh.rs`, and `mesher.rs`, paired with `PortalSet` area-weighted sampling and solid-angle MIS PDFs (`rust/crates/estisketch_3d_rt/src/portals.rs`).
+  - Added cosine-hemisphere + GGX BSDF importance sampling (`sample_cook_torrance`, `pdf_cook_torrance` in `bsdf.rs`), multi-bounce GI path tracing (`trace_path` with Russian roulette, Fresnel glass reflection/transmission, and power-heuristic portal MIS in `integrator.rs`), and ACES Filmic, AgX, and Reinhard tone mapping + exposure control (`tonemap.rs`).
+  - Added thin `NativeSceneSession.render_raytrace_rgba` binding (`estisketch_3d_py/src/lib.rs`, `src/EstiSketch/native_3d.py`) and headless visual regression suite (`tests/test_rt_render.py`) rendering `01_tiny_studio_cabin.esk`, `16_two_story_open_to_below_foyer.esk`, and `house1_gable_2bed_1_5bath_1200sqft.xml` plus interior GI, determinism, tone-mapper, and exposure checks.
+
+- [x] **Implemented Native Ray Tracing Milestone v1.2.2 — Core CPU Path Tracer (`estisketch_3d_rt`) (2026-12-17)**:
+  - Shared `Camera3D`, `CameraMode`, `CameraPreset`, `sun_direction_from_time`, and `sun_direction_from_compass` in `rust/crates/estisketch_3d_core/src/camera.rs` (re-exported by `estisketch_3d_gl/src/camera.rs` so GL and RT framing match pixel-for-pixel).
+  - Scaffolded pure-Rust `rust/crates/estisketch_3d_rt` (`rayon` tile parallelism) with deterministic per-pixel/sample PRNG (`rng.rs`), `RtCamera` (`camera.rs`), Preetham physical sun & sky dome (`sky.rs`), bilinear sRGB-to-linear `CpuTexture` / `TextureLibrary` (`textures.rs`), Cook-Torrance GGX + Lambertian BRDF and two-face architectural glass shadow attenuation (`bsdf.rs`), power-weighted emissive triangle NEE (`lights.rs`), and cancellable tiled `render_image` / `render_image_cancellable` (`integrator.rs`), verified with 11 unit tests.
+
+- [x] **Implemented Native Ray Tracing Milestone v1.2.1 — Shared Scene Acceleration & Geometry Prep (`estisketch_3d_core`) (2026-12-17)**:
+  - Audited and extended `MaterialDef`, `MaterialKey`, `MeshPart`, `BuiltSceneMesh`, and `LoadedGlbPrimitive` (`rust/crates/estisketch_3d_core/src/mesh.rs`, `materials.rs`, `assets.rs`, `scene_ir.rs`) with `emission`, `transmission`, `ior`, `PbrMaterialParams`, architectural glass/emissive diffuser presets, glTF PBR extension parsing, and zero-copy read-only vertex/triangle/index slice accessors.
+  - Built shared binned-SAH BVH acceleration (`rust/crates/estisketch_3d_core/src/bvh.rs`) featuring 32-byte `BvhNode`, `LinearBvh`, `MeshBvh` BLAS (structural & `.glb` assets), `SceneBvh` two-level TLAS/BLAS with filtered closest-hit, occlusion, and `any_hit_filtered` glass traversal, `InstanceTlas`, and `benchmark_scene_bvh`.
+  - Upgraded `ScenePicker` (`rust/crates/estisketch_3d_core/src/picking.rs`) to trace rays through `SceneBvh` while preserving `PickHit` and `PickFilter` semantics, added `native_3d.benchmark_scene_bvh` (`estisketch_3d_py/src/lib.rs`, `src/EstiSketch/native_3d.py`), and verified parity & benchmarks in Rust unit tests and `tests/test_bvh.py`.
 
 - **2026-12-17**: Added local-only MCP (Model Context Protocol, JSON-RPC 2.0) endpoint (`EstiSketch.mcp`) with zero external dependencies, supporting both headless `stdio` / `stdio`-to-HTTP CLI (`python -m EstiSketch.mcp` / `estisketch --mcp`), an opt-in local Streamable HTTP server (`127.0.0.1`, Origin check, optional Bearer token, GTK main-thread marshaling), a Local MCP Server dialog under Tools and Integrations settings, and tools/resources for querying, rough framing, rooms, openings, cabinetry/fixtures, roofs, layout validation, wall cleanup, building units, and undo/redo (`tests/test_mcp.py`).
 

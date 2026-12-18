@@ -7,6 +7,10 @@ use estisketch_3d_core::{
     ScenePicker, SceneState, SCENE_IR_SCHEMA_VERSION,
 };
 use estisketch_3d_gl::{CameraMode, CameraPreset, GlRenderer, RenderStyle};
+use estisketch_3d_rt::{
+    render_image as rt_render_image, RenderConfig, RenderJob, RtScene, SkyConfig, SunConfig,
+    TextureLibrary, ToneMapper,
+};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -55,6 +59,28 @@ fn export_scene_glb(scene_json: &str, output_path: &str) -> PyResult<usize> {
     state.load_scene(scene).map_err(to_py_value_error)?;
     let built = build_scene_mesh_with_assets(&state, None);
     write_glb_file(Path::new(output_path), &built, &state.sun).map_err(to_py_runtime_error)
+}
+
+#[pyfunction]
+#[pyo3(signature = (scene_json, asset_root = None, ray_count = 4096, verify_rays = 64))]
+fn benchmark_scene_bvh(
+    scene_json: &str,
+    asset_root: Option<&str>,
+    ray_count: usize,
+    verify_rays: usize,
+) -> PyResult<String> {
+    let scene: SceneIR = serde_json::from_str(scene_json).map_err(to_py_value_error)?;
+    let mut state = SceneState::new();
+    state.load_scene(scene).map_err(to_py_value_error)?;
+    let mut assets = match asset_root {
+        Some(root) if !root.trim().is_empty() => {
+            Some(AssetLibrary::load_from_dir(Path::new(root)).map_err(to_py_runtime_error)?)
+        }
+        _ => None,
+    };
+    let built = build_scene_mesh_with_assets(&state, assets.as_mut());
+    let report = estisketch_3d_core::benchmark_scene_bvh(&built, ray_count, verify_rays);
+    serde_json::to_string(&report).map_err(to_py_runtime_error)
 }
 
 #[pyfunction]
@@ -143,6 +169,98 @@ impl NativeSceneSession {
             .set_scene_mesh(built.clone(), self.state.sun.clone(), fit_camera);
         self.cached_mesh = Some(built);
         self.cached_picker = None;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_rt_scene_and_config(
+        &mut self,
+        width: u32,
+        height: u32,
+        samples: u32,
+        max_bounces: u32,
+        tile_size: u32,
+        exposure_ev: f32,
+        tone_mapper: &str,
+        seed: u64,
+    ) -> PyResult<(RtScene, RenderConfig)> {
+        let parsed_mapper = ToneMapper::parse(tone_mapper).map_err(to_py_value_error)?;
+        let built = self.ensure_mesh(!self.has_loaded_once).clone();
+        let mut textures = TextureLibrary::new();
+        for (tex_id, (tw, th, rgba)) in self.renderer.registered_textures() {
+            textures
+                .insert_rgba8(tex_id.clone(), *tw, *th, rgba.clone())
+                .map_err(to_py_runtime_error)?;
+        }
+        let filter = self.renderer.active_pick_filter();
+        let rt_scene = RtScene::new(built, textures, filter);
+        let config = RenderConfig {
+            width,
+            height,
+            samples,
+            max_bounces,
+            tile_size,
+            tone_mapper: parsed_mapper,
+            exposure_ev,
+            seed,
+            sky: SkyConfig {
+                sun: SunConfig::TimeOfDay {
+                    north_angle_deg: self.state.sun.north_angle_deg,
+                    hour: self.renderer.time_of_day_hour,
+                },
+                ..SkyConfig::default()
+            },
+            ..RenderConfig::default()
+        };
+        Ok((rt_scene, config))
+    }
+}
+
+#[pyclass]
+pub struct PyRenderJob {
+    inner: RenderJob,
+}
+
+#[pymethods]
+impl PyRenderJob {
+    fn width(&self) -> u32 {
+        self.inner.width()
+    }
+
+    fn height(&self) -> u32 {
+        self.inner.height()
+    }
+
+    fn poll_json(&self) -> PyResult<String> {
+        serde_json::to_string(&self.inner.poll()).map_err(to_py_runtime_error)
+    }
+
+    #[pyo3(signature = (exposure_ev = None, tone_mapper = None))]
+    fn copy_tonemapped_rgba<'py>(
+        &self,
+        py: Python<'py>,
+        exposure_ev: Option<f32>,
+        tone_mapper: Option<&str>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let ev = exposure_ev.unwrap_or_else(|| self.inner.default_exposure_ev());
+        let mapper = match tone_mapper {
+            Some(raw) => ToneMapper::parse(raw).map_err(to_py_value_error)?,
+            None => self.inner.default_tone_mapper(),
+        };
+        let rgba = self.inner.copy_tonemapped_rgba(ev, mapper);
+        Ok(PyBytes::new(py, &rgba))
+    }
+
+    fn cancel(&self) {
+        self.inner.cancel();
+    }
+
+    fn wait_json(&mut self, py: Python<'_>) -> PyResult<String> {
+        if let Some(handle) = self.inner.take_worker() {
+            py.detach(move || {
+                let _ = handle.join();
+            });
+        }
+        serde_json::to_string(&self.inner.poll()).map_err(to_py_runtime_error)
     }
 }
 
@@ -352,6 +470,62 @@ impl NativeSceneSession {
         Ok(PyBytes::new(py, &img.rgba))
     }
 
+    #[pyo3(signature = (width, height, samples = 8, max_bounces = 4, exposure_ev = 0.0, tone_mapper = "aces", seed = 0))]
+    #[allow(clippy::too_many_arguments)]
+    fn render_raytrace_rgba<'py>(
+        &mut self,
+        py: Python<'py>,
+        width: u32,
+        height: u32,
+        samples: u32,
+        max_bounces: u32,
+        exposure_ev: f32,
+        tone_mapper: &str,
+        seed: u64,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let (rt_scene, config) = self.build_rt_scene_and_config(
+            width,
+            height,
+            samples,
+            max_bounces,
+            32,
+            exposure_ev,
+            tone_mapper,
+            seed,
+        )?;
+        let out = rt_render_image(&rt_scene, &self.renderer.camera, &config)
+            .map_err(to_py_runtime_error)?;
+        Ok(PyBytes::new(py, &out.rgba8))
+    }
+
+    #[pyo3(signature = (width, height, samples = 32, max_bounces = 4, tile_size = 32, exposure_ev = 0.0, tone_mapper = "aces", seed = 0))]
+    #[allow(clippy::too_many_arguments)]
+    fn start_photo_render(
+        &mut self,
+        width: u32,
+        height: u32,
+        samples: u32,
+        max_bounces: u32,
+        tile_size: u32,
+        exposure_ev: f32,
+        tone_mapper: &str,
+        seed: u64,
+    ) -> PyResult<PyRenderJob> {
+        let (rt_scene, config) = self.build_rt_scene_and_config(
+            width,
+            height,
+            samples,
+            max_bounces,
+            tile_size,
+            exposure_ev,
+            tone_mapper,
+            seed,
+        )?;
+        let job = RenderJob::start(rt_scene, self.renderer.camera.clone(), config)
+            .map_err(to_py_runtime_error)?;
+        Ok(PyRenderJob { inner: job })
+    }
+
     fn screen_ray(&self, ndc_x: f32, ndc_y: f32) -> ([f32; 3], [f32; 3]) {
         let (origin, dir) = self.renderer.screen_ray(ndc_x, ndc_y);
         (origin.to_array(), dir.to_array())
@@ -413,10 +587,12 @@ fn _native_3d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(summarize_scene_ir, m)?)?;
     m.add_function(wrap_pyfunction!(scene_mesh_stats, m)?)?;
     m.add_function(wrap_pyfunction!(export_scene_glb, m)?)?;
+    m.add_function(wrap_pyfunction!(benchmark_scene_bvh, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_3d_asset, m)?)?;
     m.add_function(wrap_pyfunction!(import_3d_asset_to_glb, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_3d_asset_with_options, m)?)?;
     m.add_function(wrap_pyfunction!(import_3d_asset_with_options, m)?)?;
     m.add_class::<NativeSceneSession>()?;
+    m.add_class::<PyRenderJob>()?;
     Ok(())
 }

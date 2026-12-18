@@ -106,6 +106,11 @@ layout (location = 1) out vec4 frag_normal;
 uniform sampler2D u_shadow_map;
 uniform sampler2D u_albedo_tex;
 uniform int u_has_albedo_tex;
+uniform sampler2D u_normal_tex;
+uniform int u_has_normal_tex;
+uniform sampler2D u_roughness_tex;
+uniform int u_has_roughness_tex;
+uniform int u_tint_albedo_tex;
 uniform vec3 u_cam_pos;
 uniform vec3 u_sun_dir;
 uniform vec4 u_base_color;
@@ -155,6 +160,23 @@ vec2 rotate2d(vec2 p, float deg) {
     return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
 }
 
+vec3 perturb_normal_cotangent(vec3 n, vec3 world_pos, vec2 uv, vec3 map_n) {
+    vec3 dp1 = dFdx(world_pos);
+    vec3 dp2 = dFdy(world_pos);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+    vec3 dp2perp = cross(dp2, n);
+    vec3 dp1perp = cross(n, dp1);
+    vec3 t = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 b = dp2perp * duv1.y + dp1perp * duv2.y;
+    float max_len2 = max(dot(t, t), dot(b, b));
+    if (max_len2 < 1e-12) {
+        return n;
+    }
+    float invmax = inversesqrt(max_len2);
+    return normalize(mat3(t * invmax, b * invmax, n) * map_n);
+}
+
 vec3 procedural_albedo(vec3 base, vec2 uv, vec3 n, out float rough_mod) {
     rough_mod = 0.0;
     if (u_render_style == 1) {
@@ -166,7 +188,7 @@ vec3 procedural_albedo(vec3 base, vec2 uv, vec3 n, out float rough_mod) {
     vec2 p = rotate2d(uv, u_pattern_rot_deg) / max(u_pattern_scale, 0.1);
     if (u_has_albedo_tex != 0) {
         vec3 tex_rgb = texture(u_albedo_tex, p).rgb;
-        return tex_rgb * base;
+        return (u_tint_albedo_tex != 0) ? (tex_rgb * base) : tex_rgb;
     }
     if (u_mat_style == 1) {
         // Wood planks & warm grain
@@ -493,12 +515,23 @@ void main() {
         return;
     }
 
+    vec3 geom_n = n;
+    vec2 p_tex = rotate2d(v_uv, u_pattern_rot_deg) / max(u_pattern_scale, 0.1);
     float rough_mod = 0.0;
-    vec3 albedo = procedural_albedo(u_base_color.rgb, v_uv, n, rough_mod);
+    vec3 albedo = procedural_albedo(u_base_color.rgb, v_uv, geom_n, rough_mod);
     float roughness = clamp(u_roughness + rough_mod, 0.06, 0.98);
+    if (u_render_style == 0 && u_has_roughness_tex != 0) {
+        roughness = clamp(texture(u_roughness_tex, p_tex).r, 0.06, 0.98);
+    }
+    if (u_render_style == 0 && u_has_normal_tex != 0) {
+        vec3 map_n = texture(u_normal_tex, p_tex).xyz * 2.0 - 1.0;
+        // RGBA8 uploads top-to-bottom (v=0 is top row), so negate OpenGL +Y normal.y to match +v.
+        map_n.y = -map_n.y;
+        n = perturb_normal_cotangent(geom_n, v_world_pos, p_tex, map_n);
+    }
     float metallic = clamp(u_metallic, 0.0, 1.0);
 
-    float shadow = (u_render_style == 2) ? 0.0 : calc_shadow(v_light_pos, n, l);
+    float shadow = (u_render_style == 2) ? 0.0 : calc_shadow(v_light_pos, geom_n, l);
     float ndotl = max(dot(n, l), 0.0);
     float ndotv = max(dot(n, v), 1e-4);
 
@@ -525,9 +558,9 @@ void main() {
     float cloth_sheen = (u_mat_style == 19) ? pow(1.0 - ndotv, 3.0) * 0.10 : 0.0;
     vec3 lit = direct_lit + kd_env * albedo * hemi * 0.76 + env_spec + albedo * cloth_sheen;
 
-    // Edge/crease accent via derivative discontinuity of normal
-    vec3 dnx = dFdx(n);
-    vec3 dny = dFdy(n);
+    // Edge/crease accent via derivative discontinuity of geometric normal
+    vec3 dnx = dFdx(geom_n);
+    vec3 dny = dFdy(geom_n);
     float crease = clamp(length(dnx) + length(dny), 0.0, 1.0);
     float edge_strength = (u_render_style == 2) ? 0.80 : (u_render_style == 1 ? 0.36 : 0.16);
     vec3 ink = (u_render_style == 2) ? vec3(0.10, 0.22, 0.42) : vec3(0.15, 0.14, 0.13);

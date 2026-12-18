@@ -71,7 +71,7 @@ from .plugins import (  # noqa: E402
     discover_startup_branding,
     set_active_plugin_manager,
 )
-from .View3D import Viewport3DWidget
+from .View3D import PhotoRenderDialog, Viewport3DWidget
 from types import SimpleNamespace
 
 DEFAULT_DEMO_REPLAY_PATH = "examples/demo_houses/simple_two_story_colonial.esk"
@@ -251,6 +251,11 @@ class EstimatorApp(Gtk.Application):
         open_blender_action = Gio.SimpleAction.new("open_in_blender", None)
         open_blender_action.connect("activate", self.on_open_in_blender)
         self.add_action(open_blender_action)
+
+        # Render preview ray-traced 3D image
+        render_photo_action = Gio.SimpleAction.new("render_photo", None)
+        render_photo_action.connect("activate", self.on_render_photo)
+        self.add_action(render_photo_action)
 
         # Export 3D .glb
         export_glb_action = Gio.SimpleAction.new("export_glb", None)
@@ -697,6 +702,7 @@ class EstimatorApp(Gtk.Application):
             self.canvas,
             on_export_glb=self.show_export_glb_dialog,
             on_export_image=lambda: self.show_image_export_dialog(initial_source="3d"),
+            on_render_image=self.show_photo_render_dialog,
         )
         self.view_mode: str = "2d"
         self.canvas.connect("content-changed", self._on_canvas_content_changed)
@@ -1839,6 +1845,32 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("response", lambda d, _r: d.destroy())
         dlg.present()
 
+    def on_render_photo(self, _action: Gio.SimpleAction, _parameter: object) -> None:
+        """Open the modal CPU ray-trace preview dialog for the active 3D view."""
+        self.show_photo_render_dialog()
+
+    def show_photo_render_dialog(self) -> None:
+        """Present the modal :class:`PhotoRenderDialog` for the active 3D camera."""
+        if not native_3d.is_native_3d_available():
+            alert = Gtk.AlertDialog.new("Native 3D Engine Unavailable")
+            alert.set_detail(
+                "The compiled native 3D renderer is required for preview ray tracing."
+            )
+            alert.set_buttons(["OK"])
+            alert.show(self.window)
+            return
+        stem = "estisketch"
+        if self.current_filepath:
+            stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
+        elif self._project_display_name:
+            stem = self._project_display_name
+        dlg = PhotoRenderDialog(
+            self.window,
+            self.viewport_3d,
+            default_stem=f"{stem}_render",
+        )
+        dlg.present()
+
     def on_import_3d_asset(
         self, action: Gio.SimpleAction, parameter: object
     ) -> None:
@@ -2020,6 +2052,32 @@ class EstimatorApp(Gtk.Application):
             secondary_text=msg,
         )
         dlg.connect("response", lambda d, _r: d.destroy())
+        dlg.present()
+
+    def on_render_photo(self, _action: Gio.SimpleAction, _parameter: object) -> None:
+        """Open the modal CPU ray-trace preview dialog for the active 3D view."""
+        self.show_photo_render_dialog()
+
+    def show_photo_render_dialog(self) -> None:
+        """Present the modal :class:`PhotoRenderDialog` for the active 3D camera."""
+        if not native_3d.is_native_3d_available():
+            alert = Gtk.AlertDialog.new("Native 3D Engine Unavailable")
+            alert.set_detail(
+                "The compiled native 3D renderer is required for preview ray tracing."
+            )
+            alert.set_buttons(["OK"])
+            alert.show(self.window)
+            return
+        stem = "estisketch"
+        if self.current_filepath:
+            stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
+        elif self._project_display_name:
+            stem = self._project_display_name
+        dlg = PhotoRenderDialog(
+            self.window,
+            self.viewport_3d,
+            default_stem=f"{stem}_render",
+        )
         dlg.present()
 
     def apply_external_plan(

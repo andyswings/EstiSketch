@@ -68,6 +68,33 @@ pub struct LoadedGlbPrimitive {
     pub indices: Vec<u32>,
 }
 
+impl LoadedGlbPrimitive {
+    /// Read-only slice of local-space vertices in **meters** (Z-up).
+    pub fn vertices(&self) -> &[Vertex] {
+        &self.vertices
+    }
+
+    /// Read-only slice of triangle vertex indices (`len % 3 == 0`).
+    pub fn indices(&self) -> &[u32] {
+        &self.indices
+    }
+
+    /// Read-only slice of triangle index triples `[i0, i1, i2]`.
+    pub fn triangles(&self) -> &[[u32; 3]] {
+        self.indices.as_chunks::<3>().0
+    }
+
+    /// Number of complete triangles in this primitive.
+    pub fn triangle_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+
+    /// Read-only reference to this primitive's [`MaterialDef`].
+    pub fn material(&self) -> &MaterialDef {
+        &self.material
+    }
+}
+
 /// Decoded `.glb` template with native bounding box in Z-up meters.
 #[derive(Clone, Debug)]
 pub struct LoadedGlbAsset {
@@ -853,6 +880,11 @@ fn load_obj_bytes_with_mtl(
             let transparent = def.is_some_and(|m| m.transparent);
             let albedo_texture = def.and_then(|m| m.map_kd.clone());
             let style = infer_style_from_slot_name(&name, metallic, roughness, transparent);
+            let transmission = if style == MaterialStyle::Glass && transparent {
+                (1.0 - base_color[3]).clamp(0.5, 0.95)
+            } else {
+                0.0
+            };
             LoadedGlbPrimitive {
                 material: MaterialDef {
                     name,
@@ -864,6 +896,8 @@ fn load_obj_bytes_with_mtl(
                     pattern_rotation_deg: 0.0,
                     transparent,
                     albedo_texture,
+                    transmission,
+                    ..MaterialDef::default()
                 },
                 vertices: b.verts,
                 indices: b.indices,
@@ -1464,14 +1498,8 @@ fn extract_gltf_material(mats: Option<&Vec<Value>>, prim: &Value) -> MaterialDef
     let Some(mj) = mat_json else {
         return MaterialDef {
             name: "AssetDefault".to_string(),
-            base_color: [0.85, 0.85, 0.85, 1.0],
             roughness: 0.6,
-            metallic: 0.0,
-            style: MaterialStyle::Solid,
-            pattern_scale: 1.0,
-            pattern_rotation_deg: 0.0,
-            transparent: false,
-            albedo_texture: None,
+            ..MaterialDef::default()
         };
     };
     let name = mj
@@ -1528,6 +1556,61 @@ fn extract_gltf_material(mats: Option<&Vec<Value>>, prim: &Value) -> MaterialDef
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
+    let normal_texture = extras
+        .and_then(|e| e.get("estisketch_normal_texture"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+    let roughness_texture = extras
+        .and_then(|e| e.get("estisketch_roughness_texture"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
+
+    let extensions = mj.get("extensions");
+    let emissive_strength = extensions
+        .and_then(|ext| ext.get("KHR_materials_emissive_strength"))
+        .and_then(|e| e.get("emissiveStrength"))
+        .and_then(Value::as_f64)
+        .map_or(1.0f32, |v| (v as f32).max(0.0));
+    let mut emission = [0.0f32; 3];
+    if let Some(arr) = mj.get("emissiveFactor").and_then(Value::as_array) {
+        for (i, v) in arr.iter().take(3).enumerate() {
+            if let Some(f) = v.as_f64() {
+                emission[i] = (f as f32).clamp(0.0, 1.0) * emissive_strength;
+            }
+        }
+    }
+    if let Some(arr) = extras
+        .and_then(|e| e.get("estisketch_emission"))
+        .and_then(Value::as_array)
+    {
+        for (i, v) in arr.iter().take(3).enumerate() {
+            if let Some(f) = v.as_f64() {
+                emission[i] = (f as f32).max(0.0);
+            }
+        }
+    }
+
+    let transmission = extensions
+        .and_then(|ext| ext.get("KHR_materials_transmission"))
+        .and_then(|t| t.get("transmissionFactor"))
+        .and_then(Value::as_f64)
+        .map(|v| (v as f32).clamp(0.0, 1.0))
+        .unwrap_or_else(|| {
+            if style == MaterialStyle::Glass {
+                (1.0 - base_color[3]).clamp(0.5, 0.95)
+            } else {
+                0.0
+            }
+        });
+    let ior = extensions
+        .and_then(|ext| ext.get("KHR_materials_ior"))
+        .and_then(|x| x.get("ior"))
+        .and_then(Value::as_f64)
+        .map_or(1.5f32, |v| (v as f32).clamp(1.0, 4.0));
 
     MaterialDef {
         name,
@@ -1539,6 +1622,12 @@ fn extract_gltf_material(mats: Option<&Vec<Value>>, prim: &Value) -> MaterialDef
         pattern_rotation_deg,
         transparent,
         albedo_texture,
+        normal_texture,
+        roughness_texture,
+        emission,
+        transmission,
+        ior,
+        ..MaterialDef::default()
     }
 }
 

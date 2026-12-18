@@ -490,9 +490,7 @@ fn render_offscreen_linux_egl(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use estisketch_3d_core::{
-        BuiltSceneMesh, MaterialDef, MaterialStyle, MeshBuilder, PartFlags, SunIR,
-    };
+    use estisketch_3d_core::{BuiltSceneMesh, MaterialDef, MeshBuilder, PartFlags, SunIR};
     use glam::Vec3;
 
     #[test]
@@ -518,12 +516,7 @@ mod tests {
                     name: "Drywall".to_string(),
                     base_color: [0.92, 0.90, 0.86, 1.0],
                     roughness: 0.75,
-                    metallic: 0.0,
-                    style: MaterialStyle::Solid,
-                    pattern_scale: 1.0,
-                    pattern_rotation_deg: 0.0,
-                    transparent: false,
-                    albedo_texture: None,
+                    ..MaterialDef::default()
                 },
             )
             .unwrap();

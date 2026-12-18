@@ -3,5 +3,6 @@ members = [
     "crates/estisketch_3d_core",
     "crates/estisketch_3d_gl",
     "crates/estisketch_3d_py",
+    "crates/estisketch_3d_rt",
 ]
 resolver = "2"
