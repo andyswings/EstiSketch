@@ -176,6 +176,8 @@ class CanvasBeamMixin:
             span_txt = MeasurementConverter.format_measurement(span)
             snap_part = f" ({snap_lbl})" if snap_lbl else ""
             self.update_hint(f"Beam span: {span_txt}{snap_part} | Click end point | Esc to cancel")
+        elif snap_lbl:
+            self.update_hint(f"Click beam start ({snap_lbl}) | Esc to cancel")
         self.queue_draw()
 
     def _hit_test_beam_handle(

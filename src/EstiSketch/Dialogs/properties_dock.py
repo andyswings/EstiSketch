@@ -710,86 +710,97 @@ class RoofPropertiesWidget(Gtk.Box):
 
     def set_roof(self, roofs, roof_lines=None):
         self._block_updates = True
-        if not isinstance(roofs, list):
-            roofs = [roofs] if roofs else []
-        self.current_roofs = roofs
+        first = None
+        try:
+            if not isinstance(roofs, list):
+                roofs = [roofs] if roofs else []
+            self.current_roofs = roofs
 
-        if roof_lines:
-            self.line_widget.set_lines(roof_lines, canvas=getattr(self, 'canvas', None))
-            self.line_widget.set_visible(True)
-        else:
-            self.line_widget.set_visible(False)
-
-        if not roofs:
-            self._block_updates = False
-            return
-
-        first = roofs[0]
-
-        # Pitch
-        pitch_run = float(getattr(first, "pitch_run", 12.0) or 12.0)
-        self._pitch_adapter.set_rise(float(first.pitch_rise), pitch_run)
-
-        run_str = str(first.pitch_run)
-        found = False
-        model = self.pitch_run_combo.get_model()
-        for i, row in enumerate(model):
-            if row[0] == run_str:
-                self.pitch_run_combo.set_active(i)
-                found = True
-                break
-        if not found:
-            self.pitch_run_combo.set_active(0)  # Default 12
-
-        is_shed = (getattr(first, "roof_type", "") == "shed")
-        self.pitch_mode_row.set_visible(not is_shed)
-        self.shed_box.set_visible(is_shed)
-        if is_shed:
-            self.asym_box.set_visible(False)
-            eave_h = getattr(first, "eave_height", None)
-            self._eave_height_adapter.set_inches(float(eave_h if eave_h is not None else 96.0))
-        else:
-            # Check for asymmetric pitch on opposite eave sides
-            side_a, side_b = self._get_asymmetric_eave_groups(first)
-            p_a = side_a[0].pitch_rise if (side_a and side_a[0].pitch_rise is not None) else first.pitch_rise
-            p_b = side_b[0].pitch_rise if (side_b and side_b[0].pitch_rise is not None) else first.pitch_rise
-            self._pitch_a_adapter.set_rise(float(p_a), pitch_run)
-            self._pitch_b_adapter.set_rise(float(p_b), pitch_run)
-
-            if abs(p_a - p_b) > 0.01:
-                self.pitch_mode_combo.set_active(1)  # Asymmetric
-                self.asym_box.set_visible(True)
+            if roof_lines:
+                self.line_widget.set_lines(roof_lines, canvas=getattr(self, 'canvas', None))
+                self.line_widget.set_visible(True)
             else:
-                self.pitch_mode_combo.set_active(0)  # Uniform
+                self.line_widget.set_visible(False)
+
+            if not roofs:
+                return
+
+            first = roofs[0]
+
+            # Pitch
+            pitch_run = float(getattr(first, "pitch_run", 12.0) or 12.0)
+            self._pitch_adapter.set_rise(float(first.pitch_rise), pitch_run)
+
+            run_str = str(first.pitch_run)
+            found = False
+            model = self.pitch_run_combo.get_model()
+            for i, row in enumerate(model):
+                if row[0] == run_str:
+                    self.pitch_run_combo.set_active(i)
+                    found = True
+                    break
+            if not found:
+                self.pitch_run_combo.set_active(0)  # Default 12
+
+            is_shed = (getattr(first, "roof_type", "") == "shed")
+            self.pitch_mode_row.set_visible(not is_shed)
+            self.shed_box.set_visible(is_shed)
+            if is_shed:
                 self.asym_box.set_visible(False)
+                eave_h = getattr(first, "eave_height", None)
+                self._eave_height_adapter.set_inches(float(eave_h if eave_h is not None else 96.0))
+            else:
+                # Check for asymmetric pitch on opposite eave sides
+                side_a, side_b = self._get_asymmetric_eave_groups(first)
+                p_a = (
+                    side_a[0].pitch_rise
+                    if (side_a and side_a[0].pitch_rise is not None)
+                    else first.pitch_rise
+                )
+                p_b = (
+                    side_b[0].pitch_rise
+                    if (side_b and side_b[0].pitch_rise is not None)
+                    else first.pitch_rise
+                )
+                self._pitch_a_adapter.set_rise(float(p_a), pitch_run)
+                self._pitch_b_adapter.set_rise(float(p_b), pitch_run)
 
-        # Overhang
-        self._overhang_adapter.set_inches(float(first.overhang))
-        
-        # Material
-        mat = getattr(first, 'material', 'asphalt_shingle')
-        found = False
-        model = self.material_combo.get_model()
-        for i, row in enumerate(model):
-            if row[0] == mat:
-                self.material_combo.set_active(i)
-                found = True
-                break
-        if not found:
-             self.material_combo.set_active(0)
+                if abs(p_a - p_b) > 0.01:
+                    self.pitch_mode_combo.set_active(1)  # Asymmetric
+                    self.asym_box.set_visible(True)
+                else:
+                    self.pitch_mode_combo.set_active(0)  # Uniform
+                    self.asym_box.set_visible(False)
 
-        # Update summary label
-        if hasattr(first, 'roof_planes') and first.roof_planes:
-            total_area = sum(p.get("area_3d_sqft", 0.0) for p in first.roof_planes)
-            lines_cnt = len(getattr(first, "solved_lines", []))
-            self.summary_label.set_text(
-                f"Solved: {lines_cnt} lines, {format_area_sqft(total_area)} 3D area"
-            )
-        else:
-            self.summary_label.set_text("Click Solve to compute roof topology.")
+            # Overhang
+            self._overhang_adapter.set_inches(float(first.overhang))
 
-        self._block_updates = False
-        self.refresh_slopes_list(first)
+            # Material
+            mat = getattr(first, 'material', 'asphalt_shingle')
+            found = False
+            model = self.material_combo.get_model()
+            for i, row in enumerate(model):
+                if row[0] == mat:
+                    self.material_combo.set_active(i)
+                    found = True
+                    break
+            if not found:
+                self.material_combo.set_active(0)
+
+            # Update summary label
+            if hasattr(first, 'roof_planes') and first.roof_planes:
+                total_area = sum(p.get("area_3d_sqft", 0.0) for p in first.roof_planes)
+                lines_cnt = len(getattr(first, "solved_lines", []))
+                self.summary_label.set_text(
+                    f"Solved: {lines_cnt} lines, {format_area_sqft(total_area)} 3D area"
+                )
+            else:
+                self.summary_label.set_text("Click Solve to compute roof topology.")
+        finally:
+            self._block_updates = False
+
+        if first is not None:
+            self.refresh_slopes_list(first)
 
     def refresh_unit_labels(self) -> None:
         """Refresh roof pitch/length spinbuttons, slope readouts, and summary labels."""
@@ -5243,17 +5254,18 @@ class PropertiesDock(Gtk.Box):
         self.icon_bar.append(self.tab_scroll)
         
         # Properties content stack (takes remaining space)
-        self.stack = Gtk.Stack(
-            transition_type=Gtk.StackTransitionType.CROSSFADE,
-            transition_duration=150)
+        self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
+        self.stack.set_vhomogeneous(False)
         self.stack.set_vexpand(True)
         self.stack.set_hexpand(True)
-        
+
         # Wrap in scrolled window
         props_scroll = Gtk.ScrolledWindow()
         props_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        props_scroll.set_vexpand(True)
         props_scroll.set_hexpand(True)
         props_scroll.set_child(self.stack)
+        self.props_scroll = props_scroll
         properties_box.append(props_scroll)
         
         self.content_paned.set_end_child(properties_box)
@@ -5767,11 +5779,13 @@ class PropertiesDock(Gtk.Box):
                     self.stack.set_visible_child_name("railing")
                 elif wants_opening: self._set_active_tab("floor_opening"); self.stack.set_visible_child_name("floor_opening")
                 elif wants_room: self._set_active_tab("room"); self.stack.set_visible_child_name("room")
+                self._reset_properties_scroll()
             else:
                 # Ensure tab button is visually active
                 if not self.tabs[current_tab].get_active():
                     self._set_active_tab(current_tab)
         else:
+            prev_tab = self.stack.get_visible_child_name()
             for btn in self.tabs.values():
                 btn.handler_block(btn.handler_id)
                 btn.set_active(False)
@@ -5779,10 +5793,14 @@ class PropertiesDock(Gtk.Box):
             if selected_groups:
                 self.group_page.set_groups(selected_groups, self.canvas)
                 self.stack.set_visible_child_name("group")
+                if prev_tab != "group":
+                    self._reset_properties_scroll()
             else:
                 if hasattr(self, "summary_panel"):
                     self.summary_panel.refresh()
                 self.stack.set_visible_child_name("empty")
+                if prev_tab != "empty":
+                    self._reset_properties_scroll()
 
     def _selected_unit_taggable_objects(
         self, selected_items=None
@@ -5913,6 +5931,15 @@ class PropertiesDock(Gtk.Box):
             if stairs and hasattr(self.stair_page, "_update_compliance_display"):
                 self.stair_page._update_compliance_display(stairs[0])
 
+    def _reset_properties_scroll(self) -> None:
+        """Reset vertical scroll position to top when switching property pages."""
+        scroll = getattr(self, "props_scroll", None)
+        if scroll is None:
+            return
+        vadj = scroll.get_vadjustment()
+        if vadj is not None:
+            vadj.set_value(0.0)
+
     def _set_active_tab(self, active_name):
         """Set the active tab while blocking signal handlers to prevent recursion."""
         for name, tab_btn in self.tabs.items():
@@ -5923,6 +5950,7 @@ class PropertiesDock(Gtk.Box):
     def _on_tab_toggled(self, button, name):
         if button.get_active():
             self.stack.set_visible_child_name(name)
+            self._reset_properties_scroll()
             # Untoggle others using signal blocking
             for n, b in self.tabs.items():
                 if n != name:

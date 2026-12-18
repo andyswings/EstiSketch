@@ -13,6 +13,7 @@ import pytest  # noqa: E402
 
 from EstiSketch import config  # noqa: E402
 from EstiSketch.Canvas import canvas_area  # noqa: E402
+from EstiSketch.Dialogs.layers_panel import LayersPanel  # noqa: E402
 from EstiSketch.Dialogs.properties_dock import PropertiesDock  # noqa: E402
 from EstiSketch.components import Room, Wall  # noqa: E402
 from EstiSketch.geometry.shed_roof import (  # noqa: E402
@@ -946,3 +947,51 @@ def test_subtract_half_strip_2d_cases() -> None:
     r2 = _subtract_half_strip_2d(r1[0], 140.0, 200.0, -3.0)
     assert len(r2) == 1
     assert len(r2[0]) == 12
+
+
+def test_properties_dock_roof_tab_vhomogeneous_scroll_and_layer_flag() -> None:
+    """Switching to roof tab resets vertical scroll and stack uses vhomogeneous=False."""
+    _require_gtk_display()
+    canvas = _make_canvas()
+    dock = PropertiesDock(canvas, canvas.config)
+
+    assert dock.stack.get_vhomogeneous() is False
+    assert dock.props_scroll.get_vexpand() is True
+
+    wall = Wall(start=(0.0, 0.0), end=(120.0, 0.0), width=6.0, height=96.0)
+    porch = Room(
+        points=[(0.0, 0.0), (120.0, 0.0), (120.0, 96.0), (0.0, 96.0)],
+        layer_id=canvas.active_layer_id,
+    )
+    canvas.wall_sets.append([wall])
+    canvas.rooms.append(porch)
+    roof = canvas.generate_shed_roof_from_room(porch, pitch_rise=3.0, overhang=12.0)
+    assert roof is not None
+
+    dock.refresh_tabs([{"type": "wall", "object": wall}])
+    vadj = dock.props_scroll.get_vadjustment()
+    assert vadj is not None
+    vadj.set_upper(800.0)
+    vadj.set_page_size(200.0)
+    vadj.set_value(350.0)
+
+    dock.refresh_tabs([{"type": "roof", "object": roof}])
+    assert dock.stack.get_visible_child_name() == "roof"
+    assert vadj.get_value() == pytest.approx(0.0)
+
+    # LayersPanel.on_select_all_layer must reset _selection_from_layers_panel even on error
+    panel = LayersPanel(canvas)
+    layer = canvas.get_layer_by_id(canvas.active_layer_id)
+    assert layer is not None
+
+    def _raising_sync() -> None:
+        raise RuntimeError("boom")
+
+    orig_sync = panel.sync_selection_checkboxes
+    panel.sync_selection_checkboxes = _raising_sync
+    try:
+        with pytest.raises(RuntimeError, match="boom"):
+            panel.on_select_all_layer(None, layer)
+        assert getattr(canvas, "_selection_from_layers_panel", False) is False
+    finally:
+        panel.sync_selection_checkboxes = orig_sync

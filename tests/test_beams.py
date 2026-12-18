@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 from types import SimpleNamespace
 
+import cairo
 import pytest
 
 from EstiSketch import config, native_3d
@@ -14,6 +15,7 @@ from EstiSketch.Canvas.canvas_groups import CanvasGroupMixin
 from EstiSketch.Canvas.canvas_state import CanvasStateMixin
 from EstiSketch.Canvas.multi_move import apply_multi_drag_delta, capture_multi_drag_snapshot
 from EstiSketch.Canvas.project_reset import reset_canvas_content
+from EstiSketch.Canvas.render_beams import draw_beams
 from EstiSketch.components import Beam, Column, Layer, Level, ObjectGroup, Room, Wall
 from EstiSketch.geometry.beams import (
     beam_effective_endpoints,
@@ -151,26 +153,99 @@ def test_beam_geometry_cantilevers_and_callout() -> None:
 
 
 def test_support_snapping_priority_and_visibility() -> None:
-    col = Column(x=100.0, y=50.0, visible=True)
+    col = Column(x=100.0, y=50.0, width=6.0, shape="square", visible=True)
     hidden_col = Column(x=101.0, y=50.0, visible=False)
     wall = Wall(start=(105.0, 50.0), end=(240.0, 50.0), width=4.5, height=96.0, visible=True)
 
-    # Column wins over nearby wall endpoint within tolerance
+    # Column center wins over nearby wall endpoint within tolerance
     pt, kind = snap_beam_endpoint_to_supports(
-        102.0, 51.0, [hidden_col, col], [wall], tolerance=10.0
+        100.8, 50.4, [hidden_col, col], [wall], tolerance=10.0
     )
     assert kind == "Column"
     assert pt == pytest.approx((100.0, 50.0))
 
+    # Square column edge midpoint & corner
+    pt_ce, kind_ce = snap_beam_endpoint_to_supports(
+        100.2, 46.8, [col], [], tolerance=10.0
+    )
+    assert kind_ce == "Column Edge"
+    assert pt_ce == pytest.approx((100.0, 47.0))
+
+    pt_cc, kind_cc = snap_beam_endpoint_to_supports(
+        103.3, 53.2, [col], [], tolerance=10.0
+    )
+    assert kind_cc == "Column Corner"
+    assert pt_cc == pytest.approx((103.0, 53.0))
+
+    # Rotated rectangular column (width=8, depth=4 rotated 90 deg -> half-extents dx=2, dy=4)
+    rect_col = Column(
+        x=20.0, y=20.0, width=8.0, depth=4.0, shape="rectangular", rotation=90.0, visible=True
+    )
+    pt_re, kind_re = snap_beam_endpoint_to_supports(20.1, 24.1, [rect_col], [], tolerance=5.0)
+    assert kind_re == "Column Edge"
+    assert pt_re == pytest.approx((20.0, 24.0), abs=1e-4)
+    pt_rc, kind_rc = snap_beam_endpoint_to_supports(17.9, 15.9, [rect_col], [], tolerance=5.0)
+    assert kind_rc == "Column Corner"
+    assert pt_rc == pytest.approx((18.0, 16.0), abs=1e-4)
+
+    # Round column perimeter quadrant
+    round_col = Column(x=60.0, y=20.0, width=8.0, shape="round", visible=True)
+    pt_rnd, kind_rnd = snap_beam_endpoint_to_supports(
+        64.1, 20.1, [round_col], [], tolerance=5.0
+    )
+    assert kind_rnd == "Column Edge"
+    assert pt_rnd == pytest.approx((64.0, 20.0), abs=1e-4)
+
     # Wall endpoint beats interior wall line projection when no column nearby
-    pt2, kind2 = snap_beam_endpoint_to_supports(237.0, 52.0, [col], [wall], tolerance=10.0)
+    pt2, kind2 = snap_beam_endpoint_to_supports(239.2, 50.3, [col], [wall], tolerance=10.0)
     assert kind2 == "Wall End"
     assert pt2 == pytest.approx((240.0, 50.0))
 
-    # Wall centerline projection when near mid-wall
-    pt3, kind3 = snap_beam_endpoint_to_supports(170.0, 54.0, [col], [wall], tolerance=10.0)
+    # Wall endpoint outer corner & mid-wall outer face
+    pt_wc, kind_wc = snap_beam_endpoint_to_supports(240.2, 52.3, [], [wall], tolerance=10.0)
+    assert kind_wc == "Wall Corner"
+    assert pt_wc == pytest.approx((240.0, 52.25))
+
+    # Wall centerline projection when near mid-wall centerline
+    pt3, kind3 = snap_beam_endpoint_to_supports(170.0, 50.5, [col], [wall], tolerance=10.0)
     assert kind3 == "Wall"
     assert pt3 == pytest.approx((170.0, 50.0))
+
+    # Wall outer face projection when near mid-wall face
+    pt_wf, kind_wf = snap_beam_endpoint_to_supports(170.0, 52.4, [], [wall], tolerance=10.0)
+    assert kind_wf == "Wall Face"
+    assert pt_wf == pytest.approx((170.0, 52.25))
+
+    # Mitered inside/outside L-corner for two 6" walls meeting at (0, 0)
+    w_a = Wall(start=(-120.0, 0.0), end=(0.0, 0.0), width=6.0, height=96.0, visible=True)
+    w_b = Wall(start=(0.0, 0.0), end=(0.0, 120.0), width=6.0, height=96.0, visible=True)
+    pt_out, kind_out = snap_beam_endpoint_to_supports(3.1, -3.1, [], [w_a, w_b], tolerance=10.0)
+    assert kind_out == "Wall Corner"
+    assert pt_out == pytest.approx((3.0, -3.0), abs=1e-4)
+    pt_in, kind_in = snap_beam_endpoint_to_supports(-3.1, 3.1, [], [w_a, w_b], tolerance=10.0)
+    assert kind_in == "Wall Corner"
+    assert pt_in == pytest.approx((-3.0, 3.0), abs=1e-4)
+
+
+def test_draw_beams_no_line_leak_to_hover_cursor() -> None:
+    """Finished beam callout text must not leak a Cairo current point into hover preview."""
+    canvas = _FakeCanvas()
+    beam = Beam(start=(40.0, 100.0), end=(240.0, 100.0), width=5.5, show_label=True)
+    canvas.beams.append(beam)
+    canvas.tool_mode = "add_beam"
+    canvas.drawing_beam = False
+    canvas.beam_preview_end = (350.0, 40.0)
+
+    w, h = 420, 200
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    cr = cairo.Context(surface)
+    draw_beams(canvas, cr, zoom_transform=1.0, pixels_per_inch=1.0, printing=False)
+    assert not cr.has_current_point()
+
+    surface.flush()
+    data = surface.get_data()
+    # Vertical column at x=290 sits cleanly between beam (ends at 240) and cursor (x=350+-6).
+    assert all(data[(y * w + 290) * 4 + 3] == 0 for y in range(10, 190))
 
 
 def test_xml_persistence_undo_groups_and_reset(tmp_path: Path) -> None:

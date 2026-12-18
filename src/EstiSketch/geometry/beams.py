@@ -6,6 +6,7 @@ import math
 from typing import Iterable, Protocol
 
 from ..measurement_utils import format_length_compact
+from .wall_joins import WallJoinSegment, collect_wall_corner_points
 
 Point = tuple[float, float]
 
@@ -121,6 +122,70 @@ def point_in_beam(beam: BeamLike, px: float, py: float, tolerance: float = 0.0) 
     return u_min <= u <= u_max and -hw <= v <= hw
 
 
+def _column_snap_candidates(col: SupportColumnLike) -> list[tuple[Point, str, int]]:
+    """Return ``(point, label, tie_rank)`` snap targets for ``col`` in inches."""
+    cx = float(col.x)
+    cy = float(col.y)
+    candidates: list[tuple[Point, str, int]] = [((cx, cy), "Column", 0)]
+    w = float(getattr(col, "width", 0.0) or 0.0)
+    if w <= 1e-4:
+        return candidates
+
+    shape = str(getattr(col, "shape", "square") or "square").strip().lower()
+    if shape == "round":
+        rad = 0.5 * w
+        for idx in range(8):
+            theta = idx * (math.pi / 4.0)
+            pt = (cx + rad * math.cos(theta), cy + rad * math.sin(theta))
+            candidates.append((pt, "Column Edge", 1 if idx % 2 == 0 else 2))
+        return candidates
+
+    d = w if shape == "square" else max(0.5, float(getattr(col, "depth", w) or w))
+    hw = 0.5 * w
+    hd = 0.5 * d
+    ang = math.radians(float(getattr(col, "rotation", 0.0) or 0.0))
+    ca = math.cos(ang)
+    sa = math.sin(ang)
+
+    def _xf(lx: float, ly: float) -> Point:
+        return (cx + lx * ca - ly * sa, cy + lx * sa + ly * ca)
+
+    for lx, ly in ((-hw, 0.0), (hw, 0.0), (0.0, -hd), (0.0, hd)):
+        candidates.append((_xf(lx, ly), "Column Edge", 1))
+    for lx, ly in ((-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)):
+        candidates.append((_xf(lx, ly), "Column Corner", 2))
+    return candidates
+
+
+def _closest_point_on_segment(px: float, py: float, a: Point, b: Point) -> tuple[Point, float]:
+    """Return ``(closest_pt, distance)`` from ``(px, py)`` to finite segment ``a -> b``."""
+    dx = b[0] - a[0]
+    dy = b[1] - a[1]
+    len_sq = dx * dx + dy * dy
+    if len_sq <= 1e-6:
+        return (a, math.hypot(px - a[0], py - a[1]))
+    t = max(0.0, min(1.0, ((px - a[0]) * dx + (py - a[1]) * dy) / len_sq))
+    qx = a[0] + t * dx
+    qy = a[1] + t * dy
+    return ((qx, qy), math.hypot(px - qx, py - qy))
+
+
+def _is_better_snap(
+    dist: float,
+    rank: int,
+    tol: float,
+    best_pt: Point | None,
+    best_dist: float,
+    best_rank: int,
+) -> bool:
+    """Return True if ``(dist, rank)`` beats the current best snap inside ``tol``."""
+    if dist > tol:
+        return False
+    if best_pt is None or dist < best_dist - 1e-6:
+        return True
+    return abs(dist - best_dist) <= 1e-6 and rank < best_rank
+
+
 def snap_beam_endpoint_to_supports(
     px: float,
     py: float,
@@ -130,58 +195,111 @@ def snap_beam_endpoint_to_supports(
 ) -> tuple[Point, str | None]:
     """Snap a beam endpoint in inches to nearby visible columns or walls.
 
-    Priority order inside ``tolerance`` inches:
-    1. Column center (``"Column"``)
-    2. Wall start/end point (``"Wall End"``)
-    3. Nearest projection on a wall centerline (``"Wall"``)
+    Priority order inside ``tolerance`` inches (tie-breaking on equal distance by rank):
+    1. Column center, edge midpoint, or corner (``"Column"``, ``"Column Edge"``,
+       ``"Column Corner"``)
+    2. Wall endpoint center, outer corner, or mitered wall corner (``"Wall End"``,
+       ``"Wall Corner"``)
+    3. Nearest projection on a wall centerline or outer face (``"Wall"``, ``"Wall Face"``)
     """
     tol = max(0.5, float(tolerance))
+    px_f = float(px)
+    py_f = float(py)
+
     best_col_dist = tol
+    best_col_rank = 99
     best_col_pt: Point | None = None
+    best_col_lbl: str | None = None
     for col in columns:
         if not getattr(col, "visible", True):
             continue
-        cx = float(col.x)
-        cy = float(col.y)
-        dist = math.hypot(float(px) - cx, float(py) - cy)
-        if dist <= best_col_dist:
-            best_col_dist = dist
-            best_col_pt = (cx, cy)
+        for pt, lbl, rank in _column_snap_candidates(col):
+            dist = math.hypot(px_f - pt[0], py_f - pt[1])
+            if _is_better_snap(dist, rank, tol, best_col_pt, best_col_dist, best_col_rank):
+                best_col_dist = dist
+                best_col_rank = rank
+                best_col_pt = pt
+                best_col_lbl = lbl
     if best_col_pt is not None:
-        return (best_col_pt, "Column")
+        return (best_col_pt, best_col_lbl)
 
-    best_end_dist = tol
-    best_end_pt: Point | None = None
+    best_pt_dist = tol
+    best_pt_rank = 99
+    best_wall_pt: Point | None = None
+    best_wall_pt_lbl: str | None = None
+
     best_line_dist = tol
+    best_line_rank = 99
     best_line_pt: Point | None = None
+    best_line_lbl: str | None = None
+
+    segments: list[WallJoinSegment] = []
+
+    def _consider_wall_point(pt: Point, lbl: str, rank: int) -> None:
+        nonlocal best_pt_dist, best_pt_rank, best_wall_pt, best_wall_pt_lbl
+        dist = math.hypot(px_f - pt[0], py_f - pt[1])
+        if _is_better_snap(dist, rank, tol, best_wall_pt, best_pt_dist, best_pt_rank):
+            best_pt_dist = dist
+            best_pt_rank = rank
+            best_wall_pt = pt
+            best_wall_pt_lbl = lbl
+
+    def _consider_wall_line(a: Point, b: Point, lbl: str, rank: int) -> None:
+        nonlocal best_line_dist, best_line_rank, best_line_pt, best_line_lbl
+        q_pt, dist = _closest_point_on_segment(px_f, py_f, a, b)
+        if _is_better_snap(dist, rank, tol, best_line_pt, best_line_dist, best_line_rank):
+            best_line_dist = dist
+            best_line_rank = rank
+            best_line_pt = q_pt
+            best_line_lbl = lbl
+
     for wall in walls:
         if not getattr(wall, "visible", True):
             continue
+        if getattr(wall, "symbolic", False) or getattr(wall, "is_curved", False):
+            continue
         sx, sy = float(wall.start[0]), float(wall.start[1])
         ex, ey = float(wall.end[0]), float(wall.end[1])
-        for wx, wy in ((sx, sy), (ex, ey)):
-            dist = math.hypot(float(px) - wx, float(py) - wy)
-            if dist <= best_end_dist:
-                best_end_dist = dist
-                best_end_pt = (wx, wy)
+        for wpt in ((sx, sy), (ex, ey)):
+            _consider_wall_point(wpt, "Wall End", 0)
 
+        w_width = float(getattr(wall, "width", 0.0) or 0.0)
         dx = ex - sx
         dy = ey - sy
-        len_sq = dx * dx + dy * dy
-        if len_sq > 1e-6:
-            t = max(0.0, min(1.0, ((float(px) - sx) * dx + (float(py) - sy) * dy) / len_sq))
-            qx = sx + t * dx
-            qy = sy + t * dy
-            dist = math.hypot(float(px) - qx, float(py) - qy)
-            if dist <= best_line_dist:
-                best_line_dist = dist
-                best_line_pt = (qx, qy)
+        wlen = math.hypot(dx, dy)
+        if wlen > 1e-4 and w_width > 1e-4:
+            hw = 0.5 * w_width
+            nx = -dy / wlen
+            ny = dx / wlen
+            for sgn in (1.0, -1.0):
+                ox = sgn * nx * hw
+                oy = sgn * ny * hw
+                s_face = (sx + ox, sy + oy)
+                e_face = (ex + ox, ey + oy)
+                _consider_wall_point(s_face, "Wall Corner", 1)
+                _consider_wall_point(e_face, "Wall Corner", 1)
+                _consider_wall_line(s_face, e_face, "Wall Face", 1)
+            segments.append(
+                WallJoinSegment(
+                    wall_id=id(wall),
+                    start=(sx, sy),
+                    end=(ex, ey),
+                    width=w_width,
+                    level_id=str(getattr(wall, "level_id", "") or ""),
+                )
+            )
 
-    if best_end_pt is not None:
-        return (best_end_pt, "Wall End")
+        _consider_wall_line((sx, sy), (ex, ey), "Wall", 0)
+
+    if len(segments) >= 2:
+        for cx, cy in collect_wall_corner_points(segments):
+            _consider_wall_point((cx, cy), "Wall Corner", 1)
+
+    if best_wall_pt is not None:
+        return (best_wall_pt, best_wall_pt_lbl)
     if best_line_pt is not None:
-        return (best_line_pt, "Wall")
-    return ((float(px), float(py)), None)
+        return (best_line_pt, best_line_lbl)
+    return ((px_f, py_f), None)
 
 
 def _fmt_dim(value_in: float) -> str:

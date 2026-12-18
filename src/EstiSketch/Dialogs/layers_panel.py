@@ -1085,18 +1085,19 @@ class LayersPanel(Gtk.Box):
             
         # Use special flag to prevent tab switching
         self.canvas._selection_from_layers_panel = True
-        
-        for type_name, obj in objects:
-            # Skip locked or hidden objects
-            if getattr(obj, 'locked', False) or not getattr(obj, 'visible', True):
-                continue
-            self._add_to_selection(type_name, obj)
-        
-        self.canvas.emit('selection-changed', self.canvas.selected_items)
-        self.canvas.queue_draw()
-        self.sync_selection_checkboxes()
-        # Reset flag AFTER signal is processed
-        self.canvas._selection_from_layers_panel = False
+        try:
+            for type_name, obj in objects:
+                # Skip locked or hidden objects
+                if getattr(obj, 'locked', False) or not getattr(obj, 'visible', True):
+                    continue
+                self._add_to_selection(type_name, obj)
+
+            self.canvas.emit('selection-changed', self.canvas.selected_items)
+            self.canvas.queue_draw()
+            self.sync_selection_checkboxes()
+        finally:
+            # Reset flag even if a signal handler raises
+            self.canvas._selection_from_layers_panel = False
     
     def on_deselect_all_layer(self, button, layer):
         """Deselect all objects on this layer."""

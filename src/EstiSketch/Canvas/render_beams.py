@@ -130,6 +130,7 @@ def _draw_single_beam(
                     cr.set_source_rgba(0.10, 0.10, 0.14, alpha * 0.92)
                     cr.move_to(-ext.width * 0.5, ext.height * 0.35)
                     cr.show_text(callout)
+                    cr.new_path()
             finally:
                 cr.restore()
     finally:
@@ -174,6 +175,7 @@ def draw_beam_selection_overlay(
         if sel_len == 1 and not in_group and not is_locked:
             for pt in (beam.start, beam.end):
                 cr.set_source_rgba(0.20, 0.75, 0.95, 1.0)
+                cr.new_sub_path()
                 cr.arc(pt[0], pt[1], handle_r, 0.0, 2.0 * math.pi)
                 cr.fill_preserve()
                 cr.set_source_rgba(0.0, 0.0, 0.0, 1.0)
@@ -242,6 +244,7 @@ def _draw_beam_preview(
                 cr.set_source_rgba(1.0, 1.0, 1.0, 0.96)
                 cr.move_to(mid_x - ext.width * 0.5, mid_y + ext.height * 0.35)
                 cr.show_text(label)
+                cr.new_path()
             finally:
                 cr.restore()
     else:
@@ -253,6 +256,7 @@ def _draw_beam_preview(
             r = 6.0 * inv_z
             cr.set_source_rgba(0.12, 0.58, 0.88, 0.9)
             cr.set_line_width(1.5 * inv_z)
+            cr.new_path()
             cr.arc(cursor[0], cursor[1], r, 0.0, 2.0 * math.pi)
             cr.stroke()
         finally:
