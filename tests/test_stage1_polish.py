@@ -202,7 +202,7 @@ def test_version_exposed_in_about_help_and_menu() -> None:
     try:
         assert isinstance(dlg, Gtk.AboutDialog)
         assert dlg.get_program_name() == "EstiSketch"
-        assert dlg.get_version() == "1.1.1"
+        assert dlg.get_version() == "1.1.2"
         assert dlg.get_version() == __version__
         assert dlg.get_comments() == APP_DESCRIPTION
         assert dlg.get_authors() == list(APP_AUTHORS)

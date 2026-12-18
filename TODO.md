@@ -88,6 +88,13 @@
 
 ## Done ✅ (latest first)
 
+- [x] **Bumped EstiSketch Release Version to `1.1.2` (2026-12-18)**:
+  - Synchronized `1.1.2` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py` for the `openpyxl` bundling release.
+
+- [x] **Bundled `openpyxl` Across Host Installer Manifests, CI, and Packaging QA (2026-12-18)**:
+  - Added `openpyxl` to Windows/macOS Conda/Constructor/Pixi manifests (`construct.yaml`, `conda-recipe/meta.yaml` under `requirements.run` and `test.imports`, `pixi.toml`), Linux PyInstaller AppImage (`packaging/estisketch.spec` collecting `openpyxl` and `et_xmlfile`), Debian recommends (`packaging/build_deb.py`), Flatpak wheel vendoring and manifest (`packaging/build_flatpak.py`, `packaging/flatpak/io.github.andyswings.EstiSketch.yml`), Snap (`snap/snapcraft.yaml`), and GitHub Actions release builds (`.github/workflows/release.yml`) so `estisketch_pro` Excel (`.xlsx`) export works out of the box.
+  - Updated `packaging/qa_packaging.py` manifest checks, Flatpak OSTree verification, and smoke test imports, plus `tests/test_packaging_qa.py` fixtures and coverage (`test_openpyxl_bundled_across_packaging_manifests`).
+
 - [x] **Implemented Interior Artificial 3D Lighting & Walk-Mode Ceiling Fixes (2026-12-18)**:
   - Preserved non-overlapped flat/dropped ceiling regions alongside partial roof clips in `scene_ir/solvers.py` (`solve_room_ceiling_facets_3d`, `_subtract_convex_from_convex_list`), tucked upper-story `Floor` soffits (`FloorSoffit` in `mesher.rs`/`mesh.rs`) with `ceiling_material()` instead of upper-floor textures, and kept ceilings visible in `CameraMode::Walkthrough` even when a Dollhouse floor filter is active (`estisketch_3d_gl/src/lib.rs`).
   - Added GPU point-light extraction (`extract_point_lights`, up to `32` visible lights sorted by distance) and Cook-Torrance interior lighting + self-emissive diffuser glow in `estisketch_3d_gl/src/shaders.rs` and `lib.rs`, raised `light_diffuser_material()` linear emission to `[18.0, 16.0, 12.5]` (`materials.rs`), and added emissive fallback for `"LightDiffuser"` glTF/GLB slots (`assets.rs`).

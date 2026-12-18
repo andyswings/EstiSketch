@@ -60,6 +60,15 @@
   </requires>
 
   <releases>
+    <release version="1.1.2" date="2026-12-18">
+      <description>
+        <p>
+          EstiSketch 1.1.2 bundles openpyxl across Windows, macOS, and Linux
+          installers so EstiSketch Pro Excel (.xlsx) exports work out of the
+          box.
+        </p>
+      </description>
+    </release>
     <release version="1.1.1" date="2026-12-17">
       <description>
         <p>

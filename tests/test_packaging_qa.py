@@ -214,6 +214,7 @@ def test_verify_flatpak_artifact_mocked(
                 "/files/lib/python3.13/site-packages/EstiSketch/Resources/welcome_banner.jpeg"
             ),
             "-00644 0 0 100 /files/lib/python3.13/site-packages/numpy/__init__.py",
+            "-00644 0 0 100 /files/lib/python3.13/site-packages/openpyxl/__init__.py",
             "-00644 0 0 100 /files/share/estisketch/RELEASE_NOTES.md",
             "-00644 0 0 100 /files/share/estisketch/examples/demo_houses/plan.esk",
             (
@@ -363,6 +364,7 @@ def test_verify_flatpak_rejects_bathroom_remodel_listing(
                 "/files/lib/python3.13/site-packages/EstiSketch/Resources/welcome_banner.jpeg"
             ),
             "-00644 0 0 100 /files/lib/python3.13/site-packages/numpy/__init__.py",
+            "-00644 0 0 100 /files/lib/python3.13/site-packages/openpyxl/__init__.py",
             "-00644 0 0 100 /files/share/estisketch/RELEASE_NOTES.md",
             "-00644 0 0 100 /files/share/estisketch/examples/demo_houses/plan.esk",
             "-00644 0 0 100 /files/share/estisketch/examples/bathroom_remodel/bath.esk",
@@ -839,3 +841,31 @@ def test_linux_vm_gtk_renderer_fallback(
         encoding="utf-8"
     )
     assert "export GSK_RENDERER=cairo" in script_text
+
+
+def test_openpyxl_bundled_across_packaging_manifests() -> None:
+    """Verify openpyxl is declared across all installer manifests and CI workflows."""
+    expected_tokens: dict[str, tuple[str, ...]] = {
+        "construct.yaml": ("- openpyxl",),
+        "pixi.toml": ('openpyxl = ">=3.1.0,<4"',),
+        "packaging/estisketch.spec": ("collect_submodules('openpyxl')", "et_xmlfile"),
+        "packaging/build_deb.py": ('"python3-openpyxl"',),
+        "packaging/build_flatpak.py": ('"openpyxl>=3.1,<4"',),
+        "packaging/flatpak/io.github.andyswings.EstiSketch.yml": ("numpy openpyxl",),
+        "snap/snapcraft.yaml": ('"openpyxl>=3.1,<4"',),
+        ".github/workflows/release.yml": ("python3-openpyxl", '"openpyxl>=3.1.0,<4"'),
+    }
+    for rel_path, tokens in expected_tokens.items():
+        text = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+        for token in tokens:
+            assert token in text, f"{rel_path} is missing '{token}'"
+
+    meta_text = (REPO_ROOT / "conda-recipe" / "meta.yaml").read_text(encoding="utf-8")
+    assert meta_text.count("- openpyxl") >= 2, (
+        "conda-recipe/meta.yaml must list openpyxl under both requirements.run and test.imports"
+    )
+    assert meta_text.find("run:") < meta_text.find("- openpyxl") < meta_text.find("test:")
+    test_section = meta_text.split("test:", maxsplit=1)[1]
+    assert "- openpyxl" in test_section, (
+        "conda-recipe/meta.yaml must list openpyxl under test.imports"
+    )
