@@ -1,5 +1,14 @@
 # EstiSketch Release Notes
 
+## Version 1.1.2
+**Date:** 2026-12-18
+
+### Packaging & Infrastructure
+- Bundled `openpyxl` across Windows (`.exe`) and macOS (`.pkg`) Conda/Constructor/Pixi installers (`construct.yaml`, `conda-recipe/meta.yaml`, `pixi.toml`), Linux AppImage (`packaging/estisketch.spec` including `et_xmlfile`), Debian `.deb` recommends (`packaging/build_deb.py`), Flatpak (`packaging/build_flatpak.py`, `packaging/flatpak/io.github.andyswings.EstiSketch.yml`), Snap (`snap/snapcraft.yaml`), and CI release builds so EstiSketch Pro Excel (`.xlsx`) exports work out of the box.
+- Bumped release version to `1.1.2` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, Flatpak AppStream metainfo, `README.md`, `site/index.html`, and tests.
+
+---
+
 ## Version 1.1.1
 **Date:** 2026-12-17
 

@@ -22,10 +22,10 @@ build-options:
     PYO3_USE_ABI3_FORWARD_COMPATIBILITY: '1'
 
 modules:
-  - name: python3-numpy
+  - name: python3-deps
     buildsystem: simple
     build-commands:
-      - pip3 install --verbose --exists-action=i --no-index --find-links="file://${PWD}/vendor_wheels" --prefix=${FLATPAK_DEST} --no-build-isolation numpy
+      - pip3 install --verbose --exists-action=i --no-index --find-links="file://${PWD}/vendor_wheels" --prefix=${FLATPAK_DEST} --no-build-isolation numpy openpyxl
     sources:
       - type: dir
         path: ../../build_flatpak/vendor_wheels

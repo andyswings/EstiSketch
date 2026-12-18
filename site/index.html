@@ -82,7 +82,7 @@
           <div class="hero-content">
             <div class="hero-badge">
               <span class="badge-dot" aria-hidden="true"></span>
-              <span>v1.1.1 · Open-Core · Linux, Windows &amp; macOS</span>
+              <span>v1.1.2 · Open-Core · Linux, Windows &amp; macOS</span>
             </div>
             <h1>2D/3D Floor Plan Drafting, Live Visuals &amp; Material Takeoffs</h1>
             <p class="hero-sub">
@@ -771,7 +771,7 @@
           <div id="os-deb" class="install-panel active" role="tabpanel">
             <p>Download the latest <code>.deb</code> package from GitHub Releases and install with <code>apt</code>:</p>
             <div class="code-block">
-              <pre id="cmd-deb">sudo apt install ./estisketch_1.1.1_amd64.deb
+              <pre id="cmd-deb">sudo apt install ./estisketch_1.1.2_amd64.deb
 estisketch</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-deb">Copy</button>
             </div>
@@ -782,8 +782,8 @@ estisketch</pre>
           <div id="os-appimage" class="install-panel" role="tabpanel">
             <p>Portable single-file Linux bundle with native GTK4 and Rust 3D libraries included:</p>
             <div class="code-block">
-              <pre id="cmd-appimage">chmod +x EstiSketch-1.1.1-x86_64.AppImage
-./EstiSketch-1.1.1-x86_64.AppImage</pre>
+              <pre id="cmd-appimage">chmod +x EstiSketch-1.1.2-x86_64.AppImage
+./EstiSketch-1.1.2-x86_64.AppImage</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-appimage">Copy</button>
             </div>
             <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases/latest" target="_blank"
@@ -794,7 +794,7 @@ estisketch</pre>
           <div id="os-flatpak" class="install-panel" role="tabpanel">
             <p>Sandboxed Linux Flatpak bundle with GTK4 and native Rust 3D runtime dependencies included:</p>
             <div class="code-block">
-              <pre id="cmd-flatpak">flatpak install ./EstiSketch-1.1.1-x86_64.flatpak
+              <pre id="cmd-flatpak">flatpak install ./EstiSketch-1.1.2-x86_64.flatpak
 flatpak run io.github.andyswings.EstiSketch</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-flatpak">Copy</button>
             </div>
@@ -806,7 +806,7 @@ flatpak run io.github.andyswings.EstiSketch</pre>
           <div id="os-snap" class="install-panel" role="tabpanel">
             <p>Install the Linux Snap package directly from the Snap release bundle:</p>
             <div class="code-block">
-              <pre id="cmd-snap">sudo snap install --dangerous ./estisketch_1.1.1_amd64.snap
+              <pre id="cmd-snap">sudo snap install --dangerous ./estisketch_1.1.2_amd64.snap
 estisketch</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-snap">Copy</button>
             </div>
@@ -818,7 +818,7 @@ estisketch</pre>
             <p>Standalone 64-bit Windows installer built with Conda Constructor and bundled OpenGL 3.3 native 3D support
               (verified on Windows 11):</p>
             <div class="code-block">
-              <pre id="cmd-win">EstiSketch-1.1.1-Windows-x86_64.exe</pre>
+              <pre id="cmd-win">EstiSketch-1.1.2-Windows-x86_64.exe</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-win">Copy</button>
             </div>
             <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases/latest" target="_blank"
@@ -831,7 +831,7 @@ estisketch</pre>
               (<code>arm64</code>) and Intel (<code>x86_64</code>), bundling GTK4 and the native OpenGL 3.3 3D viewport:
             </p>
             <div class="code-block">
-              <pre id="cmd-macos">open EstiSketch-1.1.1-MacOSX-arm64.pkg</pre>
+              <pre id="cmd-macos">open EstiSketch-1.1.2-MacOSX-arm64.pkg</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-macos">Copy</button>
             </div>
             <div class="hero-cta-row">
@@ -855,7 +855,7 @@ estisketch</pre>
 cd EstiSketch
 sudo apt install libgirepository-2.0-dev gcc libcairo2-dev pkg-config python3-dev gir1.2-gtk-4.0
 uv venv .venv && source .venv/bin/activate
-uv pip install pycairo PyGObject numpy reportlab
+uv pip install pycairo PyGObject numpy reportlab openpyxl
 python run_dev.py</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-source">Copy</button>
             </div>

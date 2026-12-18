@@ -1,7 +1,7 @@
 name: estisketch
 title: EstiSketch
 base: core24
-version: "1.1.1"
+version: "1.1.2"
 summary: 2D/3D architectural drafting and floor-plan design tool
 description: |
   EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation
@@ -79,12 +79,12 @@ parts:
       rm -f src/EstiSketch/_native_3d*.so src/EstiSketch/_native_3d*.pyd src/EstiSketch/_native_3d*.dylib
       /usr/bin/python3 packaging/build_native_3d.py
 
-      # 3. Install binary numpy and EstiSketch into a Python 3.12 venv at CRAFT_PART_INSTALL.
+      # 3. Install binary numpy, openpyxl, and EstiSketch into a Python 3.12 venv at CRAFT_PART_INSTALL.
       #    PyGObject (gi) and pycairo (cairo) are supplied by gnome-46-2404 via PYTHONPATH,
       #    so --no-deps avoids building/shadowing duplicate GTK4 bindings.
       /usr/bin/python3 -m venv "${CRAFT_PART_INSTALL}"
       "${CRAFT_PART_INSTALL}/bin/pip" install \
-        --no-cache-dir --only-binary=:all: "numpy>=1.26,<3"
+        --no-cache-dir --only-binary=:all: "numpy>=1.26,<3" "openpyxl>=3.1,<4"
       "${CRAFT_PART_INSTALL}/bin/pip" install \
         --no-cache-dir --no-deps .
       "${CRAFT_PART_INSTALL}/bin/pip" uninstall -y pip

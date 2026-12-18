@@ -134,6 +134,13 @@
 
 ## Done ✅ (latest first)
 
+- [x] **Bumped EstiSketch Release Version to `1.1.2` (2026-12-18)**:
+  - Synchronized `1.1.2` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py` for the `openpyxl` bundling release.
+
+- [x] **Bundled `openpyxl` Across Host Installer Manifests, CI, and Packaging QA (2026-12-18)**:
+  - Added `openpyxl` to Windows/macOS Conda/Constructor/Pixi manifests (`construct.yaml`, `conda-recipe/meta.yaml` under `requirements.run` and `test.imports`, `pixi.toml`), Linux PyInstaller AppImage (`packaging/estisketch.spec` collecting `openpyxl` and `et_xmlfile`), Debian recommends (`packaging/build_deb.py`), Flatpak wheel vendoring and manifest (`packaging/build_flatpak.py`, `packaging/flatpak/io.github.andyswings.EstiSketch.yml`), Snap (`snap/snapcraft.yaml`), and GitHub Actions release builds (`.github/workflows/release.yml`) so `estisketch_pro` Excel (`.xlsx`) export works out of the box.
+  - Updated `packaging/qa_packaging.py` manifest checks, Flatpak OSTree verification, and smoke test imports, plus `tests/test_packaging_qa.py` fixtures and coverage (`test_openpyxl_bundled_across_packaging_manifests`).
+
 - [x] **Bumped EstiSketch Release Version to `1.1.1` (2026-12-17)**:
   - Synchronized `1.1.1` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py` for the metric/imperial unit consistency bug-fix release.
 

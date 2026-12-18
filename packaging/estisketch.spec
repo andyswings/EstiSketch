@@ -37,6 +37,10 @@ import glob
 hiddenimports.extend(estisketch_modules)
 if importlib.util.find_spec('reportlab') is not None:
     hiddenimports.extend(collect_submodules('reportlab'))
+if importlib.util.find_spec('openpyxl') is not None:
+    hiddenimports.extend(collect_submodules('openpyxl'))
+if importlib.util.find_spec('et_xmlfile') is not None:
+    hiddenimports.extend(collect_submodules('et_xmlfile'))
 
 native_binaries = [
     (path, 'EstiSketch')

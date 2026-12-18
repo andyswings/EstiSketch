@@ -63,6 +63,7 @@ DEPENDENCIES = [
 ]
 RECOMMENDS = [
     "python3-reportlab",
+    "python3-openpyxl",
 ]
 
 

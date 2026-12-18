@@ -195,7 +195,7 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
             errors.append(f"pyproject.toml package-data is missing '{token}'")
 
     spec_text = (repo_root / "packaging" / "estisketch.spec").read_text(encoding="utf-8")
-    for token in ("assets_3d", "_native_3d", "demo_houses"):
+    for token in ("assets_3d", "_native_3d", "demo_houses", "openpyxl", "et_xmlfile"):
         if token not in spec_text:
             errors.append(f"packaging/estisketch.spec is missing '{token}' bundling")
     if "bathroom_remodel" in spec_text:
@@ -207,6 +207,7 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
         "estisketch.desktop",
         "demo_houses",
         'APP_NAME = "estisketch"',
+        "python3-openpyxl",
     ):
         if token not in deb_text:
             errors.append(f"packaging/build_deb.py is missing '{token}'")
@@ -258,9 +259,18 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
         errors.append("conda-recipe/build.sh must not bundle 'bathroom_remodel'")
 
     ctor_text = (repo_root / "construct.yaml").read_text(encoding="utf-8")
-    for token in ("installer_type: pkg", "reverse_domain_identifier", "uninstall_name: EstiSketch"):
+    for token in (
+        "installer_type: pkg",
+        "reverse_domain_identifier",
+        "uninstall_name: EstiSketch",
+        "openpyxl",
+    ):
         if token not in ctor_text:
             errors.append(f"construct.yaml is missing key '{token}'")
+
+    meta_text = (repo_root / "conda-recipe" / "meta.yaml").read_text(encoding="utf-8")
+    if "- openpyxl" not in meta_text:
+        errors.append("conda-recipe/meta.yaml is missing '- openpyxl'")
 
     menu_path = repo_root / "menu" / "estisketch-menu.json"
     if menu_path.is_file():
@@ -290,6 +300,7 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
             "share/estisketch/examples/demo_houses",
             "metainfo.xml",
             "numpy",
+            "openpyxl",
         ):
             if token not in fp_text:
                 errors.append(
@@ -341,6 +352,7 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
             "examples/demo_houses",
             "estisketch.desktop",
             "${SNAP}/meta/gui/icon.png",
+            "openpyxl",
         ):
             if token not in snap_text:
                 errors.append(f"snap/snapcraft.yaml is missing '{token}'")
@@ -695,6 +707,7 @@ def verify_flatpak_artifact(
                                     r"EstiSketch/Resources/welcome_banner\.jpeg$"
                                 ),
                                 r"/files/lib/python3\.\d+/site-packages/numpy/__init__\.py$",
+                                r"/files/lib/python3\.\d+/site-packages/openpyxl/__init__\.py$",
                                 r"/files/share/estisketch/RELEASE_NOTES\.md$",
                                 r"/files/share/estisketch/examples/demo_houses/.+\.(esk|xml)$",
                                 (
@@ -783,7 +796,7 @@ def verify_flatpak_artifact(
                         "from pathlib import Path; "
                         "import gi; gi.require_version('Gtk', '4.0'); "
                         "from gi.repository import Gtk; "
-                        "import cairo, numpy; "
+                        "import cairo, numpy, openpyxl; "
                         "import EstiSketch; "
                         "from EstiSketch import native_3d, sample_projects, welcome_content; "
                         "assert native_3d.is_native_3d_available(), "

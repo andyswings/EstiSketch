@@ -131,7 +131,7 @@ def vendor_python_wheels(vendor_dir: Path, arch: str) -> None:
     vendor_dir.mkdir(parents=True, exist_ok=True)
 
     sdk_ref = f"org.gnome.Sdk/{arch}/{RUNTIME_VERSION}"
-    print(f"Downloading numpy wheel inside {sdk_ref} -> {vendor_dir}")
+    print(f"Downloading numpy, openpyxl wheels inside {sdk_ref} -> {vendor_dir}")
     subprocess.run(
         [
             "flatpak",
@@ -146,6 +146,7 @@ def vendor_python_wheels(vendor_dir: Path, arch: str) -> None:
             "-d",
             str(vendor_dir),
             "numpy>=1.26,<3",
+            "openpyxl>=3.1,<4",
         ],
         check=True,
     )
