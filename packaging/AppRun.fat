@@ -37,6 +37,18 @@ if [ -z "${FONTCONFIG_PATH:-}" ]; then
     fi
 fi
 
+# Conda-built libxkbcommon hardcodes its build-time prefix for xkeyboard-config;
+# point it at the host XKB data (or bundled fallback) when unset.
+if [ -z "${XKB_CONFIG_ROOT:-}" ]; then
+    if [ -f /usr/share/X11/xkb/rules/evdev ]; then
+        export XKB_CONFIG_ROOT=/usr/share/X11/xkb
+    elif [ -f /usr/share/xkeyboard-config-2/rules/evdev ]; then
+        export XKB_CONFIG_ROOT=/usr/share/xkeyboard-config-2
+    elif [ -f "$HERE/usr/share/X11/xkb/rules/evdev" ]; then
+        export XKB_CONFIG_ROOT="$HERE/usr/share/X11/xkb"
+    fi
+fi
+
 # GTK 4.16-4.20 EGL/Vulkan renderers can produce transparent windows on VirtualBox
 # / VMware virtualized GPUs when DRI2 fails authentication; fall back to Cairo.
 if [ -z "${GSK_RENDERER:-}" ]; then

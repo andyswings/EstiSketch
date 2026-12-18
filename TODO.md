@@ -88,6 +88,11 @@
 
 ## Done ✅ (latest first)
 
+- [x] **AppImage `xkbcommon` Crash Fix (`XKB_CONFIG_ROOT` + Bundled `xkeyboard-config`) (2026-12-18)**:
+  - `packaging/build_pyinstaller_appimage.sh` now bundles a symlink-dereferenced `xkeyboard-config` fallback into `$APPDIR/usr/share/X11/xkb/` (preferring `$CONDA_PREFIX/share/xkeyboard-config-2`, then `$CONDA_PREFIX/share/X11/xkb`, `/usr/share/xkeyboard-config-2`, and `/usr/share/X11/xkb`, failing if `rules/evdev` cannot be found).
+  - `packaging/build_pyinstaller_appimage.sh` (generated `AppRun`), `packaging/AppRun`, and `packaging/AppRun.fat` now export `XKB_CONFIG_ROOT` when unset, preferring host `/usr/share/X11/xkb/rules/evdev`, then `/usr/share/xkeyboard-config-2/rules/evdev`, then `$HERE/usr/share/X11/xkb/rules/evdev`, while preserving any user-supplied value.
+  - Added `XKB_CONFIG_ROOT` / fallback bundle manifest checks, `check_apprun_xkb()`, and `xkbcommon: ERROR` stderr detection in `packaging/qa_packaging.py`, plus unit tests (including heredoc execution for override and default resolution) in `tests/test_packaging_qa.py`.
+
 - [x] **Bumped EstiSketch Release Version to `1.1.2` (2026-12-18)**:
   - Synchronized `1.1.2` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py` for the `openpyxl` bundling release.
 

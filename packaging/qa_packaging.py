@@ -201,6 +201,15 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
     if "bathroom_remodel" in spec_text:
         errors.append("packaging/estisketch.spec must not bundle 'bathroom_remodel'")
 
+    appimage_sh = (
+        repo_root / "packaging" / "build_pyinstaller_appimage.sh"
+    ).read_text(encoding="utf-8")
+    for token in ("XKB_CONFIG_ROOT", "xkeyboard-config-2", "usr/share/X11/xkb"):
+        if token not in appimage_sh:
+            errors.append(
+                f"packaging/build_pyinstaller_appimage.sh is missing '{token}'"
+            )
+
     deb_text = (repo_root / "packaging" / "build_deb.py").read_text(encoding="utf-8")
     for token in (
         "build_native_3d.py",
@@ -564,6 +573,23 @@ def check_apprun_fontconfig(sq_root: Path) -> list[str]:
     return errors
 
 
+def check_apprun_xkb(sq_root: Path) -> list[str]:
+    """Check ``AppRun`` exports ``XKB_CONFIG_ROOT`` and bundles fallback XKB rules."""
+    apprun = sq_root / "AppRun"
+    if not apprun.is_file():
+        return ["Extracted AppImage is missing AppRun launcher"]
+    text = apprun.read_text(encoding="utf-8", errors="replace")
+    errors: list[str] = []
+    if "XKB_CONFIG_ROOT" not in text:
+        errors.append("AppImage AppRun must configure XKB_CONFIG_ROOT for conda libxkbcommon")
+    evdev = sq_root / "usr" / "share" / "X11" / "xkb" / "rules" / "evdev"
+    if not (evdev.exists() and evdev.resolve().is_file()):
+        errors.append(
+            "Extracted AppImage is missing fallback XKB rules at usr/share/X11/xkb/rules/evdev"
+        )
+    return errors
+
+
 def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list[str]:
     """Validate a built Linux AppImage bundle (`--version` and internal payload)."""
     errors: list[str] = []
@@ -595,6 +621,8 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
         )
     if "Fontconfig error" in (ver_proc.stderr or ""):
         errors.append(f"AppImage emitted Fontconfig error on stderr: {ver_proc.stderr.strip()}")
+    if "xkbcommon: ERROR" in (ver_proc.stderr or ""):
+        errors.append(f"AppImage emitted xkbcommon error on stderr: {ver_proc.stderr.strip()}")
 
     with tempfile.TemporaryDirectory(prefix="estisketch_appimage_qa_") as tmp:
         tmp_path = Path(tmp)
@@ -619,6 +647,7 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
             errors.extend(check_bundled_runtime_libs(sq))
             errors.extend(check_glibc_ceiling(sq))
             errors.extend(check_apprun_fontconfig(sq))
+            errors.extend(check_apprun_xkb(sq))
         else:
             errors.append(f"AppImage --appimage-extract failed: {ext.stderr.strip()}")
 
