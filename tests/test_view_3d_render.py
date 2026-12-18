@@ -4,11 +4,24 @@ from __future__ import annotations
 
 from pathlib import Path
 import struct
+import zipfile
 
 import pytest
 
 from EstiSketch import native_3d
-from EstiSketch.scene_ir import SceneIR, build_scene_ir_from_xml
+from EstiSketch.scene_ir import (
+    SceneIR,
+    build_scene_ir,
+    build_scene_ir_from_xml,
+    parse_estisketch_xml,
+)
+from EstiSketch.scene_ir.parsed import (
+    ParsedFixture,
+    ParsedLevel,
+    ParsedProject,
+    ParsedRoom,
+    ParsedWall,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEMO_DIR = REPO_ROOT / "tests" / "fixtures"
@@ -170,3 +183,86 @@ def test_offscreen_ground_plane_toggle_and_grass_appearance() -> None:
     session.set_ground_plane_enabled(True)
     clay_with_ground = _render_or_skip(session, width, height)
     assert _pixel_diff_count(clay_no_ground, clay_with_ground, threshold=4) > 500
+
+
+@pytest.mark.skipif(
+    not native_3d.is_native_3d_available(), reason="compiled _native_3d extension unavailable"
+)
+def test_interior_lights_brighten_enclosed_room_and_walkthrough_ceilings(
+    tmp_path: Path,
+) -> None:
+    """Interior ceiling lights illuminate GL walkthrough views and ceilings cover upper floors."""
+    lvl = ParsedLevel(id="lvl_1", name="Level 1", elevation=0.0, height=96.0)
+    walls = [
+        ParsedWall("w0", 0, 0, (0.0, 0.0), (192.0, 0.0), 6.0, 96.0, 96.0, True, "lvl_1", "lay_1"),
+        ParsedWall("w1", 0, 1, (192.0, 0.0), (192.0, 192.0), 6.0, 96.0, 96.0, True, "lvl_1", "lay_1"),
+        ParsedWall("w2", 0, 2, (192.0, 192.0), (0.0, 192.0), 6.0, 96.0, 96.0, True, "lvl_1", "lay_1"),
+        ParsedWall("w3", 0, 3, (0.0, 192.0), (0.0, 0.0), 6.0, 96.0, 96.0, True, "lvl_1", "lay_1"),
+    ]
+    room = ParsedRoom(
+        identifier="rm_closed",
+        name="Living",
+        points=[(0.0, 0.0), (192.0, 0.0), (192.0, 192.0), (0.0, 192.0)],
+        height=96.0,
+        level_id="lvl_1",
+        ceiling_type="flat",
+    )
+    light_fx = ParsedFixture(
+        identifier="fx_ceil_light",
+        symbol_type="ceiling_light",
+        category="lighting_ventilation",
+        level_id="lvl_1",
+        layer_id="lay_1",
+        x=96.0,
+        y=96.0,
+        width=16.0,
+        depth=16.0,
+        height=5.0,
+        rotation=0.0,
+        elevation=96.0,
+        mount_surface="ceiling",
+        has_countertop=False,
+        countertop_overhang=0.0,
+        countertop_thickness=0.0,
+        countertop_material="quartz",
+        has_backsplash=False,
+        door_swing="",
+    )
+
+    proj_dark = ParsedProject(levels=[lvl], walls=walls, rooms=[room], fixtures=[])
+    proj_lit = ParsedProject(levels=[lvl], walls=walls, rooms=[room], fixtures=[light_fx])
+
+    def _render_walk_inside(proj: ParsedProject) -> bytes:
+        ir = build_scene_ir(proj)
+        sess = native_3d.create_native_session()
+        sess.load_scene(ir.to_json())
+        sess.set_camera_mode("walkthrough")
+        sess.jump_to_room(0.0, 0.0, 0.0)
+        sess.walk_move(-1.4, 0.0, 0.0)
+        sess.orbit_drag(0.0, -35.0)
+        return _render_or_skip(sess, 240, 180)
+
+    rgba_dark = _render_walk_inside(proj_dark)
+    rgba_lit = _render_walk_inside(proj_lit)
+    assert _mean_luma(rgba_lit) > _mean_luma(rgba_dark) + 12.0
+
+    # Also verify 2-story Kitchen walkthrough view shows white/neutral ceiling above (not brown wood).
+    esk_path = (
+        REPO_ROOT / "examples" / "demo_houses" / "2 Story 3 Bed 2 Bath with Garage.esk"
+    )
+    with zipfile.ZipFile(esk_path) as archive:
+        xml_path = tmp_path / "project.xml"
+        xml_path.write_bytes(archive.read("project.xml"))
+    ir_2st = build_scene_ir(parse_estisketch_xml(str(xml_path)))
+    sess_2st = native_3d.create_native_session()
+    sess_2st.load_scene(ir_2st.to_json())
+    sess_2st.set_dollhouse_level("level-445b03f3-47f7-413c-ad39-c8065d37cdc8")
+    sess_2st.set_camera_mode("walkthrough")
+    sess_2st.jump_to_room(-1.2, 1.6, 0.0)
+    sess_2st.orbit_drag(0.0, -140.0)
+    rgba_up = _render_or_skip(sess_2st, 240, 180)
+    # Center ceiling pixels should be neutral drywall grey/white (R~G~B), not brown/tan flooring.
+    cx, cy = 120, 90
+    idx = (cy * 240 + cx) * 4
+    r, g, b = rgba_up[idx], rgba_up[idx + 1], rgba_up[idx + 2]
+    assert abs(int(r) - int(b)) < 25

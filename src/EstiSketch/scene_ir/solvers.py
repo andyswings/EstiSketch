@@ -3541,6 +3541,83 @@ def _clamp_z_under_roofs(
     return best
 
 
+def _clip_convex_by_line_halfplane(
+    poly: list[Point2D],
+    a: Point2D,
+    b: Point2D,
+    *,
+    keep_left: bool,
+) -> list[Point2D]:
+    """Clip a 2D polygon against the closed half-plane left (or right) of ``a -> b`` (inches)."""
+    if len(poly) < 3:
+        return []
+    ex = b[0] - a[0]
+    ey = b[1] - a[1]
+    elen = math.hypot(ex, ey)
+    if elen <= 1e-9:
+        return list(poly)
+    tol = 1e-7 * elen
+
+    def _inside(p: Point2D) -> bool:
+        cross = ex * (p[1] - a[1]) - ey * (p[0] - a[0])
+        return cross >= -tol if keep_left else cross <= tol
+
+    def _intersect(p1: Point2D, p2: Point2D) -> Point2D:
+        x1, y1 = p1
+        x2, y2 = p2
+        x3, y3 = a
+        x4, y4 = b
+        den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+        if abs(den) < 1e-12:
+            return p2
+        t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den
+        t = max(0.0, min(1.0, t))
+        return (x1 + t * (x2 - x1), y1 + t * (y2 - y1))
+
+    out: list[Point2D] = []
+    prev = poly[-1]
+    for cur in poly:
+        cur_in = _inside(cur)
+        prev_in = _inside(prev)
+        if cur_in:
+            if not prev_in:
+                out.append(_intersect(prev, cur))
+            out.append(cur)
+        elif prev_in:
+            out.append(_intersect(prev, cur))
+        prev = cur
+    return _clean_polygon_pts(out, tol=0.05)
+
+
+def _subtract_convex_from_convex_list(
+    pieces: list[list[Point2D]],
+    clip: list[Point2D],
+) -> list[list[Point2D]]:
+    """Subtract convex ``clip`` from convex ``pieces``, returning disjoint convex pieces."""
+    clean_clip = _clean_polygon_pts(clip, tol=0.05)
+    if len(clean_clip) < 3 or polygon_area(clean_clip) <= 1.0:
+        return list(pieces)
+    if _polygon_signed_area_2d(clean_clip) < 0.0:
+        clean_clip = list(reversed(clean_clip))
+
+    out: list[list[Point2D]] = []
+    n_clip = len(clean_clip)
+    for subject in pieces:
+        rem = _clean_polygon_pts(subject, tol=0.05)
+        if len(rem) < 3 or polygon_area(rem) <= 1.0:
+            continue
+        for i in range(n_clip):
+            a = clean_clip[i]
+            b = clean_clip[(i + 1) % n_clip]
+            outside = _clip_convex_by_line_halfplane(rem, a, b, keep_left=False)
+            if len(outside) >= 3 and polygon_area(outside) > 1.0:
+                out.append(outside)
+            rem = _clip_convex_by_line_halfplane(rem, a, b, keep_left=True)
+            if len(rem) < 3 or polygon_area(rem) <= 1.0:
+                break
+    return out
+
+
 def solve_room_ceiling_facets_3d(
     room: ParsedRoom,
     level_elevation: float,
@@ -3634,11 +3711,15 @@ def solve_room_ceiling_facets_3d(
         return []
 
     result: list[list[Point3D]] = []
+    flat_remaining: list[list[Point2D]] = [list(poly) for poly in room_pieces]
     for poly, (a, b, c) in clipped_pieces:
         sloped_poly = _clip_convex_by_plane_z(poly, a, b, c, z_flat, keep_below=True)
         if len(sloped_poly) >= 3 and polygon_area(sloped_poly) > 1.0:
             result.append([(x, y, a * x + b * y + c) for x, y in sloped_poly])
-        flat_poly = _clip_convex_by_plane_z(poly, a, b, c, z_flat, keep_below=False)
+            flat_remaining = _subtract_convex_from_convex_list(
+                flat_remaining, sloped_poly
+            )
+    for flat_poly in flat_remaining:
         if len(flat_poly) >= 3 and polygon_area(flat_poly) > 1.0:
             result.append([(x, y, z_flat) for x, y in flat_poly])
     return result

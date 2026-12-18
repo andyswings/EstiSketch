@@ -68,7 +68,6 @@
 - [ ] Add support for brick and block walls. Should be able to do takeoffs for these 
 - [ ] Benchmark critical paths and selectively migrate hot 2D geometry, snapping, and file I/O paths to Rust.
 - [ ] Expanded IRC/IBC code compliance checking (11 architectural layout checks already complete in `geometry/design_checks.py`).
-- [ ] Artificial interior 3D lighting (sun position, north azimuth, PCF shadows, and SSAO already complete).
 - [ ] Advanced roof join tools.
 - [ ] Built-in Excel (`.xlsx`) workbook preview & light editor in `estisketch-pro` (multi-tab worksheet preview with live formulas, column/sheet visibility toggles, and inline cell adjustments prior to export).
 - [ ] Native macOS Apple Developer signing & notarization (native `.pkg` packaging & CI builds complete; signing/notarization contingent on Apple Developer enrollment).
@@ -88,6 +87,10 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Implemented Interior Artificial 3D Lighting & Walk-Mode Ceiling Fixes (2026-12-18)**:
+  - Preserved non-overlapped flat/dropped ceiling regions alongside partial roof clips in `scene_ir/solvers.py` (`solve_room_ceiling_facets_3d`, `_subtract_convex_from_convex_list`), tucked upper-story `Floor` soffits (`FloorSoffit` in `mesher.rs`/`mesh.rs`) with `ceiling_material()` instead of upper-floor textures, and kept ceilings visible in `CameraMode::Walkthrough` even when a Dollhouse floor filter is active (`estisketch_3d_gl/src/lib.rs`).
+  - Added GPU point-light extraction (`extract_point_lights`, up to `32` visible lights sorted by distance) and Cook-Torrance interior lighting + self-emissive diffuser glow in `estisketch_3d_gl/src/shaders.rs` and `lib.rs`, raised `light_diffuser_material()` linear emission to `[18.0, 16.0, 12.5]` (`materials.rs`), and added emissive fallback for `"LightDiffuser"` glTF/GLB slots (`assets.rs`).
 
 - [x] **Implemented Native Ray Tracing Milestone v1.2.4 — PyO3 Foreground Tile Rendering & GTK 4 Photo Render UI (2026-12-17)**:
   - Added progressive foreground `RenderJob` and `RenderProgress` (`rust/crates/estisketch_3d_rt/src/job.rs`) rendering `32×32` tiles across `rayon` worker threads in `[1, 1, 2, 4, 8, ...]` passes with per-pixel sample normalization, cooperative cancellation, and instantaneous re-exposure / tone-map updates.

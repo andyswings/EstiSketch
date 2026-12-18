@@ -629,9 +629,25 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
         return;
     }
     let mut floor_mb = MeshBuilder::new();
+    let mut soffit_mb = MeshBuilder::new();
     let z_top = room.z_top_m as f32;
     let thick = (room.thickness_m as f32).max(0.02);
-    floor_mb.push_extruded_polygon(&room.outer_m, &room.floor_holes_m, z_top - thick, z_top);
+    let raw_bot = z_top - thick;
+    let is_upper_floor = raw_bot > 0.05;
+    if is_upper_floor {
+        // Tuck upper-floor undersides 2mm above ceiling plane to prevent Z-fighting
+        // and paint exposed soffits with ceiling material rather than upper floor textures.
+        let z_bot = (raw_bot + 0.002).min(z_top - 0.005);
+        floor_mb.push_extruded_polygon_with_bottom(
+            Some(&mut soffit_mb),
+            &room.outer_m,
+            &room.floor_holes_m,
+            z_bot,
+            z_top,
+        );
+    } else {
+        floor_mb.push_extruded_polygon(&room.outer_m, &room.floor_holes_m, raw_bot, z_top);
+    }
     if let Some(p) = floor_mb.into_part(
         &room.id,
         "room",
@@ -648,6 +664,21 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
         ),
     ) {
         parts.push(p);
+    }
+    if is_upper_floor {
+        if let Some(p) = soffit_mb.into_part(
+            &room.id,
+            "room",
+            &room.level_id,
+            "FloorSoffit",
+            PartFlags {
+                is_roof_or_ceiling: false,
+                is_wall: false,
+            },
+            ceiling_material(),
+        ) {
+            parts.push(p);
+        }
     }
 
     if !room.guardrail_paths_m.is_empty() {
@@ -4391,5 +4422,66 @@ mod tests {
             }
         }
         assert!(saw_neg_y && saw_pos_y);
+    }
+
+    #[test]
+    fn upper_story_floor_emits_tucked_ceiling_soffit_material() {
+        let mut scene = rich_scene();
+        scene.levels.push(LevelIR {
+            id: "lvl_2".into(),
+            name: "Level 2".into(),
+            elevation_m: 2.6924,
+            height_m: 2.4384,
+            floor_thickness_m: 0.254,
+        });
+        scene.rooms.push(RoomIR {
+            id: "rm_up".into(),
+            level_id: "lvl_2".into(),
+            name: "Upper".into(),
+            outer_m: vec![[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]],
+            floor_holes_m: vec![],
+            ceiling_holes_m: vec![],
+            ceiling_facets_m: vec![],
+            z_top_m: 2.6924,
+            thickness_m: 0.254,
+            ceiling_z_m: 5.1308,
+            floor_pattern: "tile_24".into(),
+            pattern_rotation_deg: 0.0,
+            pattern_scale: 1.0,
+            guardrail_paths_m: vec![],
+            guardrail_height_m: 0.9144,
+            ceiling_slab_top_m: 0.0,
+            ceiling_tray_inner_m: vec![],
+            ceiling_gable_walls_m: vec![],
+        });
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
+        let built = build_scene_mesh(&state);
+
+        // Ground-floor slab does not emit FloorSoffit.
+        assert!(!built
+            .parts
+            .iter()
+            .any(|p| p.entity_id == "rm_1" && p.sub_part == "FloorSoffit"));
+
+        // Upper-story floor emits FloorSoffit with ceiling material tucked 2mm above raw_bot.
+        let floor_part = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "rm_up" && p.sub_part == "Floor")
+            .expect("upper floor part");
+        assert!(floor_part.vertices.iter().all(|v| v.normal[2] >= -0.5));
+        assert!((floor_part.z_min_m - (2.4384 + 0.002)).abs() < 1e-4);
+
+        let soffit_part = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "rm_up" && p.sub_part == "FloorSoffit")
+            .expect("upper floor soffit");
+        assert!(!soffit_part.is_roof_or_ceiling);
+        assert_eq!(soffit_part.material.name, ceiling_material().name);
+        assert!((soffit_part.z_min_m - (2.4384 + 0.002)).abs() < 1e-4);
+        assert!(soffit_part.vertices.iter().all(|v| v.normal[2] < -0.9));
     }
 }

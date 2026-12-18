@@ -21,6 +21,7 @@ pub use offscreen::{render_offscreen, OffscreenImage};
 type TexturePayload = (u32, u32, Vec<u8>);
 
 const SHADOW_MAP_SIZE: i32 = 2048;
+const MAX_POINT_LIGHTS: usize = 32;
 
 /// Visual presentation style selectable from the 3D viewport overlay bar.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -89,6 +90,17 @@ struct GpuPart {
     z_min_m: f32,
     z_max_m: f32,
     material: MaterialDef,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct GpuPointLight {
+    level_id: String,
+    is_roof_or_ceiling: bool,
+    z_min_m: f32,
+    z_max_m: f32,
+    pos: Vec3,
+    color: Vec3,
+    range_m: f32,
 }
 
 struct PostTargets {
@@ -314,6 +326,7 @@ struct GlGpuState {
     ground_ebo: glow::Buffer,
     post: Option<PostTargets>,
     parts: Vec<GpuPart>,
+    point_lights: Vec<GpuPointLight>,
     textures: HashMap<String, glow::Texture>,
 }
 
@@ -440,6 +453,7 @@ impl GlGpuState {
                 ground_ebo,
                 post: None,
                 parts: Vec::new(),
+                point_lights: Vec::new(),
                 textures: HashMap::new(),
             })
         }
@@ -447,6 +461,7 @@ impl GlGpuState {
 
     fn upload_mesh(&mut self, mesh: &BuiltSceneMesh) -> Result<(), String> {
         self.clear_parts();
+        self.point_lights = extract_point_lights(mesh);
         let stride = std::mem::size_of::<estisketch_3d_core::Vertex>() as i32;
         for part in &mesh.parts {
             if part.vertices.is_empty() || part.indices.is_empty() {
@@ -572,6 +587,7 @@ impl GlGpuState {
     }
 
     fn clear_parts(&mut self) {
+        self.point_lights.clear();
         // SAFETY: Current GL context owns all VAOs/VBOs/EBOs stored in `self.parts`.
         unsafe {
             self.gl.bind_vertex_array(None);
@@ -650,6 +666,8 @@ pub struct GlRenderer {
     pub ssao_enabled: bool,
     /// Render the shadow-receiving ground plane under the building (`default true`).
     pub ground_plane_enabled: bool,
+    /// Enable GPU point lights extracted from emissive interior fixtures (`default true`).
+    pub interior_lights_enabled: bool,
     /// Queued RGBA8 image textures pending GPU upload keyed by logical `texture_id`.
     pending_textures: HashMap<String, TexturePayload>,
     /// Retained texture registry for re-upload if GL context re-realizes.
@@ -688,6 +706,7 @@ impl GlRenderer {
             transform_preview: None,
             ssao_enabled: true,
             ground_plane_enabled: true,
+            interior_lights_enabled: true,
             pending_textures: HashMap::new(),
             registered_textures: HashMap::new(),
         }
@@ -831,7 +850,8 @@ impl GlRenderer {
 
     /// Build the active visibility filter matching Dollhouse & Auto-Hide Roofs state.
     pub fn active_pick_filter(&self) -> PickFilter {
-        let hide_roofs = self.auto_hide_roofs
+        let hide_roofs = self.camera.mode != CameraMode::Walkthrough
+            && self.auto_hide_roofs
             && (self.camera.is_looking_down() || self.dollhouse_level_id.is_some());
         let level_cutoff_z_m = self.dollhouse_level_id.as_ref().and_then(|id| {
             self.levels
@@ -1075,6 +1095,14 @@ impl GlRenderer {
             if let Some(loc) = gl.get_uniform_location(gpu.scene_prog, "u_render_style") {
                 gl.uniform_1_i32(Some(&loc), style_int);
             }
+            upload_point_lights(
+                gl,
+                gpu.scene_prog,
+                &gpu.point_lights,
+                &filter,
+                cam_pos,
+                self.interior_lights_enabled,
+            );
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(gpu.shadow_tex));
             if let Some(loc) = gl.get_uniform_location(gpu.scene_prog, "u_shadow_map") {
@@ -1272,6 +1300,10 @@ unsafe fn draw_gpu_part(
         let c = part.material.base_color;
         gl.uniform_4_f32(Some(&loc), c[0], c[1], c[2], c[3]);
     }
+    if let Some(loc) = gl.get_uniform_location(prog, "u_emission") {
+        let em = part.material.emission;
+        gl.uniform_3_f32(Some(&loc), em[0], em[1], em[2]);
+    }
     if let Some(loc) = gl.get_uniform_location(prog, "u_roughness") {
         gl.uniform_1_f32(Some(&loc), part.material.roughness);
     }
@@ -1354,6 +1386,153 @@ unsafe fn draw_gpu_part(
 unsafe fn set_uniform_mat4(gl: &glow::Context, prog: glow::Program, name: &str, mat: &Mat4) {
     if let Some(loc) = gl.get_uniform_location(prog, name) {
         gl.uniform_matrix_4_f32_slice(Some(&loc), false, &mat.to_cols_array());
+    }
+}
+
+fn extract_point_lights(mesh: &BuiltSceneMesh) -> Vec<GpuPointLight> {
+    struct Accum {
+        level_id: String,
+        is_roof_or_ceiling: bool,
+        z_min_m: f32,
+        z_max_m: f32,
+        pos_sum: Vec3,
+        area_sum: f32,
+        emission_power_sum: Vec3,
+    }
+
+    let mut groups: HashMap<String, Accum> = HashMap::new();
+    for part in &mesh.parts {
+        if !part.material.is_emissive() {
+            continue;
+        }
+        let em = Vec3::from_array(part.material.emission);
+        if em.max_element() <= 1e-6 {
+            continue;
+        }
+        let mut part_area = 0.0f32;
+        let mut part_centroid_sum = Vec3::ZERO;
+        for &[i0, i1, i2] in part.triangles() {
+            let (Some(v0), Some(v1), Some(v2)) = (
+                part.vertices.get(i0 as usize),
+                part.vertices.get(i1 as usize),
+                part.vertices.get(i2 as usize),
+            ) else {
+                continue;
+            };
+            let p0 = Vec3::from_array(v0.pos);
+            let p1 = Vec3::from_array(v1.pos);
+            let p2 = Vec3::from_array(v2.pos);
+            let area = 0.5 * (p1 - p0).cross(p2 - p0).length();
+            if area <= 1e-8 || !area.is_finite() {
+                continue;
+            }
+            part_area += area;
+            part_centroid_sum += ((p0 + p1 + p2) / 3.0) * area;
+        }
+        if part_area <= 1e-8 {
+            continue;
+        }
+        let entry = groups
+            .entry(part.entity_id.clone())
+            .or_insert_with(|| Accum {
+                level_id: part.level_id.clone(),
+                is_roof_or_ceiling: part.is_roof_or_ceiling,
+                z_min_m: part.z_min_m,
+                z_max_m: part.z_max_m,
+                pos_sum: Vec3::ZERO,
+                area_sum: 0.0,
+                emission_power_sum: Vec3::ZERO,
+            });
+        entry.is_roof_or_ceiling |= part.is_roof_or_ceiling;
+        entry.z_min_m = entry.z_min_m.min(part.z_min_m);
+        entry.z_max_m = entry.z_max_m.max(part.z_max_m);
+        entry.pos_sum += part_centroid_sum;
+        entry.area_sum += part_area;
+        entry.emission_power_sum += em * part_area;
+    }
+
+    let mut lights: Vec<GpuPointLight> = Vec::with_capacity(groups.len());
+    for acc in groups.into_values() {
+        if acc.area_sum <= 1e-8 {
+            continue;
+        }
+        let mut pos = acc.pos_sum / acc.area_sum;
+        if acc.is_roof_or_ceiling {
+            // Drop ceiling-flush diffusers slightly below ceiling plane to avoid self-occlusion.
+            pos.z -= 0.06;
+        }
+        let mean_rgb = acc.emission_power_sum / acc.area_sum;
+        let mean_emit = (mean_rgb.x + mean_rgb.y + mean_rgb.z) / 3.0;
+        let tint = mean_rgb / mean_rgb.max_element().max(1e-4);
+        let power = (acc.area_sum * mean_emit * std::f32::consts::PI).sqrt();
+        let intensity = (power * 1.25).clamp(1.1, 3.4);
+        let range_m = (4.5 + power * 1.4).clamp(4.5, 8.5);
+        lights.push(GpuPointLight {
+            level_id: acc.level_id,
+            is_roof_or_ceiling: acc.is_roof_or_ceiling,
+            z_min_m: acc.z_min_m,
+            z_max_m: acc.z_max_m,
+            pos,
+            color: tint * intensity,
+            range_m,
+        });
+    }
+    lights.sort_by(|a, b| a.level_id.cmp(&b.level_id));
+    lights
+}
+
+unsafe fn upload_point_lights(
+    gl: &glow::Context,
+    prog: glow::Program,
+    lights: &[GpuPointLight],
+    filter: &PickFilter,
+    cam_pos: Vec3,
+    enabled: bool,
+) {
+    if !enabled || lights.is_empty() {
+        if let Some(loc) = gl.get_uniform_location(prog, "u_num_point_lights") {
+            gl.uniform_1_i32(Some(&loc), 0);
+        }
+        return;
+    }
+
+    let mut visible: Vec<&GpuPointLight> = lights
+        .iter()
+        .filter(|l| {
+            is_part_visible(
+                &l.level_id,
+                l.is_roof_or_ceiling,
+                l.z_min_m,
+                l.z_max_m,
+                filter,
+            )
+        })
+        .collect();
+    visible.sort_by(|a, b| {
+        a.pos
+            .distance_squared(cam_pos)
+            .total_cmp(&b.pos.distance_squared(cam_pos))
+    });
+    visible.truncate(MAX_POINT_LIGHTS);
+
+    let count = visible.len() as i32;
+    if let Some(loc) = gl.get_uniform_location(prog, "u_num_point_lights") {
+        gl.uniform_1_i32(Some(&loc), count);
+    }
+    if visible.is_empty() {
+        return;
+    }
+    let mut pos_data: Vec<f32> = Vec::with_capacity(visible.len() * 4);
+    let mut col_data: Vec<f32> = Vec::with_capacity(visible.len() * 4);
+    for l in visible {
+        pos_data.extend_from_slice(&[l.pos.x, l.pos.y, l.pos.z, l.range_m]);
+        col_data.extend_from_slice(&[l.color.x, l.color.y, l.color.z, 1.0]);
+    }
+    if let Some(loc) = gl.get_uniform_location(prog, "u_point_light_pos") {
+        gl.uniform_4_f32_slice(Some(&loc), &pos_data);
+    }
+    if let Some(loc) = gl.get_uniform_location(prog, "u_point_light_col") {
+        gl.uniform_4_f32_slice(Some(&loc), &col_data);
     }
 }
 
@@ -1448,5 +1627,102 @@ mod tests {
         assert_eq!(RenderStyle::parse("Clay").unwrap(), RenderStyle::Clay);
         assert_eq!(RenderStyle::parse("X-Ray").unwrap(), RenderStyle::XRay);
         assert!(RenderStyle::parse("unknown_mode").is_err());
+    }
+
+    #[test]
+    fn extract_point_lights_groups_emissive_fixtures_and_nudges_ceiling_lights() {
+        use estisketch_3d_core::mesh::{MeshBuilder, PartFlags};
+        use estisketch_3d_core::BuiltSceneMesh;
+
+        let mut bulb1 = MeshBuilder::new();
+        bulb1.push_oriented_box(
+            Vec3::new(0.0, 0.0, 2.40),
+            0.0,
+            Vec3::ZERO,
+            Vec3::splat(0.10),
+        );
+        let mut bulb2 = MeshBuilder::new();
+        bulb2.push_oriented_box(
+            Vec3::new(0.4, 0.0, 2.40),
+            0.0,
+            Vec3::ZERO,
+            Vec3::splat(0.10),
+        );
+        let mut wall_part = MeshBuilder::new();
+        wall_part.push_oriented_box(
+            Vec3::new(0.0, 0.0, 1.0),
+            0.0,
+            Vec3::ZERO,
+            Vec3::new(2.0, 0.15, 2.4),
+        );
+
+        let mesh = BuiltSceneMesh {
+            parts: vec![
+                bulb1
+                    .into_part(
+                        "fx_chan",
+                        "fixture",
+                        "lvl_1",
+                        "Diffuser",
+                        PartFlags {
+                            is_roof_or_ceiling: true,
+                            is_wall: false,
+                        },
+                        estisketch_3d_core::materials::light_diffuser_material(),
+                    )
+                    .unwrap(),
+                bulb2
+                    .into_part(
+                        "fx_chan",
+                        "fixture",
+                        "lvl_1",
+                        "Diffuser",
+                        PartFlags {
+                            is_roof_or_ceiling: true,
+                            is_wall: false,
+                        },
+                        estisketch_3d_core::materials::light_diffuser_material(),
+                    )
+                    .unwrap(),
+                wall_part
+                    .into_part(
+                        "w_1",
+                        "wall",
+                        "lvl_1",
+                        "RightFace",
+                        PartFlags {
+                            is_roof_or_ceiling: false,
+                            is_wall: true,
+                        },
+                        estisketch_3d_core::materials::wall_finish_material("Drywall", None),
+                    )
+                    .unwrap(),
+            ],
+            ..BuiltSceneMesh::default()
+        };
+
+        let lights = extract_point_lights(&mesh);
+        assert_eq!(lights.len(), 1);
+        let light = &lights[0];
+        assert_eq!(light.level_id, "lvl_1");
+        assert!(light.is_roof_or_ceiling);
+        assert!((light.pos.x - 0.2).abs() < 1e-4);
+        assert!((light.pos.z - (2.40 - 0.06)).abs() < 1e-4);
+        assert!(light.range_m >= 4.5);
+        assert!(light.color.min_element() > 0.5);
+    }
+
+    #[test]
+    fn walkthrough_mode_keeps_ceilings_visible_even_with_dollhouse_level() {
+        let mut r = GlRenderer::new(800, 600);
+        r.auto_hide_roofs = true;
+        r.dollhouse_level_id = Some("lvl_1".into());
+        r.camera.set_mode(CameraMode::Orbit);
+        assert!(r.active_pick_filter().hide_roofs);
+
+        r.camera.set_mode(CameraMode::Walkthrough);
+        let filter = r.active_pick_filter();
+        assert!(!filter.hide_roofs);
+        assert_eq!(filter.dollhouse_level_id.as_deref(), Some("lvl_1"));
     }
 }

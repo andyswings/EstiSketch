@@ -122,6 +122,12 @@ uniform float u_pattern_rot_deg;
 uniform int u_render_style;
 uniform float u_alpha_override;
 uniform int u_highlight_mode;
+uniform vec3 u_emission;
+
+const int MAX_POINT_LIGHTS = 32;
+uniform int u_num_point_lights;
+uniform vec4 u_point_light_pos[MAX_POINT_LIGHTS];
+uniform vec4 u_point_light_col[MAX_POINT_LIGHTS];
 
 const float PI = 3.14159265359;
 
@@ -565,6 +571,38 @@ void main() {
     // Subtle sheen on soft woven fabrics at grazing angles
     float cloth_sheen = (u_mat_style == 19) ? pow(1.0 - ndotv, 3.0) * 0.10 : 0.0;
     vec3 lit = direct_lit + kd_env * albedo * hemi * 0.76 + env_spec + albedo * cloth_sheen;
+
+    // Interior artificial point lights (skipped in Sketch/Blueprint style)
+    if (u_render_style != 2 && u_num_point_lights > 0) {
+        int light_count = min(u_num_point_lights, MAX_POINT_LIGHTS);
+        for (int i = 0; i < light_count; ++i) {
+            vec3 to_l = u_point_light_pos[i].xyz - v_world_pos;
+            float dist_sq = dot(to_l, to_l);
+            float range = max(u_point_light_pos[i].w, 0.25);
+            if (dist_sq >= range * range) {
+                continue;
+            }
+            float dist = sqrt(max(dist_sq, 1e-4));
+            vec3 lp = to_l / dist;
+            float ndotl_p = max(dot(n, lp), 0.0);
+            if (ndotl_p <= 0.0) {
+                continue;
+            }
+            float ratio = dist / range;
+            float win = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
+            float att = (win * win) / (dist_sq + 0.35);
+            vec3 hp = normalize(lp + v);
+            float ndf_p = distribution_ggx(n, hp, roughness);
+            float geom_p = geometry_smith(n, v, lp, roughness);
+            vec3 fres_p = fresnel_schlick(max(dot(hp, v), 0.0), f0);
+            vec3 spec_p = (ndf_p * geom_p * fres_p) / max(4.0 * ndotv * ndotl_p, 0.001) * ndotl_p;
+            vec3 kd_p = (vec3(1.0) - fres_p) * (1.0 - metallic);
+            lit += (kd_p * (albedo / PI) * ndotl_p + spec_p) * u_point_light_col[i].rgb * att;
+        }
+    }
+    if (u_render_style != 2) {
+        lit += clamp(u_emission * 0.12, vec3(0.0), vec3(1.6));
+    }
 
     // Edge/crease accent via derivative discontinuity of geometric normal
     vec3 dnx = dFdx(geom_n);

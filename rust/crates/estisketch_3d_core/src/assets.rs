@@ -1593,6 +1593,9 @@ fn extract_gltf_material(mats: Option<&Vec<Value>>, prim: &Value) -> MaterialDef
             }
         }
     }
+    if emission.iter().all(|&c| c <= 1e-6) && name.eq_ignore_ascii_case("LightDiffuser") {
+        emission = crate::materials::light_diffuser_material().emission;
+    }
 
     let transmission = extensions
         .and_then(|ext| ext.get("KHR_materials_transmission"))
@@ -2050,5 +2053,40 @@ f 5 6 7 8
         );
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn bundled_lighting_glb_light_diffuser_defaults_to_emissive() {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src/EstiSketch/assets_3d");
+        let fx = FixtureIR {
+            id: "fx_pendant".into(),
+            level_id: "lvl_0".into(),
+            symbol_type: "pendant_light".into(),
+            category: "lighting_ventilation".into(),
+            loc_m: [0.0, 0.0, 2.2],
+            rot_z_rad: 0.0,
+            width_m: 0.4,
+            depth_m: 0.4,
+            height_m: 0.5,
+            has_countertop: false,
+            countertop_overhang_m: 0.0,
+            countertop_thickness_m: 0.0,
+            countertop_material: "quartz".into(),
+            has_backsplash: false,
+            fill_color: None,
+            countertop_color: None,
+            material_overrides: HashMap::new(),
+            custom_glb_path: None,
+        };
+        if let Ok(mut lib) = AssetLibrary::load_from_dir(&root) {
+            if let Some(parts) = lib.instantiate_fixture_parts(&fx) {
+                let diffuser = parts
+                    .iter()
+                    .find(|p| p.material.name.eq_ignore_ascii_case("LightDiffuser"))
+                    .expect("LightDiffuser slot on pendant_light.glb");
+                assert!(diffuser.material.is_emissive());
+            }
+        }
     }
 }

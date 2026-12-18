@@ -770,6 +770,18 @@ impl MeshBuilder {
         z_bot: f32,
         z_top: f32,
     ) {
+        self.push_extruded_polygon_with_bottom(None, outer_in, holes_in, z_bot, z_top);
+    }
+
+    /// Extrude a 2D polygon (`outer`), optionally routing the `-Z` bottom cap into `bottom_mb`.
+    pub fn push_extruded_polygon_with_bottom(
+        &mut self,
+        mut bottom_mb: Option<&mut MeshBuilder>,
+        outer_in: &[[f64; 2]],
+        holes_in: &[Vec<[f64; 2]>],
+        z_bot: f32,
+        z_top: f32,
+    ) {
         if (z_top - z_bot).abs() <= 1e-5 {
             return;
         }
@@ -836,7 +848,11 @@ impl MeshBuilder {
                 Vec3::new(p2.x, p2.y, z1),
                 [[p0.x, p0.y], [p1.x, p1.y], [p2.x, p2.y]],
             );
-            self.push_tri(
+            let target_bot = match bottom_mb.as_deref_mut() {
+                Some(bm) => bm,
+                None => self,
+            };
+            target_bot.push_tri(
                 Vec3::new(p0.x, p0.y, z0),
                 Vec3::new(p2.x, p2.y, z0),
                 Vec3::new(p1.x, p1.y, z0),
