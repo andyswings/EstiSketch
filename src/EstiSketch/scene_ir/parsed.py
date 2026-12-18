@@ -182,6 +182,7 @@ class SolvedGableInfill:
     left_color: RgbColor | None = None
     right_color: RgbColor | None = None
     exterior_finish: str = ""
+    z_end: float | None = None  # inches; defaults to z_base when omitted
 
 
 @dataclass

@@ -652,15 +652,16 @@ def _build_gable_infill_mesh(
         return None
     nx, ny = -dy / seg_len, dx / seg_len
     half_t = max(0.01, (infill.thickness * INCH_TO_M) / 2.0)
-    zb = infill.z_base * INCH_TO_M
+    zb0 = infill.z_base * INCH_TO_M
+    zb1 = (infill.z_end if infill.z_end is not None else infill.z_base) * INCH_TO_M
     zp = infill.z_peak * INCH_TO_M
 
     bm = bmesh.new()
-    f0 = bm.verts.new((ax - half_t * nx, ay - half_t * ny, zb))
-    f1 = bm.verts.new((bx - half_t * nx, by - half_t * ny, zb))
+    f0 = bm.verts.new((ax - half_t * nx, ay - half_t * ny, zb0))
+    f1 = bm.verts.new((bx - half_t * nx, by - half_t * ny, zb1))
     f2 = bm.verts.new((px - half_t * nx, py - half_t * ny, zp))
-    b0 = bm.verts.new((ax + half_t * nx, ay + half_t * ny, zb))
-    b1 = bm.verts.new((bx + half_t * nx, by + half_t * ny, zb))
+    b0 = bm.verts.new((ax + half_t * nx, ay + half_t * ny, zb0))
+    b1 = bm.verts.new((bx + half_t * nx, by + half_t * ny, zb1))
     b2 = bm.verts.new((px + half_t * nx, py + half_t * ny, zp))
 
     bm.faces.new((f0, f1, f2))

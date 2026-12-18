@@ -1001,9 +1001,15 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
         let u = dir / len;
         let n = Vec2::new(-u.y, u.x);
         let t = (g.thickness_m as f32).max(0.02);
-        let zb = g.z_base_m as f32;
+        let zb0 = g.z_base_m as f32;
+        let zb1 = g.z_end_m.unwrap_or(g.z_base_m) as f32;
         let zp = g.z_peak_m as f32;
-        if zp <= zb + 0.02 {
+
+        let l0 = Vec3::new(a.x, a.y, zb0);
+        let mut l1 = Vec3::new(b.x, b.y, zb1);
+        let mut lp = Vec3::new(pk.x, pk.y, zp);
+        let cross = (l1 - l0).cross(lp - l0);
+        if cross.length_squared() <= 1e-8 {
             continue;
         }
 
@@ -1041,33 +1047,46 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
             g.right_color
         };
 
-        let l0 = Vec3::new(a.x, a.y, zb);
-        let l1 = Vec3::new(b.x, b.y, zb);
-        let lp = Vec3::new(pk.x, pk.y, zp);
-        let r0 = Vec3::new(a.x + n.x * t, a.y + n.y * t, zb);
-        let r1 = Vec3::new(b.x + n.x * t, b.y + n.y * t, zb);
-        let rp = Vec3::new(pk.x + n.x * t, pk.y + n.y * t, zp);
+        let r0 = Vec3::new(a.x + n.x * t, a.y + n.y * t, zb0);
+        let mut r1 = Vec3::new(b.x + n.x * t, b.y + n.y * t, zb1);
+        let mut rp = Vec3::new(pk.x + n.x * t, pk.y + n.y * t, zp);
+
+        let pk_u = (pk - a).dot(u);
+        // Align V with world Z (meters) so horizontal siding courses match across
+        // split trapezoid triangles, sloped-bottom cheek triangles, and adjacent walls.
+        let uv0 = [0.0, zb0];
+        let mut uv1 = [len, zb1];
+        let mut uvp = [pk_u, zp];
+
+        let n3 = Vec3::new(n.x, n.y, 0.0);
+        if cross.dot(n3) > 0.0 {
+            std::mem::swap(&mut l1, &mut lp);
+            std::mem::swap(&mut r1, &mut rp);
+            std::mem::swap(&mut uv1, &mut uvp);
+        }
 
         let left_entry = gables_by_mat
             .entry((lvl_id.clone(), l_fin.to_string(), quant_opt_color(l_col)))
             .or_insert_with(|| (MeshBuilder::new(), l_col));
-        left_entry
-            .0
-            .push_tri(l0, l1, lp, [[0.0, 0.0], [len, 0.0], [len * 0.5, zp - zb]]);
+        left_entry.0.push_tri(l0, l1, lp, [uv0, uv1, uvp]);
 
         let right_entry = gables_by_mat
             .entry((lvl_id.clone(), r_fin.to_string(), quant_opt_color(r_col)))
             .or_insert_with(|| (MeshBuilder::new(), r_col));
-        right_entry
-            .0
-            .push_tri(r1, r0, rp, [[len, 0.0], [0.0, 0.0], [len * 0.5, zp - zb]]);
+        right_entry.0.push_tri(r1, r0, rp, [uv1, uv0, uvp]);
 
         let edge_entry = gables_by_mat
             .entry((lvl_id, ext_fin.to_string(), quant_opt_color(ext_col)))
             .or_insert_with(|| (MeshBuilder::new(), ext_col));
-        edge_entry.0.push_quad(r0, l0, lp, rp);
-        edge_entry.0.push_quad(l1, r1, rp, lp);
-        edge_entry.0.push_quad(r0, r1, l1, l0);
+        if (lp - l0).length_squared() > 1e-8 {
+            edge_entry.0.push_quad(r0, l0, lp, rp);
+        }
+        if (lp - l1).length_squared() > 1e-8 {
+            edge_entry.0.push_quad(l1, r1, rp, lp);
+        }
+        if (l1 - l0).length_squared() > 1e-8 {
+            edge_entry.0.push_quad(r0, r1, l1, l0);
+        }
     }
 
     for ((lvl_id, finish, _col_key), (mb, color)) in gables_by_mat {
@@ -2009,6 +2028,7 @@ mod tests {
                     p_end_m: [-3.0, 2.0],
                     p_peak_m: [-3.0, 0.0],
                     z_base_m: 2.4384,
+                    z_end_m: None,
                     z_peak_m: 3.6,
                     thickness_m: 0.14,
                     finish: "Siding".into(),
@@ -3413,6 +3433,7 @@ mod tests {
                     p_end_m: [-3.0, 2.0],
                     p_peak_m: [-3.0, 0.0],
                     z_base_m: 5.1308,
+                    z_end_m: None,
                     z_peak_m: 6.9596,
                     thickness_m: 0.14,
                     finish: "Drywall".into(),
@@ -3682,6 +3703,7 @@ mod tests {
             p_end_m: [-3.0, 2.0],
             p_peak_m: [-3.0, 0.0],
             z_base_m: 2.4384,
+            z_end_m: None,
             z_peak_m: 3.6,
             thickness_m: 0.14,
             finish: "Hardie Lap Siding".into(),
@@ -4295,5 +4317,79 @@ mod tests {
             .fold(f32::NEG_INFINITY, f32::max)
             - top_flat_us.iter().copied().fold(f32::INFINITY, f32::min);
         assert!((u_span - 6.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn sloped_bottom_gable_infill_meshes_with_world_z_uvs_and_skips_degenerate() {
+        let mut scene = rich_scene();
+        scene.roofs[0].gable_infills = vec![
+            GableInfillIR {
+                p_start_m: [0.0, 0.0],
+                p_end_m: [2.0, 0.0],
+                p_peak_m: [2.0, 0.0],
+                z_base_m: 3.0,
+                z_end_m: Some(2.0),
+                z_peak_m: 3.5,
+                thickness_m: 0.14,
+                finish: "Hardie Lap Siding".into(),
+                level_id: "lvl_1".into(),
+                color: None,
+                left_finish: String::new(),
+                right_finish: String::new(),
+                left_color: None,
+                right_color: None,
+            },
+            // Zero-area degenerate triangle must be skipped cleanly.
+            GableInfillIR {
+                p_start_m: [0.0, 0.0],
+                p_end_m: [2.0, 0.0],
+                p_peak_m: [1.0, 0.0],
+                z_base_m: 2.5,
+                z_end_m: Some(2.5),
+                z_peak_m: 2.5,
+                thickness_m: 0.14,
+                finish: "Brick".into(),
+                level_id: "lvl_1".into(),
+                color: None,
+                left_finish: String::new(),
+                right_finish: String::new(),
+                left_color: None,
+                right_color: None,
+            },
+        ];
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
+        let built = build_scene_mesh(&state);
+
+        let siding_gables: Vec<&crate::MeshPart> = built
+            .parts
+            .iter()
+            .filter(|p| p.sub_part == "GableInfill" && p.material.name.contains("Hardie"))
+            .collect();
+        assert_eq!(siding_gables.len(), 1);
+        assert!(!built
+            .parts
+            .iter()
+            .any(|p| p.sub_part == "GableInfill" && p.material.name.contains("Brick")));
+
+        let part = siding_gables[0];
+        let zs: Vec<f32> = part.vertices.iter().map(|v| v.pos[2]).collect();
+        assert!(zs.iter().any(|&z| (z - 2.0).abs() < 1e-4));
+        assert!(zs.iter().any(|&z| (z - 3.0).abs() < 1e-4));
+        assert!(zs.iter().any(|&z| (z - 3.5).abs() < 1e-4));
+        // Face vertices should carry world-Z UVs (v == pos.z) and outward -Y / +Y normals.
+        let mut saw_neg_y = false;
+        let mut saw_pos_y = false;
+        for v in &part.vertices {
+            if v.normal[1] < -0.9 {
+                saw_neg_y = true;
+                assert!((v.uv[1] - v.pos[2]).abs() < 1e-4);
+            } else if v.normal[1] > 0.9 {
+                saw_pos_y = true;
+                assert!((v.uv[1] - v.pos[2]).abs() < 1e-4);
+            }
+        }
+        assert!(saw_neg_y && saw_pos_y);
     }
 }

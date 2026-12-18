@@ -628,6 +628,9 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                     right_finish=infill.right_finish,
                     left_color=infill.left_color,
                     right_color=infill.right_color,
+                    z_end_m=(
+                        infill.z_end * INCH_TO_M if infill.z_end is not None else None
+                    ),
                 )
             )
         roofs_ir.append(

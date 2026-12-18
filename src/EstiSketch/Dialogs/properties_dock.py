@@ -53,6 +53,18 @@ from ..material_library import get_all_materials
 # Stub widgets—you can flesh these out with real controls
 
 
+def _notify_canvas_changed(canvas: object | None) -> None:
+    """Emit ``content-changed`` and queue a redraw on ``canvas`` when available."""
+    if canvas is None:
+        return
+    emit_fn = getattr(canvas, "emit", None)
+    if callable(emit_fn):
+        emit_fn("content-changed")
+    queue_fn = getattr(canvas, "queue_draw", None)
+    if callable(queue_fn):
+        queue_fn()
+
+
 
 class RoofLinePropertiesWidget(Gtk.Box):
     """Widget for viewing and editing selected individual roof line properties."""
@@ -180,9 +192,9 @@ class RoofLinePropertiesWidget(Gtk.Box):
 
                 self.canvas.solve_active_roof(roof)
                 self.canvas.save_state()
-                self.canvas.queue_draw()
+                _notify_canvas_changed(self.canvas)
             elif self.canvas:
-                self.canvas.queue_draw()
+                _notify_canvas_changed(self.canvas)
 
     def on_pitch_changed(self, spin):
         if self._block_updates or not self.current_lines:
@@ -222,9 +234,9 @@ class RoofLinePropertiesWidget(Gtk.Box):
             else:
                 self.canvas.solve_active_roof(roof)
             self.canvas.save_state()
-            self.canvas.queue_draw()
+            _notify_canvas_changed(self.canvas)
         elif self.canvas:
-            self.canvas.queue_draw()
+            _notify_canvas_changed(self.canvas)
 
     def on_overhang_changed(self, spin):
         if self._block_updates or not self.current_lines:
@@ -252,9 +264,9 @@ class RoofLinePropertiesWidget(Gtk.Box):
 
             self.canvas.solve_active_roof(roof)
             self.canvas.save_state()
-            self.canvas.queue_draw()
+            _notify_canvas_changed(self.canvas)
         elif self.canvas:
-            self.canvas.queue_draw()
+            _notify_canvas_changed(self.canvas)
 
 
 
@@ -714,8 +726,6 @@ class RoofPropertiesWidget(Gtk.Box):
             roof.eave_height = eave_h
         if hasattr(self, "canvas") and self.canvas:
             self.canvas.save_state()
-            if hasattr(self.canvas, "emit"):
-                self.canvas.emit("content-changed")
             self.emit_property_changed()
 
     def _linked_shed_room(self, roof: object) -> object | None:
@@ -748,8 +758,6 @@ class RoofPropertiesWidget(Gtk.Box):
         if changed and canvas is not None:
             if hasattr(canvas, "save_state"):
                 canvas.save_state()
-            if hasattr(canvas, "emit"):
-                canvas.emit("content-changed")
             self.emit_property_changed()
 
     def on_shed_ceiling_height_changed(self, _spin: Gtk.SpinButton) -> None:
@@ -770,8 +778,6 @@ class RoofPropertiesWidget(Gtk.Box):
         if changed and canvas is not None:
             if hasattr(canvas, "save_state"):
                 canvas.save_state()
-            if hasattr(canvas, "emit"):
-                canvas.emit("content-changed")
             self.emit_property_changed()
 
     def on_rotate_shed_clicked(self, _btn: Gtk.Button) -> None:
@@ -795,8 +801,7 @@ class RoofPropertiesWidget(Gtk.Box):
             self.refresh_slopes_list(self.current_roofs[0])
 
     def emit_property_changed(self):
-        if hasattr(self, "canvas") and self.canvas:
-            self.canvas.queue_draw()
+        _notify_canvas_changed(getattr(self, "canvas", None))
 
     def set_roof(self, roofs, roof_lines=None):
         self._block_updates = True
@@ -1930,8 +1935,7 @@ class WallPropertiesWidget(Gtk.Box):
 
     def emit_property_changed(self):
         """Notify the rest of the app that the model changed."""
-        # you'll want to queue a redraw of the canvas:
-        self.canvas.queue_draw()
+        _notify_canvas_changed(getattr(self, "canvas", None))
 
     # ───── populate UI from a Wall instance ─────
     def set_wall(self, wall_objs):
@@ -2280,8 +2284,7 @@ class TextPropertiesWidget(Gtk.Box):
         self.emit_property_changed()
 
     def emit_property_changed(self):
-        if hasattr(self, "canvas") and self.canvas:
-            self.canvas.queue_draw()
+        _notify_canvas_changed(getattr(self, "canvas", None))
 
     def set_text(self, text_objs):
         """Set text properties. Accepts either a single text object or a list of text objects."""
@@ -2445,8 +2448,7 @@ class DimensionPropertiesWidget(Gtk.Box):
         self.emit_property_changed()
 
     def emit_property_changed(self):
-        if hasattr(self, "canvas") and self.canvas:
-            self.canvas.queue_draw()
+        _notify_canvas_changed(getattr(self, "canvas", None))
 
     def set_dimension(self, dimension):
         """Set dimension to edit"""
@@ -2626,7 +2628,7 @@ class DimensionChainPropertiesWidget(Gtk.Box):
     def emit_property_changed(self):
         if hasattr(self, "canvas") and self.canvas:
             self.canvas.save_state()
-            self.canvas.queue_draw()
+            _notify_canvas_changed(self.canvas)
 
     def set_chain(self, chain):
         self._block_updates = True
@@ -2775,8 +2777,7 @@ class LeaderCalloutPropertiesWidget(Gtk.Box):
         self.emit_property_changed()
 
     def emit_property_changed(self):
-        if hasattr(self, "canvas") and self.canvas:
-            self.canvas.queue_draw()
+        _notify_canvas_changed(getattr(self, "canvas", None))
 
     def set_leader(self, leader):
         self._block_updates = True
@@ -2924,8 +2925,8 @@ class WindowPropertiesWidget(Gtk.Box):
 
     def emit_property_changed(self):
         if hasattr(self, "canvas") and self.canvas:
-            self.canvas.queue_draw()
             self.canvas.save_state()
+            _notify_canvas_changed(self.canvas)
 
     def _find_combo_index(self, combo, value):
         """Find index of value in combo box"""
@@ -3154,8 +3155,8 @@ class DoorPropertiesWidget(Gtk.Box):
 
     def emit_property_changed(self):
         if hasattr(self, "canvas") and self.canvas:
-            self.canvas.queue_draw()
             self.canvas.save_state()
+            _notify_canvas_changed(self.canvas)
 
     def _find_combo_index(self, combo, value):
         """Find index of value in combo box"""
@@ -3283,9 +3284,7 @@ class CirclePropertiesWidget(Gtk.Box):
         self.emit_property_changed()
 
     def emit_property_changed(self):
-        if hasattr(self, "canvas") and self.canvas:
-            self.canvas.queue_draw()
-            # self.canvas.save_state() # Ideally we save state on changes
+        _notify_canvas_changed(getattr(self, "canvas", None))
 
     def set_circle(self, circles):
         self._block_updates = True
@@ -3420,8 +3419,7 @@ class ArcPropertiesWidget(Gtk.Box):
         self.emit_property_changed()
 
     def emit_property_changed(self):
-        if hasattr(self, "canvas") and self.canvas:
-            self.canvas.queue_draw()
+        _notify_canvas_changed(getattr(self, "canvas", None))
 
     def set_arc(self, arcs):
         self._block_updates = True
@@ -3513,8 +3511,7 @@ class PolylinePropertiesWidget(Gtk.Box):
         self.emit_property_changed()
 
     def emit_property_changed(self):
-        if hasattr(self, "canvas") and self.canvas:
-            self.canvas.queue_draw()
+        _notify_canvas_changed(getattr(self, "canvas", None))
 
     def set_polyline(self, polylines):
         self._block_updates = True

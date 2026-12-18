@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from types import SimpleNamespace
+import zipfile
 
 import gi
 
@@ -28,6 +30,7 @@ from EstiSketch.project_io import open_project, save_project  # noqa: E402
 from EstiSketch.roof_components import Roof  # noqa: E402
 from EstiSketch.scene_ir import (  # noqa: E402
     INCH_TO_M,
+    build_scene_ir,
     build_scene_ir_from_canvas,
 )
 from EstiSketch.scene_ir.parsed import (  # noqa: E402
@@ -664,22 +667,32 @@ def test_shed_roof_flat_ceiling_siding_triangle_infills_and_clipping() -> None:
         )
         return ParsedProject(levels=[lvl], walls=[house_wall], rooms=[porch], roofs=[shed])
 
-    # Flat ceiling with roof above ceiling along the entire rake (eave_height=96")
+    # Flat ceiling with roof above ceiling along the entire rake (eave_height=96") -> 2 trapezoids
     proj_flat = _make_porch_proj("flat", 96.0)
     solved_flat = solve_roof_3d(proj_flat.roofs[0], proj_flat)
-    assert len(solved_flat.gable_infills) == 2
+    assert len(solved_flat.gable_infills) == 4
+    upper_count = 0
     for inf in solved_flat.gable_infills:
         assert inf.exterior_finish == "Hardie Lap Siding"
         assert inf.z_base == pytest.approx(96.0)
-        assert inf.z_peak == pytest.approx(96.0 + 27.0, abs=1e-3)
         assert min(inf.p_start[1], inf.p_end[1]) == pytest.approx(0.0, abs=1e-3)
         assert max(inf.p_start[1], inf.p_end[1]) == pytest.approx(96.0, abs=1e-3)
+        # Shifted 0.06" outward from x=0 / x=144 to prevent z-fighting with the ceiling slab rim.
+        assert min(abs(inf.p_start[0] - 0.0), abs(inf.p_start[0] - 144.0)) == pytest.approx(
+            0.06, abs=1e-3
+        )
+        if inf.z_end is not None:
+            upper_count += 1
+            assert {round(inf.z_end, 1), round(inf.z_peak, 1)} == {99.0, 123.0}
+        else:
+            assert round(inf.z_peak, 1) in {99.0, 123.0}
         # Verify mesher +n direction points inward toward room center x=72
         dx_m = inf.p_end[0] - inf.p_start[0]
         dy_m = -(inf.p_end[1] - inf.p_start[1])
-        nx_m, ny_m = -dy_m, dx_m
+        nx_m, _ny_m = -dy_m, dx_m
         mid_x = 0.5 * (inf.p_start[0] + inf.p_end[0])
         assert nx_m * (72.0 - mid_x) > 0.0
+    assert upper_count == 2
 
     # Flat ceiling with lower eave (eave_height=88") clips low corner where z_roof == 96 (y=76")
     proj_clip = _make_porch_proj("flat", 88.0)
@@ -687,6 +700,7 @@ def test_shed_roof_flat_ceiling_siding_triangle_infills_and_clipping() -> None:
     assert len(solved_clip.gable_infills) == 2
     for inf in solved_clip.gable_infills:
         assert inf.z_base == pytest.approx(96.0)
+        assert inf.z_end is None
         assert inf.z_peak == pytest.approx(115.0, abs=1e-3)
         assert min(inf.p_start[1], inf.p_end[1]) == pytest.approx(0.0, abs=1e-3)
         assert max(inf.p_start[1], inf.p_end[1]) == pytest.approx(76.0, abs=1e-3)
@@ -695,7 +709,7 @@ def test_shed_roof_flat_ceiling_siding_triangle_infills_and_clipping() -> None:
     proj_free = _make_porch_proj("flat", 96.0)
     proj_free.walls = []
     solved_free = solve_roof_3d(proj_free.roofs[0], proj_free)
-    assert len(solved_free.gable_infills) == 2
+    assert len(solved_free.gable_infills) == 4
     assert all(inf.exterior_finish == "Vinyl Siding" for inf in solved_free.gable_infills)
 
     # Non-flat ceilings do not receive triangle siding infills
@@ -774,6 +788,8 @@ def test_full_width_porch_tie_in_cw_house_clip_and_wall_extensions() -> None:
     w_e = Wall(start=(240.0, 0.0), end=(240.0, 240.0), width=6.0, height=96.0, layer_id=lid)
     w_s = Wall(start=(240.0, 240.0), end=(0.0, 240.0), width=6.0, height=96.0, layer_id=lid)
     w_w = Wall(start=(0.0, 240.0), end=(0.0, 0.0), width=6.0, height=96.0, layer_id=lid)
+    w_n.exterior_wall = True
+    w_s.exterior_wall = True
     w_w.exterior_wall = True
     w_w.exterior_finish = "Hardie Lap Siding"
     w_w.right_finish = "Hardie Lap Siding"
@@ -803,13 +819,31 @@ def test_full_width_porch_tie_in_cw_house_clip_and_wall_extensions() -> None:
     west_facet = next(
         f for f in solved[0].facets if max(v[0] for v in f.vertices_3d) <= 120.0 + 1e-3
     )
-    assert all(
-        vx >= -3.0 - 1e-3 for vx, vy, _vz in west_facet.vertices_3d if -11.5 < vy < 251.5
-    )
-    assert any(
-        abs(vx + 3.0) < 1e-3 and abs(vy + 12.0) < 1e-3
-        for vx, vy, _vz in west_facet.vertices_3d
-    )
+    # Entire west eave overhang clipped flush to wall center (zero gable-end eave ears).
+    assert min(v[0] for v in west_facet.vertices_3d) == pytest.approx(-3.0, abs=1e-3)
+    # Below tie-in (x < 52"), gable rake overhang clipped to gable wall midlines [-3, 243].
+    for vx, vy, _vz in west_facet.vertices_3d:
+        if vx < 51.5:
+            assert -3.0 - 1e-3 <= vy <= 243.0 + 1e-3
+    # Above tie-in (x > 52.5"), full gable rake overhang [-15, 255] is preserved.
+    upper_ys = [vy for vx, vy, _vz in west_facet.vertices_3d if vx > 52.5]
+    assert min(upper_ys) == pytest.approx(-15.0, abs=1e-3)
+    assert max(upper_ys) == pytest.approx(255.0, abs=1e-3)
+
+    # Sloped-bottom cheek infills close the wedge between main roof and shed roof on both ends.
+    assert len(solved[1].gable_infills) == 2
+    for inf in solved[1].gable_infills:
+        assert min(inf.p_start[0], inf.p_end[0]) == pytest.approx(0.0, abs=1e-3)
+        assert max(inf.p_start[0], inf.p_end[0]) == pytest.approx(52.0, abs=1e-3)
+        assert inf.z_end is not None
+        assert {round(inf.z_base, 1), round(inf.z_end, 1)} == {96.0, 122.0}
+        assert inf.z_peak == pytest.approx(109.0, abs=1e-3)
+        # Mesher +n (in Y-down, negating 3D Y) points inward toward porch center y=120
+        dx_m = inf.p_end[0] - inf.p_start[0]
+        dy_m = -(inf.p_end[1] - inf.p_start[1])
+        _nx_m, ny_m = -dy_m, dx_m
+        mid_y = 0.5 * (inf.p_start[1] + inf.p_end[1])
+        assert (-ny_m) * (120.0 - mid_y) > 0.0
 
     # ceiling_type='none' -> wall extends up to shed roof soffit (88 + (84/12)*3 = 109").
     scene_none = build_scene_ir_from_canvas(canvas)
@@ -831,13 +865,10 @@ def test_full_width_porch_tie_in_cw_house_clip_and_wall_extensions() -> None:
     west_96 = next(
         f for f in solved_96[0].facets if max(v[0] for v in f.vertices_3d) <= 120.0 + 1e-3
     )
-    assert all(
-        vx >= -3.0 - 1e-3 for vx, vy, _vz in west_96.vertices_3d if -11.5 < vy < 251.5
-    )
-    assert any(
-        abs(vx + 3.0) < 1e-3 and abs(vy + 12.0) < 1e-3
-        for vx, vy, _vz in west_96.vertices_3d
-    )
+    assert min(v[0] for v in west_96.vertices_3d) == pytest.approx(-3.0, abs=1e-3)
+    for vx, vy, _vz in west_96.vertices_3d:
+        if vx < 51.5:
+            assert -3.0 - 1e-3 <= vy <= 243.0 + 1e-3
 
     # ceiling_type='flat' with ceiling=104" -> extends from 96" to 104" (not 109").
     porch.height = 104.0
@@ -1148,3 +1179,172 @@ def test_shed_roof_properties_dock_ceiling_controls() -> None:
     dock.roof_page.set_roof(shed_unlinked)
     assert dock.roof_page.shed_ceiling_row.get_visible() is False
     assert dock.roof_page.shed_ceiling_height_row.get_visible() is False
+
+
+def test_demo_house_flat_ceiling_porch_tie_in_geometry(tmp_path: Path) -> None:
+    """Demo house with flat-ceiling porch resolves trapezoid infills, gable clip, and cheeks."""
+    repo_root = Path(__file__).resolve().parent.parent
+    esk_path = repo_root / "examples" / "demo_houses" / "2 Bed 1.5 Bath 1200 sq ft.esk"
+    with zipfile.ZipFile(esk_path) as archive:
+        xml_path = tmp_path / "project.xml"
+        xml_path.write_bytes(archive.read("project.xml"))
+
+    proj = parse_estisketch_xml(str(xml_path))
+    porch_room = next(
+        rm for rm in proj.rooms if rm.identifier == "room-899d3e8b-be03-472d-abb1-c878000462d7"
+    )
+    porch_room.ceiling_type = "flat"
+
+    solved = solve_project_roofs_3d(proj)
+    main_solved = next(sr for sr in solved if sr.roof_id == "roof-4a3cd397-dd70-4709-87da-6b9004fa1f9b")
+    shed_solved = next(sr for sr in solved if sr.roof_id == "roof-9a752ef4-dbeb-4c93-95e9-7576fcadc81c")
+
+    # Main roof south facet keeps full 24" gable overhang above y=285.6 and clips under porch.
+    south_facet = next(
+        fc for fc in main_solved.facets if max(v[1] for v in fc.vertices_3d) > 300.0
+    )
+    for vx, vy, _vz in south_facet.vertices_3d:
+        if vy > 286.5:
+            assert -3.0 - 1e-3 <= vx <= 483.0 + 1e-3
+    upper_xs = [vx for vx, vy, _vz in south_facet.vertices_3d if vy < 285.0]
+    assert min(upper_xs) == pytest.approx(-27.0, abs=1e-3)
+    assert max(upper_xs) == pytest.approx(507.0, abs=1e-3)
+
+    # Porch rake trapezoids match ~102" roof height at the front beam line y=459.97.
+    rake_traps = [
+        inf
+        for inf in shed_solved.gable_infills
+        if max(inf.p_start[1], inf.p_end[1]) > 450.0 and inf.z_end is not None
+    ]
+    assert len(rake_traps) == 2
+    for inf in rake_traps:
+        assert min(inf.z_base, inf.z_end or inf.z_base, inf.z_peak) == pytest.approx(96.0, abs=1e-2)
+        assert inf.z_peak == pytest.approx(102.0, abs=0.2) or inf.z_end == pytest.approx(
+            102.0, abs=0.2
+        )
+
+    # Flush gable cheeks at x=-6 and x=486 close y=[285.6, 366] between z_main and z_shed.
+    cheek_xs = [round(inf.p_start[0], 1) for inf in shed_solved.gable_infills if inf.z_end is not None]
+    assert -6.0 in cheek_xs and 486.0 in cheek_xs
+
+    # All porch rake trapezoids and cheek infills inherit adjacent exterior wall siding color.
+    expected_rgb = (0.803921568627451, 0.6705882352941176, 0.5607843137254902)
+    for inf in shed_solved.gable_infills:
+        assert inf.left_color == pytest.approx(expected_rgb, abs=1e-4)
+        assert inf.right_color == pytest.approx(expected_rgb, abs=1e-4)
+
+    scene = build_scene_ir(proj)
+    shed_ir = next(rf for rf in scene.roofs if rf.id == shed_solved.roof_id)
+    assert any(g.z_end_m is not None for g in shed_ir.gable_infills)
+    for g in shed_ir.gable_infills:
+        assert g.color == pytest.approx(expected_rgb, abs=1e-4)
+
+
+def test_shed_flat_ceiling_infills_inherit_abutting_wall_color_over_distant_wall() -> None:
+    """Flat-ceiling shed infills inherit the abutting wall's finish/color over distant walls."""
+    lvl = ParsedLevel(id="lvl_1", name="Level 1", elevation=0.0, height=96.0)
+    distant_wall = ParsedWall(
+        identifier="distant_blue",
+        set_index=0,
+        wall_index=0,
+        start=(0.0, -300.0),
+        end=(144.0, -300.0),
+        width=6.0,
+        height=96.0,
+        height_at_end=96.0,
+        exterior_wall=True,
+        level_id="lvl_1",
+        layer_id="lay_1",
+        exterior_finish="Vinyl Siding",
+        right_finish="Vinyl Siding",
+        right_color=(0.1, 0.2, 0.9),
+    )
+    abutting_wall = ParsedWall(
+        identifier="abut_tan",
+        set_index=0,
+        wall_index=1,
+        start=(-12.0, 0.0),
+        end=(156.0, 0.0),
+        width=6.0,
+        height=120.0,
+        height_at_end=120.0,
+        exterior_wall=True,
+        level_id="lvl_1",
+        layer_id="lay_1",
+        exterior_finish="Hardie Lap Siding",
+        right_finish="Hardie Lap Siding",
+        right_color=(0.82, 0.68, 0.52),
+    )
+    porch = ParsedRoom(
+        identifier="porch_1",
+        name="Porch",
+        points=[(0.0, 0.0), (144.0, 0.0), (144.0, 96.0), (0.0, 96.0)],
+        height=96.0,
+        level_id="lvl_1",
+        ceiling_type="flat",
+    )
+    shed = ParsedRoof(
+        identifier="roof_porch",
+        level_id="lvl_1",
+        layer_id="lay_1",
+        roof_type="shed",
+        pitch_rise=3.0,
+        pitch_run=12.0,
+        overhang=12.0,
+        material="asphalt_shingle",
+        eave_height=96.0,
+        eave_lines=[((156.0, 108.0), (-12.0, 108.0))],
+        outline_points=[(-12.0, 0.0), (156.0, 0.0), (156.0, 108.0), (-12.0, 108.0)],
+        source_room_id="porch_1",
+    )
+    proj = ParsedProject(
+        levels=[lvl], walls=[distant_wall, abutting_wall], rooms=[porch], roofs=[shed]
+    )
+    solved = solve_roof_3d(shed, proj)
+    assert len(solved.gable_infills) == 4
+    for inf in solved.gable_infills:
+        assert inf.exterior_finish == "Hardie Lap Siding"
+        assert inf.right_color == pytest.approx((0.82, 0.68, 0.52), abs=1e-4)
+
+
+def test_properties_dock_wall_and_roof_emit_content_changed() -> None:
+    """Editing wall or roof materials in PropertiesDock emits content-changed for 3D sync."""
+    _require_gtk_display()
+    canvas = _make_canvas()
+    lid = canvas.active_layer_id
+    events: list[str] = []
+    canvas.connect("content-changed", lambda _c: events.append("changed"))
+
+    wall = Wall(start=(0.0, 0.0), end=(120.0, 0.0), width=6.0, height=96.0, layer_id=lid)
+    roof = Roof(
+        identifier="roof_1",
+        layer_id=lid,
+        roof_type="gable",
+        pitch_rise=6.0,
+        pitch_run=12.0,
+        overhang=12.0,
+        material="asphalt_shingle",
+    )
+    dock = PropertiesDock(canvas, canvas.config)
+
+    dock.wall_page.set_wall(wall)
+    events.clear()
+    wall_model = dock.wall_page.right_finish_combo.get_model()
+    next_wall_idx = 1 if wall_model is not None and len(wall_model) > 1 else 0
+    if dock.wall_page.right_finish_combo.get_active() == next_wall_idx:
+        next_wall_idx = 0
+    dock.wall_page.right_finish_combo.set_active(next_wall_idx)
+    assert len(events) >= 1
+
+    events.clear()
+    dock.wall_page.on_clear_right_color(None)
+    assert len(events) >= 1
+
+    dock.roof_page.set_roof(roof)
+    events.clear()
+    roof_model = dock.roof_page.material_combo.get_model()
+    next_roof_idx = 1 if roof_model is not None and len(roof_model) > 1 else 0
+    if dock.roof_page.material_combo.get_active() == next_roof_idx:
+        next_roof_idx = 0
+    dock.roof_page.material_combo.set_active(next_roof_idx)
+    assert len(events) >= 1

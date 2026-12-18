@@ -39,6 +39,7 @@ from .parsed import (
     ParsedWall,
     Point2D,
     Point3D,
+    RgbColor,
     RoomHoleCutout,
     SolvedGableInfill,
     SolvedRoofFacet,
@@ -1555,6 +1556,156 @@ def _find_shed_room(
     return rooms[0] if rooms else None
 
 
+def _append_vertical_trapezoid_infills(
+    infills: list[SolvedGableInfill],
+    *,
+    p_start: Point2D,
+    p_end: Point2D,
+    z0_bot: float,
+    z1_bot: float,
+    z0_top: float,
+    z1_top: float,
+    thickness: float,
+    level_id: str,
+    wall_id: str,
+    exterior_finish: str,
+    color: RgbColor | None = None,
+) -> None:
+    """Append 1 or 2 gable infills covering a vertical trapezoid or triangle (inches).
+
+    ``p_start -> p_end`` must already be oriented so the mesher ``+n`` normal extrudes
+    inward. Bottom elevations are ``(z0_bot, z1_bot)`` and top elevations are
+    ``(z0_top, z1_top)`` in inches.
+    """
+    h0 = z0_top - z0_bot
+    h1 = z1_top - z1_bot
+    if max(h0, h1) <= 0.25:
+        return
+    sloped_bot = abs(z1_bot - z0_bot) > 1e-4
+    z_end_bot = z1_bot if sloped_bot else None
+
+    if h0 <= 0.25:
+        infills.append(
+            SolvedGableInfill(
+                p_start=p_start,
+                p_end=p_end,
+                p_peak=p_end,
+                z_base=z0_bot,
+                z_end=z_end_bot,
+                z_peak=z1_top,
+                thickness=thickness,
+                level_id=level_id,
+                wall_id=wall_id,
+                left_color=color,
+                right_color=color,
+                exterior_finish=exterior_finish,
+            )
+        )
+        return
+    if h1 <= 0.25:
+        infills.append(
+            SolvedGableInfill(
+                p_start=p_start,
+                p_end=p_end,
+                p_peak=p_start,
+                z_base=z0_bot,
+                z_end=z_end_bot,
+                z_peak=z0_top,
+                thickness=thickness,
+                level_id=level_id,
+                wall_id=wall_id,
+                left_color=color,
+                right_color=color,
+                exterior_finish=exterior_finish,
+            )
+        )
+        return
+
+    # True trapezoid: split along the diagonal (p_start, z0_bot) -> (p_end, z1_top).
+    infills.append(
+        SolvedGableInfill(
+            p_start=p_start,
+            p_end=p_end,
+            p_peak=p_end,
+            z_base=z0_bot,
+            z_end=z_end_bot,
+            z_peak=z1_top,
+            thickness=thickness,
+            level_id=level_id,
+            wall_id=wall_id,
+            left_color=color,
+            right_color=color,
+            exterior_finish=exterior_finish,
+        )
+    )
+    infills.append(
+        SolvedGableInfill(
+            p_start=p_start,
+            p_end=p_end,
+            p_peak=p_start,
+            z_base=z0_bot,
+            z_end=z1_top,
+            z_peak=z0_top,
+            thickness=thickness,
+            level_id=level_id,
+            wall_id=wall_id,
+            left_color=color,
+            right_color=color,
+            exterior_finish=exterior_finish,
+        )
+    )
+
+
+def _find_abutting_exterior_wall_for_room(
+    project: ParsedProject,
+    room_pts: list[Point2D],
+    room_lvl_id: str,
+    default_lvl_id: str,
+) -> ParsedWall | None:
+    """Return the exterior straight wall best abutting any edge of ``room_pts``."""
+    n = len(room_pts)
+    if n < 3:
+        return None
+    best_score: tuple[float, float] | None = None
+    best_wall: ParsedWall | None = None
+    for pw in project.walls:
+        if pw.symbolic or pw.is_curved or not pw.exterior_wall:
+            continue
+        if (pw.level_id or default_lvl_id) != room_lvl_id:
+            continue
+        wdx = pw.end[0] - pw.start[0]
+        wdy = pw.end[1] - pw.start[1]
+        wlen = math.hypot(wdx, wdy)
+        if wlen < 6.0:
+            continue
+        wux, wuy = wdx / wlen, wdy / wlen
+        tol = max(pw.width, 6.0) + 6.0
+        for i in range(n):
+            ra = room_pts[i]
+            rb = room_pts[(i + 1) % n]
+            rdx = rb[0] - ra[0]
+            rdy = rb[1] - ra[1]
+            rlen = math.hypot(rdx, rdy)
+            if rlen < 6.0:
+                continue
+            rux, ruy = rdx / rlen, rdy / rlen
+            if abs(wux * rux + wuy * ruy) < 0.85:
+                continue
+            perp = abs((pw.start[0] - ra[0]) * (-ruy) + (pw.start[1] - ra[1]) * rux)
+            if perp > tol:
+                continue
+            p0 = (pw.start[0] - ra[0]) * rux + (pw.start[1] - ra[1]) * ruy
+            p1 = (pw.end[0] - ra[0]) * rux + (pw.end[1] - ra[1]) * ruy
+            overlap = min(rlen, max(p0, p1)) - max(0.0, min(p0, p1))
+            if overlap < 6.0:
+                continue
+            score = (overlap, -perp)
+            if best_score is None or score > best_score:
+                best_score = score
+                best_wall = pw
+    return best_wall
+
+
 def _collect_shed_flat_ceiling_infills(
     roof: ParsedRoof,
     project: ParsedProject,
@@ -1575,17 +1726,7 @@ def _collect_shed_flat_ceiling_infills(
     if not candidate_rooms:
         return []
 
-    default_siding = ""
-    for pw in project.walls:
-        if pw.symbolic or not pw.exterior_wall:
-            continue
-        fin = (pw.exterior_finish or "").strip()
-        if fin and fin.lower() != "drywall":
-            default_siding = fin
-            break
-    if not default_siding:
-        default_siding = "Vinyl Siding"
-
+    default_lvl_id = project.levels[0].id if project.levels else roof_lvl.id
     eave_in = eave_defs[0].inward_normal
     infills: list[SolvedGableInfill] = []
 
@@ -1597,6 +1738,9 @@ def _collect_shed_flat_ceiling_infills(
         out_normals = polygon_edge_outward_normals(pts)
         room_lvl = level_by_id.get(room.level_id, roof_lvl)
         z_base = room_lvl.elevation + room.height
+        abutting_wall = _find_abutting_exterior_wall_for_room(
+            project, pts, room_lvl.id or default_lvl_id, default_lvl_id
+        )
 
         for i in range(n):
             nx_out, ny_out = out_normals[i]
@@ -1682,42 +1826,44 @@ def _collect_shed_flat_ceiling_infills(
             if covered:
                 continue
 
-            p_peak = a if za >= zb else b
-            z_peak = max(za, zb)
             p_start, p_end = a, b
+            z_start, z_end = za, zb
             # Orient edge so +n in mesher.rs (after Y-flip) extrudes inward toward the room.
             in_x, in_y = -nx_out, -ny_out
             if seg_uy * in_x - seg_ux * in_y < 0.0:
                 p_start, p_end = b, a
+                z_start, z_end = zb, za
 
-            ext_fin = default_siding
-            thickness = 6.0
-            wall_id = ""
-            if matched_wall is not None:
-                thickness = matched_wall.width
-                wall_id = matched_wall.identifier
-                for cand in (
-                    matched_wall.exterior_finish,
-                    matched_wall.right_finish,
-                    matched_wall.left_finish,
-                ):
-                    c_clean = (cand or "").strip()
-                    if c_clean and c_clean.lower() != "drywall":
-                        ext_fin = c_clean
-                        break
+            # Shift 0.06" outward so the siding sits proud of the ceiling slab rim (no z-fighting).
+            face_offset = 0.06
+            p_start_out = (
+                p_start[0] + face_offset * nx_out,
+                p_start[1] + face_offset * ny_out,
+            )
+            p_end_out = (
+                p_end[0] + face_offset * nx_out,
+                p_end[1] + face_offset * ny_out,
+            )
 
-            infills.append(
-                SolvedGableInfill(
-                    p_start=p_start,
-                    p_end=p_end,
-                    p_peak=p_peak,
-                    z_base=z_base,
-                    z_peak=z_peak,
-                    thickness=thickness,
-                    level_id=room.level_id or roof_lvl.id,
-                    wall_id=wall_id,
-                    exterior_finish=ext_fin,
-                )
+            ext_fin, ext_col = _pick_exterior_siding_finish_and_color(
+                project, matched_wall, abutting_wall
+            )
+            thickness = matched_wall.width if matched_wall is not None else 6.0
+            wall_id = matched_wall.identifier if matched_wall is not None else ""
+
+            _append_vertical_trapezoid_infills(
+                infills,
+                p_start=p_start_out,
+                p_end=p_end_out,
+                z0_bot=z_base,
+                z1_bot=z_base,
+                z0_top=z_start,
+                z1_top=z_end,
+                thickness=thickness,
+                level_id=room.level_id or roof_lvl.id,
+                wall_id=wall_id,
+                exterior_finish=ext_fin,
+                color=ext_col,
             )
 
     return infills
@@ -2299,15 +2445,22 @@ class _ShedMainWallTieIn:
     w_len: float
     w_u: Point2D
     out_dir: Point2D
+    d_inner: float
     d_mid: float
+    d_outer: float
     s_lo: float
     s_hi: float
     clip_lo: float
     clip_hi: float
     shed_plane: tuple[float, float, float]
+    shed_poly: tuple[Point2D, ...]
     z_shed_at_wall: float
     flat_ceil_z: float | None
     room_s_range: tuple[float, float] | None
+    porch_s_range: tuple[float, float] | None
+    porch_d_near: float | None
+    at_start: bool
+    at_end: bool
 
 
 def _intersect_line_with_polygon_intervals_2d(
@@ -2693,17 +2846,36 @@ def _iter_shed_main_wall_tie_ins(
                     )
 
                     clip_lo, clip_hi = s_lo, s_hi
-                    room_s_range: tuple[float, float] | None = None
-                    if flat_ceil_z is not None and len(room_pts_clean) >= 3:
+                    porch_s_range: tuple[float, float] | None = None
+                    porch_d_near: float | None = None
+                    if len(room_pts_clean) >= 3:
                         r_projs = [
                             (rp[0] - pw.start[0]) * w_ux + (rp[1] - pw.start[1]) * w_uy
                             for rp in room_pts_clean
                         ]
+                        r_d_projs = [
+                            (rp[0] - pw.start[0]) * out_dir[0] + (
+                                (rp[1] - pw.start[1]) * out_dir[1]
+                            )
+                            for rp in room_pts_clean
+                        ]
                         r_lo, r_hi = min(r_projs), max(r_projs)
                         if min(ws1, r_hi) - max(ws0, r_lo) >= 1.0:
-                            room_s_range = (r_lo, r_hi)
-                            clip_lo = s_lo if r_lo <= 1.0 else max(s_lo, r_lo)
-                            clip_hi = s_hi if r_hi >= wlen - 1.0 else min(s_hi, r_hi)
+                            porch_s_range = (r_lo, r_hi)
+                            porch_d_near = min(r_d_projs)
+                    room_s_range = porch_s_range if flat_ceil_z is not None else None
+                    end_tol = max(pw.width, 6.0) + 1.0
+                    ref_lo, ref_hi = porch_s_range if porch_s_range is not None else (s_lo, s_hi)
+                    at_start = ref_lo <= end_tol
+                    at_end = ref_hi >= wlen - end_tol
+                    if at_start:
+                        clip_lo = min(s_lo, -1e4)
+                    elif room_s_range is not None:
+                        clip_lo = max(s_lo, room_s_range[0])
+                    if at_end:
+                        clip_hi = max(s_hi, wlen + 1e4)
+                    elif room_s_range is not None:
+                        clip_hi = min(s_hi, room_s_range[1])
 
                     tie_ins.append(
                         _ShedMainWallTieIn(
@@ -2713,28 +2885,126 @@ def _iter_shed_main_wall_tie_ins(
                             w_len=wlen,
                             w_u=w_u,
                             out_dir=out_dir,
+                            d_inner=d_inner,
                             d_mid=d_mid,
+                            d_outer=d_outer,
                             s_lo=s_lo,
                             s_hi=s_hi,
                             clip_lo=clip_lo,
                             clip_hi=clip_hi,
                             shed_plane=shed_plane,
+                            shed_poly=tuple(shed_poly),
                             z_shed_at_wall=z_shed_at_wall,
                             flat_ceil_z=flat_ceil_z,
                             room_s_range=room_s_range,
+                            porch_s_range=porch_s_range,
+                            porch_d_near=porch_d_near,
+                            at_start=at_start,
+                            at_end=at_end,
                         )
                     )
     return tie_ins
+
+
+def _find_adjacent_gable_wall(
+    project: ParsedProject,
+    main_wall: ParsedWall,
+    at_start: bool,
+    w_u: Point2D,
+    out_dir: Point2D,
+    default_lvl_id: str,
+) -> tuple[ParsedWall | None, float, float]:
+    """Return ``(wall, s_mid, s_outer)`` for an exterior gable wall meeting ``main_wall``'s end."""
+    corner = main_wall.start if at_start else main_wall.end
+    s_default = 0.0 if at_start else math.hypot(
+        main_wall.end[0] - main_wall.start[0], main_wall.end[1] - main_wall.start[1]
+    )
+    target_lvl = main_wall.level_id or default_lvl_id
+    best: tuple[float, ParsedWall, float, float] | None = None
+
+    for gw in project.walls:
+        if gw.symbolic or gw.is_curved or not gw.exterior_wall:
+            continue
+        if gw.identifier == main_wall.identifier:
+            continue
+        if (gw.level_id or default_lvl_id) != target_lvl:
+            continue
+        gdx = gw.end[0] - gw.start[0]
+        gdy = gw.end[1] - gw.start[1]
+        glen = math.hypot(gdx, gdy)
+        if glen < 6.0:
+            continue
+        g_ux, g_uy = gdx / glen, gdy / glen
+        if abs(g_ux * w_u[0] + g_uy * w_u[1]) >= 0.25:
+            continue
+        dist, t_proj = _dist_pt_to_seg_2d(corner, gw.start, gw.end)
+        if dist > max(gw.width, main_wall.width, 6.0) + 4.0:
+            continue
+        # Ensure the wall extends inward along -out_dir from the main wall.
+        in_s0 = (gw.start[0] - corner[0]) * (-out_dir[0]) + (
+            (gw.start[1] - corner[1]) * (-out_dir[1])
+        )
+        in_e0 = (gw.end[0] - corner[0]) * (-out_dir[0]) + (
+            (gw.end[1] - corner[1]) * (-out_dir[1])
+        )
+        if max(in_s0, in_e0) < 6.0:
+            continue
+        # (g_uy, -g_ux) matches mesher.rs +n thickness offset after Y-flip.
+        n_gx, n_gy = g_uy, -g_ux
+        proj_pt = (gw.start[0] + t_proj * gdx, gw.start[1] + t_proj * gdy)
+        s0 = (proj_pt[0] - main_wall.start[0]) * w_u[0] + (
+            proj_pt[1] - main_wall.start[1]
+        ) * w_u[1]
+        s1 = s0 + gw.width * (n_gx * w_u[0] + n_gy * w_u[1])
+        s_mid = 0.5 * (s0 + s1)
+        s_outer = min(s0, s1) if at_start else max(s0, s1)
+        if best is None or dist < best[0]:
+            best = (dist, gw, s_mid, s_outer)
+
+    if best is None:
+        return (None, s_default, s_default)
+    return (best[1], best[2], best[3])
+
+
+def _compute_shed_main_d_tie(
+    tie: _ShedMainWallTieIn,
+    s_val: float,
+    a_m: float,
+    b_m: float,
+    c_m: float,
+) -> float | None:
+    """Return ``d`` along ``tie.out_dir`` at station ``s_val`` where shed and main planes meet."""
+    a_s, b_s, c_s = tie.shed_plane
+    ox, oy = tie.out_dir
+    denom = (a_s - a_m) * ox + (b_s - b_m) * oy
+    if denom <= 1e-5:
+        return None
+    px = tie.wall.start[0] + s_val * tie.w_u[0]
+    py = tie.wall.start[1] + s_val * tie.w_u[1]
+    z_s0 = a_s * px + b_s * py + c_s
+    z_m0 = a_m * px + b_m * py + c_m
+    return (z_m0 - z_s0) / denom
 
 
 def _clip_main_roofs_under_shed_tie_ins(
     project: ParsedProject,
     solved_roofs: list[SolvedRoofGeometry],
 ) -> list[SolvedRoofGeometry]:
-    """Clip main-roof eave overhangs extending under tied-in shed roofs back to exterior walls."""
+    """Clip main-roof overhangs under tied-in shed roofs and add cheek siding infills."""
     tie_ins = _iter_shed_main_wall_tie_ins(project, solved_roofs)
     if not tie_ins:
         return solved_roofs
+
+    default_lvl_id = project.levels[0].id
+    pre_clip_planes: list[list[tuple[list[Point2D], tuple[float, float, float]]]] = []
+    for srf in solved_roofs:
+        flist: list[tuple[list[Point2D], tuple[float, float, float]]] = []
+        for fc in srf.facets:
+            pl = _facet_plane_equation(fc.vertices_3d)
+            fpoly = _clean_polygon_pts([(v[0], v[1]) for v in fc.vertices_3d], tol=0.25)
+            if pl is not None and len(fpoly) >= 3:
+                flist.append((fpoly, pl))
+        pre_clip_planes.append(flist)
 
     tie_by_main: dict[int, list[_ShedMainWallTieIn]] = {}
     for item in tie_ins:
@@ -2767,6 +3037,29 @@ def _clip_main_roofs_under_shed_tie_ins(
                 if (a_s * pmx + b_s * pmy + c_s) <= (a_m * pmx + b_m * pmy + c_m) + 0.25:
                     continue
 
+                strip_cuts: list[tuple[float, float, float]] = [
+                    (tie.clip_lo, tie.clip_hi, tie.d_mid)
+                ]
+                for is_start, is_flush in ((True, tie.at_start), (False, tie.at_end)):
+                    if not is_flush:
+                        continue
+                    _, g_mid, _ = _find_adjacent_gable_wall(
+                        project, tie.wall, is_start, tie.w_u, tie.out_dir, default_lvl_id
+                    )
+                    d_tie = _compute_shed_main_d_tie(tie, g_mid, a_m, b_m, c_m)
+                    if d_tie is None or d_tie >= tie.d_mid - 0.5:
+                        continue
+                    pt_x = tie.wall.start[0] + g_mid * tie.w_u[0] + d_tie * tie.out_dir[0]
+                    pt_y = tie.wall.start[1] + g_mid * tie.w_u[1] + d_tie * tie.out_dir[1]
+                    if not _facet_contains_2d(
+                        pt_x, pt_y, poly_xy, tol_in=max(tie.wall.width, 12.0)
+                    ):
+                        continue
+                    if is_start:
+                        strip_cuts.append((-1e4, g_mid, d_tie))
+                    else:
+                        strip_cuts.append((g_mid, tie.w_len + 1e4, d_tie))
+
                 wx0, wy0 = tie.wall.start
                 wux, wuy = tie.w_u
                 ox, oy = tie.out_dir
@@ -2779,13 +3072,19 @@ def _clip_main_roofs_under_shed_tie_ins(
                         )
                         for px, py in sub_xy
                     ]
-                    clipped_sds = _subtract_half_strip_2d(
-                        poly_sd, tie.clip_lo, tie.clip_hi, tie.d_mid
-                    )
-                    if len(clipped_sds) != 1 or clipped_sds[0] != poly_sd:
-                        facet_changed = True
-                        changed = True
-                    for c_sd in clipped_sds:
+                    cur_sds = [poly_sd]
+                    for sc_lo, sc_hi, sc_d in strip_cuts:
+                        step_out: list[list[Point2D]] = []
+                        for piece in cur_sds:
+                            res_pieces = _subtract_half_strip_2d(
+                                piece, sc_lo, sc_hi, sc_d
+                            )
+                            if len(res_pieces) != 1 or res_pieces[0] != piece:
+                                facet_changed = True
+                                changed = True
+                            step_out.extend(res_pieces)
+                        cur_sds = step_out
+                    for c_sd in cur_sds:
                         c_xy = [
                             (
                                 wx0 + s_val * wux + d_val * ox,
@@ -2813,6 +3112,261 @@ def _clip_main_roofs_under_shed_tie_ins(
                 facets=new_facets,
                 gable_infills=list(solved.gable_infills),
             )
+    return _append_shed_tie_in_cheek_infills(project, result, tie_ins, pre_clip_planes)
+
+
+def _wall_exterior_finish_and_color(
+    wall: ParsedWall,
+) -> tuple[str, RgbColor | None] | None:
+    """Return ``(finish, color)`` for the exterior side of ``wall``, or ``None`` if drywall."""
+    lf = (wall.left_finish or "").strip()
+    rf = (wall.right_finish or "").strip()
+    ext = (wall.exterior_finish or "").strip()
+    lf_dry = (not lf) or lf.lower() == "drywall"
+    rf_dry = (not rf) or rf.lower() == "drywall"
+
+    if lf_dry and not rf_dry:
+        return (rf, wall.right_color)
+    if rf_dry and not lf_dry:
+        return (lf, wall.left_color)
+    if ext and ext.lower() != "drywall":
+        ext_low = ext.lower()
+        if rf.lower() == ext_low:
+            return (rf, wall.right_color)
+        if lf.lower() == ext_low:
+            return (lf, wall.left_color)
+        col = wall.right_color if wall.right_color is not None else wall.left_color
+        return (ext, col)
+    if not rf_dry:
+        return (rf, wall.right_color)
+    if not lf_dry:
+        return (lf, wall.left_color)
+    return None
+
+
+def _pick_exterior_siding_finish_and_color(
+    project: ParsedProject, *walls: ParsedWall | None
+) -> tuple[str, RgbColor | None]:
+    """Return non-drywall exterior siding finish and RGB tint from ``walls`` or project walls."""
+    for wall in walls:
+        if wall is None:
+            continue
+        resolved = _wall_exterior_finish_and_color(wall)
+        if resolved is not None:
+            return resolved
+    for pw in project.walls:
+        if pw.symbolic or not pw.exterior_wall:
+            continue
+        resolved = _wall_exterior_finish_and_color(pw)
+        if resolved is not None:
+            return resolved
+    return ("Vinyl Siding", None)
+
+
+def _append_shed_tie_in_cheek_infills(
+    project: ParsedProject,
+    solved_roofs: list[SolvedRoofGeometry],
+    tie_ins: list[_ShedMainWallTieIn],
+    main_facet_planes_by_idx: list[list[tuple[list[Point2D], tuple[float, float, float]]]],
+) -> list[SolvedRoofGeometry]:
+    """Close triangular cheek spaces between main roofs and tied-in porch shed roofs."""
+    if not tie_ins or not project.levels:
+        return solved_roofs
+
+    level_by_id = {lvl.id: lvl for lvl in project.levels}
+    default_lvl = project.levels[0]
+    result = list(solved_roofs)
+    added_by_shed: dict[int, list[SolvedGableInfill]] = {}
+
+    for tie in tie_ins:
+        shed_solved = result[tie.shed_idx]
+        a_s, b_s, c_s = tie.shed_plane
+        s_shed = math.hypot(a_s, b_s)
+        u_shed = (a_s / s_shed, b_s / s_shed)
+        ox, oy = tie.out_dir
+        wux, wuy = tie.w_u
+        main_planes = main_facet_planes_by_idx[tie.main_idx]
+        wall_lvl = level_by_id.get(tie.wall.level_id, default_lvl)
+        wall_top_z = wall_lvl.elevation + max(tie.wall.height, tie.wall.height_at_end)
+        ext_z_top = wall_top_z
+        if tie.flat_ceil_z is not None:
+            ext_z_top = max(wall_top_z, min(tie.flat_ceil_z, tie.z_shed_at_wall))
+        else:
+            ext_z_top = max(wall_top_z, tie.z_shed_at_wall)
+
+        for is_start in (True, False):
+            is_flush = tie.at_start if is_start else tie.at_end
+            if not is_flush and (
+                tie.flat_ceil_z is None or tie.porch_s_range is None
+            ):
+                continue
+
+            gw: ParsedWall | None = None
+            wall_id = tie.wall.identifier
+            if is_flush:
+                gw, _s_mid, s_face = _find_adjacent_gable_wall(
+                    project, tie.wall, is_start, tie.w_u, tie.out_dir, default_lvl.id
+                )
+                thick = gw.width if gw is not None else tie.wall.width
+                if gw is not None:
+                    wall_id = gw.identifier
+                d_end = tie.d_outer
+            else:
+                assert tie.porch_s_range is not None
+                s_face = tie.porch_s_range[0] if is_start else tie.porch_s_range[1]
+                thick = 6.0
+                d_end = (
+                    tie.porch_d_near
+                    if tie.porch_d_near is not None
+                    else tie.d_mid
+                )
+
+            base_x = tie.wall.start[0] + s_face * wux
+            base_y = tie.wall.start[1] + s_face * wuy
+            pmx = base_x + tie.d_mid * ox
+            pmy = base_y + tie.d_mid * oy
+            contain_tol = max(tie.wall.width, 12.0)
+
+            matched_plane: tuple[float, float, float] | None = None
+            d_tie_val: float | None = None
+            for f_poly, pl in main_planes:
+                a_m, b_m, c_m = pl
+                if a_m * (-ox) + b_m * (-oy) <= 1e-4:
+                    continue
+                if a_m * u_shed[0] + b_m * u_shed[1] <= s_shed + 1e-5:
+                    continue
+                if not _facet_contains_2d(pmx, pmy, f_poly, tol_in=contain_tol):
+                    continue
+                cand_d = _compute_shed_main_d_tie(tie, s_face, a_m, b_m, c_m)
+                if cand_d is None or cand_d >= d_end - 0.5:
+                    continue
+                ptx = base_x + cand_d * ox
+                pty = base_y + cand_d * oy
+                if not _facet_contains_2d(ptx, pty, f_poly, tol_in=contain_tol):
+                    continue
+                matched_plane = pl
+                d_tie_val = cand_d
+                break
+
+            if matched_plane is None or d_tie_val is None:
+                continue
+
+            # Clamp d_tie to the solved shed roof polygon along s = s_face.
+            shed_d_ints = _intersect_line_with_polygon_intervals_2d(
+                (base_x, base_y), tie.out_dir, list(tie.shed_poly)
+            )
+            if shed_d_ints:
+                d_tie_val = max(d_tie_val, min(iv[0] for iv in shed_d_ints))
+            if d_tie_val >= d_end - 0.5:
+                continue
+
+            a_m, b_m, c_m = matched_plane
+
+            def _z_shed_at_d(dv: float) -> float:
+                qx = base_x + dv * ox
+                qy = base_y + dv * oy
+                return a_s * qx + b_s * qy + c_s
+
+            def _z_main_at_d(dv: float) -> float:
+                qx = base_x + dv * ox
+                qy = base_y + dv * oy
+                return a_m * qx + b_m * qy + c_m
+
+            # Skip if an existing taller wall along this rake already encloses the cheek.
+            d_check = 0.5 * (d_tie_val + d_end)
+            chk_x = base_x + d_check * ox
+            chk_y = base_y + d_check * oy
+            z_shed_chk = _z_shed_at_d(d_check)
+            already_covered = False
+            for ow in project.walls:
+                if ow.symbolic or ow.is_curved:
+                    continue
+                odx = ow.end[0] - ow.start[0]
+                ody = ow.end[1] - ow.start[1]
+                olen = math.hypot(odx, ody)
+                if olen <= 1.0:
+                    continue
+                if abs((odx / olen) * wux + (ody / olen) * wuy) >= 0.25:
+                    continue
+                dist_o, _ = _dist_pt_to_seg_2d((chk_x, chk_y), ow.start, ow.end)
+                if dist_o > max(ow.width, 6.0) + 2.0:
+                    continue
+                o_lvl = level_by_id.get(ow.level_id, default_lvl)
+                o_top = o_lvl.elevation + max(ow.height, ow.height_at_end)
+                if o_top >= z_shed_chk + 0.5:
+                    already_covered = True
+                    break
+            if already_covered:
+                continue
+
+            # Build piecewise d intervals splitting at d_inner (wall extension zone) and z_main==z_floor.
+            splits_d = [d_tie_val]
+            if d_tie_val + 0.5 < tie.d_inner < d_end - 0.5:
+                splits_d.append(tie.d_inner)
+            splits_d.append(d_end)
+
+            d_spans: list[tuple[float, float, float]] = []
+            slope_m_d = a_m * ox + b_m * oy
+            for da, db in zip(splits_d[:-1], splits_d[1:]):
+                if db - da <= 0.5:
+                    continue
+                z_floor = wall_top_z if db <= tie.d_inner + 1e-4 else ext_z_top
+                za_m = _z_main_at_d(da)
+                zb_m = _z_main_at_d(db)
+                c1 = za_m > z_floor + 0.25 and zb_m < z_floor - 0.25
+                c2 = za_m < z_floor - 0.25 and zb_m > z_floor + 0.25
+                if abs(slope_m_d) > 1e-5 and (c1 or c2):
+                    d_knee = da + (z_floor - za_m) / slope_m_d
+                    if da + 0.5 < d_knee < db - 0.5:
+                        d_spans.append((da, d_knee, z_floor))
+                        d_spans.append((d_knee, db, z_floor))
+                        continue
+                d_spans.append((da, db, z_floor))
+
+            ext_fin, ext_col = _pick_exterior_siding_finish_and_color(project, gw, tie.wall)
+            in_s_sign = 1.0 if is_start else -1.0
+            in_x, in_y = in_s_sign * wux, in_s_sign * wuy
+            # Standard orientation runs along +out_dir; reverse when mesher +n points outward.
+            flip_dir = (oy * in_x - ox * in_y) < 0.0
+            bucket = added_by_shed.setdefault(tie.shed_idx, [])
+
+            for da, db, z_floor in d_spans:
+                z0_bot = max(_z_main_at_d(da), z_floor)
+                z1_bot = max(_z_main_at_d(db), z_floor)
+                z0_top = _z_shed_at_d(da)
+                z1_top = _z_shed_at_d(db)
+                pa = (base_x + da * ox, base_y + da * oy)
+                pb = (base_x + db * ox, base_y + db * oy)
+                if flip_dir:
+                    pa, pb = pb, pa
+                    z0_bot, z1_bot = z1_bot, z0_bot
+                    z0_top, z1_top = z1_top, z0_top
+                _append_vertical_trapezoid_infills(
+                    bucket,
+                    p_start=pa,
+                    p_end=pb,
+                    z0_bot=z0_bot,
+                    z1_bot=z1_bot,
+                    z0_top=z0_top,
+                    z1_top=z1_top,
+                    thickness=thick,
+                    level_id=shed_solved.level_id or default_lvl.id,
+                    wall_id=wall_id,
+                    exterior_finish=ext_fin,
+                    color=ext_col,
+                )
+
+    for shed_idx, extra in added_by_shed.items():
+        if not extra:
+            continue
+        cur = result[shed_idx]
+        result[shed_idx] = SolvedRoofGeometry(
+            roof_id=cur.roof_id,
+            level_id=cur.level_id,
+            material=cur.material,
+            facets=list(cur.facets),
+            gable_infills=list(cur.gable_infills) + extra,
+        )
     return result
 
 

@@ -164,6 +164,8 @@ pub struct GableInfillIR {
     pub p_end_m: Point2D,
     pub p_peak_m: Point2D,
     pub z_base_m: f64,
+    #[serde(default)]
+    pub z_end_m: Option<f64>,
     pub z_peak_m: f64,
     pub thickness_m: f64,
     pub finish: String,

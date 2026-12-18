@@ -167,6 +167,7 @@ class GableInfillIR:
     right_finish: str = ""
     left_color: RgbColor | None = None
     right_color: RgbColor | None = None
+    z_end_m: float | None = None
 
 
 @dataclass
