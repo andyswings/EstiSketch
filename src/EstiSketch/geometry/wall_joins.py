@@ -166,6 +166,205 @@ def wall_t_junction_polygon(
     return None
 
 
+def _line_line_intersect(p1: Point, d1: Point, p2: Point, d2: Point) -> Optional[Point]:
+    """Return the intersection of infinite lines ``p1 + t*d1`` and ``p2 + s*d2``."""
+    cross = d1[0] * d2[1] - d1[1] * d2[0]
+    if abs(cross) < 1e-6:
+        return None
+    vx = p2[0] - p1[0]
+    vy = p2[1] - p1[1]
+    t = (vx * d2[1] - vy * d2[0]) / cross
+    return (p1[0] + t * d1[0], p1[1] + t * d1[1])
+
+
+def _cluster_wall_endpoints(
+    level_segs: Sequence[WallJoinSegment],
+    join_tol: float,
+) -> tuple[
+    list[tuple[Point, list[tuple[WallJoinSegment, Point, Point, Point, bool]]]],
+    set[tuple[int, bool]],
+]:
+    """Cluster nearby wall endpoints on a single level into junction groups."""
+    clusters: list[tuple[Point, list[tuple[WallJoinSegment, Point, Point, Point, bool]]]] = []
+    for seg in level_segs:
+        for is_end, (pt, other) in ((False, (seg.start, seg.end)), (True, (seg.end, seg.start))):
+            u_out = _unit(pt, other)
+            if u_out is None:
+                continue
+            matched = False
+            for anchor, entries in clusters:
+                if math.hypot(pt[0] - anchor[0], pt[1] - anchor[1]) <= join_tol:
+                    if not any(e[0].wall_id == seg.wall_id for e in entries):
+                        entries.append((seg, pt, other, u_out, is_end))
+                    matched = True
+                    break
+            if not matched:
+                clusters.append((pt, [(seg, pt, other, u_out, is_end)]))
+
+    clustered_endpoints: set[tuple[int, bool]] = set()
+    for _anchor, entries in clusters:
+        if len(entries) >= 2:
+            for seg, _, _, _, is_end in entries:
+                clustered_endpoints.add((seg.wall_id, is_end))
+    return clusters, clustered_endpoints
+
+
+def collect_wall_corner_points(
+    segments: Sequence[WallJoinSegment],
+    join_tol: float = 0.5,
+    miter_limit: float = 10.0,
+) -> list[Point]:
+    """Return exact inside/outside mitered wall corner coordinates in inches.
+
+    Computes true face-line intersections for L-corners, split-endpoint T-junctions,
+    multi-branch hubs, mid-wall T-junctions, and X-crossings on each building level,
+    handling equal and mixed wall thicknesses as well as oblique angles.
+    """
+    by_level: dict[str, list[WallJoinSegment]] = {}
+    for seg in segments:
+        if seg.width <= 0.0:
+            continue
+        if math.hypot(seg.end[0] - seg.start[0], seg.end[1] - seg.start[1]) <= 1e-4:
+            continue
+        by_level.setdefault(seg.level_id, []).append(seg)
+
+    raw_points: list[Point] = []
+    for level_segs in by_level.values():
+        clusters, clustered_endpoints = _cluster_wall_endpoints(level_segs, join_tol)
+
+        for _anchor, entries in clusters:
+            if len(entries) < 2:
+                continue
+            ordered = sorted(entries, key=lambda e: math.atan2(e[3][1], e[3][0]))
+            n_entries = len(ordered)
+            for k in range(n_entries):
+                seg_a, pt_a, _, ua, _ = ordered[k]
+                seg_b, pt_b, _, ub, _ = ordered[(k + 1) % n_entries]
+                if seg_a.wall_id == seg_b.wall_id:
+                    continue
+                na = (-ua[1], ua[0])
+                nb = (ub[1], -ub[0])
+                pa = (pt_a[0] + na[0] * seg_a.width * 0.5, pt_a[1] + na[1] * seg_a.width * 0.5)
+                pb = (pt_b[0] + nb[0] * seg_b.width * 0.5, pt_b[1] + nb[1] * seg_b.width * 0.5)
+                hit = _line_line_intersect(pa, ua, pb, ub)
+                if hit is None:
+                    continue
+                mid_x = 0.5 * (pt_a[0] + pt_b[0])
+                mid_y = 0.5 * (pt_a[1] + pt_b[1])
+                if math.hypot(hit[0] - mid_x, hit[1] - mid_y) <= (
+                    miter_limit * max(seg_a.width, seg_b.width)
+                ):
+                    raw_points.append(hit)
+
+        # Mid-wall T-junctions
+        for stem in level_segs:
+            for is_end, (stem_tip, stem_far) in (
+                (False, (stem.start, stem.end)),
+                (True, (stem.end, stem.start)),
+            ):
+                if (stem.wall_id, is_end) in clustered_endpoints:
+                    continue
+                u_stem = _unit(stem_far, stem_tip)
+                if u_stem is None:
+                    continue
+                n_stem = (-u_stem[1], u_stem[0])
+                for host in level_segs:
+                    if host.wall_id == stem.wall_id:
+                        continue
+                    u_host = _unit(host.start, host.end)
+                    if u_host is None:
+                        continue
+                    if abs(u_stem[0] * u_host[1] - u_stem[1] * u_host[0]) < 0.15:
+                        continue
+                    h_nx, h_ny = -u_host[1], u_host[0]
+                    d_cl = abs(
+                        (stem_tip[0] - host.start[0]) * h_nx + (stem_tip[1] - host.start[1]) * h_ny
+                    )
+                    if d_cl > host.width * 0.5 + join_tol:
+                        continue
+                    h_dx = host.end[0] - host.start[0]
+                    h_dy = host.end[1] - host.start[1]
+                    h_len_sq = h_dx * h_dx + h_dy * h_dy
+                    if h_len_sq <= 1e-6:
+                        continue
+                    t_h = (
+                        (stem_tip[0] - host.start[0]) * h_dx + (stem_tip[1] - host.start[1]) * h_dy
+                    ) / h_len_sq
+                    if not (0.01 < t_h < 0.99):
+                        continue
+                    far_signed = (
+                        (stem_far[0] - host.start[0]) * h_nx + (stem_far[1] - host.start[1]) * h_ny
+                    )
+                    side_near = 1.0 if far_signed >= 0.0 else -1.0
+                    hf = (
+                        host.start[0] + side_near * host.width * 0.5 * h_nx,
+                        host.start[1] + side_near * host.width * 0.5 * h_ny,
+                    )
+                    max_r = miter_limit * max(stem.width, host.width)
+                    for s_side in (-1.0, 1.0):
+                        sp = (
+                            stem_tip[0] + s_side * stem.width * 0.5 * n_stem[0],
+                            stem_tip[1] + s_side * stem.width * 0.5 * n_stem[1],
+                        )
+                        hit = _line_line_intersect(sp, u_stem, hf, u_host)
+                        if hit is not None and math.hypot(
+                            hit[0] - stem_tip[0], hit[1] - stem_tip[1]
+                        ) <= max_r:
+                            raw_points.append(hit)
+
+        # Crossing straight walls (X-junctions)
+        n_segs = len(level_segs)
+        for i in range(n_segs):
+            seg_a = level_segs[i]
+            ua = _unit(seg_a.start, seg_a.end)
+            if ua is None:
+                continue
+            adx = seg_a.end[0] - seg_a.start[0]
+            ady = seg_a.end[1] - seg_a.start[1]
+            na = (-ua[1], ua[0])
+            for j in range(i + 1, n_segs):
+                seg_b = level_segs[j]
+                ub = _unit(seg_b.start, seg_b.end)
+                if ub is None:
+                    continue
+                if abs(ua[0] * ub[1] - ua[1] * ub[0]) < 1e-6:
+                    continue
+                bdx = seg_b.end[0] - seg_b.start[0]
+                bdy = seg_b.end[1] - seg_b.start[1]
+                denom = adx * bdy - ady * bdx
+                if abs(denom) <= 1e-6:
+                    continue
+                rx = seg_b.start[0] - seg_a.start[0]
+                ry = seg_b.start[1] - seg_a.start[1]
+                ta = (rx * bdy - ry * bdx) / denom
+                tb = (rx * ady - ry * adx) / denom
+                if not (0.01 < ta < 0.99 and 0.01 < tb < 0.99):
+                    continue
+                cl_x = seg_a.start[0] + ta * adx
+                cl_y = seg_a.start[1] + ta * ady
+                nb = (-ub[1], ub[0])
+                max_r = miter_limit * max(seg_a.width, seg_b.width)
+                for sa in (-1.0, 1.0):
+                    pa = (
+                        seg_a.start[0] + sa * seg_a.width * 0.5 * na[0],
+                        seg_a.start[1] + sa * seg_a.width * 0.5 * na[1],
+                    )
+                    for sb in (-1.0, 1.0):
+                        pb = (
+                            seg_b.start[0] + sb * seg_b.width * 0.5 * nb[0],
+                            seg_b.start[1] + sb * seg_b.width * 0.5 * nb[1],
+                        )
+                        hit = _line_line_intersect(pa, ua, pb, ub)
+                        if hit is not None and math.hypot(hit[0] - cl_x, hit[1] - cl_y) <= max_r:
+                            raw_points.append(hit)
+
+    deduped: list[Point] = []
+    for pt in raw_points:
+        if not any(math.hypot(pt[0] - ex, pt[1] - ey) <= 1e-3 for ex, ey in deduped):
+            deduped.append(pt)
+    return deduped
+
+
 def collect_wall_corner_joins(
     segments: Sequence[WallJoinSegment],
     already_mitered_pairs: set[tuple[int, int]] | None = None,
@@ -190,29 +389,11 @@ def collect_wall_corner_joins(
 
     joins: list[tuple[list[Point], float]] = []
     for level_segs in by_level.values():
-        # Cluster endpoints into junctions: (seg, pt, other_pt, u_out, is_end)
-        clusters: list[tuple[Point, list[tuple[WallJoinSegment, Point, Point, Point, bool]]]] = []
-        for seg in level_segs:
-            for is_end, (pt, other) in ((False, (seg.start, seg.end)), (True, (seg.end, seg.start))):
-                u_out = _unit(pt, other)
-                if u_out is None:
-                    continue
-                matched = False
-                for anchor, entries in clusters:
-                    if math.hypot(pt[0] - anchor[0], pt[1] - anchor[1]) <= join_tol:
-                        if not any(e[0].wall_id == seg.wall_id for e in entries):
-                            entries.append((seg, pt, other, u_out, is_end))
-                        matched = True
-                        break
-                if not matched:
-                    clusters.append((pt, [(seg, pt, other, u_out, is_end)]))
+        clusters, clustered_endpoints = _cluster_wall_endpoints(level_segs, join_tol)
 
-        clustered_endpoints: set[tuple[int, bool]] = set()
         for _anchor, entries in clusters:
             if len(entries) < 2:
                 continue
-            for seg, _, _, _, is_end in entries:
-                clustered_endpoints.add((seg.wall_id, is_end))
 
             through_indices: set[int] = set()
             through_pairs: list[tuple[int, int]] = []

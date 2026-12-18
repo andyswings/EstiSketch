@@ -1746,6 +1746,13 @@ class CanvasDrawMixin:
             cr.fill()
             cr.move_to(snap_x + 15 / scale, snap_y)
             cr.show_text("Endpoint")
+        elif self.snap_type == "wall_corner":
+            cr.set_source_rgb(0.0, 0.72, 0.45)
+            half_sz = 5.0 / scale
+            cr.rectangle(snap_x - half_sz, snap_y - half_sz, half_sz * 2.0, half_sz * 2.0)
+            cr.fill()
+            cr.move_to(snap_x + 15 / scale, snap_y)
+            cr.show_text("Wall Corner")
         elif self.snap_type == "midpoint":
             cr.set_source_rgb(0, 0, 1)
             cr.arc(snap_x, snap_y, 10 / scale, 0, 2 * math.pi)

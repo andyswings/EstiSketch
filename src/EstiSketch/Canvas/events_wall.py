@@ -39,7 +39,8 @@ class CanvasWallMixin:
         if not self.drawing_wall or not self.current_wall or getattr(self, "wall_curve_mode", False):
             candidate = None
             if self.snap_manager.snap_enabled and snap_type not in (
-                "endpoint", "midpoint", "wall_centerline", "face_flush", "wall_edge", "tangent"
+                "endpoint", "wall_corner", "midpoint", "wall_centerline",
+                "face_flush", "wall_edge", "tangent"
             ):
                 aligned_x, aligned_y, candidate = self._apply_alignment_snapping(
                     snapped_x, snapped_y
@@ -51,8 +52,8 @@ class CanvasWallMixin:
             return (snapped_x, snapped_y), snap_type, candidate, None
 
         # Active wall segment from (base_x, base_y) -> (canvas_x, canvas_y):
-        # 1. Exact endpoint snaps always win.
-        if snap_type == "endpoint":
+        # 1. Exact endpoint and mitered corner snaps always win.
+        if snap_type in ("endpoint", "wall_corner"):
             return (snapped_x, snapped_y), snap_type, None, None
 
         if snap_type == "tangent":
