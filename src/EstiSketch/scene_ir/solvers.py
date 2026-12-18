@@ -43,6 +43,7 @@ from .parsed import (
     SolvedGableInfill,
     SolvedRoofFacet,
     SolvedRoofGeometry,
+    SolvedWallExtension,
 )
 
 
@@ -1514,6 +1515,46 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
     )
 
 
+def _find_shed_rooms(
+    roof: ParsedRoof,
+    project: ParsedProject,
+    roof_lvl: ParsedLevel,
+    outline: list[Point2D],
+) -> list[ParsedRoom]:
+    """Return rooms covered by a shed roof (matching ``source_room_id`` or centroid inside outline)."""
+    if roof.source_room_id:
+        for room in project.rooms:
+            if room.identifier == roof.source_room_id:
+                return [room]
+        return []
+    if len(outline) < 3:
+        return []
+    matches: list[ParsedRoom] = []
+    for room in project.rooms:
+        r_lvl_id = room.level_id or roof_lvl.id
+        if r_lvl_id != roof_lvl.id:
+            continue
+        pts_chk = _clean_polygon_pts(list(room.points), tol=0.25)
+        if len(pts_chk) < 3:
+            continue
+        rcx = sum(p[0] for p in pts_chk) / len(pts_chk)
+        rcy = sum(p[1] for p in pts_chk) / len(pts_chk)
+        if _pt_in_poly_2d(rcx, rcy, outline):
+            matches.append(room)
+    return matches
+
+
+def _find_shed_room(
+    roof: ParsedRoof,
+    project: ParsedProject,
+    roof_lvl: ParsedLevel,
+    outline: list[Point2D],
+) -> ParsedRoom | None:
+    """Return the primary room associated with ``roof``, or ``None``."""
+    rooms = _find_shed_rooms(roof, project, roof_lvl, outline)
+    return rooms[0] if rooms else None
+
+
 def _collect_shed_flat_ceiling_infills(
     roof: ParsedRoof,
     project: ParsedProject,
@@ -1525,27 +1566,11 @@ def _collect_shed_flat_ceiling_infills(
     wall_top_max_z: Callable[[ParsedWall], float],
 ) -> list[SolvedGableInfill]:
     """Build siding rake-triangle infills between a shed roof and flat room ceilings."""
-    candidate_rooms: list[ParsedRoom] = []
-    if roof.source_room_id:
-        for room in project.rooms:
-            if room.identifier == roof.source_room_id:
-                if normalize_ceiling_type(room.ceiling_type) == "flat":
-                    candidate_rooms.append(room)
-                break
-    elif len(outline) >= 3:
-        for room in project.rooms:
-            if normalize_ceiling_type(room.ceiling_type) != "flat":
-                continue
-            r_lvl_id = room.level_id or roof_lvl.id
-            if r_lvl_id != roof_lvl.id:
-                continue
-            pts_chk = _clean_polygon_pts(list(room.points), tol=0.25)
-            if len(pts_chk) < 3:
-                continue
-            rcx = sum(p[0] for p in pts_chk) / len(pts_chk)
-            rcy = sum(p[1] for p in pts_chk) / len(pts_chk)
-            if _pt_in_poly_2d(rcx, rcy, outline):
-                candidate_rooms.append(room)
+    candidate_rooms = [
+        room
+        for room in _find_shed_rooms(roof, project, roof_lvl, outline)
+        if normalize_ceiling_type(room.ceiling_type) == "flat"
+    ]
 
     if not candidate_rooms:
         return []
@@ -2261,7 +2286,631 @@ def solve_project_roofs_3d(project: ParsedProject) -> list[SolvedRoofGeometry]:
         tied = _tie_in_conical_roof_facets(solved, roof, project, others)
         tied = _tie_in_shed_roof_facets(tied, roof, others)
         out.append(tied)
+    return _clip_main_roofs_under_shed_tie_ins(project, out)
+
+
+@dataclass(frozen=True)
+class _ShedMainWallTieIn:
+    """Resolved geometric relationship where a tied-in shed roof crosses an eave wall."""
+
+    shed_idx: int
+    main_idx: int
+    wall: ParsedWall
+    w_len: float
+    w_u: Point2D
+    out_dir: Point2D
+    d_mid: float
+    s_lo: float
+    s_hi: float
+    clip_lo: float
+    clip_hi: float
+    shed_plane: tuple[float, float, float]
+    z_shed_at_wall: float
+    flat_ceil_z: float | None
+    room_s_range: tuple[float, float] | None
+
+
+def _intersect_line_with_polygon_intervals_2d(
+    origin: Point2D,
+    direction: Point2D,
+    poly: list[Point2D],
+) -> list[tuple[float, float]]:
+    """Return sorted merged ``[s_lo, s_hi]`` intervals along ``origin + s * direction`` in ``poly``."""
+    ux, uy = direction
+    nx, ny = -uy, ux
+    dc = -(nx * origin[0] + ny * origin[1])
+    segs = _intersect_line_with_polygon_2d(nx, ny, dc, poly)
+    if not segs:
+        return []
+    raw: list[tuple[float, float]] = []
+    for q0, q1 in segs:
+        s0 = (q0[0] - origin[0]) * ux + (q0[1] - origin[1]) * uy
+        s1 = (q1[0] - origin[0]) * ux + (q1[1] - origin[1]) * uy
+        lo, hi = (s0, s1) if s0 <= s1 else (s1, s0)
+        if hi - lo > 1e-4:
+            raw.append((lo, hi))
+    if not raw:
+        return []
+    raw.sort(key=lambda item: item[0])
+    merged: list[tuple[float, float]] = [raw[0]]
+    for lo, hi in raw[1:]:
+        if lo - merged[-1][1] <= 1e-2:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    return merged
+
+
+def _subtract_half_strip_2d(
+    poly_sd: list[Point2D],
+    s0: float,
+    s1: float,
+    d_mid: float,
+) -> list[list[Point2D]]:
+    """Subtract axis-aligned half-strip ``[s0, s1] x [d_mid, +inf)`` from a 2D polygon."""
+    pts = _clean_polygon_pts(list(poly_sd), tol=1e-4)
+    if len(pts) < 3 or s1 <= s0 + 0.5:
+        return [pts] if pts else []
+    if _polygon_signed_area_2d(pts) < 0.0:
+        pts.reverse()
+    if max(p[1] for p in pts) <= d_mid + 0.25:
+        return [pts]
+
+    def _split_and_filter_poly_edge(
+        pa: Point2D, pb: Point2D
+    ) -> tuple[list[Line2D], bool]:
+        edx = pb[0] - pa[0]
+        edy = pb[1] - pa[1]
+        elen = math.hypot(edx, edy)
+        if elen <= 1e-6:
+            return ([], False)
+        ts: list[float] = [0.0, 1.0]
+        if abs(edx) > 1e-9:
+            for s_cut in (s0, s1):
+                t = (s_cut - pa[0]) / edx
+                if 1e-6 < t < 1.0 - 1e-6:
+                    ts.append(t)
+        if abs(edy) > 1e-9:
+            t = (d_mid - pa[1]) / edy
+            if 1e-6 < t < 1.0 - 1e-6:
+                ts.append(t)
+        ts.sort()
+        uniq_ts: list[float] = []
+        for tv in ts:
+            if not uniq_ts or tv - uniq_ts[-1] > 1e-5:
+                uniq_ts.append(tv)
+        in_nx, in_ny = -edy / elen, edx / elen
+        eps = 1e-2
+        kept: list[Line2D] = []
+        dropped_any = False
+        for k in range(len(uniq_ts) - 1):
+            ta, tb = uniq_ts[k], uniq_ts[k + 1]
+            qa = (pa[0] + ta * edx, pa[1] + ta * edy)
+            qb = (pa[0] + tb * edx, pa[1] + tb * edy)
+            if math.hypot(qb[0] - qa[0], qb[1] - qa[1]) <= 1e-4:
+                continue
+            mx = 0.5 * (qa[0] + qb[0]) + eps * in_nx
+            my = 0.5 * (qa[1] + qb[1]) + eps * in_ny
+            if s0 < mx < s1 and my > d_mid:
+                dropped_any = True
+            else:
+                kept.append((qa, qb))
+        return (kept, dropped_any)
+
+    kept_segs: list[Line2D] = []
+    any_poly_dropped = False
+    n = len(pts)
+    for i in range(n):
+        segs_i, dropped = _split_and_filter_poly_edge(pts[i], pts[(i + 1) % n])
+        if dropped:
+            any_poly_dropped = True
+        kept_segs.extend(segs_i)
+
+    d_max = max(p[1] for p in pts) + 100.0
+    strip_cw: list[Line2D] = [
+        ((s1, d_max), (s1, d_mid)),
+        ((s1, d_mid), (s0, d_mid)),
+        ((s0, d_mid), (s0, d_max)),
+    ]
+    any_strip_kept = False
+    for ra, rb in strip_cw:
+        rdx = rb[0] - ra[0]
+        rdy = rb[1] - ra[1]
+        rlen = math.hypot(rdx, rdy)
+        if rlen <= 1e-6:
+            continue
+        ts_r: list[float] = [0.0, 1.0]
+        for i in range(n):
+            pa = pts[i]
+            pb = pts[(i + 1) % n]
+            res = _line_intersect_2d(ra, rb, pa, pb)
+            if res is not None:
+                _, _, t_r, u_p = res
+                if -1e-5 <= u_p <= 1.0 + 1e-5 and 1e-6 < t_r < 1.0 - 1e-6:
+                    ts_r.append(t_r)
+            else:
+                # Collinear vertex projection splits boundary segments cleanly at corner touches.
+                for pv in (pa, pb):
+                    dist_r, t_proj = _dist_pt_to_seg_2d(pv, ra, rb)
+                    if dist_r <= 1e-4 and 1e-6 < t_proj < 1.0 - 1e-6:
+                        ts_r.append(t_proj)
+        ts_r.sort()
+        uniq_tr: list[float] = []
+        for tv in ts_r:
+            if not uniq_tr or tv - uniq_tr[-1] > 1e-5:
+                uniq_tr.append(tv)
+        r_nx, r_ny = -rdy / rlen, rdx / rlen
+        eps = 1e-2
+        for k in range(len(uniq_tr) - 1):
+            ta, tb = uniq_tr[k], uniq_tr[k + 1]
+            qa = (ra[0] + ta * rdx, ra[1] + ta * rdy)
+            qb = (ra[0] + tb * rdx, ra[1] + tb * rdy)
+            if math.hypot(qb[0] - qa[0], qb[1] - qa[1]) <= 1e-4:
+                continue
+            mx = 0.5 * (qa[0] + qb[0])
+            my = 0.5 * (qa[1] + qb[1])
+            in_plus = _pt_in_poly_2d(mx + eps * r_nx, my + eps * r_ny, pts)
+            in_minus = _pt_in_poly_2d(mx - eps * r_nx, my - eps * r_ny, pts)
+            if in_plus and in_minus:
+                kept_segs.append((qa, qb))
+                any_strip_kept = True
+
+    if not any_poly_dropped and not any_strip_kept:
+        return [pts]
+    if not kept_segs:
+        return [pts]
+
+    used = [False] * len(kept_segs)
+    loops: list[list[Point2D]] = []
+    match_tol = 5e-2
+    for start_idx in range(len(kept_segs)):
+        if used[start_idx]:
+            continue
+        used[start_idx] = True
+        q0, q1 = kept_segs[start_idx]
+        chain: list[Point2D] = [q0, q1]
+        closed = False
+        while True:
+            cur = chain[-1]
+            if math.hypot(cur[0] - chain[0][0], cur[1] - chain[0][1]) <= match_tol:
+                closed = True
+                break
+            best_idx = -1
+            best_d = match_tol
+            for j, (na, _nb) in enumerate(kept_segs):
+                if used[j]:
+                    continue
+                d_end = math.hypot(na[0] - cur[0], na[1] - cur[1])
+                if d_end <= best_d:
+                    best_d = d_end
+                    best_idx = j
+            if best_idx < 0:
+                break
+            used[best_idx] = True
+            chain.append(kept_segs[best_idx][1])
+        if not closed:
+            return [pts]
+        chain.pop()
+        simp = _simplify_collinear_polygon_2d(chain)
+        if len(simp) >= 3 and abs(_polygon_signed_area_2d(simp)) > 1.0:
+            loops.append(simp)
+
+    return loops or [pts]
+
+
+def _candidate_main_eave_walls(
+    main_roof: ParsedRoof,
+    project: ParsedProject,
+    wall_by_id: dict[str, ParsedWall],
+    default_lvl_id: str,
+) -> list[ParsedWall]:
+    """Return non-symbolic straight exterior eave walls bound to ``main_roof``."""
+    out: list[ParsedWall] = []
+    seen_ids: set[str] = set()
+    for edge in main_roof.edges:
+        if edge.edge_type != "eave":
+            continue
+        pw = wall_by_id.get(edge.wall_identifier)
+        if pw is None or pw.is_curved or not pw.exterior_wall:
+            continue
+        if math.hypot(pw.end[0] - pw.start[0], pw.end[1] - pw.start[1]) < 1.0:
+            continue
+        if pw.identifier not in seen_ids:
+            seen_ids.add(pw.identifier)
+            out.append(pw)
+    if out or main_roof.edges:
+        return out
+
+    m_lvl = main_roof.level_id or default_lvl_id
+    for es, ee in main_roof.eave_lines:
+        edx = ee[0] - es[0]
+        edy = ee[1] - es[1]
+        elen = math.hypot(edx, edy)
+        if elen < 1.0:
+            continue
+        eux, euy = edx / elen, edy / elen
+        for pw in project.walls:
+            if pw.symbolic or pw.is_curved or not pw.exterior_wall:
+                continue
+            if (pw.level_id or default_lvl_id) != m_lvl:
+                continue
+            wdx = pw.end[0] - pw.start[0]
+            wdy = pw.end[1] - pw.start[1]
+            wlen = math.hypot(wdx, wdy)
+            if wlen < 1.0:
+                continue
+            if abs((wdx / wlen) * eux + (wdy / wlen) * euy) < 0.96:
+                continue
+            perp = abs((pw.start[0] - es[0]) * (-euy) + (pw.start[1] - es[1]) * eux)
+            if perp > max(pw.width, 6.0) + 2.0:
+                continue
+            p0 = (pw.start[0] - es[0]) * eux + (pw.start[1] - es[1]) * euy
+            p1 = (pw.end[0] - es[0]) * eux + (pw.end[1] - es[1]) * euy
+            if min(elen, max(p0, p1)) - max(0.0, min(p0, p1)) >= 6.0:
+                if pw.identifier not in seen_ids:
+                    seen_ids.add(pw.identifier)
+                    out.append(pw)
     return out
+
+
+def _iter_shed_main_wall_tie_ins(
+    project: ParsedProject,
+    solved_roofs: list[SolvedRoofGeometry],
+) -> list[_ShedMainWallTieIn]:
+    """Identify exterior main-roof eave walls crossed by tied-in porch shed roofs."""
+    if not project.roofs or len(solved_roofs) != len(project.roofs) or not project.levels:
+        return []
+
+    level_by_id = {lvl.id: lvl for lvl in project.levels}
+    default_lvl = project.levels[0]
+    wall_by_id = {w.identifier: w for w in project.walls if not w.symbolic}
+
+    main_facets_by_idx: list[list[tuple[list[Point2D], tuple[float, float, float]]]] = []
+    for srf in solved_roofs:
+        flist: list[tuple[list[Point2D], tuple[float, float, float]]] = []
+        for facet in srf.facets:
+            plane = _facet_plane_equation(facet.vertices_3d)
+            if plane is None:
+                continue
+            fpoly = _clean_polygon_pts([(v[0], v[1]) for v in facet.vertices_3d], tol=0.25)
+            if len(fpoly) >= 3:
+                flist.append((fpoly, plane))
+        main_facets_by_idx.append(flist)
+
+    tie_ins: list[_ShedMainWallTieIn] = []
+    for shed_idx, shed_roof in enumerate(project.roofs):
+        if shed_roof.roof_type != "shed":
+            continue
+        shed_solved = solved_roofs[shed_idx]
+        if len(shed_solved.facets) != 1:
+            continue
+        shed_facet = shed_solved.facets[0]
+        shed_plane = _facet_plane_equation(shed_facet.vertices_3d)
+        if shed_plane is None:
+            continue
+        a_s, b_s, c_s = shed_plane
+        s_shed = math.hypot(a_s, b_s)
+        if s_shed <= 1e-6:
+            continue
+        u_shed: Point2D = (a_s / s_shed, b_s / s_shed)
+
+        shed_poly = _clean_polygon_pts(
+            [(v[0], v[1]) for v in shed_facet.vertices_3d], tol=0.25
+        )
+        if len(shed_poly) < 3:
+            continue
+
+        shed_lvl = level_by_id.get(shed_roof.level_id, default_lvl)
+        shed_room = _find_shed_room(shed_roof, project, shed_lvl, shed_poly)
+        flat_ceil_z: float | None = None
+        room_pts_clean: list[Point2D] = []
+        if shed_room is not None:
+            room_pts_clean = _clean_polygon_pts(list(shed_room.points), tol=0.25)
+            if normalize_ceiling_type(shed_room.ceiling_type) == "flat":
+                rm_lvl = level_by_id.get(shed_room.level_id, shed_lvl)
+                flat_ceil_z = rm_lvl.elevation + shed_room.height
+
+        for main_idx, main_roof in enumerate(project.roofs):
+            if main_idx == shed_idx:
+                continue
+            main_facet_planes = main_facets_by_idx[main_idx]
+            if not main_facet_planes:
+                continue
+            eave_walls = _candidate_main_eave_walls(
+                main_roof, project, wall_by_id, default_lvl.id
+            )
+            for pw in eave_walls:
+                wdx = pw.end[0] - pw.start[0]
+                wdy = pw.end[1] - pw.start[1]
+                wlen = math.hypot(wdx, wdy)
+                if wlen < 1.0:
+                    continue
+                w_ux, w_uy = wdx / wlen, wdy / wlen
+                w_u: Point2D = (w_ux, w_uy)
+                # (w_uy, -w_ux) matches mesher.rs +n offset after Y-flip.
+                n_wall_x, n_wall_y = w_uy, -w_ux
+                if abs(n_wall_x * u_shed[0] + n_wall_y * u_shed[1]) <= 0.85:
+                    continue
+
+                out_sign = 1.0 if (n_wall_x * (-u_shed[0]) + n_wall_y * (-u_shed[1])) >= 0.0 else -1.0
+                out_dir: Point2D = (out_sign * n_wall_x, out_sign * n_wall_y)
+                d_outer = max(0.0, pw.width * out_sign)
+                d_inner = min(0.0, pw.width * out_sign)
+                d_mid = 0.5 * pw.width * out_sign
+
+                min_out_d = min(
+                    (pt[0] - pw.start[0]) * out_dir[0] + (pt[1] - pw.start[1]) * out_dir[1]
+                    for pt in shed_poly
+                )
+                if min_out_d >= d_mid - 1.0:
+                    continue
+
+                mid_origin: Point2D = (
+                    pw.start[0] + d_mid * out_dir[0],
+                    pw.start[1] + d_mid * out_dir[1],
+                )
+                intervals = _intersect_line_with_polygon_intervals_2d(
+                    mid_origin, w_u, shed_poly
+                )
+                for s_lo, s_hi in intervals:
+                    ws0 = max(0.0, s_lo)
+                    ws1 = min(wlen, s_hi)
+                    if ws1 - ws0 < 6.0:
+                        continue
+                    s_mid = 0.5 * (ws0 + ws1)
+                    base_x = pw.start[0] + s_mid * w_ux
+                    base_y = pw.start[1] + s_mid * w_uy
+                    pmx = base_x + d_mid * out_dir[0]
+                    pmy = base_y + d_mid * out_dir[1]
+                    z_shed_mid = a_s * pmx + b_s * pmy + c_s
+
+                    matched_main = False
+                    contain_tol = max(pw.width, 6.0) + 2.0
+                    for f_poly, (a_m, b_m, c_m) in main_facet_planes:
+                        if not _facet_contains_2d(pmx, pmy, f_poly, tol_in=contain_tol):
+                            continue
+                        slope_in = a_m * (-out_dir[0]) + b_m * (-out_dir[1])
+                        if slope_in <= 1e-4:
+                            continue
+                        if a_m * u_shed[0] + b_m * u_shed[1] <= s_shed + 1e-5:
+                            continue
+                        z_main_mid = a_m * pmx + b_m * pmy + c_m
+                        if z_shed_mid > z_main_mid + 0.25:
+                            matched_main = True
+                            break
+                    if not matched_main:
+                        continue
+
+                    pox = base_x + d_outer * out_dir[0]
+                    poy = base_y + d_outer * out_dir[1]
+                    pix = base_x + d_inner * out_dir[0]
+                    piy = base_y + d_inner * out_dir[1]
+                    z_shed_outer = a_s * pox + b_s * poy + c_s
+                    z_shed_inner = a_s * pix + b_s * piy + c_s
+                    z_shed_at_wall = min(
+                        max(z_shed_outer, z_shed_inner),
+                        min(z_shed_outer, z_shed_inner) + 6.0,
+                    )
+
+                    clip_lo, clip_hi = s_lo, s_hi
+                    room_s_range: tuple[float, float] | None = None
+                    if flat_ceil_z is not None and len(room_pts_clean) >= 3:
+                        r_projs = [
+                            (rp[0] - pw.start[0]) * w_ux + (rp[1] - pw.start[1]) * w_uy
+                            for rp in room_pts_clean
+                        ]
+                        r_lo, r_hi = min(r_projs), max(r_projs)
+                        if min(ws1, r_hi) - max(ws0, r_lo) >= 1.0:
+                            room_s_range = (r_lo, r_hi)
+                            clip_lo = s_lo if r_lo <= 1.0 else max(s_lo, r_lo)
+                            clip_hi = s_hi if r_hi >= wlen - 1.0 else min(s_hi, r_hi)
+
+                    tie_ins.append(
+                        _ShedMainWallTieIn(
+                            shed_idx=shed_idx,
+                            main_idx=main_idx,
+                            wall=pw,
+                            w_len=wlen,
+                            w_u=w_u,
+                            out_dir=out_dir,
+                            d_mid=d_mid,
+                            s_lo=s_lo,
+                            s_hi=s_hi,
+                            clip_lo=clip_lo,
+                            clip_hi=clip_hi,
+                            shed_plane=shed_plane,
+                            z_shed_at_wall=z_shed_at_wall,
+                            flat_ceil_z=flat_ceil_z,
+                            room_s_range=room_s_range,
+                        )
+                    )
+    return tie_ins
+
+
+def _clip_main_roofs_under_shed_tie_ins(
+    project: ParsedProject,
+    solved_roofs: list[SolvedRoofGeometry],
+) -> list[SolvedRoofGeometry]:
+    """Clip main-roof eave overhangs extending under tied-in shed roofs back to exterior walls."""
+    tie_ins = _iter_shed_main_wall_tie_ins(project, solved_roofs)
+    if not tie_ins:
+        return solved_roofs
+
+    tie_by_main: dict[int, list[_ShedMainWallTieIn]] = {}
+    for item in tie_ins:
+        tie_by_main.setdefault(item.main_idx, []).append(item)
+
+    result = list(solved_roofs)
+    for main_idx, main_ties in tie_by_main.items():
+        solved = result[main_idx]
+        new_facets: list[SolvedRoofFacet] = []
+        changed = False
+        for facet in solved.facets:
+            plane = _facet_plane_equation(facet.vertices_3d)
+            poly_xy = _clean_polygon_pts(
+                [(v[0], v[1]) for v in facet.vertices_3d], tol=0.25
+            )
+            if plane is None or len(poly_xy) < 3:
+                new_facets.append(facet)
+                continue
+            a_m, b_m, c_m = plane
+            polys_xy = [poly_xy]
+            facet_changed = False
+            for tie in main_ties:
+                slope_in = a_m * (-tie.out_dir[0]) + b_m * (-tie.out_dir[1])
+                if slope_in <= 1e-4:
+                    continue
+                s_mid = 0.5 * (max(0.0, tie.s_lo) + min(tie.w_len, tie.s_hi))
+                pmx = tie.wall.start[0] + s_mid * tie.w_u[0] + tie.d_mid * tie.out_dir[0]
+                pmy = tie.wall.start[1] + s_mid * tie.w_u[1] + tie.d_mid * tie.out_dir[1]
+                a_s, b_s, c_s = tie.shed_plane
+                if (a_s * pmx + b_s * pmy + c_s) <= (a_m * pmx + b_m * pmy + c_m) + 0.25:
+                    continue
+
+                wx0, wy0 = tie.wall.start
+                wux, wuy = tie.w_u
+                ox, oy = tie.out_dir
+                next_polys: list[list[Point2D]] = []
+                for sub_xy in polys_xy:
+                    poly_sd = [
+                        (
+                            (px - wx0) * wux + (py - wy0) * wuy,
+                            (px - wx0) * ox + (py - wy0) * oy,
+                        )
+                        for px, py in sub_xy
+                    ]
+                    clipped_sds = _subtract_half_strip_2d(
+                        poly_sd, tie.clip_lo, tie.clip_hi, tie.d_mid
+                    )
+                    if len(clipped_sds) != 1 or clipped_sds[0] != poly_sd:
+                        facet_changed = True
+                        changed = True
+                    for c_sd in clipped_sds:
+                        c_xy = [
+                            (
+                                wx0 + s_val * wux + d_val * ox,
+                                wy0 + s_val * wuy + d_val * oy,
+                            )
+                            for s_val, d_val in c_sd
+                        ]
+                        next_polys.append(c_xy)
+                polys_xy = next_polys
+
+            if not facet_changed:
+                new_facets.append(facet)
+                continue
+            for p_xy in polys_xy:
+                if len(p_xy) >= 3:
+                    lifted = [(x, y, a_m * x + b_m * y + c_m) for x, y in p_xy]
+                    new_facets.append(
+                        SolvedRoofFacet(vertices_3d=lifted, pitch_rise=facet.pitch_rise)
+                    )
+        if changed:
+            result[main_idx] = SolvedRoofGeometry(
+                roof_id=solved.roof_id,
+                level_id=solved.level_id,
+                material=solved.material,
+                facets=new_facets,
+                gable_infills=list(solved.gable_infills),
+            )
+    return result
+
+
+def compute_shed_tie_in_wall_extensions(
+    project: ParsedProject,
+    solved_roofs: list[SolvedRoofGeometry],
+) -> list[SolvedWallExtension]:
+    """Compute exterior wall extensions up to flat porch ceiling or tied-in shed roof soffit."""
+    tie_ins = _iter_shed_main_wall_tie_ins(project, solved_roofs)
+    if not tie_ins:
+        return []
+
+    level_by_id = {lvl.id: lvl for lvl in project.levels}
+    default_lvl = project.levels[0]
+    raw_exts: list[SolvedWallExtension] = []
+    for tie in tie_ins:
+        pw = tie.wall
+        if abs(pw.height - pw.height_at_end) > 2.0:
+            continue
+        pw_lvl = level_by_id.get(pw.level_id, default_lvl)
+        z_wall_top = pw_lvl.elevation + max(pw.height, pw.height_at_end)
+        if tie.flat_ceil_z is not None:
+            z_target = min(tie.flat_ceil_z, tie.z_shed_at_wall)
+            if tie.room_s_range is not None:
+                ws0 = max(0.0, tie.s_lo, tie.room_s_range[0])
+                ws1 = min(tie.w_len, tie.s_hi, tie.room_s_range[1])
+            else:
+                ws0 = max(0.0, tie.s_lo)
+                ws1 = min(tie.w_len, tie.s_hi)
+        else:
+            z_target = tie.z_shed_at_wall
+            ws0 = max(0.0, tie.s_lo)
+            ws1 = min(tie.w_len, tie.s_hi)
+
+        if ws1 - ws0 < 1.0 or z_target <= z_wall_top + 0.25:
+            continue
+        p_start = (
+            pw.start[0] + ws0 * tie.w_u[0],
+            pw.start[1] + ws0 * tie.w_u[1],
+        )
+        p_end = (
+            pw.start[0] + ws1 * tie.w_u[0],
+            pw.start[1] + ws1 * tie.w_u[1],
+        )
+        shed_roof = project.roofs[tie.shed_idx]
+        raw_exts.append(
+            SolvedWallExtension(
+                wall_id=pw.identifier,
+                shed_roof_id=shed_roof.identifier,
+                level_id=pw.level_id or default_lvl.id,
+                p_start=p_start,
+                p_end=p_end,
+                s_start=ws0,
+                s_end=ws1,
+                wall_length=tie.w_len,
+                z_bottom=z_wall_top,
+                z_top=z_target,
+                thickness=pw.width,
+            )
+        )
+
+    # Deduplicate/merge overlapping extensions along the same wall, keeping highest z_top.
+    by_wall: dict[str, list[SolvedWallExtension]] = {}
+    for ext in raw_exts:
+        by_wall.setdefault(ext.wall_id, []).append(ext)
+
+    wall_by_id = {w.identifier: w for w in project.walls if not w.symbolic}
+    extensions: list[SolvedWallExtension] = []
+    for wid, exts in by_wall.items():
+        exts.sort(key=lambda item: (item.s_start, item.s_end))
+        pw = wall_by_id[wid]
+        w_dx = pw.end[0] - pw.start[0]
+        w_dy = pw.end[1] - pw.start[1]
+        w_len = math.hypot(w_dx, w_dy)
+        w_ux, w_uy = w_dx / w_len, w_dy / w_len
+        merged: list[SolvedWallExtension] = []
+        for ext in exts:
+            if merged and ext.s_start < merged[-1].s_end - 0.1:
+                prev = merged[-1]
+                s0 = min(prev.s_start, ext.s_start)
+                s1 = max(prev.s_end, ext.s_end)
+                merged[-1] = SolvedWallExtension(
+                    wall_id=wid,
+                    shed_roof_id=prev.shed_roof_id,
+                    level_id=prev.level_id,
+                    p_start=(pw.start[0] + s0 * w_ux, pw.start[1] + s0 * w_uy),
+                    p_end=(pw.start[0] + s1 * w_ux, pw.start[1] + s1 * w_uy),
+                    s_start=s0,
+                    s_end=s1,
+                    wall_length=prev.wall_length,
+                    z_bottom=min(prev.z_bottom, ext.z_bottom),
+                    z_top=max(prev.z_top, ext.z_top),
+                    thickness=prev.thickness,
+                )
+            else:
+                merged.append(ext)
+        extensions.extend(merged)
+    return extensions
 
 
 def _facet_plane_equation(verts_3d: list[Point3D]) -> tuple[float, float, float] | None:

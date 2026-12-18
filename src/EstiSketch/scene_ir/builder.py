@@ -60,6 +60,7 @@ from .solvers import (
     compute_opening_local_x,
     compute_plan_center,
     compute_room_hole_cutouts,
+    compute_shed_tie_in_wall_extensions,
     compute_stair_footprint_parts,
     compute_stair_railing_paths_3d,
     compute_window_sill_height_m,
@@ -742,6 +743,68 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                         color=rim_col,
                     )
                 )
+
+    # Exterior wall extensions above walls under tied-in porch shed roofs
+    wall_by_id_map = {pw.identifier: pw for pw in non_symbolic_walls if pw.identifier}
+    for ext_idx, ext in enumerate(compute_shed_tie_in_wall_extensions(work, solved_roofs)):
+        pw = wall_by_id_map.get(ext.wall_id)
+        if pw is None:
+            continue
+        wid = wall_id_by_ref.get((pw.set_index, pw.wall_index), pw.identifier)
+        a_m = inches_to_blender_xy(ext.p_start[0], ext.p_start[1], cx, cy)
+        b_m = inches_to_blender_xy(ext.p_end[0], ext.p_end[1], cx, cy)
+        dx_m = b_m[0] - a_m[0]
+        dy_m = b_m[1] - a_m[1]
+        seg_len_m = math.hypot(dx_m, dy_m)
+        if seg_len_m <= 1e-4:
+            continue
+        d_ux, d_uy = dx_m / seg_len_m, dy_m / seg_len_m
+        n_ux, n_uy = -d_uy, d_ux
+        thick_m = max(0.02, ext.thickness * INCH_TO_M)
+        miter_l, miter_r = wall_miters.get(wid, (0.0, 0.0))
+        max_shear = 4.0 * thick_m
+        shear_l = (
+            max(-max_shear, min(max_shear, math.tan(miter_l) * thick_m))
+            if ext.s_start <= 1.0
+            else 0.0
+        )
+        shear_r = (
+            max(-max_shear, min(max_shear, math.tan(miter_r) * thick_m))
+            if ext.s_end >= ext.wall_length - 1.0
+            else 0.0
+        )
+        u_r0 = shear_l
+        u_r1 = seg_len_m + shear_r
+        if u_r1 - u_r0 <= 1e-4:
+            u_r0 = 0.0
+            u_r1 = seg_len_m
+        p_r1 = (
+            a_m[0] + d_ux * u_r1 + n_ux * thick_m,
+            a_m[1] + d_uy * u_r1 + n_uy * thick_m,
+        )
+        p_r0 = (
+            a_m[0] + d_ux * u_r0 + n_ux * thick_m,
+            a_m[1] + d_uy * u_r0 + n_uy * thick_m,
+        )
+        fin, col = _resolve_exterior_finish_and_color(
+            pw.left_finish,
+            pw.right_finish,
+            pw.left_color,
+            pw.right_color,
+            pw.exterior_finish,
+            ext_siding or "Vinyl Siding",
+        )
+        rim_bands_ir.append(
+            RimBandIR(
+                id=f"porch_ext:{ext.shed_roof_id}:{wid}:{ext_idx}",
+                level_id=ext.level_id,
+                footprint_m=[a_m, b_m, p_r1, p_r0],
+                z_bottom_m=ext.z_bottom * INCH_TO_M,
+                height_m=(ext.z_top - ext.z_bottom) * INCH_TO_M,
+                finish=fin,
+                color=col,
+            )
+        )
 
     # Stairs
     stairs_ir: list[StairIR] = []

@@ -196,6 +196,23 @@ class SolvedRoofGeometry:
 
 
 @dataclass
+class SolvedWallExtension:
+    """Vertical exterior wall extension strip above a wall under a tied-in shed roof (inches)."""
+
+    wall_id: str
+    shed_roof_id: str
+    level_id: str
+    p_start: Point2D
+    p_end: Point2D
+    s_start: float  # inches along source wall
+    s_end: float  # inches along source wall
+    wall_length: float  # inches
+    z_bottom: float  # inches
+    z_top: float  # inches
+    thickness: float  # inches
+
+
+@dataclass
 class ParsedStair:
     """Staircase parsed from an EstiSketch project."""
 

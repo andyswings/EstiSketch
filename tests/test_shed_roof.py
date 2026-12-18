@@ -40,6 +40,8 @@ from EstiSketch.scene_ir.parsed import (  # noqa: E402
     parse_estisketch_xml,
 )
 from EstiSketch.scene_ir.solvers import (  # noqa: E402
+    _subtract_half_strip_2d,
+    compute_shed_tie_in_wall_extensions,
     solve_project_roofs_3d,
     solve_roof_3d,
 )
@@ -736,3 +738,211 @@ def test_parsed_roof_preserves_source_room_id(tmp_path) -> None:
     save_project(canvas, 800, 600, str(xml_path))
     parsed_xml = parse_estisketch_xml(str(xml_path))
     assert parsed_xml.roofs[0].source_room_id == porch.identifier
+
+
+def test_porch_tie_in_clips_main_roof_eave_into_notch() -> None:
+    """Partial-width tied-in porch shed roof clips the main roof eave at the wall centerline."""
+    left_shed = _make_shed_roof("roof_left", -60.0, 0.0, 36.0, 204.0, "west")
+    proj = _make_gable_main_project([left_shed])
+    solved = solve_project_roofs_3d(proj)
+
+    # Identify west main facet (x <= 120)
+    west_facet = next(
+        f for f in solved[0].facets if max(v[0] for v in f.vertices_3d) <= 120.0 + 1e-3
+    )
+    verts = west_facet.vertices_3d
+    assert len(verts) == 8
+    # Notched interior span y in (36, 204) is clipped to w_w centerline x=3.0 (width=6.0 in [0, 6]).
+    for vx, vy, _vz in verts:
+        if 36.5 < vy < 203.5:
+            assert vx >= 3.0 - 1e-3
+        elif vy < 35.5 or vy > 204.5:
+            assert vx in (pytest.approx(-12.0, abs=1e-3), pytest.approx(120.0, abs=1e-3))
+
+
+def test_full_width_porch_tie_in_cw_house_clip_and_wall_extensions() -> None:
+    """Full-width CW porch clips main eave to wall center and extends wall by ceiling type."""
+    _require_gtk_display()
+    canvas = _make_canvas()
+    lid = canvas.active_layer_id
+
+    # CW house perimeter (west wall outer face at x=-6.0, inner face x=0.0, center x=-3.0).
+    w_n = Wall(start=(0.0, 0.0), end=(240.0, 0.0), width=6.0, height=96.0, layer_id=lid)
+    w_e = Wall(start=(240.0, 0.0), end=(240.0, 240.0), width=6.0, height=96.0, layer_id=lid)
+    w_s = Wall(start=(240.0, 240.0), end=(0.0, 240.0), width=6.0, height=96.0, layer_id=lid)
+    w_w = Wall(start=(0.0, 240.0), end=(0.0, 0.0), width=6.0, height=96.0, layer_id=lid)
+    w_w.exterior_wall = True
+    w_w.exterior_finish = "Hardie Lap Siding"
+    w_w.right_finish = "Hardie Lap Siding"
+    w_w.right_color = (0.3, 0.4, 0.5)
+    canvas.wall_sets.append([w_n, w_e, w_s, w_w])
+
+    canvas.mark_walls_as_eave([w_w, w_e])
+    canvas.mark_walls_as_gable([w_n, w_s])
+    main_roof = canvas.generate_roof_from_marked_walls(pitch_rise=6, pitch_run=12, overhang=12.0)
+    assert main_roof is not None
+
+    porch = Room(
+        points=[(-72.0, 0.0), (0.0, 0.0), (0.0, 240.0), (-72.0, 240.0)],
+        height=96.0,
+        layer_id=lid,
+    )
+    porch.is_slab = True
+    canvas.rooms.append(porch)
+    shed_roof = canvas.generate_shed_roof_from_room(
+        porch, pitch_rise=3.0, overhang=12.0, eave_height=88.0, eave_edge_index=3
+    )
+    assert shed_roof is not None
+    assert porch.ceiling_type == "none"
+
+    parsed = parse_estisketch_canvas(canvas)
+    solved = solve_project_roofs_3d(parsed)
+    west_facet = next(
+        f for f in solved[0].facets if max(v[0] for v in f.vertices_3d) <= 120.0 + 1e-3
+    )
+    assert all(
+        vx >= -3.0 - 1e-3 for vx, vy, _vz in west_facet.vertices_3d if -11.5 < vy < 251.5
+    )
+    assert any(
+        abs(vx + 3.0) < 1e-3 and abs(vy + 12.0) < 1e-3
+        for vx, vy, _vz in west_facet.vertices_3d
+    )
+
+    # ceiling_type='none' -> wall extends up to shed roof soffit (88 + (84/12)*3 = 109").
+    scene_none = build_scene_ir_from_canvas(canvas)
+    porch_exts = [rb for rb in scene_none.rim_bands if rb.id.startswith("porch_ext:")]
+    assert len(porch_exts) == 1
+    rb = porch_exts[0]
+    assert rb.z_bottom_m == pytest.approx(96.0 * INCH_TO_M, abs=1e-3)
+    assert rb.z_bottom_m + rb.height_m == pytest.approx(109.0 * INCH_TO_M, abs=1e-3)
+    assert rb.finish == "Hardie Lap Siding"
+    assert rb.color == pytest.approx((0.3, 0.4, 0.5))
+
+    # ceiling_type='flat' with ceiling == wall height (96") -> no extension, roof still clipped.
+    porch.ceiling_type = "flat"
+    porch.height = 96.0
+    scene_flat_96 = build_scene_ir_from_canvas(canvas)
+    assert not any(rb.id.startswith("porch_ext:") for rb in scene_flat_96.rim_bands)
+    parsed_96 = parse_estisketch_canvas(canvas)
+    solved_96 = solve_project_roofs_3d(parsed_96)
+    west_96 = next(
+        f for f in solved_96[0].facets if max(v[0] for v in f.vertices_3d) <= 120.0 + 1e-3
+    )
+    assert all(
+        vx >= -3.0 - 1e-3 for vx, vy, _vz in west_96.vertices_3d if -11.5 < vy < 251.5
+    )
+    assert any(
+        abs(vx + 3.0) < 1e-3 and abs(vy + 12.0) < 1e-3
+        for vx, vy, _vz in west_96.vertices_3d
+    )
+
+    # ceiling_type='flat' with ceiling=104" -> extends from 96" to 104" (not 109").
+    porch.height = 104.0
+    scene_flat_104 = build_scene_ir_from_canvas(canvas)
+    exts_104 = [rb for rb in scene_flat_104.rim_bands if rb.id.startswith("porch_ext:")]
+    assert len(exts_104) == 1
+    assert exts_104[0].z_bottom_m + exts_104[0].height_m == pytest.approx(
+        104.0 * INCH_TO_M, abs=1e-3
+    )
+
+    # ceiling_type='flat' above shed roof (130") -> clamped to shed roof at wall (109").
+    porch.height = 130.0
+    scene_flat_130 = build_scene_ir_from_canvas(canvas)
+    exts_130 = [rb for rb in scene_flat_130.rim_bands if rb.id.startswith("porch_ext:")]
+    assert len(exts_130) == 1
+    assert exts_130[0].z_bottom_m + exts_130[0].height_m == pytest.approx(
+        109.0 * INCH_TO_M, abs=1e-3
+    )
+
+
+def test_partial_width_flat_ceiling_porch_clips_only_room_span() -> None:
+    """Partial-width flat-ceiling porch stops main-roof clipping at room gable triangles."""
+    left_shed = _make_shed_roof("roof_left", -60.0, 0.0, 24.0, 216.0, "west", eave_height=96.0)
+    left_shed.source_room_id = "porch_partial"
+    porch_room = ParsedRoom(
+        identifier="porch_partial",
+        name="Porch",
+        points=[(-60.0, 36.0), (0.0, 36.0), (0.0, 204.0), (-60.0, 204.0)],
+        height=96.0,
+        level_id="lvl_1",
+        ceiling_type="flat",
+    )
+    proj = _make_gable_main_project([left_shed])
+    proj.rooms.append(porch_room)
+    solved = solve_project_roofs_3d(proj)
+    west_facet = next(
+        f for f in solved[0].facets if max(v[0] for v in f.vertices_3d) <= 120.0 + 1e-3
+    )
+    notch_ys = sorted(v[1] for v in west_facet.vertices_3d if abs(v[0] - 3.0) < 0.1)
+    assert notch_ys == pytest.approx([36.0, 204.0], abs=1e-3)
+
+
+def test_no_clip_or_wall_ext_for_second_story_detached_or_blocked_shed() -> None:
+    """2nd-story roofs, detached sheds, and blocked sheds never clip main roofs or extend walls."""
+    # (a) 1st-floor porch under 2nd-story roof
+    lvl2 = ParsedLevel(id="lvl_2", name="Level 2", elevation=108.0, height=96.0)
+    porch_shed = _make_shed_roof("roof_porch", -60.0, 0.0, 36.0, 204.0, "west", level_id="lvl_1")
+    proj_2s = _make_gable_main_project(
+        [porch_shed], extra_levels=[lvl2], main_level_id="lvl_2", main_eave_z=204.0
+    )
+    solved_2s = solve_project_roofs_3d(proj_2s)
+    west_2s = next(
+        f for f in solved_2s[0].facets if max(v[0] for v in f.vertices_3d) <= 120.0 + 1e-3
+    )
+    assert min(v[0] for v in west_2s.vertices_3d) == pytest.approx(-12.0, abs=1e-3)
+    assert compute_shed_tie_in_wall_extensions(proj_2s, solved_2s) == []
+
+    # (b) Detached shed across yard
+    detached = _make_shed_roof("roof_det", -120.0, -60.0, 48.0, 192.0, "west")
+    proj_det = _make_gable_main_project([detached])
+    solved_det = solve_project_roofs_3d(proj_det)
+    west_det = next(
+        f for f in solved_det[0].facets if max(v[0] for v in f.vertices_3d) <= 120.0 + 1e-3
+    )
+    assert min(v[0] for v in west_det.vertices_3d) == pytest.approx(-12.0, abs=1e-3)
+    assert compute_shed_tie_in_wall_extensions(proj_det, solved_det) == []
+
+    # (c) Porch blocked by taller 120" wall (eave_height=88 -> y=0/x=0 z_shed=111 <= 120)
+    blocked = _make_shed_roof("roof_blk", -60.0, 0.0, 36.0, 204.0, "west", eave_height=88.0)
+    proj_blk = _make_gable_main_project([blocked])
+    proj_blk.walls[0].height = 120.0
+    proj_blk.walls[0].height_at_end = 120.0
+    # Lower z_shed to 96 + 15 = 111 < 120 by shifting eave_height=96 on 2/12 pitch
+    blocked.pitch_rise = 2.0
+    blocked.eave_height = 96.0
+    # With main eave_z=120, set w_w=120 and main_eave_z=120 so z_shed(3)=106.5 < z_main=121.5.
+    proj_blk.roofs[0].eave_height = 120.0
+    solved_blk = solve_project_roofs_3d(proj_blk)
+    west_blk = next(
+        f for f in solved_blk[0].facets if max(v[0] for v in f.vertices_3d) <= 120.0 + 1e-3
+    )
+    assert min(v[0] for v in west_blk.vertices_3d) == pytest.approx(-12.0, abs=1e-3)
+    assert compute_shed_tie_in_wall_extensions(proj_blk, solved_blk) == []
+
+
+def test_subtract_half_strip_2d_cases() -> None:
+    """Verify exact 2D half-strip subtraction for gable notches, hip clips, flush & double notches."""
+    # 1. Gable notch (8 verts)
+    gable_rect = [(-12.0, -120.0), (252.0, -120.0), (252.0, 12.0), (-12.0, 12.0)]
+    g_res = _subtract_half_strip_2d(gable_rect, 36.0, 204.0, -3.0)
+    assert len(g_res) == 1
+    assert len(g_res[0]) == 8
+
+    # 2. Hip diagonal corner clip (5 verts)
+    hip_tri = [(120.0, -120.0), (252.0, 12.0), (-12.0, 12.0)]
+    h_res = _subtract_half_strip_2d(hip_tri, -20.0, 100.0, -3.0)
+    assert len(h_res) == 1
+    assert len(h_res[0]) == 5
+
+    # 3. Full-width flush clip (4 verts)
+    f_res = _subtract_half_strip_2d(gable_rect, -12.0, 252.0, -3.0)
+    assert len(f_res) == 1
+    assert len(f_res[0]) == 4
+    assert max(p[1] for p in f_res[0]) == pytest.approx(-3.0, abs=1e-3)
+
+    # 4. Two separate notches on same facet (12 verts)
+    r1 = _subtract_half_strip_2d(gable_rect, 20.0, 80.0, -3.0)
+    assert len(r1) == 1
+    r2 = _subtract_half_strip_2d(r1[0], 140.0, 200.0, -3.0)
+    assert len(r2) == 1
+    assert len(r2[0]) == 12
