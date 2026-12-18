@@ -343,6 +343,40 @@ class RoofPropertiesWidget(Gtk.Box):
         self.flip_shed_btn.connect("clicked", self.on_flip_shed_clicked)
         shed_dir_row.append(self.flip_shed_btn)
         self.shed_box.append(shed_dir_row)
+
+        self.shed_ceiling_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.shed_ceiling_row.append(Gtk.Label(label="Ceiling:"))
+        self.shed_ceiling_combo = Gtk.ComboBoxText()
+        for ckey, clabel in CEILING_TYPES:
+            self.shed_ceiling_combo.append(ckey, clabel)
+        self.shed_ceiling_combo.set_active_id("none")
+        self.shed_ceiling_combo.connect("changed", self.on_shed_ceiling_changed)
+        self.shed_ceiling_row.append(self.shed_ceiling_combo)
+        self.shed_ceiling_row.set_visible(False)
+        self.shed_box.append(self.shed_ceiling_row)
+
+        self.shed_ceiling_height_row = Gtk.Box(
+            orientation=Gtk.Orientation.HORIZONTAL, spacing=6
+        )
+        self.shed_ceiling_height_row.append(Gtk.Label(label="Ceiling Height:"))
+        self.shed_ceiling_height_spin = Gtk.SpinButton.new_with_range(48.0, 360.0, 1.0)
+        self.shed_ceiling_height_spin.connect("value-changed", self.on_shed_ceiling_height_changed)
+        self.shed_ceiling_height_row.append(self.shed_ceiling_height_spin)
+        shed_ceil_unit_lbl = Gtk.Label(label="in")
+        self.shed_ceiling_height_row.append(shed_ceil_unit_lbl)
+        self._shed_ceiling_height_adapter = LengthSpinAdapter(
+            self.shed_ceiling_height_spin,
+            48.0,
+            360.0,
+            1.0,
+            1,
+            initial_in=96.0,
+            label=shed_ceil_unit_lbl,
+            label_template="{unit}",
+        )
+        self.shed_ceiling_height_row.set_visible(False)
+        self.shed_box.append(self.shed_ceiling_height_row)
+
         self.shed_box.set_visible(False)
         box.append(self.shed_box)
 
@@ -684,6 +718,62 @@ class RoofPropertiesWidget(Gtk.Box):
                 self.canvas.emit("content-changed")
             self.emit_property_changed()
 
+    def _linked_shed_room(self, roof: object) -> object | None:
+        """Return the ``Room``/slab referenced by ``roof.source_room_id``, if any."""
+        src_id = getattr(roof, "source_room_id", "") or ""
+        canvas = getattr(self, "canvas", None)
+        if not src_id or canvas is None:
+            return None
+        for room in getattr(canvas, "rooms", []) or []:
+            if getattr(room, "identifier", "") == src_id:
+                return room
+        return None
+
+    def on_shed_ceiling_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_roofs:
+            return
+        ctype = normalize_ceiling_type(combo.get_active_id() or "none")
+        canvas = getattr(self, "canvas", None)
+        is_locked_fn = getattr(canvas, "is_object_on_locked_layer", None) if canvas else None
+        changed = False
+        for roof in self.current_roofs:
+            room = self._linked_shed_room(roof)
+            if room is None or getattr(room, "locked", False):
+                continue
+            if callable(is_locked_fn) and is_locked_fn(room):
+                continue
+            room.ceiling_type = ctype
+            changed = True
+        self.shed_ceiling_height_row.set_visible(ctype != "none")
+        if changed and canvas is not None:
+            if hasattr(canvas, "save_state"):
+                canvas.save_state()
+            if hasattr(canvas, "emit"):
+                canvas.emit("content-changed")
+            self.emit_property_changed()
+
+    def on_shed_ceiling_height_changed(self, _spin: Gtk.SpinButton) -> None:
+        if self._block_updates or not self.current_roofs:
+            return
+        h_in = max(48.0, float(self._shed_ceiling_height_adapter.read_inches()))
+        canvas = getattr(self, "canvas", None)
+        is_locked_fn = getattr(canvas, "is_object_on_locked_layer", None) if canvas else None
+        changed = False
+        for roof in self.current_roofs:
+            room = self._linked_shed_room(roof)
+            if room is None or getattr(room, "locked", False):
+                continue
+            if callable(is_locked_fn) and is_locked_fn(room):
+                continue
+            room.height = h_in
+            changed = True
+        if changed and canvas is not None:
+            if hasattr(canvas, "save_state"):
+                canvas.save_state()
+            if hasattr(canvas, "emit"):
+                canvas.emit("content-changed")
+            self.emit_property_changed()
+
     def on_rotate_shed_clicked(self, _btn: Gtk.Button) -> None:
         if not self.current_roofs or not hasattr(self, "canvas") or not self.canvas:
             return
@@ -749,6 +839,20 @@ class RoofPropertiesWidget(Gtk.Box):
                 self.asym_box.set_visible(False)
                 eave_h = getattr(first, "eave_height", None)
                 self._eave_height_adapter.set_inches(float(eave_h if eave_h is not None else 96.0))
+                linked = self._linked_shed_room(first)
+                if linked is not None:
+                    ctype = normalize_ceiling_type(getattr(linked, "ceiling_type", "none"))
+                    self.shed_ceiling_row.set_visible(True)
+                    if not self.shed_ceiling_combo.set_active_id(ctype):
+                        self.shed_ceiling_combo.set_active_id("none")
+                        ctype = "none"
+                    self.shed_ceiling_height_row.set_visible(ctype != "none")
+                    self._shed_ceiling_height_adapter.set_inches(
+                        float(getattr(linked, "height", 96.0) or 96.0)
+                    )
+                else:
+                    self.shed_ceiling_row.set_visible(False)
+                    self.shed_ceiling_height_row.set_visible(False)
             else:
                 # Check for asymmetric pitch on opposite eave sides
                 side_a, side_b = self._get_asymmetric_eave_groups(first)
@@ -813,6 +917,7 @@ class RoofPropertiesWidget(Gtk.Box):
             self._pitch_a_adapter.refresh_units(run=run)
             self._pitch_b_adapter.refresh_units(run=run)
             self._eave_height_adapter.refresh_units()
+            self._shed_ceiling_height_adapter.refresh_units()
             self._overhang_adapter.refresh_units()
             self.line_widget.refresh_unit_labels()
         finally:

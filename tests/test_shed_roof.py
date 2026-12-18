@@ -31,6 +31,7 @@ from EstiSketch.scene_ir import (  # noqa: E402
     build_scene_ir_from_canvas,
 )
 from EstiSketch.scene_ir.parsed import (  # noqa: E402
+    ParsedBeam,
     ParsedLevel,
     ParsedProject,
     ParsedRoof,
@@ -43,6 +44,7 @@ from EstiSketch.scene_ir.parsed import (  # noqa: E402
 from EstiSketch.scene_ir.solvers import (  # noqa: E402
     _subtract_half_strip_2d,
     compute_shed_tie_in_wall_extensions,
+    solve_beam_roof_top_z,
     solve_project_roofs_3d,
     solve_roof_3d,
 )
@@ -995,3 +997,154 @@ def test_properties_dock_roof_tab_vhomogeneous_scroll_and_layer_flag() -> None:
         assert getattr(canvas, "_selection_from_layers_panel", False) is False
     finally:
         panel.sync_selection_checkboxes = orig_sync
+
+
+def test_column_and_beam_creation_auto_fit_shed_roof_and_allow_manual_override() -> None:
+    """Posts and beams auto-fit a porch shed roof on creation and stay manually editable."""
+    _require_gtk_display()
+    canvas = _make_canvas()
+    lid = canvas.active_layer_id
+    ppi = getattr(canvas.config, "PIXELS_PER_INCH", 2.0)
+
+    porch = Room(
+        points=[(0.0, 0.0), (240.0, 0.0), (240.0, 120.0), (0.0, 120.0)],
+        height=96.0,
+        layer_id=lid,
+    )
+    porch.is_slab = True
+    canvas.rooms.append(porch)
+    roof = canvas.generate_shed_roof_from_room(
+        porch, pitch_rise=4.0, overhang=12.0, eave_height=96.0, eave_edge_index=2
+    )
+    assert roof is not None
+
+    # Place two posts near low eave inside porch edge (y=117.0) -> taller than default 96"
+    for px in (24.0, 216.0):
+        dx, dy = canvas.model_to_device(px, 117.0, ppi)
+        canvas._handle_column_click(1, dx, dy)
+    assert len(canvas.columns) == 2
+    col1, col2 = canvas.columns
+    assert col1.height == pytest.approx(102.42, abs=0.25)
+    assert col2.height == pytest.approx(col1.height, abs=1e-3)
+    pre_beam_h = col1.height
+
+    # Place a beam across the two posts -> top meets roof soffit & posts shrink to beam bottom
+    for px in (24.0, 216.0):
+        dx, dy = canvas.model_to_device(px, 117.0, ppi)
+        canvas._handle_beam_click(1, dx, dy)
+    assert len(canvas.beams) == 1
+    beam = canvas.beams[0]
+
+    parsed = parse_estisketch_canvas(canvas)
+    solved_roofs = solve_project_roofs_3d(parsed)
+    expected_top = solve_beam_roof_top_z(parsed.beams[0], 0.0, solved_roofs, parsed.rooms)
+    assert expected_top is not None
+    assert beam.elevation + beam.depth == pytest.approx(expected_top, abs=0.05)
+    assert col1.height == pytest.approx(beam.elevation, abs=0.05)
+    assert col2.height == pytest.approx(beam.elevation, abs=0.05)
+
+    # Undo removes the beam and restores both post heights
+    canvas.undo()
+    assert canvas.beams == []
+    col1, col2 = canvas.columns
+    assert col1.height == pytest.approx(pre_beam_h, abs=0.05)
+    assert col2.height == pytest.approx(pre_beam_h, abs=0.05)
+
+    # Manual height edit in PropertiesDock clears fit_to_roof so 3D honors the exact height
+    dock = PropertiesDock(canvas, canvas.config)
+    dock.column_page.set_columns([col1])
+    dock.column_page.height_spin.set_value(84.0)
+    assert col1.fit_to_roof is False
+    assert col1.height == pytest.approx(84.0)
+    ir = build_scene_ir_from_canvas(canvas)
+    ir_col1 = next(c for c in ir.columns if c.id == col1.identifier)
+    assert ir_col1.height_m / INCH_TO_M == pytest.approx(84.0, abs=1e-3)
+
+
+def test_solve_beam_roof_top_z_caps_at_flat_ceiling() -> None:
+    """solve_beam_roof_top_z tucks into open shed roofs and caps at flat ceiling height."""
+    lvl = ParsedLevel(id="lvl_1", name="Level 1", elevation=0.0, height=96.0)
+    shed = _make_shed_roof("roof_porch", 0.0, 240.0, 0.0, 120.0, "south", eave_height=96.0)
+    shed.pitch_rise = 4.0
+    shed.eave_lines = [((252.0, 132.0), (-12.0, 132.0))]
+    shed.outline_points = [(-12.0, -12.0), (252.0, -12.0), (252.0, 132.0), (-12.0, 132.0)]
+    beam = ParsedBeam(
+        identifier="beam_1",
+        level_id="lvl_1",
+        layer_id="lay_1",
+        start=(24.0, 60.0),
+        end=(216.0, 60.0),
+        width=5.5,
+        depth=11.25,
+        elevation=84.0,
+        beam_type="load_bearing",
+        material="wood",
+        profile="rectangular",
+    )
+    porch_open = ParsedRoom(
+        identifier="rm_1",
+        name="Porch",
+        points=[(0.0, 0.0), (240.0, 0.0), (240.0, 120.0), (0.0, 120.0)],
+        height=96.0,
+        level_id="lvl_1",
+        ceiling_type="none",
+    )
+    proj_open = ParsedProject(levels=[lvl], rooms=[porch_open], roofs=[shed], beams=[beam])
+    solved_open = solve_project_roofs_3d(proj_open)
+    # At y=60 (width 5.5 -> y in [57.25, 62.75]), z_min=96+(132-62.75)/3=119.083, z_max=120.917
+    top_open = solve_beam_roof_top_z(beam, 0.0, solved_open, proj_open.rooms)
+    assert top_open == pytest.approx(120.917 + 0.25, abs=0.05)
+
+    porch_flat = ParsedRoom(
+        identifier="rm_1",
+        name="Porch",
+        points=[(0.0, 0.0), (240.0, 0.0), (240.0, 120.0), (0.0, 120.0)],
+        height=96.0,
+        level_id="lvl_1",
+        ceiling_type="flat",
+    )
+    top_flat = solve_beam_roof_top_z(beam, 0.0, solved_open, [porch_flat])
+    assert top_flat == pytest.approx(96.0, abs=1e-4)
+
+
+def test_shed_roof_properties_dock_ceiling_controls() -> None:
+    """RoofPropertiesWidget exposes ceiling type/height controls for slab-generated shed roofs."""
+    _require_gtk_display()
+    canvas = _make_canvas()
+    lid = canvas.active_layer_id
+
+    porch = Room(
+        points=[(0.0, 0.0), (144.0, 0.0), (144.0, 96.0), (0.0, 96.0)],
+        height=96.0,
+        layer_id=lid,
+    )
+    porch.is_slab = True
+    canvas.rooms.append(porch)
+    shed = canvas.generate_shed_roof_from_room(porch, pitch_rise=3.0, overhang=12.0)
+    assert shed is not None
+
+    dock = PropertiesDock(canvas, canvas.config)
+    dock.roof_page.set_roof(shed)
+    assert dock.roof_page.shed_ceiling_row.get_visible() is True
+    assert dock.roof_page.shed_ceiling_combo.get_active_id() == "none"
+    assert dock.roof_page.shed_ceiling_height_row.get_visible() is False
+
+    dock.roof_page.shed_ceiling_combo.set_active_id("flat")
+    assert porch.ceiling_type == "flat"
+    assert dock.roof_page.shed_ceiling_height_row.get_visible() is True
+
+    dock.roof_page.shed_ceiling_height_spin.set_value(100.0)
+    assert porch.height == pytest.approx(100.0)
+
+    # Wall-bound shed roof (no source_room_id) hides linked slab ceiling controls
+    shed_unlinked = Roof(
+        identifier="roof_wall_shed",
+        layer_id=lid,
+        roof_type="shed",
+        pitch_rise=4.0,
+        pitch_run=12.0,
+        overhang=12.0,
+    )
+    dock.roof_page.set_roof(shed_unlinked)
+    assert dock.roof_page.shed_ceiling_row.get_visible() is False
+    assert dock.roof_page.shed_ceiling_height_row.get_visible() is False

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Callable, Sequence
 
 from ..geometry.arc_wall import arc_wall_params, normalize_signed_angle
-from ..geometry.beams import point_in_beam
+from ..geometry.beams import beam_effective_endpoints, beam_world_corners, point_in_beam
 from ..geometry.ceilings import (
     compute_vaulted_ceiling_facets_3d,
     effective_dropped_height,
@@ -3231,6 +3231,91 @@ def solve_column_roof_top_z(
                 roof_target = min(roof_target, beam_bot_z + 0.25)
 
     return roof_target
+
+
+def solve_beam_roof_top_z(
+    beam: ParsedBeam,
+    level_elevation: float,
+    solved_roofs: Sequence[SolvedRoofGeometry],
+    rooms: Sequence[ParsedRoom],
+    roof_thickness_in: float = 8.0,
+) -> float | None:
+    """Compute world top Z (inches) so a beam seats flush under overlying roofs or flat ceilings.
+
+    Returns ``None`` when no same-level solved roof covers the beam footprint.
+    All coordinates, elevations, and thicknesses are in inches.
+    """
+    level_roofs = [sr for sr in solved_roofs if sr.level_id == beam.level_id and sr.facets]
+    if not level_roofs:
+        return None
+
+    facet_planes: list[tuple[list[Point2D], tuple[float, float, float]]] = []
+    for sr in level_roofs:
+        for facet in sr.facets:
+            plane = _facet_plane_equation(facet.vertices_3d)
+            if plane is None:
+                continue
+            f_2d = _clean_polygon_pts([(v[0], v[1]) for v in facet.vertices_3d], tol=0.25)
+            if len(f_2d) >= 3:
+                facet_planes.append((f_2d, plane))
+    if not facet_planes:
+        return None
+
+    eff_start, eff_end = beam_effective_endpoints(beam)
+    samples: list[Point2D] = list(beam_world_corners(beam))
+    samples.extend((eff_start, eff_end))
+    dx = eff_end[0] - eff_start[0]
+    dy = eff_end[1] - eff_start[1]
+    span = math.hypot(dx, dy)
+    steps = max(2, int(math.ceil(span / 24.0)))
+    for i in range(1, steps):
+        frac = i / float(steps)
+        samples.append((eff_start[0] + frac * dx, eff_start[1] + frac * dy))
+
+    z_lvl = float(level_elevation)
+    sample_zs: list[float] = []
+    for sx, sy in samples:
+        covering_zs: list[float] = []
+        for f_poly, (a, b, c) in facet_planes:
+            if _facet_contains_2d(sx, sy, f_poly, tol_in=1.0):
+                z_val = a * sx + b * sy + c
+                if z_val > z_lvl + 6.0:
+                    covering_zs.append(z_val)
+        if covering_zs:
+            sample_zs.append(min(covering_zs))
+    if not sample_zs:
+        return None
+
+    z_min = min(sample_zs)
+    z_max = max(sample_zs)
+    target_top = min(z_max + 0.25, z_min + max(1.0, float(roof_thickness_in) - 1.5))
+
+    mid_x = 0.5 * (eff_start[0] + eff_end[0])
+    mid_y = 0.5 * (eff_start[1] + eff_end[1])
+    for room in rooms:
+        if room.level_id != beam.level_id:
+            continue
+        r_ctype = normalize_ceiling_type(room.ceiling_type)
+        if r_ctype not in ("flat", "dropped", "tray"):
+            continue
+        if len(room.points) < 3 or not _pt_in_poly_2d(mid_x, mid_y, room.points):
+            continue
+        in_hole = any(
+            len(hole) >= 3 and _pt_in_poly_2d(mid_x, mid_y, hole)
+            for hole in getattr(room, "holes", ())
+        )
+        if in_hole:
+            continue
+        ceil_h = (
+            effective_dropped_height(room.height, room.ceiling_drop)
+            if r_ctype == "dropped"
+            else room.height
+        )
+        z_ceil = z_lvl + float(ceil_h)
+        if z_ceil > z_lvl + 6.0:
+            target_top = min(target_top, z_ceil)
+
+    return target_top
 
 
 def _l_stair_layout_in(

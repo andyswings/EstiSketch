@@ -6,7 +6,7 @@ import math
 from typing import Optional, Tuple
 
 from ..components import Beam
-from ..geometry.beams import snap_beam_endpoint_to_supports
+from ..geometry.beams import point_in_beam, snap_beam_endpoint_to_supports
 from ..measurement_utils import MeasurementConverter
 
 
@@ -60,6 +60,77 @@ class CanvasBeamMixin:
     def _default_beam_elevation(self, depth: float) -> float:
         """Return bottom-of-beam elevation so the beam top meets the ceiling."""
         return max(0.0, self._default_beam_level_height() - max(1.0, float(depth)))
+
+    def _resolve_beam_initial_elevation(self, beam: Beam) -> float | None:
+        """Return bottom elevation (inches above level) so ``beam`` meets overlying roofs."""
+        if not getattr(self, "roofs", None):
+            return None
+
+        from ..scene_ir.parsed import ParsedBeam, parse_estisketch_canvas
+        from ..scene_ir.solvers import solve_beam_roof_top_z, solve_project_roofs_3d
+
+        parsed = parse_estisketch_canvas(self)
+        if not parsed.levels:
+            return None
+        solved_roofs = solve_project_roofs_3d(parsed)
+        level_by_id = {lvl.id: lvl for lvl in parsed.levels}
+        default_lvl = parsed.levels[0]
+        resolved_lvl = (
+            self._resolve_level_id_for_obj(beam)
+            if hasattr(self, "_resolve_level_id_for_obj")
+            else ""
+        )
+        beam_lvl_id = resolved_lvl or getattr(self, "active_level_id", "") or default_lvl.id
+        lvl_elev = float(level_by_id.get(beam_lvl_id, default_lvl).elevation)
+
+        pbeam = ParsedBeam(
+            identifier=getattr(beam, "identifier", "") or "__preview_beam",
+            level_id=beam_lvl_id,
+            layer_id=getattr(beam, "layer_id", "") or "",
+            start=(float(beam.start[0]), float(beam.start[1])),
+            end=(float(beam.end[0]), float(beam.end[1])),
+            width=float(getattr(beam, "width", 5.5) or 5.5),
+            depth=float(getattr(beam, "depth", 11.25) or 11.25),
+            elevation=float(getattr(beam, "elevation", 0.0) or 0.0),
+            beam_type=str(getattr(beam, "beam_type", "load_bearing") or "load_bearing"),
+            material=str(getattr(beam, "material", "wood") or "wood"),
+            profile=str(getattr(beam, "profile", "rectangular") or "rectangular"),
+            cantilever_start=float(getattr(beam, "cantilever_start", 0.0) or 0.0),
+            cantilever_end=float(getattr(beam, "cantilever_end", 0.0) or 0.0),
+        )
+        top_z = solve_beam_roof_top_z(pbeam, lvl_elev, solved_roofs, parsed.rooms)
+        if top_z is None:
+            return None
+        return max(0.0, round((top_z - lvl_elev) - pbeam.depth, 2))
+
+    def _adjust_posts_under_beam(self, beam: Beam) -> int:
+        """Trim supporting column heights down to ``beam.elevation`` when taller than the beam."""
+        beam_lvl_id = (
+            self._resolve_level_id_for_obj(beam)
+            if hasattr(self, "_resolve_level_id_for_obj")
+            else ""
+        )
+        locked_fn = getattr(self, "is_object_on_locked_layer", None)
+        adjusted = 0
+        for col in getattr(self, "columns", []) or []:
+            if not getattr(col, "visible", True) or getattr(col, "locked", False):
+                continue
+            if callable(locked_fn) and locked_fn(col):
+                continue
+            col_lvl_id = (
+                self._resolve_level_id_for_obj(col)
+                if hasattr(self, "_resolve_level_id_for_obj")
+                else ""
+            )
+            if beam_lvl_id and col_lvl_id and beam_lvl_id != col_lvl_id:
+                continue
+            if point_in_beam(beam, col.x, col.y, tolerance=0.5):
+                base_e = float(getattr(col, "base_elevation", 0.0) or 0.0)
+                new_h = round(float(beam.elevation) - base_e, 2)
+                if new_h >= 6.0 and float(getattr(col, "height", 96.0) or 96.0) > new_h + 0.05:
+                    col.height = new_h
+                    adjusted += 1
+        return adjusted
 
     def _snap_beam_point(
         self,
@@ -150,6 +221,10 @@ class CanvasBeamMixin:
         )
         beam.identifier = self.generate_identifier("beam", self.existing_ids)
         self.existing_ids.append(beam.identifier)
+        auto_elev = self._resolve_beam_initial_elevation(beam)
+        if auto_elev is not None:
+            beam.elevation = auto_elev
+        self._adjust_posts_under_beam(beam)
         if not hasattr(self, "beams"):
             self.beams = []
         self.beams.append(beam)
