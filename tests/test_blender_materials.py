@@ -30,6 +30,15 @@ ALL_STYLES: tuple[str, ...] = (
     "carpet_plush",
     "carpet_weave",
     "vinyl_plank",
+    "grass",
+    "wood_fine",
+    "fabric_woven",
+    "leather",
+    "marble",
+    "granite",
+    "brushed_metal",
+    "porcelain",
+    "foliage",
 )
 
 
@@ -66,6 +75,15 @@ def test_classify_style_all_variants() -> None:
         "carpet_plush": "noise",
         "carpet_weave": "brick_like",
         "vinyl_plank": "brick_like",
+        "grass": "noise",
+        "wood_fine": "brick_like",
+        "fabric_woven": "brick_like",
+        "leather": "noise",
+        "marble": "marble",
+        "granite": "noise",
+        "brushed_metal": "brushed_metal",
+        "porcelain": "noise",
+        "foliage": "noise",
     }
     assert set(ALL_STYLES) == set(expected)
     for style, family in expected.items():

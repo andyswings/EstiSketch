@@ -1,10 +1,11 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use estisketch_3d_core::{
     build_scene_mesh_with_assets, convert_3d_asset_to_glb, convert_3d_asset_to_glb_with_options,
     inspect_3d_asset_file, inspect_3d_asset_with_options as inspect_3d_asset_with_options_core,
-    write_glb_file, AssetImportOptions, AssetLibrary, BuiltSceneMesh, SceneDeltaIR, SceneIR,
-    ScenePicker, SceneState, SCENE_IR_SCHEMA_VERSION,
+    write_glb_file, write_glb_file_with_textures, AssetImportOptions, AssetLibrary, BuiltSceneMesh,
+    EncodedImage, SceneDeltaIR, SceneIR, ScenePicker, SceneState, SCENE_IR_SCHEMA_VERSION,
 };
 use estisketch_3d_gl::{CameraMode, CameraPreset, GlRenderer, RenderStyle};
 use estisketch_3d_rt::{
@@ -133,6 +134,7 @@ pub struct NativeSceneSession {
     state: SceneState,
     renderer: GlRenderer,
     assets: Option<AssetLibrary>,
+    encoded_textures: HashMap<String, EncodedImage>,
     cached_mesh: Option<BuiltSceneMesh>,
     cached_picker: Option<ScenePicker>,
     has_loaded_once: bool,
@@ -279,6 +281,7 @@ impl NativeSceneSession {
             state: SceneState::new(),
             renderer: GlRenderer::default(),
             assets: None,
+            encoded_textures: HashMap::new(),
             cached_mesh: None,
             cached_picker: None,
             has_loaded_once: false,
@@ -322,6 +325,35 @@ impl NativeSceneSession {
         self.renderer
             .register_texture_rgba(tex_id.to_string(), width, height, rgba.to_vec())
             .map_err(to_py_value_error)
+    }
+
+    fn register_encoded_texture(
+        &mut self,
+        tex_id: &str,
+        mime_type: &str,
+        data: &[u8],
+    ) -> PyResult<()> {
+        if tex_id.trim().is_empty() {
+            return Err(PyValueError::new_err("Texture id cannot be empty"));
+        }
+        if data.is_empty() {
+            return Err(PyValueError::new_err(
+                "Encoded texture data cannot be empty",
+            ));
+        }
+        if !matches!(mime_type, "image/png" | "image/jpeg") {
+            return Err(PyValueError::new_err(format!(
+                "Unsupported glTF image MIME type '{mime_type}'"
+            )));
+        }
+        self.encoded_textures.insert(
+            tex_id.to_string(),
+            EncodedImage {
+                mime_type: mime_type.to_string(),
+                bytes: data.to_vec(),
+            },
+        );
+        Ok(())
     }
 
     fn load_scene(&mut self, scene_json: &str) -> PyResult<String> {
@@ -373,7 +405,9 @@ impl NativeSceneSession {
     fn export_glb(&mut self, output_path: &str) -> PyResult<usize> {
         let sun = self.state.sun.clone();
         let built = self.ensure_mesh(false).clone();
-        write_glb_file(Path::new(output_path), &built, &sun).map_err(to_py_runtime_error)
+        let enc = (!self.encoded_textures.is_empty()).then_some(&self.encoded_textures);
+        write_glb_file_with_textures(Path::new(output_path), &built, &sun, enc)
+            .map_err(to_py_runtime_error)
     }
 
     fn init_gl(&mut self) -> PyResult<()> {

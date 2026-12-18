@@ -36,10 +36,14 @@ pub use camera::{
     sun_direction_from_compass, sun_direction_from_time, Camera3D, CameraMode, CameraPreset,
 };
 pub use engine::{SceneState, SceneSummary};
-pub use glb_export::{export_loaded_asset_to_glb, export_scene_mesh_to_glb, write_glb_file};
+pub use glb_export::{
+    export_loaded_asset_to_glb, export_scene_mesh_to_glb, export_scene_mesh_to_glb_with_textures,
+    write_glb_file, write_glb_file_with_textures, EncodedImage,
+};
 pub use mesh::{
-    BuiltSceneMesh, LevelBounds, LightPortal, MaterialDef, MaterialKey, MaterialStyle, MeshBuilder,
-    MeshPart, MeshStats, PartFlags, PbrMaterialParams, Vertex,
+    extract_point_lights, BuiltSceneMesh, ExtractedPointLight, LevelBounds, LightPortal,
+    MaterialDef, MaterialKey, MaterialStyle, MeshBuilder, MeshPart, MeshStats, PartFlags,
+    PbrMaterialParams, Vertex,
 };
 pub use mesher::{build_scene_mesh, build_scene_mesh_with_assets};
 pub use openings::extract_opening_portal;

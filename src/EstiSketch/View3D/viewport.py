@@ -6,7 +6,6 @@ from collections.abc import Callable
 import math
 from pathlib import Path
 import sys
-import warnings
 
 import gi
 
@@ -23,11 +22,7 @@ from ..Canvas.utils import (  # noqa: E402
 )
 from ..components import WALL_FINISH_OPTIONS  # noqa: E402
 from ..config import get_config_dir  # noqa: E402
-from ..material_library import (  # noqa: E402
-    decode_texture_rgba,
-    get_all_materials,
-    resolve_material_override,
-)
+from ..material_library import get_all_materials  # noqa: E402
 from ..scene_ir import (  # noqa: E402
     SceneIR,
     build_scene_ir_from_canvas,
@@ -941,29 +936,7 @@ class Viewport3DWidget(Gtk.Overlay):
         self, session: native_3d.NativeSceneSessionProtocol
     ) -> None:
         """Upload RGBA8 pixel payloads for any textures referenced by fixture materials."""
-        for fx in getattr(self._canvas, "fixtures", []):
-            overrides = getattr(fx, "material_overrides", None)
-            if not isinstance(overrides, dict):
-                continue
-            for raw_ov in overrides.values():
-                if not isinstance(raw_ov, dict):
-                    continue
-                resolved, tex_path = resolve_material_override(raw_ov)
-                tex_id = str(resolved.get("texture_id") or "").strip()
-                if not tex_id or not tex_path:
-                    continue
-                if tex_id in self._registered_textures or not Path(tex_path).is_file():
-                    continue
-                try:
-                    w, h, rgba = decode_texture_rgba(tex_path)
-                    session.register_texture_rgba(tex_id, w, h, rgba)
-                    self._registered_textures.add(tex_id)
-                except (OSError, ValueError, RuntimeError) as exc:
-                    warnings.warn(
-                        f"Failed to register 3D texture '{tex_path}': {exc}",
-                        UserWarning,
-                        stacklevel=2,
-                    )
+        native_3d.register_canvas_textures(self._canvas, session, self._registered_textures)
 
     def reset_for_new_project(
         self, view_state: dict[str, object] | None = None

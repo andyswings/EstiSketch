@@ -2,6 +2,8 @@
 //!
 //! Coordinates are in **meters** using Z-up right-handed space.
 
+use std::collections::HashMap;
+
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -1074,6 +1076,130 @@ pub(crate) fn pt_in_ring_2d(p: Vec2, ring: &[Vec2]) -> bool {
         }
     }
     inside
+}
+
+/// Aggregated point-light descriptor derived from emissive fixture geometry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtractedPointLight {
+    /// Source entity identifier owning the emissive parts.
+    pub entity_id: String,
+    /// Floor level identifier containing the fixture.
+    pub level_id: String,
+    /// True when any contributing part belongs to roof/ceiling geometry.
+    pub is_roof_or_ceiling: bool,
+    /// Minimum Z coordinate across contributing parts in **meters**.
+    pub z_min_m: f32,
+    /// Maximum Z coordinate across contributing parts in **meters**.
+    pub z_max_m: f32,
+    /// Area-weighted centroid in **meters** (Z-up world coordinates).
+    pub pos: [f32; 3],
+    /// Normalized linear-light RGB color tint (peak channel `<= 1.0`).
+    pub tint: [f32; 3],
+    /// Dimensionless OpenGL point-light intensity scalar in `1.1..=3.4`.
+    pub gl_intensity: f32,
+    /// Effective attenuation radius in **meters** in `4.5..=8.5`.
+    pub range_m: f32,
+}
+
+/// Group emissive [`MeshPart`] triangles by `entity_id` into scene point lights.
+pub fn extract_point_lights(mesh: &BuiltSceneMesh) -> Vec<ExtractedPointLight> {
+    struct Accum {
+        entity_id: String,
+        level_id: String,
+        is_roof_or_ceiling: bool,
+        z_min_m: f32,
+        z_max_m: f32,
+        pos_sum: Vec3,
+        area_sum: f32,
+        emission_power_sum: Vec3,
+    }
+
+    let mut groups: HashMap<String, Accum> = HashMap::new();
+    for part in &mesh.parts {
+        if !part.material.is_emissive() {
+            continue;
+        }
+        let em = Vec3::from_array(part.material.emission);
+        if em.max_element() <= 1e-6 {
+            continue;
+        }
+        let mut part_area = 0.0f32;
+        let mut part_centroid_sum = Vec3::ZERO;
+        for &[i0, i1, i2] in part.triangles() {
+            let (Some(v0), Some(v1), Some(v2)) = (
+                part.vertices.get(i0 as usize),
+                part.vertices.get(i1 as usize),
+                part.vertices.get(i2 as usize),
+            ) else {
+                continue;
+            };
+            let p0 = Vec3::from_array(v0.pos);
+            let p1 = Vec3::from_array(v1.pos);
+            let p2 = Vec3::from_array(v2.pos);
+            let area = 0.5 * (p1 - p0).cross(p2 - p0).length();
+            if area <= 1e-8 || !area.is_finite() {
+                continue;
+            }
+            part_area += area;
+            part_centroid_sum += ((p0 + p1 + p2) / 3.0) * area;
+        }
+        if part_area <= 1e-8 {
+            continue;
+        }
+        let entry = groups
+            .entry(part.entity_id.clone())
+            .or_insert_with(|| Accum {
+                entity_id: part.entity_id.clone(),
+                level_id: part.level_id.clone(),
+                is_roof_or_ceiling: part.is_roof_or_ceiling,
+                z_min_m: part.z_min_m,
+                z_max_m: part.z_max_m,
+                pos_sum: Vec3::ZERO,
+                area_sum: 0.0,
+                emission_power_sum: Vec3::ZERO,
+            });
+        entry.is_roof_or_ceiling |= part.is_roof_or_ceiling;
+        entry.z_min_m = entry.z_min_m.min(part.z_min_m);
+        entry.z_max_m = entry.z_max_m.max(part.z_max_m);
+        entry.pos_sum += part_centroid_sum;
+        entry.area_sum += part_area;
+        entry.emission_power_sum += em * part_area;
+    }
+
+    let mut lights: Vec<ExtractedPointLight> = Vec::with_capacity(groups.len());
+    for acc in groups.into_values() {
+        if acc.area_sum <= 1e-8 {
+            continue;
+        }
+        let mut pos = acc.pos_sum / acc.area_sum;
+        if acc.is_roof_or_ceiling {
+            // Drop ceiling-flush diffusers slightly below ceiling plane to avoid self-occlusion.
+            pos.z -= 0.06;
+        }
+        let mean_rgb = acc.emission_power_sum / acc.area_sum;
+        let mean_emit = (mean_rgb.x + mean_rgb.y + mean_rgb.z) / 3.0;
+        let tint = mean_rgb / mean_rgb.max_element().max(1e-4);
+        let power = (acc.area_sum * mean_emit * std::f32::consts::PI).sqrt();
+        let gl_intensity = (power * 1.25).clamp(1.1, 3.4);
+        let range_m = (4.5 + power * 1.4).clamp(4.5, 8.5);
+        lights.push(ExtractedPointLight {
+            entity_id: acc.entity_id,
+            level_id: acc.level_id,
+            is_roof_or_ceiling: acc.is_roof_or_ceiling,
+            z_min_m: acc.z_min_m,
+            z_max_m: acc.z_max_m,
+            pos: pos.to_array(),
+            tint: tint.to_array(),
+            gl_intensity,
+            range_m,
+        });
+    }
+    lights.sort_by(|a, b| {
+        a.level_id
+            .cmp(&b.level_id)
+            .then_with(|| a.entity_id.cmp(&b.entity_id))
+    });
+    lights
 }
 
 #[cfg(test)]

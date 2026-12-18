@@ -14,6 +14,7 @@ from pathlib import Path
 import struct
 import sys
 from typing import Protocol, cast
+import warnings
 import zlib
 
 from .scene_ir import SceneDeltaIR, SceneIR
@@ -221,6 +222,12 @@ class NativeSceneSessionProtocol(Protocol):
         self, tex_id: str, width: int, height: int, rgba: bytes
     ) -> None:
         """Upload/register an RGBA8 surface texture referenced by material overrides."""
+        ...
+
+    def register_encoded_texture(
+        self, tex_id: str, mime_type: str, data: bytes
+    ) -> None:
+        """Register pre-encoded PNG/JPEG bytes for `.glb` buffer embedding."""
         ...
 
     def mesh_stats_json(self) -> str:
@@ -756,6 +763,18 @@ def benchmark_scene_bvh(
 ASSETS_3D_DIR: Path = Path(__file__).resolve().parent / "assets_3d"
 TEXTURES_DIR: Path = Path(__file__).resolve().parent / "textures"
 _BUILTIN_TEXTURE_CACHE: dict[str, tuple[int, int, bytes]] = {}
+_BUILTIN_ENCODED_CACHE: dict[str, tuple[str, bytes]] = {}
+
+
+def _try_register_encoded(
+    session: NativeSceneSessionProtocol,
+    tex_id: str,
+    mime_type: str,
+    data: bytes,
+) -> None:
+    fn = getattr(session, "register_encoded_texture", None)
+    if callable(fn):
+        fn(tex_id, mime_type, data)
 
 
 def register_builtin_textures(session: NativeSceneSessionProtocol) -> int:
@@ -763,7 +782,8 @@ def register_builtin_textures(session: NativeSceneSessionProtocol) -> int:
 
     Reads ``TEXTURES_DIR / "manifest.json"`` and uploads each material's
     ``albedo``, ``normal``, and ``roughness`` channels under
-    ``builtin/<id>/<channel>``. Decoded RGBA8 payloads are cached in-process.
+    ``builtin/<id>/<channel>``. Decoded RGBA8 and glTF-encoded payloads are
+    cached in-process.
     """
     manifest_path = TEXTURES_DIR / "manifest.json"
     if not manifest_path.is_file():
@@ -789,15 +809,72 @@ def register_builtin_textures(session: NativeSceneSessionProtocol) -> int:
                 continue
             tex_id = f"builtin/{mat_id}/{channel}"
             cached = _BUILTIN_TEXTURE_CACHE.get(tex_id)
+            encoded = _BUILTIN_ENCODED_CACHE.get(tex_id)
+            img_path = TEXTURES_DIR / rel_path
             if cached is None:
-                img_path = TEXTURES_DIR / rel_path
                 if not img_path.is_file():
                     continue
                 cached = decode_texture_rgba(img_path, max_dim=1024)
                 _BUILTIN_TEXTURE_CACHE[tex_id] = cached
             w, h, rgba = cached
+            if encoded is None:
+                if channel == "roughness":
+                    encoded = ("image/png", pack_roughness_to_orm_png(w, h, rgba))
+                elif img_path.is_file():
+                    encoded = ("image/png", img_path.read_bytes())
+                if encoded is not None:
+                    _BUILTIN_ENCODED_CACHE[tex_id] = encoded
             session.register_texture_rgba(tex_id, w, h, rgba)
+            if encoded is not None:
+                _try_register_encoded(session, tex_id, encoded[0], encoded[1])
             registered += 1
+    return registered
+
+
+def register_canvas_textures(
+    canvas: object,
+    session: NativeSceneSessionProtocol,
+    already_registered: set[str] | None = None,
+) -> int:
+    """Register RGBA8 and glTF-encoded textures referenced by fixture material overrides."""
+    from .material_library import decode_texture_rgba, resolve_material_override
+
+    seen = already_registered if already_registered is not None else set()
+    registered = 0
+    for fx in getattr(canvas, "fixtures", []) or []:
+        overrides = getattr(fx, "material_overrides", None)
+        if not isinstance(overrides, dict):
+            continue
+        for raw_ov in overrides.values():
+            if not isinstance(raw_ov, dict):
+                continue
+            resolved, tex_path = resolve_material_override(raw_ov)
+            tex_id = str(resolved.get("texture_id") or "").strip()
+            if not tex_id or not tex_path or tex_id in seen:
+                continue
+            p = Path(tex_path)
+            if not p.is_file():
+                continue
+            try:
+                w, h, rgba = decode_texture_rgba(tex_path)
+                session.register_texture_rgba(tex_id, w, h, rgba)
+                ext = p.suffix.lower()
+                if ext == ".png":
+                    _try_register_encoded(session, tex_id, "image/png", p.read_bytes())
+                elif ext in (".jpg", ".jpeg"):
+                    _try_register_encoded(session, tex_id, "image/jpeg", p.read_bytes())
+                else:
+                    _try_register_encoded(
+                        session, tex_id, "image/png", encode_rgba_png(w, h, rgba)
+                    )
+                seen.add(tex_id)
+                registered += 1
+            except (OSError, ValueError, RuntimeError) as exc:
+                warnings.warn(
+                    f"Failed to register 3D texture '{tex_path}': {exc}",
+                    UserWarning,
+                    stacklevel=2,
+                )
     return registered
 
 
@@ -825,20 +902,11 @@ def _png_chunk(tag: bytes, data: bytes) -> bytes:
     return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
 
 
-def write_rgba_png(path: str | Path, width: int, height: int, rgba: bytes) -> int:
-    """Encode tightly packed RGBA8 pixels (`width * height * 4` bytes) to a PNG file.
+def encode_rgba_png(width: int, height: int, rgba: bytes) -> bytes:
+    """Encode tightly packed RGBA8 pixels (`width * height * 4` bytes) into PNG bytes.
 
     Uses pure Python standard library (`zlib` + `struct`) with zero external imaging
     dependencies.
-
-    Args:
-        path: Output `.png` path.
-        width: Image width in pixels (`> 0`).
-        height: Image height in pixels (`> 0`).
-        rgba: Tightly packed top-to-bottom RGBA8 pixel bytes.
-
-    Returns:
-        Number of PNG bytes written to ``path``.
     """
     if width <= 0 or height <= 0:
         raise ValueError(f"PNG dimensions must be positive (got {width}x{height})")
@@ -856,7 +924,7 @@ def write_rgba_png(path: str | Path, width: int, height: int, rgba: bytes) -> in
 
     ihdr = struct.pack("!IIBBBBB", width, height, 8, 6, 0, 0, 0)
     idat = zlib.compress(bytes(raw_rows), level=6)
-    payload = b"".join(
+    return b"".join(
         [
             b"\x89PNG\r\n\x1a\n",
             _png_chunk(b"IHDR", ihdr),
@@ -864,6 +932,31 @@ def write_rgba_png(path: str | Path, width: int, height: int, rgba: bytes) -> in
             _png_chunk(b"IEND", b""),
         ]
     )
+
+
+def pack_roughness_to_orm_png(width: int, height: int, rgba: bytes) -> bytes:
+    """Pack grayscale/RGB roughness (`rgba[0::4]`) into glTF ORM (R=255, G=roughness, B=255)."""
+    expected = width * height * 4
+    if len(rgba) != expected:
+        raise ValueError(f"Expected {expected} RGBA bytes, got {len(rgba)}")
+    orm = bytearray(b"\xff" * expected)
+    orm[1::4] = rgba[0::4]
+    return encode_rgba_png(width, height, bytes(orm))
+
+
+def write_rgba_png(path: str | Path, width: int, height: int, rgba: bytes) -> int:
+    """Encode tightly packed RGBA8 pixels (`width * height * 4` bytes) to a PNG file.
+
+    Args:
+        path: Output `.png` path.
+        width: Image width in pixels (`> 0`).
+        height: Image height in pixels (`> 0`).
+        rgba: Tightly packed top-to-bottom RGBA8 pixel bytes.
+
+    Returns:
+        Number of PNG bytes written to ``path``.
+    """
+    payload = encode_rgba_png(width, height, rgba)
     out = Path(path)
     out.write_bytes(payload)
     return len(payload)
