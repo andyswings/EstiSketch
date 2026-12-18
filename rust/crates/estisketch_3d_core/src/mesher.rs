@@ -700,6 +700,7 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
         }
     }
 
+    let z_ceil = room.ceiling_z_m as f32;
     if !room.ceiling_facets_m.is_empty() {
         let mut ceil_mb = MeshBuilder::new();
         for facet in &room.ceiling_facets_m {
@@ -734,15 +735,29 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
                 clean.reverse();
             }
 
-            // Tuck pitched ceiling cleanly below the roof soffit to avoid Z-fighting.
-            let top: Vec<Vec3> = clean
-                .iter()
-                .map(|p| Vec3::new(p.x, p.y, p.z - 0.005))
-                .collect();
-            let bot: Vec<Vec3> = clean
-                .iter()
-                .map(|p| Vec3::new(p.x, p.y, p.z - 0.045))
-                .collect();
+            let is_flat_at_ceil =
+                z_ceil > z_top + 0.1 && clean.iter().all(|p| (p.z - z_ceil).abs() <= 0.002);
+            let (top, bot): (Vec<Vec3>, Vec<Vec3>) = if is_flat_at_ceil {
+                (
+                    clean
+                        .iter()
+                        .map(|p| Vec3::new(p.x, p.y, p.z + 0.04))
+                        .collect(),
+                    clean.iter().map(|p| Vec3::new(p.x, p.y, p.z)).collect(),
+                )
+            } else {
+                // Tuck pitched/roof-clipped ceiling cleanly below the roof soffit to avoid Z-fighting.
+                (
+                    clean
+                        .iter()
+                        .map(|p| Vec3::new(p.x, p.y, p.z - 0.005))
+                        .collect(),
+                    clean
+                        .iter()
+                        .map(|p| Vec3::new(p.x, p.y, p.z - 0.045))
+                        .collect(),
+                )
+            };
 
             let xy_pts: Vec<[f64; 2]> = clean.iter().map(|p| [p.x as f64, p.y as f64]).collect();
             let coords: Vec<f64> = xy_pts.iter().flat_map(|p| [p[0], p[1]]).collect();
@@ -811,7 +826,6 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
         return;
     }
 
-    let z_ceil = room.ceiling_z_m as f32;
     if z_ceil > z_top + 0.1 {
         let mut ceil_mb = MeshBuilder::new();
         let z_slab_top = (room.ceiling_slab_top_m as f32).max(z_ceil);
@@ -4483,5 +4497,116 @@ mod tests {
         assert_eq!(soffit_part.material.name, ceiling_material().name);
         assert!((soffit_part.z_min_m - (2.4384 + 0.002)).abs() < 1e-4);
         assert!(soffit_part.vertices.iter().all(|v| v.normal[2] < -0.9));
+    }
+
+    #[test]
+    fn flat_facet_in_ceiling_facets_extrudes_upward_from_ceiling_z() {
+        let mut scene = rich_scene();
+        scene.walls.clear();
+        scene.openings.clear();
+        scene.rooms.clear();
+        scene.roofs.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.stairs.clear();
+        scene.columns.clear();
+        scene.beams.clear();
+        scene.railings.clear();
+        scene.custom_assets.clear();
+        scene.levels = vec![LevelIR {
+            id: "lvl_1".into(),
+            name: "Level 1".into(),
+            elevation_m: 0.0,
+            height_m: 2.4384,
+            floor_thickness_m: 0.254,
+        }];
+        scene.rooms = vec![RoomIR {
+            id: "rm_partial".into(),
+            level_id: "lvl_1".into(),
+            name: "Kitchen".into(),
+            outer_m: vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]],
+            floor_holes_m: vec![],
+            ceiling_holes_m: vec![],
+            ceiling_facets_m: vec![
+                vec![
+                    [0.0, 0.0, 2.4384],
+                    [4.0, 0.0, 2.4384],
+                    [4.0, 2.0, 2.4384],
+                    [0.0, 2.0, 2.4384],
+                ],
+                vec![
+                    [0.0, 2.0, 2.4384],
+                    [4.0, 2.0, 2.4384],
+                    [4.0, 4.0, 2.10],
+                    [0.0, 4.0, 2.10],
+                ],
+            ],
+            z_top_m: 0.0,
+            thickness_m: 0.1,
+            ceiling_z_m: 2.4384,
+            floor_pattern: "tile_24".into(),
+            pattern_rotation_deg: 0.0,
+            pattern_scale: 1.0,
+            guardrail_paths_m: vec![],
+            guardrail_height_m: 0.9144,
+            ceiling_slab_top_m: 0.0,
+            ceiling_tray_inner_m: vec![],
+            ceiling_gable_walls_m: vec![],
+        }];
+        scene.fixtures = vec![FixtureIR {
+            id: "fx_rec".into(),
+            level_id: "lvl_1".into(),
+            symbol_type: "recessed_light".into(),
+            category: "lighting_ventilation".into(),
+            loc_m: [2.0, 1.0, 2.3876],
+            rot_z_rad: 0.0,
+            width_m: 0.1524,
+            depth_m: 0.1524,
+            height_m: 0.0508,
+            has_countertop: false,
+            countertop_overhang_m: 0.0,
+            countertop_thickness_m: 0.0,
+            countertop_material: String::new(),
+            has_backsplash: false,
+            fill_color: None,
+            countertop_color: None,
+            material_overrides: Default::default(),
+            custom_glb_path: None,
+        }];
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
+        let built = build_scene_mesh(&state);
+
+        let ceil_part = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "rm_partial" && p.sub_part == "Ceiling")
+            .expect("ceiling part");
+        // Flat facet (y < 2.0) extrudes upward from 2.4384 -> no vertex below 2.4384 in y < 1.9
+        for v in &ceil_part.vertices {
+            if v.pos[1] < 1.9 {
+                assert!(
+                    v.pos[2] >= 2.4384 - 1e-4,
+                    "flat ceiling facet extruded downward at {:?}",
+                    v.pos
+                );
+            }
+        }
+        // Sloped facet (y > 2.1) stays tucked below its sloped plane
+        let sloped_min_z = ceil_part
+            .vertices
+            .iter()
+            .filter(|v| v.pos[1] > 3.9)
+            .map(|v| v.pos[2])
+            .fold(f32::INFINITY, f32::min);
+        assert!((sloped_min_z - (2.10 - 0.045)).abs() < 1e-3);
+
+        // Recessed light diffuser bottom sits strictly below flat ceiling (2.4384)
+        let diff_part = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "fx_rec" && p.material.is_emissive())
+            .expect("diffuser");
+        assert!(diff_part.z_min_m < 2.4384 - 0.01);
     }
 }

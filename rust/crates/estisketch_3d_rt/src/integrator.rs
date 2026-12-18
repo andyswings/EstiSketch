@@ -123,7 +123,7 @@ impl Default for RenderConfig {
             samples: 32,
             max_bounces: 4,
             tile_size: 32,
-            light_samples: 1,
+            light_samples: 2,
             portal_samples: 1,
             max_glass_depth: 8,
             tone_mapper: ToneMapper::AcesFilmic,
@@ -550,10 +550,15 @@ pub fn trace_path(
             let n_lights = config.light_samples;
             let inv_n = 1.0 / (n_lights as f32);
             for _ in 0..n_lights {
-                let u0 = rng.next_f32();
+                let u_part = rng.next_f32();
+                let u_tri = rng.next_f32();
                 let u1 = rng.next_f32();
                 let u2 = rng.next_f32();
-                if let Some(sample) = scene.lights.sample(u0, u1, u2) {
+                if let Some(sample) =
+                    scene
+                        .lights
+                        .sample_near(shadow_origin, shading_n, u_part, u_tri, u1, u2)
+                {
                     if hit_part_tri
                         .is_some_and(|(pi, ti)| sample.part_index == pi && sample.tri_index == ti)
                     {

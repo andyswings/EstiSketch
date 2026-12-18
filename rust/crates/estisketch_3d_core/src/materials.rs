@@ -774,7 +774,7 @@ pub fn light_diffuser_material() -> MaterialDef {
         pattern_rotation_deg: 0.0,
         transparent: false,
         albedo_texture: None,
-        emission: [18.0, 16.0, 12.5],
+        emission: [48.0, 42.0, 33.0],
         ..MaterialDef::default()
     }
 }
