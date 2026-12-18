@@ -52,6 +52,7 @@ pub fn build_scene_mesh_with_assets(
         ext_finish_name = "Siding".to_string();
     }
 
+    let mut segment_owner: HashMap<WallSegmentGeomKey<'_>, (&str, usize, usize)> = HashMap::new();
     for wall in state.walls.values() {
         if !wall.visible {
             continue;
@@ -59,7 +60,33 @@ pub fn build_scene_mesh_with_assets(
         let z_base = level_by_id
             .get(wall.level_id.as_str())
             .map_or(0.0, |l| l.elevation_m as f32);
-        emit_wall_meshes(wall, z_base, &mut parts);
+        for (seg_idx, seg) in wall.segments.iter().enumerate() {
+            let Some(key) = wall_segment_geom_key(&wall.level_id, z_base, seg) else {
+                continue;
+            };
+            let cuts_len = seg.opening_cuts.len();
+            segment_owner
+                .entry(key)
+                .and_modify(|cur| {
+                    // Prefer the segment with more opening cuts, then lexicographically first ID.
+                    if cuts_len > cur.2
+                        || (cuts_len == cur.2 && (wall.id.as_str(), seg_idx) < (cur.0, cur.1))
+                    {
+                        *cur = (wall.id.as_str(), seg_idx, cuts_len);
+                    }
+                })
+                .or_insert((wall.id.as_str(), seg_idx, cuts_len));
+        }
+    }
+
+    for wall in state.walls.values() {
+        if !wall.visible {
+            continue;
+        }
+        let z_base = level_by_id
+            .get(wall.level_id.as_str())
+            .map_or(0.0, |l| l.elevation_m as f32);
+        emit_wall_meshes(wall, z_base, &segment_owner, &mut parts);
     }
 
     for opening in state.openings.values() {
@@ -233,14 +260,78 @@ fn segment_miter_profile(seg: &WallSegmentIR, len: f32) -> MiterProfile {
     }
 }
 
-fn emit_wall_meshes(wall: &WallIR, z_base: f32, parts: &mut Vec<MeshPart>) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct WallSegmentGeomKey<'a> {
+    level_id: &'a str,
+    z_base_mm: i64,
+    corners_mm: [(i64, i64, i64); 4],
+}
+
+fn quantize_mm(value_m: f32) -> i64 {
+    (value_m * 1000.0).round() as i64
+}
+
+/// Canonical geometric key (quantized to integer millimeters) for deduplicating
+/// coincident wall segments regardless of draw direction.
+fn wall_segment_geom_key<'a>(
+    level_id: &'a str,
+    z_base: f32,
+    seg: &WallSegmentIR,
+) -> Option<WallSegmentGeomKey<'a>> {
+    let p0 = Vec2::new(seg.start_m[0] as f32, seg.start_m[1] as f32);
+    let p1 = Vec2::new(seg.end_m[0] as f32, seg.end_m[1] as f32);
+    let delta = p1 - p0;
+    let len = delta.length();
+    if len <= 1e-4 {
+        return None;
+    }
+    let d = delta / len;
+    let n = Vec2::new(-d.y, d.x);
+    let thick = seg.thickness_m.max(0.02) as f32;
+    let h0 = (seg.height_start_m as f32).max(0.05);
+    let h1 = (seg.height_end_m as f32).max(0.05);
+    let miter = segment_miter_profile(seg, len);
+
+    let l0 = p0 + d * miter.s_l0;
+    let l1 = p0 + d * miter.s_l1;
+    let r0 = p0 + d * miter.s_r0 + n * thick;
+    let r1 = p0 + d * miter.s_r1 + n * thick;
+
+    let mut corners_mm = [
+        (quantize_mm(l0.x), quantize_mm(l0.y), quantize_mm(h0)),
+        (quantize_mm(l1.x), quantize_mm(l1.y), quantize_mm(h1)),
+        (quantize_mm(r0.x), quantize_mm(r0.y), quantize_mm(h0)),
+        (quantize_mm(r1.x), quantize_mm(r1.y), quantize_mm(h1)),
+    ];
+    corners_mm.sort_unstable();
+
+    Some(WallSegmentGeomKey {
+        level_id,
+        z_base_mm: quantize_mm(z_base),
+        corners_mm,
+    })
+}
+
+fn emit_wall_meshes(
+    wall: &WallIR,
+    z_base: f32,
+    segment_owner: &HashMap<WallSegmentGeomKey<'_>, (&str, usize, usize)>,
+    parts: &mut Vec<MeshPart>,
+) {
     let mut left_mb = MeshBuilder::new();
     let mut right_mb = MeshBuilder::new();
     let mut reveal_mb = MeshBuilder::new();
     let mut top_mb = MeshBuilder::new();
     let mut trim_mb = MeshBuilder::new();
 
-    for seg in &wall.segments {
+    for (seg_idx, seg) in wall.segments.iter().enumerate() {
+        if let Some(key) = wall_segment_geom_key(&wall.level_id, z_base, seg) {
+            if segment_owner.get(&key).map(|&(id, idx, _)| (id, idx))
+                != Some((wall.id.as_str(), seg_idx))
+            {
+                continue;
+            }
+        }
         let p0 = Vec2::new(seg.start_m[0] as f32, seg.start_m[1] as f32);
         let p1 = Vec2::new(seg.end_m[0] as f32, seg.end_m[1] as f32);
         let delta = p1 - p0;
@@ -4608,5 +4699,58 @@ mod tests {
             .find(|p| p.entity_id == "fx_rec" && p.material.is_emissive())
             .expect("diffuser");
         assert!(diff_part.z_min_m < 2.4384 - 0.01);
+    }
+
+    #[test]
+    fn duplicate_coincident_wall_segment_is_emitted_once() {
+        let mut scene = rich_scene();
+        let base_wall = scene.walls[0].clone();
+
+        // Identical duplicate wall with no opening cuts should lose to the cut wall.
+        let mut dup_no_cuts = base_wall.clone();
+        dup_no_cuts.id = "wall_n__dup_1".into();
+        for seg in &mut dup_no_cuts.segments {
+            seg.opening_cuts.clear();
+        }
+
+        // Rectangular unmitered wall and its 180°-reversed counterpart share one footprint.
+        let mut rect_wall = base_wall.clone();
+        rect_wall.id = "wall_rect_a".into();
+        rect_wall.segments[0].start_m = [-3.0, 2.0];
+        rect_wall.segments[0].end_m = [3.0, 2.0];
+        rect_wall.segments[0].height_start_m = 2.4384;
+        rect_wall.segments[0].height_end_m = 2.4384;
+        rect_wall.segments[0].left_angle_rad = 0.0;
+        rect_wall.segments[0].right_angle_rad = 0.0;
+        rect_wall.segments[0].opening_cuts.clear();
+
+        let mut rect_reversed = rect_wall.clone();
+        rect_reversed.id = "wall_rect_b".into();
+        let thick = rect_reversed.segments[0].thickness_m;
+        rect_reversed.segments[0].start_m = [3.0, 2.0 + thick];
+        rect_reversed.segments[0].end_m = [-3.0, 2.0 + thick];
+
+        scene.walls = vec![dup_no_cuts, base_wall.clone(), rect_wall, rect_reversed];
+        scene.openings.retain(|op| op.host_wall_id == base_wall.id);
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).expect("valid scene");
+        let built = build_scene_mesh(&state);
+
+        let left_faces: Vec<&MeshPart> = built
+            .parts
+            .iter()
+            .filter(|p| p.entity_kind == "wall" && p.sub_part == "LeftFace")
+            .collect();
+        let right_faces: Vec<&MeshPart> = built
+            .parts
+            .iter()
+            .filter(|p| p.entity_kind == "wall" && p.sub_part == "RightFace")
+            .collect();
+        assert_eq!(left_faces.len(), 2);
+        assert_eq!(right_faces.len(), 2);
+        let emitted_ids: Vec<&str> = left_faces.iter().map(|p| p.entity_id.as_str()).collect();
+        assert!(emitted_ids.contains(&base_wall.id.as_str()));
+        assert!(emitted_ids.contains(&"wall_rect_a"));
     }
 }

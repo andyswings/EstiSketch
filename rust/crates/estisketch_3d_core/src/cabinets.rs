@@ -754,11 +754,13 @@ fn push_shaker_drawer(
 ) {
     let t = 0.018f32;
     let b = 0.032f32.min(w * 0.15).min(h * 0.25);
+    let inner_w = (w - 2.0 * b).max(0.02);
+    let inner_h = (h - 2.0 * b).max(0.02);
     mb.push_oriented_box(
         origin,
         rot_z,
         center + Vec3::new(0.0, 0.004, 0.0),
-        Vec3::new(w, 0.010, h),
+        Vec3::new(inner_w, 0.010, inner_h),
     );
     mb.push_oriented_box(
         origin,
@@ -776,13 +778,13 @@ fn push_shaker_drawer(
         origin,
         rot_z,
         center + Vec3::new(0.0, 0.0, h * 0.5 - b * 0.5),
-        Vec3::new(w, t, b),
+        Vec3::new(inner_w, t, b),
     );
     mb.push_oriented_box(
         origin,
         rot_z,
         center + Vec3::new(0.0, 0.0, -h * 0.5 + b * 0.5),
-        Vec3::new(w, t, b),
+        Vec3::new(inner_w, t, b),
     );
     hw_mb.push_oriented_box(
         origin,
@@ -790,4 +792,113 @@ fn push_shaker_drawer(
         center + Vec3::new(0.0, -0.020, 0.0),
         Vec3::new((w * 0.36).clamp(0.09, 0.22), 0.022, 0.014),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::PartFlags;
+
+    fn assert_no_coplanar_axis_overlap(mb: MeshBuilder, label: &str) {
+        let part = mb
+            .into_part(
+                "test",
+                "cabinet",
+                "lvl_0",
+                "Front",
+                PartFlags::default(),
+                fixture_material("base_cabinet", None),
+            )
+            .expect("mesh part should have triangles");
+        let tris: Vec<([f32; 3], [f32; 3], [f32; 3])> = part
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|tri| {
+                (
+                    part.vertices[tri[0] as usize].pos,
+                    part.vertices[tri[1] as usize].pos,
+                    part.vertices[tri[2] as usize].pos,
+                )
+            })
+            .collect();
+
+        for i in 0..tris.len() {
+            let (a0, a1, a2) = tris[i];
+            let na = (Vec3::from(a1) - Vec3::from(a0))
+                .cross(Vec3::from(a2) - Vec3::from(a0))
+                .normalize_or_zero();
+            for (j, &(b0, b1, b2)) in tris.iter().enumerate().skip(i + 1) {
+                let nb = (Vec3::from(b1) - Vec3::from(b0))
+                    .cross(Vec3::from(b2) - Vec3::from(b0))
+                    .normalize_or_zero();
+                if na.dot(nb) < 0.99 {
+                    continue;
+                }
+                let plane_a = na.dot(Vec3::from(a0));
+                let plane_b = na.dot(Vec3::from(b0));
+                if (plane_a - plane_b).abs() > 1e-4 {
+                    continue;
+                }
+                // Project axis-aligned face vertices onto their two tangent axes.
+                let (u_idx, v_idx) = if na.x.abs() > 0.9 {
+                    (1, 2)
+                } else if na.y.abs() > 0.9 {
+                    (0, 2)
+                } else {
+                    (0, 1)
+                };
+                let (au0, au1) = (
+                    a0[u_idx].min(a1[u_idx]).min(a2[u_idx]),
+                    a0[u_idx].max(a1[u_idx]).max(a2[u_idx]),
+                );
+                let (av0, av1) = (
+                    a0[v_idx].min(a1[v_idx]).min(a2[v_idx]),
+                    a0[v_idx].max(a1[v_idx]).max(a2[v_idx]),
+                );
+                let (bu0, bu1) = (
+                    b0[u_idx].min(b1[u_idx]).min(b2[u_idx]),
+                    b0[u_idx].max(b1[u_idx]).max(b2[u_idx]),
+                );
+                let (bv0, bv1) = (
+                    b0[v_idx].min(b1[v_idx]).min(b2[v_idx]),
+                    b0[v_idx].max(b1[v_idx]).max(b2[v_idx]),
+                );
+                let overlap_u = au1.min(bu1) - au0.max(bu0);
+                let overlap_v = av1.min(bv1) - av0.max(bv0);
+                if overlap_u > 1e-4 && overlap_v > 1e-4 {
+                    // Two triangles forming the same box face share a diagonal (2+ common vertices).
+                    let shared = [a0, a1, a2]
+                        .iter()
+                        .filter(|va| {
+                            [b0, b1, b2]
+                                .iter()
+                                .any(|vb| Vec3::from(**va).distance(Vec3::from(*vb)) < 1e-4)
+                        })
+                        .count();
+                    assert!(
+                        shared >= 2,
+                        "{label}: coplanar overlap between tri {i} and tri {j} (du={overlap_u}, dv={overlap_v})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shaker_drawer_has_no_coplanar_corner_overlaps() {
+        let mut mb = MeshBuilder::new();
+        let mut hw_mb = MeshBuilder::new();
+        push_shaker_drawer(
+            &mut mb,
+            &mut hw_mb,
+            Vec3::ZERO,
+            0.0,
+            Vec3::new(0.0, 0.0, 0.7),
+            0.60,
+            0.18,
+        );
+        assert_no_coplanar_axis_overlap(mb, "shaker_drawer");
+    }
 }
