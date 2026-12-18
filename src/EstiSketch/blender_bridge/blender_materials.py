@@ -78,6 +78,7 @@ NOISE_STYLES: dict[str, tuple[float, float, float]] = {
     # style: (noise scale per meter, brightness spread, bump strength)
     "concrete": (2.5, 0.10, 0.04),
     "carpet_plush": (90.0, 0.12, 0.08),
+    "grass": (35.0, 0.16, 0.08),
     "solid": (12.0, 0.02, 0.0),
 }
 SIDING_COURSE_M = 0.16

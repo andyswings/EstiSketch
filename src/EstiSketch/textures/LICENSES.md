@@ -11,3 +11,7 @@ reproducible source graphs stored in `tools/material_pipeline/graphs/`.
   SBS procedural library nodes (`pattern_brick_generator`, `pattern_tile_generator`,
   `pattern_polygon_1`, `noise_*`, and `materials/pbr/bricks_001` / `concrete_010`),
   governed by MaterialCraft's bundled library license.
+- **Grass PBR set (`grass/`)**: Procedurally synthesized in-house via
+  `tools/material_pipeline/generate_grass.py` (deterministic NumPy/Pillow pipeline,
+  512x512 8-bit RGB PNG, OpenGL `+Y` tangent-space normal convention), licensed under
+  the EstiSketch repository license.

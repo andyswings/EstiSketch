@@ -48,6 +48,7 @@ pub enum MaterialStyle {
     BrushedMetal = 23,
     Porcelain = 24,
     Foliage = 25,
+    Grass = 26,
 }
 
 impl MaterialStyle {
@@ -83,6 +84,7 @@ impl MaterialStyle {
             MaterialStyle::BrushedMetal => "brushed_metal",
             MaterialStyle::Porcelain => "porcelain",
             MaterialStyle::Foliage => "foliage",
+            MaterialStyle::Grass => "grass",
         }
     }
 
@@ -115,6 +117,7 @@ impl MaterialStyle {
             "brushed_metal" | "metal" | "stainless" | "chrome" => Some(Self::BrushedMetal),
             "porcelain" | "ceramic" => Some(Self::Porcelain),
             "foliage" | "leaf" | "plant" => Some(Self::Foliage),
+            "grass" | "lawn" | "turf" => Some(Self::Grass),
             _ => None,
         }
     }

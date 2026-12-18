@@ -829,6 +829,57 @@ fn quant_opt_color(c: Option<[f64; 3]>) -> Option<[u16; 3]> {
     })
 }
 
+/// Compute a right-handed, slope-aligned UV basis `(u_axis, v_axis, origin)` in **meters**
+/// for a roof facet whose vertices `pts` (Z-up) have upward-facing normal `normal`.
+///
+/// `u_axis` runs horizontally along the eave (`u_axis.z == 0`), `v_axis` runs straight
+/// down-slope (perpendicular to the eave, matching top-to-bottom texture row order so
+/// `v = 0` sits toward the ridge), `u_axis.cross(v_axis)` aligns with `+normal` (keeping
+/// tangent frames right-handed in GL cotangent and RT BVH normal mapping), and `origin`
+/// is anchored at the facet's lowest-Z vertex so courses align cleanly across eaves and
+/// matching hip/valley facets.
+fn roof_facet_uv_basis(pts: &[Vec3], normal: Vec3) -> (Vec3, Vec3, Vec3) {
+    let n = normal.normalize_or_zero();
+    let origin = pts
+        .iter()
+        .copied()
+        .min_by(|a, b| a.z.total_cmp(&b.z))
+        .unwrap_or(Vec3::ZERO);
+    let up_raw = Vec3::Z - n * n.z;
+    if up_raw.length_squared() > 1e-8 {
+        let up_slope = up_raw.normalize();
+        let u_axis = n.cross(up_slope).normalize_or_zero();
+        let v_axis = -up_slope;
+        return (u_axis, v_axis, origin);
+    }
+
+    // Flat-facet fallback: align U along the longest horizontal edge and V perpendicular in XY.
+    let mut best_edge = Vec3::X;
+    let mut best_len2 = 0.0f32;
+    for i in 0..pts.len() {
+        let a = pts[i];
+        let b = pts[(i + 1) % pts.len()];
+        let d = Vec3::new(b.x - a.x, b.y - a.y, 0.0);
+        let len2 = d.length_squared();
+        if len2 > best_len2 {
+            best_len2 = len2;
+            best_edge = d;
+        }
+    }
+    let u_axis = if best_len2 > 1e-8 {
+        best_edge.normalize()
+    } else {
+        Vec3::X
+    };
+    let v_raw = Vec3::Z.cross(u_axis);
+    let v_axis = if v_raw.length_squared() > 1e-8 {
+        v_raw.normalize()
+    } else {
+        Vec3::Y
+    };
+    (u_axis, v_axis, origin)
+}
+
 fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) {
     let mut roof_mb = MeshBuilder::new();
     let thick = (roof.thickness_m as f32).max(0.04);
@@ -866,12 +917,24 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
         }
         if avg_n.z < 0.0 {
             clean.reverse();
+            avg_n = -avg_n;
         }
         // `clean` sits on the bearing plate / soffit plane; extrude roof deck upward matching HB5.
         let top: Vec<Vec3> = clean
             .iter()
             .map(|p| Vec3::new(p.x, p.y, p.z + thick))
             .collect();
+
+        let (u_axis, v_axis, top_origin) = roof_facet_uv_basis(&top, avg_n);
+        let (bot_u, bot_v, bot_origin) = roof_facet_uv_basis(&clean, avg_n);
+        let top_uv = |p: Vec3| -> [f32; 2] {
+            let d = p - top_origin;
+            [d.dot(u_axis), d.dot(v_axis)]
+        };
+        let bot_uv = |p: Vec3| -> [f32; 2] {
+            let d = p - bot_origin;
+            [d.dot(bot_u), d.dot(bot_v)]
+        };
 
         // Project onto horizontal plane for clean earcutr triangulation of polygon facet
         let xy_pts: Vec<[f64; 2]> = clean.iter().map(|p| [p.x as f64, p.y as f64]).collect();
@@ -882,22 +945,22 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
                 let ta = top[i0];
                 let tb = top[i1];
                 let tc = top[i2];
-                roof_mb.push_tri(ta, tb, tc, [[ta.x, ta.y], [tb.x, tb.y], [tc.x, tc.y]]);
+                roof_mb.push_tri(ta, tb, tc, [top_uv(ta), top_uv(tb), top_uv(tc)]);
                 let ba = clean[i0];
                 let bb = clean[i1];
                 let bc = clean[i2];
-                roof_mb.push_tri(ba, bc, bb, [[ba.x, ba.y], [bc.x, bc.y], [bb.x, bb.y]]);
+                roof_mb.push_tri(ba, bc, bb, [bot_uv(ba), bot_uv(bc), bot_uv(bb)]);
             }
         } else {
             for i in 1..(clean.len() - 1) {
                 let ta = top[0];
                 let tb = top[i];
                 let tc = top[i + 1];
-                roof_mb.push_tri(ta, tb, tc, [[ta.x, ta.y], [tb.x, tb.y], [tc.x, tc.y]]);
+                roof_mb.push_tri(ta, tb, tc, [top_uv(ta), top_uv(tb), top_uv(tc)]);
                 let ba = clean[0];
                 let bb = clean[i];
                 let bc = clean[i + 1];
-                roof_mb.push_tri(ba, bc, bb, [[ba.x, ba.y], [bc.x, bc.y], [bb.x, bb.y]]);
+                roof_mb.push_tri(ba, bc, bb, [bot_uv(ba), bot_uv(bc), bot_uv(bb)]);
             }
         }
 
@@ -4050,5 +4113,187 @@ mod tests {
             .find(|p| p.entity_id == "r_gls" && p.sub_part == "Glass")
             .expect("glass sub-part");
         assert!(glass.material.transparent);
+    }
+
+    #[test]
+    fn roof_facet_uv_basis_aligns_u_along_eave_and_v_down_slope() {
+        let make_facet = |eave_a: Vec3, eave_b: Vec3, ridge_b: Vec3, ridge_a: Vec3| {
+            let pts = vec![eave_a, eave_b, ridge_b, ridge_a];
+            let n = (eave_b - eave_a).cross(ridge_a - eave_a).normalize();
+            (pts, n)
+        };
+
+        // 4 cardinal orientations + 45-degree diagonal orientation
+        let cases = [
+            make_facet(
+                Vec3::new(-3.0, -2.0, 2.5),
+                Vec3::new(3.0, -2.0, 2.5),
+                Vec3::new(3.0, 0.0, 3.5),
+                Vec3::new(-3.0, 0.0, 3.5),
+            ),
+            make_facet(
+                Vec3::new(3.0, 2.0, 2.5),
+                Vec3::new(-3.0, 2.0, 2.5),
+                Vec3::new(-3.0, 0.0, 3.5),
+                Vec3::new(3.0, 0.0, 3.5),
+            ),
+            make_facet(
+                Vec3::new(2.0, -3.0, 2.5),
+                Vec3::new(2.0, 3.0, 2.5),
+                Vec3::new(0.0, 3.0, 3.5),
+                Vec3::new(0.0, -3.0, 3.5),
+            ),
+            make_facet(
+                Vec3::new(-2.0, 3.0, 2.5),
+                Vec3::new(-2.0, -3.0, 2.5),
+                Vec3::new(0.0, -3.0, 3.5),
+                Vec3::new(0.0, 3.0, 3.5),
+            ),
+            make_facet(
+                Vec3::new(0.0, -3.0, 2.5),
+                Vec3::new(3.0, 0.0, 2.5),
+                Vec3::new(1.5, 1.5, 3.5),
+                Vec3::new(-1.5, -1.5, 3.5),
+            ),
+        ];
+
+        for (pts, n) in cases {
+            assert!(n.z > 0.0);
+            let (u, v, origin) = roof_facet_uv_basis(&pts, n);
+            assert!((u.length() - 1.0).abs() < 1e-5);
+            assert!((v.length() - 1.0).abs() < 1e-5);
+            assert!(u.z.abs() < 1e-5, "u_axis should be horizontal: {u:?}");
+            assert!(v.z < -1e-3, "v_axis should run down-slope: {v:?}");
+            assert!(u.dot(v).abs() < 1e-5, "u and v must be orthogonal");
+            assert!(
+                u.cross(v).dot(n) > 0.999,
+                "UV basis must be right-handed with normal"
+            );
+            assert!((origin.z - 2.5).abs() < 1e-5);
+
+            // Eave vertices share constant v; ridge has strictly smaller v than eave.
+            let v_eave_a = (pts[0] - origin).dot(v);
+            let v_eave_b = (pts[1] - origin).dot(v);
+            let v_ridge = (pts[2] - origin).dot(v);
+            assert!((v_eave_a - v_eave_b).abs() < 1e-5);
+            assert!(v_ridge < v_eave_a - 0.5);
+        }
+    }
+
+    #[test]
+    fn roof_mesher_orients_reversed_facets_aligns_hips_and_handles_flat_roof() {
+        let mut scene = rich_scene();
+        scene.walls.clear();
+        scene.openings.clear();
+        scene.rooms.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.stairs.clear();
+        scene.fixtures.clear();
+        scene.columns.clear();
+        scene.beams.clear();
+        scene.railings.clear();
+
+        // Reversed (CW / downward-normal) facet + adjacent equal-pitch hip facet + flat facet.
+        scene.roofs = vec![
+            RoofIR {
+                id: "roof_hip".into(),
+                level_id: "lvl_1".into(),
+                material: "standing_seam_metal".into(),
+                thickness_m: 0.15,
+                facets: vec![
+                    // South-facing hip facet with intentionally reversed (CW) winding
+                    RoofFacetIR {
+                        vertices_m: vec![
+                            [-3.0, -2.0, 2.5],
+                            [-1.0, 0.0, 3.5],
+                            [1.0, 0.0, 3.5],
+                            [3.0, -2.0, 2.5],
+                        ],
+                        pitch_rise: 6.0,
+                    },
+                    // East-facing adjacent hip facet sharing ridge/hip vertex (3, -2, 2.5) -> (1, 0, 3.5)
+                    RoofFacetIR {
+                        vertices_m: vec![[3.0, -2.0, 2.5], [3.0, 2.0, 2.5], [1.0, 0.0, 3.5]],
+                        pitch_rise: 6.0,
+                    },
+                ],
+                gable_infills: vec![],
+            },
+            RoofIR {
+                id: "roof_flat".into(),
+                level_id: "lvl_1".into(),
+                material: "asphalt_shingle".into(),
+                thickness_m: 0.15,
+                facets: vec![RoofFacetIR {
+                    vertices_m: vec![
+                        [0.0, 0.0, 3.0],
+                        [6.0, 0.0, 3.0],
+                        [6.0, 2.5, 3.0],
+                        [0.0, 2.5, 3.0],
+                    ],
+                    pitch_rise: 0.0,
+                }],
+                gable_infills: vec![],
+            },
+        ];
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
+        let built = build_scene_mesh(&state);
+
+        let hip_part = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "roof_hip" && p.sub_part == "RoofDeck")
+            .expect("hip roof deck");
+
+        // Top vertices at z = 2.5 + 0.15 = 2.65 should all have v = 0, and peak vertices at
+        // z = 3.5 + 0.15 = 3.65 on both equal-pitch facets should share identical negative v.
+        let top_eave_vs: Vec<f32> = hip_part
+            .vertices
+            .iter()
+            .filter(|v| (v.normal[2] > 0.5) && (v.pos[2] - 2.65).abs() < 1e-4)
+            .map(|v| v.uv[1])
+            .collect();
+        assert!(!top_eave_vs.is_empty());
+        for &vv in &top_eave_vs {
+            assert!(vv.abs() < 1e-4, "eave vertex expected v=0, got {vv}");
+        }
+        let top_peak_vs: Vec<f32> = hip_part
+            .vertices
+            .iter()
+            .filter(|v| (v.normal[2] > 0.5) && (v.pos[2] - 3.65).abs() < 1e-4)
+            .map(|v| v.uv[1])
+            .collect();
+        assert!(top_peak_vs.len() >= 2);
+        let first_peak_v = top_peak_vs[0];
+        assert!(first_peak_v < -2.0);
+        for &vv in &top_peak_vs {
+            assert!(
+                (vv - first_peak_v).abs() < 1e-4,
+                "equal-pitch hip peak v mismatch: {vv} vs {first_peak_v}"
+            );
+        }
+
+        // Flat roof fallback must produce finite, non-degenerate UVs aligned with longest edge.
+        let flat_part = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "roof_flat" && p.sub_part == "RoofDeck")
+            .expect("flat roof deck");
+        let top_flat_us: Vec<f32> = flat_part
+            .vertices
+            .iter()
+            .filter(|v| v.normal[2] > 0.5)
+            .map(|v| v.uv[0])
+            .collect();
+        assert!(!top_flat_us.is_empty());
+        let u_span = top_flat_us
+            .iter()
+            .copied()
+            .fold(f32::NEG_INFINITY, f32::max)
+            - top_flat_us.iter().copied().fold(f32::INFINITY, f32::min);
+        assert!((u_span - 6.0).abs() < 1e-4);
     }
 }

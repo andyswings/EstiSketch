@@ -302,6 +302,14 @@ class NativeSceneSessionProtocol(Protocol):
         """Return whether SSAO post-processing is enabled."""
         ...
 
+    def set_ground_plane_enabled(self, enabled: bool) -> None:
+        """Toggle rendering the shadow-receiving ground plane."""
+        ...
+
+    def ground_plane_enabled(self) -> bool:
+        """Return whether the shadow-receiving ground plane is enabled."""
+        ...
+
     def render_offscreen_rgba(self, width: int, height: int) -> bytes:
         """Render the loaded 3D scene headlessly via EGL to tightly packed RGBA8 ``bytes``."""
         ...

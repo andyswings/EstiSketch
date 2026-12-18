@@ -9,7 +9,8 @@ use std::time::Instant;
 use estisketch_3d_core::bvh::interpolate_scene_hit;
 use estisketch_3d_core::mesh::srgb_to_linear;
 use estisketch_3d_core::{
-    is_part_visible, BuiltSceneMesh, Camera3D, PickFilter, Ray, SceneBvh, ScenePartMeta,
+    is_part_visible, BuiltSceneMesh, Camera3D, MaterialStyle, PickFilter, Ray, SceneBvh,
+    ScenePartMeta,
 };
 use glam::{Vec2, Vec3};
 use rayon::prelude::*;
@@ -22,7 +23,7 @@ use crate::bsdf::{
 use crate::camera::RtCamera;
 use crate::lights::EmissiveLightSet;
 use crate::portals::PortalSet;
-use crate::procedural::evaluate_procedural_srgb;
+use crate::procedural::{evaluate_ground_macro_modulation, evaluate_procedural_srgb};
 use crate::rng::Rng;
 use crate::sky::{PreethamSky, SkyConfig};
 use crate::textures::{transform_uv, TextureLibrary};
@@ -212,6 +213,64 @@ pub fn trace_shadow_transmittance(
 }
 
 #[inline]
+fn shade_ground_hit(scene: &RtScene, wp: Vec3) -> (Vec3, Vec3, f32) {
+    let uv1 = [wp.x * 0.5, wp.y * 0.5];
+    let (sin37, cos37) = 37.0f32.to_radians().sin_cos();
+    let uv2 = [
+        (cos37 * wp.x - sin37 * wp.y) / 6.2 + 0.41,
+        (sin37 * wp.x + cos37 * wp.y) / 6.2 + 0.73,
+    ];
+    let macro_tint = evaluate_ground_macro_modulation(Vec2::new(wp.x, wp.y));
+
+    let albedo = if let Some(tex) = scene.textures.get("builtin/grass/albedo") {
+        let s1 = tex.sample_linear(uv1[0], uv1[1]);
+        let s2 = tex.sample_linear(uv2[0], uv2[1]);
+        let blended = Vec3::new(s1[0], s1[1], s1[2]) * 0.62 + Vec3::new(s2[0], s2[1], s2[2]) * 0.38;
+        (blended * macro_tint).clamp(Vec3::ZERO, Vec3::ONE)
+    } else {
+        let (proc_srgb, _) = evaluate_procedural_srgb(
+            Vec3::new(0.31, 0.43, 0.22),
+            MaterialStyle::Grass,
+            [wp.x, wp.y],
+            wp,
+            Vec3::Z,
+            2.0,
+            0.0,
+        );
+        Vec3::new(
+            srgb_to_linear(proc_srgb.x),
+            srgb_to_linear(proc_srgb.y),
+            srgb_to_linear(proc_srgb.z),
+        )
+    };
+
+    let roughness = if let Some(rtex) = scene.textures.get("builtin/grass/roughness") {
+        let r1 = rtex.sample_raw_linear(uv1[0], uv1[1])[0];
+        let r2 = rtex.sample_raw_linear(uv2[0], uv2[1])[0];
+        (r1 * 0.62 + r2 * 0.38).clamp(0.70, 0.98)
+    } else {
+        0.90
+    };
+
+    let shading_n = if let Some(ntex) = scene.textures.get("builtin/grass/normal") {
+        let raw = ntex.sample_raw_linear(uv1[0], uv1[1]);
+        let mx = raw[0] * 2.0 - 1.0;
+        let my = -(raw[1] * 2.0 - 1.0);
+        let mz = raw[2] * 2.0 - 1.0;
+        let perturbed = Vec3::new(mx * 0.45, my * 0.45, mz.max(0.35)).normalize_or_zero();
+        if perturbed.z > 0.1 {
+            perturbed
+        } else {
+            Vec3::Z
+        }
+    } else {
+        Vec3::Z
+    };
+
+    (shading_n, albedo, roughness)
+}
+
+#[inline]
 fn power_heuristic(pdf_a: f32, pdf_b: f32) -> f32 {
     let a2 = pdf_a * pdf_a;
     let b2 = pdf_b * pdf_b;
@@ -278,12 +337,13 @@ pub fn trace_path(
                     break;
                 }
             }
+            let (ground_n, ground_albedo, ground_rough) = shade_ground_hit(scene, wp);
             (
                 wp,
                 Vec3::Z,
-                Vec3::Z,
-                Vec3::from_array(config.sky.ground_albedo),
-                0.92,
+                ground_n,
+                ground_albedo,
+                ground_rough,
                 0.0,
                 1.5,
                 true,

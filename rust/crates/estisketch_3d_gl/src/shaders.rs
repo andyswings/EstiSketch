@@ -231,9 +231,9 @@ vec3 procedural_albedo(vec3 base, vec2 uv, vec3 n, out float rough_mod) {
         float fine = 0.92 + 0.14 * fbm2(p * 10.0);
         return base * var * fine;
     } else if (u_mat_style == 6) {
-        // Roof shingles with staggered tab courses
-        float course_idx = floor((p.y + v_world_pos.z) * 3.5);
-        float course = fract((p.y + v_world_pos.z) * 3.5);
+        // Roof shingles with staggered tab courses aligned to slope-space V
+        float course_idx = floor(p.y * 3.5);
+        float course = fract(p.y * 3.5);
         float tab = fract(p.x * 1.4 + mod(course_idx, 2.0) * 0.5);
         float tab_seam = smoothstep(0.0, 0.03, tab) * smoothstep(1.0, 0.97, tab);
         float nval = 0.90 + 0.14 * hash21(vec2(floor(p.x * 1.4), course_idx));
@@ -427,6 +427,14 @@ vec3 procedural_albedo(vec3 base, vec2 uv, vec3 n, out float rough_mod) {
         vec2 fp2 = (v_world_pos.xy + vec2(v_world_pos.z)) * 9.0;
         float leaf_var = 0.84 + 0.30 * fbm2(fp2);
         return base * leaf_var;
+    } else if (u_mat_style == 26) {
+        // Residential lawn grass with multi-scale fBm mottling and fine blade stipple
+        float macro = fbm2(p * 0.45);
+        float clump = fbm2(p * 2.8 + vec2(5.3, 1.7));
+        float blades = hash21(floor(p * 36.0));
+        vec3 warm_tint = mix(vec3(0.92, 0.96, 0.86), vec3(1.06, 1.03, 0.88), macro);
+        rough_mod = (1.0 - blades) * 0.06;
+        return base * warm_tint * (0.84 + 0.24 * clump) * (0.90 + 0.16 * blades);
     }
     return base * (0.985 + 0.025 * hash21(floor(p * 12.0)));
 }
@@ -577,6 +585,210 @@ void main() {
 }
 "#;
 
+pub const GROUND_VERT: &str = r#"#version 330 core
+layout (location = 0) in vec2 a_pos;
+
+uniform mat4 u_vp;
+uniform mat4 u_light_vp;
+uniform vec3 u_ground_origin;
+uniform float u_ground_half_extent;
+
+out vec3 v_world_pos;
+out vec4 v_light_pos;
+
+void main() {
+    vec4 world_pos = vec4(
+        u_ground_origin.x + a_pos.x * u_ground_half_extent,
+        u_ground_origin.y + a_pos.y * u_ground_half_extent,
+        u_ground_origin.z,
+        1.0
+    );
+    v_world_pos = world_pos.xyz;
+    v_light_pos = u_light_vp * world_pos;
+    gl_Position = u_vp * world_pos;
+}
+"#;
+
+pub const GROUND_FRAG: &str = r#"#version 330 core
+in vec3 v_world_pos;
+in vec4 v_light_pos;
+
+layout (location = 0) out vec4 frag_color;
+layout (location = 1) out vec4 frag_normal;
+
+uniform sampler2D u_shadow_map;
+uniform sampler2D u_albedo_tex;
+uniform int u_has_albedo_tex;
+uniform sampler2D u_normal_tex;
+uniform int u_has_normal_tex;
+uniform sampler2D u_roughness_tex;
+uniform int u_has_roughness_tex;
+uniform vec3 u_cam_pos;
+uniform vec3 u_sun_dir;
+uniform int u_render_style;
+
+const float PI = 3.14159265359;
+
+float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+}
+
+float value_noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+float fbm2(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; ++i) {
+        v += a * value_noise(p);
+        p = p * 2.03 + vec2(17.1, 31.7);
+        a *= 0.5;
+    }
+    return v;
+}
+
+vec2 rotate2d(vec2 p, float deg) {
+    float r = radians(deg);
+    float c = cos(r);
+    float s = sin(r);
+    return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+}
+
+float calc_shadow(vec4 light_pos, vec3 n, vec3 l) {
+    vec3 proj = light_pos.xyz / max(light_pos.w, 0.0001);
+    proj = proj * 0.5 + 0.5;
+    if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) {
+        return 0.0;
+    }
+    float bias = max(0.0018 * (1.0 - max(dot(n, l), 0.0)), 0.0005);
+    vec2 texel = 1.0 / vec2(textureSize(u_shadow_map, 0));
+    float shadow = 0.0;
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            float d = texture(u_shadow_map, proj.xy + vec2(x, y) * texel).r;
+            shadow += (proj.z - bias > d) ? 1.0 : 0.0;
+        }
+    }
+    return shadow / 9.0;
+}
+
+float distribution_ggx(vec3 n, vec3 h, float roughness) {
+    float a = max(roughness * roughness, 0.002);
+    float a2 = a * a;
+    float ndoth = max(dot(n, h), 0.0);
+    float ndoth2 = ndoth * ndoth;
+    float denom = (ndoth2 * (a2 - 1.0) + 1.0);
+    return a2 / max(PI * denom * denom, 1e-5);
+}
+
+float geometry_schlick_ggx(float ndotv, float roughness) {
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;
+    return ndotv / max(ndotv * (1.0 - k) + k, 1e-5);
+}
+
+float geometry_smith(vec3 n, vec3 v, vec3 l, float roughness) {
+    float ndotv = max(dot(n, v), 0.0);
+    float ndotl = max(dot(n, l), 0.0);
+    return geometry_schlick_ggx(ndotv, roughness) * geometry_schlick_ggx(ndotl, roughness);
+}
+
+vec3 fresnel_schlick(float cos_theta, vec3 f0) {
+    return f0 + (vec3(1.0) - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
+}
+
+void main() {
+    float dist_xy = length(v_world_pos.xy - u_cam_pos.xy);
+    float fade = exp(-max(dist_xy - 18.0, 0.0) * 0.025);
+    vec3 horizon = (u_render_style == 2) ? vec3(0.16, 0.31, 0.50) : vec3(0.89, 0.91, 0.93);
+
+    if (u_render_style == 2) {
+        vec3 base_g = vec3(0.14, 0.26, 0.43);
+        vec2 grid = abs(fract(v_world_pos.xy - 0.5) - 0.5) / max(fwidth(v_world_pos.xy), vec2(0.001));
+        float line = 1.0 - min(min(grid.x, grid.y), 1.0);
+        vec3 col = mix(base_g, base_g * 0.84, line * 0.35 * fade);
+        col = mix(horizon, col, fade);
+        frag_color = vec4(col, 1.0);
+        frag_normal = vec4(0.5, 0.5, 1.0, 0.75);
+        return;
+    }
+
+    vec3 n = vec3(0.0, 0.0, 1.0);
+    vec3 albedo;
+    float roughness = 0.90;
+    if (u_render_style == 1) {
+        albedo = vec3(0.88, 0.87, 0.84);
+        roughness = 0.92;
+    } else {
+        vec2 uv1 = v_world_pos.xy / 2.0;
+        vec2 uv2 = rotate2d(v_world_pos.xy, 37.0) / 6.2 + vec2(0.41, 0.73);
+        float m1 = fbm2(v_world_pos.xy * 0.11 + vec2(3.1, 7.4));
+        float m2 = fbm2(v_world_pos.xy * 0.37 - vec2(9.2, 2.8));
+        vec3 macro_tint = mix(vec3(0.93, 0.97, 0.88), vec3(1.07, 1.03, 0.89), m1)
+                        * (0.86 + 0.26 * m2);
+        if (u_has_albedo_tex != 0) {
+            vec3 t1 = texture(u_albedo_tex, uv1).rgb;
+            vec3 t2 = texture(u_albedo_tex, uv2).rgb;
+            albedo = mix(t1, t2, 0.38) * macro_tint;
+        } else {
+            float clump = fbm2(uv1 * 2.8 + vec2(5.3, 1.7));
+            float blades = hash21(floor(uv1 * 36.0));
+            albedo = vec3(0.31, 0.43, 0.22) * macro_tint * (0.84 + 0.24 * clump)
+                   * (0.90 + 0.16 * blades);
+        }
+        if (u_has_roughness_tex != 0) {
+            float r1 = texture(u_roughness_tex, uv1).r;
+            float r2 = texture(u_roughness_tex, uv2).r;
+            roughness = clamp(mix(r1, r2, 0.38), 0.70, 0.98);
+        }
+        if (u_has_normal_tex != 0) {
+            float norm_atten = 1.0 - smoothstep(10.0, 35.0, dist_xy);
+            if (norm_atten > 0.01) {
+                vec3 map_n = texture(u_normal_tex, uv1).xyz * 2.0 - 1.0;
+                // RGBA8 uploads top-to-bottom (v=0 top), so negate +Y to match world +Y.
+                map_n.y = -map_n.y;
+                n = normalize(vec3(map_n.xy * 0.55 * norm_atten, max(map_n.z, 0.35)));
+            }
+        }
+    }
+
+    vec3 v = normalize(u_cam_pos - v_world_pos);
+    vec3 l = normalize(u_sun_dir);
+    float shadow = calc_shadow(v_light_pos, vec3(0.0, 0.0, 1.0), l);
+    float ndotl = max(dot(n, l), 0.0);
+    float ndotv = max(dot(n, v), 1e-4);
+
+    vec3 f0 = vec3(0.04);
+    vec3 h_vec = normalize(l + v);
+    float ndf = distribution_ggx(n, h_vec, roughness);
+    float geom = geometry_smith(n, v, l, roughness);
+    vec3 fres = fresnel_schlick(max(dot(h_vec, v), 0.0), f0);
+    vec3 spec_num = ndf * geom * fres;
+    float spec_den = 4.0 * ndotv * max(ndotl, 0.001);
+    vec3 specular = (spec_num / spec_den) * ndotl;
+    vec3 kd = vec3(1.0) - fres;
+    vec3 sun_radiance = vec3(1.05, 0.99, 0.90) * 1.45;
+    vec3 direct_lit = (kd * (albedo / PI) * ndotl + specular) * sun_radiance * (1.0 - shadow * 0.72);
+    vec3 hemi = mix(vec3(0.33, 0.34, 0.38), vec3(0.60, 0.65, 0.73), n.z * 0.5 + 0.5);
+    vec3 lit = direct_lit + kd * albedo * hemi * 0.76;
+    lit = mix(horizon, lit, fade);
+
+    frag_color = vec4(lit, 1.0);
+    // Flat +Z geometric normal with alpha 0.75 enables SSAO contact darkening without crease ink.
+    frag_normal = vec4(0.5, 0.5, 1.0, 0.75);
+}
+"#;
+
 pub const POST_VERT: &str = r#"#version 330 core
 out vec2 v_uv;
 
@@ -600,6 +812,7 @@ uniform sampler2D u_depth_tex;
 uniform sampler2D u_normal_tex;
 uniform mat4 u_vp;
 uniform mat4 u_inv_vp;
+uniform vec3 u_cam_pos;
 uniform float u_radius_m;
 uniform float u_bias_m;
 
@@ -629,18 +842,22 @@ vec3 world_from_uv_depth(vec2 uv, float depth) {
 }
 
 void main() {
-    vec4 n_sample = texture(u_normal_tex, v_uv);
+    vec2 depth_size = vec2(textureSize(u_depth_tex, 0));
+    vec2 center_uv = (floor(v_uv * depth_size) + 0.5) / depth_size;
+    vec4 n_sample = texture(u_normal_tex, center_uv);
     if (n_sample.a < 0.5) {
         frag_ao = 1.0;
         return;
     }
-    float center_depth = texture(u_depth_tex, v_uv).r;
+    float center_depth = texture(u_depth_tex, center_uv).r;
     if (center_depth >= 0.9999) {
         frag_ao = 1.0;
         return;
     }
 
-    vec3 pos = world_from_uv_depth(v_uv, center_depth);
+    vec3 pos = world_from_uv_depth(center_uv, center_depth);
+    float view_dist = length(pos - u_cam_pos);
+    float adaptive_bias = max(u_bias_m, view_dist * 0.0025);
     vec3 n = normalize(n_sample.xyz * 2.0 - 1.0);
     vec3 helper = (abs(n.z) < 0.9) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
     vec3 t0 = normalize(cross(helper, n));
@@ -658,10 +875,11 @@ void main() {
         vec3 sample_pos = pos + (tbn * KERNEL[i]) * u_radius_m;
         vec4 offset_clip = u_vp * vec4(sample_pos, 1.0);
         vec3 offset_ndc = offset_clip.xyz / max(abs(offset_clip.w), 1e-5);
-        vec2 sample_uv = offset_ndc.xy * 0.5 + 0.5;
-        if (sample_uv.x < 0.0 || sample_uv.x > 1.0 || sample_uv.y < 0.0 || sample_uv.y > 1.0) {
+        vec2 raw_uv = offset_ndc.xy * 0.5 + 0.5;
+        if (raw_uv.x < 0.0 || raw_uv.x > 1.0 || raw_uv.y < 0.0 || raw_uv.y > 1.0) {
             continue;
         }
+        vec2 sample_uv = (floor(raw_uv * depth_size) + 0.5) / depth_size;
         float sample_depth = texture(u_depth_tex, sample_uv).r;
         if (sample_depth >= 0.9999) {
             continue;
@@ -671,12 +889,14 @@ void main() {
         float dist_to_occ = length(diff);
         float normal_proj = dot(diff, n);
         float range_check = 1.0 - smoothstep(u_radius_m * 0.35, u_radius_m * 1.15, dist_to_occ);
-        if (normal_proj > u_bias_m && dist_to_occ < u_radius_m) {
+        if (normal_proj > adaptive_bias && dist_to_occ < u_radius_m) {
             occlusion += range_check;
         }
     }
 
-    frag_ao = clamp(1.0 - (occlusion / 16.0) * 1.35, 0.18, 1.0);
+    float dist_fade = 1.0 - smoothstep(35.0, 75.0, view_dist);
+    float raw_ao = clamp(1.0 - (occlusion / 16.0) * 1.35, 0.18, 1.0);
+    frag_ao = mix(1.0, raw_ao, dist_fade);
 }
 "#;
 
@@ -731,37 +951,39 @@ void main() {
             col *= mix(1.0, ao, strength);
         }
 
-        // Screen-space normal + depth crease silhouette lines
-        float d_c = texture(u_depth_tex, v_uv).r;
-        vec3 nc = n_center.xyz * 2.0 - 1.0;
-        float norm_edge = 0.0;
-        float depth_edge = 0.0;
-        const vec2 OFF[4] = vec2[4](
-            vec2( 1.0,  0.0),
-            vec2(-1.0,  0.0),
-            vec2( 0.0,  1.0),
-            vec2( 0.0, -1.0)
-        );
-        for (int i = 0; i < 4; ++i) {
-            vec2 suv = clamp(v_uv + OFF[i] * u_texel_size, vec2(0.0), vec2(1.0));
-            vec4 n_s = texture(u_normal_tex, suv);
-            float d_s = texture(u_depth_tex, suv).r;
-            if (n_s.a > 0.5) {
-                vec3 ns = n_s.xyz * 2.0 - 1.0;
-                norm_edge = max(norm_edge, 1.0 - max(dot(nc, ns), 0.0));
-            } else {
-                norm_edge = max(norm_edge, 0.8);
+        // Screen-space normal + depth crease silhouette lines (skip ground plane a=0.75)
+        if (n_center.a > 0.9) {
+            float d_c = texture(u_depth_tex, v_uv).r;
+            vec3 nc = n_center.xyz * 2.0 - 1.0;
+            float norm_edge = 0.0;
+            float depth_edge = 0.0;
+            const vec2 OFF[4] = vec2[4](
+                vec2( 1.0,  0.0),
+                vec2(-1.0,  0.0),
+                vec2( 0.0,  1.0),
+                vec2( 0.0, -1.0)
+            );
+            for (int i = 0; i < 4; ++i) {
+                vec2 suv = clamp(v_uv + OFF[i] * u_texel_size, vec2(0.0), vec2(1.0));
+                vec4 n_s = texture(u_normal_tex, suv);
+                float d_s = texture(u_depth_tex, suv).r;
+                if (n_s.a > 0.5) {
+                    vec3 ns = n_s.xyz * 2.0 - 1.0;
+                    norm_edge = max(norm_edge, 1.0 - max(dot(nc, ns), 0.0));
+                } else {
+                    norm_edge = max(norm_edge, 0.8);
+                }
+                depth_edge = max(depth_edge, abs(d_s - d_c) / max(1.0 - d_c, 0.002));
             }
-            depth_edge = max(depth_edge, abs(d_s - d_c) / max(1.0 - d_c, 0.002));
+            float edge = clamp(
+                smoothstep(0.22, 0.68, norm_edge) * 0.85 + smoothstep(0.035, 0.14, depth_edge),
+                0.0,
+                1.0
+            );
+            float ink_strength = (u_render_style == 2) ? 0.78 : (u_render_style == 1 ? 0.38 : 0.18);
+            vec3 ink_col = (u_render_style == 2) ? vec3(0.08, 0.18, 0.36) : vec3(0.14, 0.13, 0.12);
+            col = mix(col, ink_col, edge * ink_strength);
         }
-        float edge = clamp(
-            smoothstep(0.22, 0.68, norm_edge) * 0.85 + smoothstep(0.035, 0.14, depth_edge),
-            0.0,
-            1.0
-        );
-        float ink_strength = (u_render_style == 2) ? 0.78 : (u_render_style == 1 ? 0.38 : 0.18);
-        vec3 ink_col = (u_render_style == 2) ? vec3(0.08, 0.18, 0.36) : vec3(0.14, 0.13, 0.12);
-        col = mix(col, ink_col, edge * ink_strength);
     }
 
     // Gentle highlight compression so bright sunlight plaster stays nuanced

@@ -572,6 +572,14 @@ class Viewport3DWidget(Gtk.Overlay):
         self._ssao_btn.connect("toggled", self._on_ssao_toggled)
         box.append(self._ssao_btn)
 
+        self._ground_plane_btn = Gtk.CheckButton(label="Ground Plane")
+        self._ground_plane_btn.set_active(True)
+        self._ground_plane_btn.set_tooltip_text(
+            "Toggle shadow-receiving lawn ground plane"
+        )
+        self._ground_plane_btn.connect("toggled", self._on_ground_plane_toggled)
+        box.append(self._ground_plane_btn)
+
         sun_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         sun_lbl = Gtk.Label(label="Sun Time:")
         sun_lbl.set_xalign(0.0)
@@ -1458,6 +1466,13 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session.set_ssao_enabled(btn.get_active())
             self._gl_area.queue_render()
 
+    def _on_ground_plane_toggled(
+        self, btn: Gtk.ToggleButton | Gtk.CheckButton
+    ) -> None:
+        if self._session is not None:
+            self._session.set_ground_plane_enabled(btn.get_active())
+            self._gl_area.queue_render()
+
     def _on_sun_changed(self, scale: Gtk.Scale) -> None:
         val = float(scale.get_value())
         if hasattr(self, "_sun_time_label"):
@@ -1582,6 +1597,7 @@ class Viewport3DWidget(Gtk.Overlay):
             "auto_hide_roofs": bool(self._auto_hide_btn.get_active()),
             "render_style": styles[s_idx] if 0 <= s_idx < len(styles) else "textured",
             "ssao_enabled": bool(self._ssao_btn.get_active()),
+            "ground_plane_enabled": bool(self._ground_plane_btn.get_active()),
             "time_of_day": float(self._sun_scale.get_value()),
         }
 
@@ -1598,6 +1614,7 @@ class Viewport3DWidget(Gtk.Overlay):
         dollhouse_level = str(state.get("dollhouse_level", ""))
         auto_hide = bool(state.get("auto_hide_roofs", True))
         ssao = bool(state.get("ssao_enabled", True))
+        ground_plane = bool(state.get("ground_plane_enabled", True))
         raw_time = state.get("time_of_day", 13.5)
         time_of_day = (
             float(raw_time)
@@ -1619,6 +1636,7 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._level_combo.set_selected(0)
             self._auto_hide_btn.set_active(auto_hide)
             self._ssao_btn.set_active(ssao)
+            self._ground_plane_btn.set_active(ground_plane)
             self._sun_scale.set_value(time_of_day)
         finally:
             self._updating_dropdowns = False
@@ -1631,6 +1649,7 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session.set_dollhouse_level(dollhouse_level or None)
             self._session.set_auto_hide_roofs(auto_hide)
             self._session.set_ssao_enabled(ssao)
+            self._session.set_ground_plane_enabled(ground_plane)
             self._session.set_time_of_day(time_of_day)
             self._gl_area.queue_render()
 

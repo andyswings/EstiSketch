@@ -134,3 +134,31 @@ def test_rt_render_interior_gi_bounces_brighten_cabin(tmp_path: Path) -> None:
     direct_only = session.render_raytrace_rgba(w, h, samples=8, max_bounces=1)
     multi_bounce = session.render_raytrace_rgba(w, h, samples=8, max_bounces=4)
     assert _mean_luma(multi_bounce) > _mean_luma(direct_only) + 2.0
+
+
+@pytest.mark.skipif(
+    not native_3d.is_native_3d_available(),
+    reason="EstiSketch._native_3d extension is not compiled",
+)
+def test_rt_render_grass_ground_plane_and_toggle() -> None:
+    """Verify RT ground plane renders green-dominant textured grass and respects toggle."""
+    scene = build_scene_ir_from_xml(str(DEMO_HOUSE_XML))
+    session = native_3d.create_native_session()
+    session.load_scene(scene.to_json())
+    session.set_camera_preset("iso")
+    assert session.ground_plane_enabled() is True
+
+    w, h = 128, 96
+    with_ground = session.render_raytrace_rgba(w, h, samples=4, max_bounces=2)
+    corner_greens = []
+    for y in range(h - 14, h - 2):
+        for x in range(4, 28):
+            idx = (y * w + x) * 4
+            corner_greens.append((with_ground[idx], with_ground[idx + 1], with_ground[idx + 2]))
+    assert sum(1 for r, g, b in corner_greens if g > r and g > b) > len(corner_greens) * 0.8
+    assert len(set(corner_greens)) > 10
+
+    session.set_ground_plane_enabled(False)
+    assert session.ground_plane_enabled() is False
+    without_ground = session.render_raytrace_rgba(w, h, samples=4, max_bounces=2)
+    assert with_ground != without_ground

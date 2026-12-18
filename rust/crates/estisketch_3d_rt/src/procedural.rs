@@ -145,8 +145,8 @@ pub fn evaluate_procedural_srgb(
             base * var * fine
         }
         MaterialStyle::Shingle => {
-            let course_idx = ((p.y + world_pos.z) * 3.5).floor();
-            let course = fract((p.y + world_pos.z) * 3.5);
+            let course_idx = (p.y * 3.5).floor();
+            let course = fract(p.y * 3.5);
             let tab = fract(p.x * 1.4 + glsl_mod(course_idx, 2.0) * 0.5);
             let tab_seam = smoothstep(0.0, 0.03, tab) * smoothstep(1.0, 0.97, tab);
             let nval = 0.90 + 0.14 * hash21(Vec2::new((p.x * 1.4).floor(), course_idx));
@@ -382,6 +382,14 @@ pub fn evaluate_procedural_srgb(
             let leaf_var = 0.84 + 0.30 * fbm2(fp2);
             base * leaf_var
         }
+        MaterialStyle::Grass => {
+            let macro_n = fbm2(p * 0.45);
+            let clump = fbm2(p * 2.8 + Vec2::new(5.3, 1.7));
+            let blades = hash21((p * 36.0).floor());
+            let warm_tint = Vec3::new(0.92, 0.96, 0.86).lerp(Vec3::new(1.06, 1.03, 0.88), macro_n);
+            rough_mod = (1.0 - blades) * 0.06;
+            base * warm_tint * (0.84 + 0.24 * clump) * (0.90 + 0.16 * blades)
+        }
         MaterialStyle::Solid | MaterialStyle::Glass => {
             base * (0.985 + 0.025 * hash21((p * 12.0).floor()))
         }
@@ -390,11 +398,20 @@ pub fn evaluate_procedural_srgb(
     (col.max(Vec3::ZERO), rough_mod)
 }
 
+/// Evaluate low-frequency RGB anti-tiling macro modulation for infinite ground-plane grass
+/// at world coordinates `world_xy` (**meters**).
+pub fn evaluate_ground_macro_modulation(world_xy: Vec2) -> Vec3 {
+    let m1 = fbm2(world_xy * 0.11 + Vec2::new(3.1, 7.4));
+    let m2 = fbm2(world_xy * 0.37 - Vec2::new(9.2, 2.8));
+    let warm_cool = Vec3::new(0.93, 0.97, 0.88).lerp(Vec3::new(1.07, 1.03, 0.89), m1);
+    warm_cool * (0.86 + 0.26 * m2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const ALL_STYLES: [MaterialStyle; 26] = [
+    const ALL_STYLES: [MaterialStyle; 27] = [
         MaterialStyle::Solid,
         MaterialStyle::Wood,
         MaterialStyle::Tile,
@@ -421,6 +438,7 @@ mod tests {
         MaterialStyle::BrushedMetal,
         MaterialStyle::Porcelain,
         MaterialStyle::Foliage,
+        MaterialStyle::Grass,
     ];
 
     #[test]

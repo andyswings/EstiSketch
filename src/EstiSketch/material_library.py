@@ -321,6 +321,16 @@ BUILTIN_MATERIALS: dict[str, MaterialPreset] = {
         roughness=0.72,
         description="Natural houseplant foliage tone",
     ),
+    "lawn_grass": MaterialPreset(
+        id="lawn_grass",
+        name="Lawn Grass",
+        category="Exterior & Landscape",
+        style="grass",
+        color_rgb=(0.31, 0.43, 0.22),
+        roughness=0.88,
+        pattern_scale=2.0,
+        description="Natural residential lawn grass",
+    ),
 }
 
 # Fix display title capitalization for speckled_granite without changing dict key

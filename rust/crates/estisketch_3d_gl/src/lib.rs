@@ -301,6 +301,7 @@ struct GlGpuState {
     gl: glow::Context,
     shadow_prog: glow::Program,
     sky_prog: glow::Program,
+    ground_prog: glow::Program,
     scene_prog: glow::Program,
     ssao_prog: glow::Program,
     ssao_blur_prog: glow::Program,
@@ -308,6 +309,9 @@ struct GlGpuState {
     shadow_fbo: glow::Framebuffer,
     shadow_tex: glow::Texture,
     sky_vao: glow::VertexArray,
+    ground_vao: glow::VertexArray,
+    ground_vbo: glow::Buffer,
+    ground_ebo: glow::Buffer,
     post: Option<PostTargets>,
     parts: Vec<GpuPart>,
     textures: HashMap<String, glow::Texture>,
@@ -318,6 +322,7 @@ impl GlGpuState {
         let gl = loader::load_gl_context()?;
         let shadow_prog = compile_program(&gl, shaders::SHADOW_VERT, shaders::SHADOW_FRAG)?;
         let sky_prog = compile_program(&gl, shaders::SKY_VERT, shaders::SKY_FRAG)?;
+        let ground_prog = compile_program(&gl, shaders::GROUND_VERT, shaders::GROUND_FRAG)?;
         let scene_prog = compile_program(&gl, shaders::SCENE_VERT, shaders::SCENE_FRAG)?;
         let ssao_prog = compile_program(&gl, shaders::POST_VERT, shaders::SSAO_FRAG)?;
         let ssao_blur_prog = compile_program(&gl, shaders::POST_VERT, shaders::SSAO_BLUR_FRAG)?;
@@ -390,10 +395,39 @@ impl GlGpuState {
                 .create_vertex_array()
                 .map_err(|e| format!("create sky vao: {e}"))?;
 
+            let ground_vao = gl
+                .create_vertex_array()
+                .map_err(|e| format!("create ground vao: {e}"))?;
+            let ground_vbo = gl
+                .create_buffer()
+                .map_err(|e| format!("create ground vbo: {e}"))?;
+            let ground_ebo = gl
+                .create_buffer()
+                .map_err(|e| format!("create ground ebo: {e}"))?;
+            let ground_verts: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0];
+            let ground_indices: [u32; 6] = [0, 1, 2, 0, 2, 3];
+            gl.bind_vertex_array(Some(ground_vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(ground_vbo));
+            gl.buffer_data_u8_slice(
+                glow::ARRAY_BUFFER,
+                bytemuck::cast_slice(&ground_verts),
+                glow::STATIC_DRAW,
+            );
+            gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ground_ebo));
+            gl.buffer_data_u8_slice(
+                glow::ELEMENT_ARRAY_BUFFER,
+                bytemuck::cast_slice(&ground_indices),
+                glow::STATIC_DRAW,
+            );
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, 8, 0);
+            gl.bind_vertex_array(None);
+
             Ok(Self {
                 gl,
                 shadow_prog,
                 sky_prog,
+                ground_prog,
                 scene_prog,
                 ssao_prog,
                 ssao_blur_prog,
@@ -401,6 +435,9 @@ impl GlGpuState {
                 shadow_fbo,
                 shadow_tex,
                 sky_vao,
+                ground_vao,
+                ground_vbo,
+                ground_ebo,
                 post: None,
                 parts: Vec::new(),
                 textures: HashMap::new(),
@@ -557,10 +594,14 @@ impl GlGpuState {
                 self.gl.delete_texture(tex);
             }
             self.gl.delete_vertex_array(self.sky_vao);
+            self.gl.delete_vertex_array(self.ground_vao);
+            self.gl.delete_buffer(self.ground_vbo);
+            self.gl.delete_buffer(self.ground_ebo);
             self.gl.delete_framebuffer(self.shadow_fbo);
             self.gl.delete_texture(self.shadow_tex);
             self.gl.delete_program(self.shadow_prog);
             self.gl.delete_program(self.sky_prog);
+            self.gl.delete_program(self.ground_prog);
             self.gl.delete_program(self.scene_prog);
             self.gl.delete_program(self.ssao_prog);
             self.gl.delete_program(self.ssao_blur_prog);
@@ -607,6 +648,8 @@ pub struct GlRenderer {
     pub transform_preview: Option<TransformPreview>,
     /// Enable multi-pass Screen-Space Ambient Occlusion & bilateral blur post-processing.
     pub ssao_enabled: bool,
+    /// Render the shadow-receiving ground plane under the building (`default true`).
+    pub ground_plane_enabled: bool,
     /// Queued RGBA8 image textures pending GPU upload keyed by logical `texture_id`.
     pending_textures: HashMap<String, TexturePayload>,
     /// Retained texture registry for re-upload if GL context re-realizes.
@@ -644,6 +687,7 @@ impl GlRenderer {
             hover_sub_part_only: false,
             transform_preview: None,
             ssao_enabled: true,
+            ground_plane_enabled: true,
             pending_textures: HashMap::new(),
             registered_textures: HashMap::new(),
         }
@@ -956,9 +1000,69 @@ impl GlRenderer {
             gl.bind_vertex_array(Some(gpu.sky_vao));
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
 
-            // 4. Opaque stylized PBR pass
+            // 4. Opaque ground plane + stylized PBR pass
             gl.enable(glow::DEPTH_TEST);
             gl.depth_mask(true);
+            let ground_z_m = self.bounds_min[2] - 0.002;
+            if self.ground_plane_enabled && cam_pos.z >= ground_z_m {
+                gl.enable(glow::POLYGON_OFFSET_FILL);
+                gl.polygon_offset(1.0, 1.0);
+                gl.use_program(Some(gpu.ground_prog));
+                set_uniform_mat4(gl, gpu.ground_prog, "u_vp", &vp);
+                set_uniform_mat4(gl, gpu.ground_prog, "u_light_vp", &light_vp);
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_ground_origin") {
+                    gl.uniform_3_f32(Some(&loc), cam_pos.x, cam_pos.y, ground_z_m);
+                }
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_ground_half_extent")
+                {
+                    gl.uniform_1_f32(Some(&loc), 220.0);
+                }
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_cam_pos") {
+                    gl.uniform_3_f32(Some(&loc), cam_pos.x, cam_pos.y, cam_pos.z);
+                }
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_sun_dir") {
+                    gl.uniform_3_f32(Some(&loc), sun_dir.x, sun_dir.y, sun_dir.z);
+                }
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_render_style") {
+                    gl.uniform_1_i32(Some(&loc), style_int);
+                }
+                gl.active_texture(glow::TEXTURE0);
+                gl.bind_texture(glow::TEXTURE_2D, Some(gpu.shadow_tex));
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_shadow_map") {
+                    gl.uniform_1_i32(Some(&loc), 0);
+                }
+                bind_optional_tex(
+                    gl,
+                    gpu.ground_prog,
+                    glow::TEXTURE1,
+                    1,
+                    "u_albedo_tex",
+                    "u_has_albedo_tex",
+                    gpu.textures.get("builtin/grass/albedo").copied(),
+                );
+                bind_optional_tex(
+                    gl,
+                    gpu.ground_prog,
+                    glow::TEXTURE2,
+                    2,
+                    "u_normal_tex",
+                    "u_has_normal_tex",
+                    gpu.textures.get("builtin/grass/normal").copied(),
+                );
+                bind_optional_tex(
+                    gl,
+                    gpu.ground_prog,
+                    glow::TEXTURE3,
+                    3,
+                    "u_roughness_tex",
+                    "u_has_roughness_tex",
+                    gpu.textures.get("builtin/grass/roughness").copied(),
+                );
+                gl.bind_vertex_array(Some(gpu.ground_vao));
+                gl.draw_elements(glow::TRIANGLES, 6, glow::UNSIGNED_INT, 0);
+                gl.disable(glow::POLYGON_OFFSET_FILL);
+            }
+
             gl.use_program(Some(gpu.scene_prog));
             set_uniform_mat4(gl, gpu.scene_prog, "u_vp", &vp);
             set_uniform_mat4(gl, gpu.scene_prog, "u_light_vp", &light_vp);
@@ -1049,6 +1153,9 @@ impl GlRenderer {
                 }
                 set_uniform_mat4(gl, gpu.ssao_prog, "u_vp", &vp);
                 set_uniform_mat4(gl, gpu.ssao_prog, "u_inv_vp", &inv_vp);
+                if let Some(loc) = gl.get_uniform_location(gpu.ssao_prog, "u_cam_pos") {
+                    gl.uniform_3_f32(Some(&loc), cam_pos.x, cam_pos.y, cam_pos.z);
+                }
                 if let Some(loc) = gl.get_uniform_location(gpu.ssao_prog, "u_radius_m") {
                     gl.uniform_1_f32(Some(&loc), 0.55);
                 }
@@ -1122,6 +1229,29 @@ impl GlRenderer {
 
         self.gpu = Some(gpu);
         Ok(())
+    }
+}
+
+unsafe fn bind_optional_tex(
+    gl: &glow::Context,
+    prog: glow::Program,
+    unit: u32,
+    unit_idx: i32,
+    sampler_name: &str,
+    flag_name: &str,
+    handle: Option<glow::Texture>,
+) {
+    if let Some(tex) = handle {
+        gl.active_texture(unit);
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        if let Some(loc) = gl.get_uniform_location(prog, sampler_name) {
+            gl.uniform_1_i32(Some(&loc), unit_idx);
+        }
+        if let Some(loc) = gl.get_uniform_location(prog, flag_name) {
+            gl.uniform_1_i32(Some(&loc), 1);
+        }
+    } else if let Some(loc) = gl.get_uniform_location(prog, flag_name) {
+        gl.uniform_1_i32(Some(&loc), 0);
     }
 }
 
@@ -1239,7 +1369,7 @@ fn compute_light_vp(min: [f32; 3], max: [f32; 3], sun_dir: Vec3) -> Mat4 {
         Vec3::Z
     };
     let light_view = Mat4::look_at_rh(eye, center, up);
-    let r = radius * 1.15;
+    let r = radius * 1.45;
     let light_proj = Mat4::orthographic_rh_gl(-r, r, -r, r, 0.2, radius * 5.5);
     light_proj * light_view
 }

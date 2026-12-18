@@ -135,3 +135,38 @@ def test_offscreen_styles_ssao_roof_hide_and_selection_highlight() -> None:
     session.set_selected_entities([front_wall_id])
     selected = _render_or_skip(session, width, height)
     assert _pixel_diff_count(unselected, selected) > 150
+
+
+@pytest.mark.skipif(
+    not native_3d.is_native_3d_available(), reason="compiled _native_3d extension unavailable"
+)
+def test_offscreen_ground_plane_toggle_and_grass_appearance() -> None:
+    """Verify ground_plane_enabled toggles GL rendering and shows varied green lawn."""
+    width, height = 240, 180
+    session, _scene = _load_session(DEMO_HOUSES[0])
+    assert session.ground_plane_enabled() is True
+
+    session.set_render_style("textured")
+    with_ground = _render_or_skip(session, width, height)
+
+    # Bottom corner pixels should show green-dominant varied grass lawn
+    corner_greens: list[tuple[int, int, int]] = []
+    for y in range(height - 20, height - 4):
+        for x in range(4, 36):
+            idx = (y * width + x) * 4
+            r, g, b = with_ground[idx], with_ground[idx + 1], with_ground[idx + 2]
+            corner_greens.append((r, g, b))
+    green_dom = sum(1 for r, g, b in corner_greens if g > r and g > b)
+    assert green_dom > len(corner_greens) * 0.8
+    assert len(set(corner_greens)) > 15
+
+    session.set_ground_plane_enabled(False)
+    assert session.ground_plane_enabled() is False
+    without_ground = _render_or_skip(session, width, height)
+    assert _pixel_diff_count(with_ground, without_ground, threshold=10) > 1500
+
+    session.set_render_style("clay")
+    clay_no_ground = _render_or_skip(session, width, height)
+    session.set_ground_plane_enabled(True)
+    clay_with_ground = _render_or_skip(session, width, height)
+    assert _pixel_diff_count(clay_no_ground, clay_with_ground, threshold=4) > 500

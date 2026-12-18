@@ -464,6 +464,27 @@ pub fn concrete_material() -> MaterialDef {
     )
 }
 
+/// Residential lawn grass PBR material backed by `builtin/grass/*` maps.
+pub fn grass_material() -> MaterialDef {
+    with_builtin_pbr(
+        MaterialDef {
+            name: "Grass".to_string(),
+            base_color: [0.31, 0.43, 0.22, 1.0],
+            roughness: 0.88,
+            metallic: 0.0,
+            style: MaterialStyle::Grass,
+            pattern_scale: 2.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+            albedo_texture: None,
+            ..MaterialDef::default()
+        },
+        "grass",
+        2.0,
+        false,
+    )
+}
+
 /// Trim, casing, and painted baseboard material.
 pub fn trim_material() -> MaterialDef {
     MaterialDef {

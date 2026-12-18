@@ -193,6 +193,18 @@ impl NativeSceneSession {
         }
         let filter = self.renderer.active_pick_filter();
         let rt_scene = RtScene::new(built, textures, filter);
+        let sky_cfg = SkyConfig {
+            sun: SunConfig::TimeOfDay {
+                north_angle_deg: self.state.sun.north_angle_deg,
+                hour: self.renderer.time_of_day_hour,
+            },
+            ground_albedo: if self.renderer.ground_plane_enabled {
+                [0.09, 0.15, 0.05]
+            } else {
+                SkyConfig::default().ground_albedo
+            },
+            ..SkyConfig::default()
+        };
         let config = RenderConfig {
             width,
             height,
@@ -201,14 +213,9 @@ impl NativeSceneSession {
             tile_size,
             tone_mapper: parsed_mapper,
             exposure_ev,
+            ground_plane: self.renderer.ground_plane_enabled,
             seed,
-            sky: SkyConfig {
-                sun: SunConfig::TimeOfDay {
-                    north_angle_deg: self.state.sun.north_angle_deg,
-                    hour: self.renderer.time_of_day_hour,
-                },
-                ..SkyConfig::default()
-            },
+            sky: sky_cfg,
             ..RenderConfig::default()
         };
         Ok((rt_scene, config))
@@ -454,6 +461,14 @@ impl NativeSceneSession {
 
     fn ssao_enabled(&self) -> bool {
         self.renderer.ssao_enabled
+    }
+
+    fn set_ground_plane_enabled(&mut self, enabled: bool) {
+        self.renderer.ground_plane_enabled = enabled;
+    }
+
+    fn ground_plane_enabled(&self) -> bool {
+        self.renderer.ground_plane_enabled
     }
 
     fn render_offscreen_rgba<'py>(

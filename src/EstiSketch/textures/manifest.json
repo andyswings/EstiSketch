@@ -158,6 +158,19 @@
       "generator": "MaterialCraft 0.5.0",
       "license": "Generated via MaterialCraft 0.5.0 SBS library",
       "description": "Soft cut-pile residential carpet with fine tufted micro-relief."
+    },
+    {
+      "id": "grass",
+      "name": "Residential Lawn Grass",
+      "category": "Landscape & Exterior",
+      "tile_scale_m": 2.0,
+      "tintable": false,
+      "albedo": "grass/albedo.png",
+      "normal": "grass/normal.png",
+      "roughness": "grass/roughness.png",
+      "generator": "EstiSketch Procedural NumPy Pipeline",
+      "license": "Procedurally generated for EstiSketch (repository license)",
+      "description": "Seamless natural olive-meadow lawn turf with organic blade micro-relief."
     }
   ]
 }
