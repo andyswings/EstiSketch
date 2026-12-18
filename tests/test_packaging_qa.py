@@ -107,8 +107,13 @@ def test_verify_appimage_resolves_relative_path(
             (sq / "examples" / "demo_houses" / "plan.esk").write_bytes(b"esk")
             (sq / "AppRun").write_text(
                 "#!/bin/bash\nexport FONTCONFIG_FILE=/etc/fonts/fonts.conf\n"
-                "export FONTCONFIG_PATH=/etc/fonts\n",
+                "export FONTCONFIG_PATH=/etc/fonts\n"
+                "export XKB_CONFIG_ROOT=/usr/share/X11/xkb\n",
                 encoding="utf-8",
+            )
+            (sq / "usr" / "share" / "X11" / "xkb" / "rules").mkdir(parents=True)
+            (sq / "usr" / "share" / "X11" / "xkb" / "rules" / "evdev").write_text(
+                "", encoding="utf-8"
             )
             (sq / "_internal").mkdir()
             for lib in ("libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1"):
@@ -750,7 +755,8 @@ def test_check_apprun_fontconfig_and_stderr_check(
 
     apprun.write_text(
         "#!/bin/bash\nexport FONTCONFIG_FILE=/etc/fonts/fonts.conf\n"
-        "export FONTCONFIG_PATH=/etc/fonts\n",
+        "export FONTCONFIG_PATH=/etc/fonts\n"
+        "export XKB_CONFIG_ROOT=/usr/share/X11/xkb\n",
         encoding="utf-8",
     )
     assert qa.check_apprun_fontconfig(tmp_path) == []
@@ -781,6 +787,10 @@ def test_check_apprun_fontconfig_and_stderr_check(
         (sq / "Resources" / "welcome_banner.jpeg").write_bytes(b"jpg")
         (sq / "examples" / "demo_houses" / "plan.esk").write_bytes(b"esk")
         (sq / "AppRun").write_text(apprun.read_text(encoding="utf-8"), encoding="utf-8")
+        (sq / "usr" / "share" / "X11" / "xkb" / "rules").mkdir(parents=True)
+        (sq / "usr" / "share" / "X11" / "xkb" / "rules" / "evdev").write_text(
+            "", encoding="utf-8"
+        )
         (sq / "_internal").mkdir()
         for lib in ("libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1"):
             (sq / "_internal" / lib).write_bytes(b"so")
@@ -789,6 +799,147 @@ def test_check_apprun_fontconfig_and_stderr_check(
     monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
     errors = qa.verify_appimage_artifact(fake_appimage, "1.0.3")
     assert any("Fontconfig error" in err for err in errors)
+
+
+def test_check_apprun_xkb_and_stderr_check(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AppRun must configure XKB_CONFIG_ROOT, bundle rules/evdev, and preserve overrides."""
+    qa = _load_qa_module()
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    assert any("missing AppRun" in err for err in qa.check_apprun_xkb(empty_dir))
+
+    sq_bad = tmp_path / "sq_bad"
+    sq_bad.mkdir()
+    (sq_bad / "AppRun").write_text("#!/bin/bash\nexec estisketch\n", encoding="utf-8")
+    missing_xkb = qa.check_apprun_xkb(sq_bad)
+    assert any("XKB_CONFIG_ROOT" in err for err in missing_xkb)
+    assert any("usr/share/X11/xkb/rules/evdev" in err for err in missing_xkb)
+
+    rules_dir = sq_bad / "usr" / "share" / "X11" / "xkb" / "rules"
+    rules_dir.mkdir(parents=True)
+    evdev_link = rules_dir / "evdev"
+    evdev_link.symlink_to(tmp_path / "nonexistent_evdev")
+    broken_xkb = qa.check_apprun_xkb(sq_bad)
+    assert any("usr/share/X11/xkb/rules/evdev" in err for err in broken_xkb)
+
+    evdev_link.unlink()
+    evdev_link.write_text("", encoding="utf-8")
+    (sq_bad / "AppRun").write_text(
+        "#!/bin/bash\nexport FONTCONFIG_FILE=/etc/fonts/fonts.conf\n"
+        "export FONTCONFIG_PATH=/etc/fonts\n"
+        "export XKB_CONFIG_ROOT=/usr/share/X11/xkb\n",
+        encoding="utf-8",
+    )
+    assert qa.check_apprun_xkb(sq_bad) == []
+
+    fake_appimage = tmp_path / "EstiSketch-1.1.2-x86_64.AppImage"
+    fake_appimage.write_bytes(b"fake")
+
+    def _fake_run_cmd(
+        cmd: list[str],
+        *,
+        cwd: Path = qa.REPO_ROOT,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        if "--version" in cmd:
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout="EstiSketch 1.1.2\n",
+                stderr=(
+                    "xkbcommon: ERROR: [XKB-632] Failed to add any default include path "
+                    "(system path: /home/runner/miniconda3/envs/appimage/share/xkeyboard-config-2)\n"
+                ),
+            )
+        sq = cwd / "squashfs-root"
+        (sq / "assets_3d").mkdir(parents=True)
+        (sq / "Resources").mkdir(parents=True)
+        (sq / "examples" / "demo_houses").mkdir(parents=True)
+        (sq / "_native_3d.abi3.so").write_bytes(b"so")
+        (sq / "assets_3d" / "manifest.json").write_text("{}", encoding="utf-8")
+        (sq / "RELEASE_NOTES.md").write_text("# Notes", encoding="utf-8")
+        (sq / "Resources" / "welcome_banner.jpeg").write_bytes(b"jpg")
+        (sq / "examples" / "demo_houses" / "plan.esk").write_bytes(b"esk")
+        (sq / "AppRun").write_text((sq_bad / "AppRun").read_text(encoding="utf-8"), encoding="utf-8")
+        (sq / "usr" / "share" / "X11" / "xkb" / "rules").mkdir(parents=True)
+        (sq / "usr" / "share" / "X11" / "xkb" / "rules" / "evdev").write_text(
+            "", encoding="utf-8"
+        )
+        (sq / "_internal").mkdir()
+        for lib in ("libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1"):
+            (sq / "_internal" / lib).write_bytes(b"so")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
+    errors = qa.verify_appimage_artifact(fake_appimage, "1.1.2")
+    assert any("xkbcommon error" in err for err in errors)
+
+    for rel_path in (
+        "packaging/build_pyinstaller_appimage.sh",
+        "packaging/AppRun",
+        "packaging/AppRun.fat",
+    ):
+        text = (qa.REPO_ROOT / rel_path).read_text(encoding="utf-8")
+        assert 'if [ -z "${XKB_CONFIG_ROOT:-}" ]; then' in text, (
+            f"{rel_path} must preserve user-supplied XKB_CONFIG_ROOT"
+        )
+        assert "export XKB_CONFIG_ROOT=" in text, f"{rel_path} must export XKB_CONFIG_ROOT"
+
+    # Extract and execute the generated AppRun heredoc from build_pyinstaller_appimage.sh
+    build_sh = (qa.REPO_ROOT / "packaging" / "build_pyinstaller_appimage.sh").read_text(
+        encoding="utf-8"
+    )
+    marker_start = 'cat > "$APPDIR/AppRun" << \'EOF\'\n'
+    marker_end = "\nEOF\n"
+    start_idx = build_sh.index(marker_start) + len(marker_start)
+    end_idx = build_sh.index(marker_end, start_idx)
+    apprun_body = build_sh[start_idx:end_idx] + "\n"
+
+    appdir = tmp_path / "EstiSketch.AppDir"
+    (appdir / "usr" / "share" / "X11" / "xkb" / "rules").mkdir(parents=True)
+    (appdir / "usr" / "share" / "X11" / "xkb" / "rules" / "evdev").write_text(
+        "", encoding="utf-8"
+    )
+    stub_dir = appdir / "usr" / "bin" / "estisketch"
+    stub_dir.mkdir(parents=True)
+    stub_exe = stub_dir / "estisketch"
+    stub_exe.write_text(
+        '#!/bin/bash\nprintf "XKB_CONFIG_ROOT=%s\\n" "${XKB_CONFIG_ROOT:-}"\n',
+        encoding="utf-8",
+    )
+    stub_exe.chmod(0o755)
+    generated_apprun = appdir / "AppRun"
+    generated_apprun.write_text(apprun_body, encoding="utf-8")
+    generated_apprun.chmod(0o755)
+
+    env_override = os.environ.copy()
+    env_override["XKB_CONFIG_ROOT"] = "/custom/xkb/path"
+    res_override = subprocess.run(
+        [str(generated_apprun)],
+        env=env_override,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert res_override.stdout.strip() == "XKB_CONFIG_ROOT=/custom/xkb/path"
+
+    env_unset = os.environ.copy()
+    env_unset.pop("XKB_CONFIG_ROOT", None)
+    res_unset = subprocess.run(
+        [str(generated_apprun)],
+        env=env_unset,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    out_line = res_unset.stdout.strip()
+    assert out_line.startswith("XKB_CONFIG_ROOT=")
+    resolved_xkb = out_line.split("=", 1)[1]
+    assert resolved_xkb
+    assert (Path(resolved_xkb) / "rules" / "evdev").is_file()
 
 
 def test_linux_vm_gtk_renderer_fallback(

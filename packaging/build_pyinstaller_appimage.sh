@@ -98,6 +98,26 @@ if [ -n "$FONTCONFIG_SRC" ]; then
     cp -rL "$FONTCONFIG_SRC/." "$APPDIR/etc/fonts/"
 fi
 
+# Bundle a fallback xkeyboard-config tree (dereferencing symlinks) so conda-built
+# libxkbcommon works even when host XKB data is absent or in a non-standard path.
+XKB_SRC=""
+for _xkb_candidate in \
+    "${CONDA_PREFIX:+$CONDA_PREFIX/share/xkeyboard-config-2}" \
+    "${CONDA_PREFIX:+$CONDA_PREFIX/share/X11/xkb}" \
+    "/usr/share/xkeyboard-config-2" \
+    "/usr/share/X11/xkb"; do
+    if [ -n "$_xkb_candidate" ] && [ -f "$_xkb_candidate/rules/evdev" ]; then
+        XKB_SRC="$_xkb_candidate"
+        break
+    fi
+done
+if [ -z "$XKB_SRC" ]; then
+    echo "ERROR: Could not locate xkeyboard-config rules/evdev to bundle into AppImage" >&2
+    exit 1
+fi
+mkdir -p "$APPDIR/usr/share/X11/xkb"
+cp -rL "$XKB_SRC/." "$APPDIR/usr/share/X11/xkb/"
+
 # Copy desktop file and icon
 cp "$SCRIPT_DIR/estisketch.desktop" "$APPDIR/usr/share/applications/"
 cp "$SCRIPT_DIR/estisketch_128.png" "$APPDIR/usr/share/icons/hicolor/128x128/apps/estisketch.png"
@@ -131,6 +151,18 @@ if [ -z "${FONTCONFIG_PATH:-}" ]; then
         export FONTCONFIG_PATH=/etc/fonts
     elif [ -d "$HERE/etc/fonts" ]; then
         export FONTCONFIG_PATH="$HERE/etc/fonts"
+    fi
+fi
+
+# Conda-built libxkbcommon hardcodes its build-time prefix for xkeyboard-config;
+# point it at the host XKB data (or bundled fallback) when unset.
+if [ -z "${XKB_CONFIG_ROOT:-}" ]; then
+    if [ -f /usr/share/X11/xkb/rules/evdev ]; then
+        export XKB_CONFIG_ROOT=/usr/share/X11/xkb
+    elif [ -f /usr/share/xkeyboard-config-2/rules/evdev ]; then
+        export XKB_CONFIG_ROOT=/usr/share/xkeyboard-config-2
+    elif [ -f "$HERE/usr/share/X11/xkb/rules/evdev" ]; then
+        export XKB_CONFIG_ROOT="$HERE/usr/share/X11/xkb"
     fi
 fi
 
