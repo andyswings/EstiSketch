@@ -8,25 +8,15 @@
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch (Host & Website Hooks)
 
-*Goal: Complete public website, checkout/licensing hooks, and walkthrough videos supporting the $129 one-time `estisketch-pro` commercial add-on.*
+*(No open Stage 2 backlog items — see **Done** below.)*
 
 ## 🏗️ Stage 3 — v1.1 Core Builder Expansion & Native Ray Tracing
 
-*Goal: Expand core 1–4 unit residential modeling, architectural/MEP elements, 3D Asset Library Phases A1–A3*
-
+*(No open Stage 3 backlog items — see **Done** below.)*
 
 ## 🏗️ Stage 4 — v1.2 Core Builder Expansion & Native Ray Tracing
 
-*Goal: Local MCP integration, and the native Rust ray-tracing renderer (`estisketch_3d_rt`)*
-
-### Native Rust Ray Tracing Renderer (`estisketch_3d_rt`)
-
-*Architecture Policy (post-v1.0 / pre-v2.0): Keep `estisketch_3d_gl` (**OpenGL 3.3 interactive viewport**) as the default and permanent fallback for live drafting on older or modest hardware. Keep `blender_bridge` (`estisketch_to_blender.py`, Live Sync, and `.glb` export) fully intact as our versatile stop-gap/escape hatch for users who need advanced offline rendering (Blender Cycles). Introduce `estisketch_3d_rt` strictly as an opt-in, zero-dependency preview renderer for users without Blender installed.*
-
-- **Free-Tier Scope:**
-  - **Foreground / modal execution:** Renders a single active view while the user waits for completion (no non-blocking background render queue).
-  - **Preview-tier output:** Preview-tier resolution (e.g., up to 720p) and standard sample settings.
-  - **Opt-in per render:** Triggered explicitly by the user; never replaces the live OpenGL 3.3 viewport.
+*(No open Stage 4 backlog items — see **Done** below.)*
 
 #### Milestone v1.2.5 — Cross-Platform Packaging & Documentation Polish
 
