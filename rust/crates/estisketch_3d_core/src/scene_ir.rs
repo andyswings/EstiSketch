@@ -311,6 +311,11 @@ pub fn apply_material_override(mat: &mut MaterialDef, ovr: &MaterialOverrideIR) 
             } else if !mat.transparent {
                 mat.transmission = 0.0;
             }
+            // Clear prior baked image texture when switching to a procedural style without one.
+            if ovr.texture_id.is_none() {
+                mat.albedo_texture = None;
+                mat.albedo_texture_is_tinted = false;
+            }
         }
     }
     if let Some(scale) = ovr.pattern_scale {
@@ -326,22 +331,40 @@ pub fn apply_material_override(mat: &mut MaterialDef, ovr: &MaterialOverrideIR) 
     }
 }
 
-/// Apply any matching entry from `fx.material_overrides` onto `mat` (by `sub_part`, `mat.name`, or `"*"`).
-pub fn apply_fixture_material_overrides(fx: &FixtureIR, sub_part: &str, mat: &mut MaterialDef) {
+/// Apply entries from `fx.material_overrides` matching `aliases` (in increasing priority order),
+/// `mat.name`, or `"*"` onto `mat`.
+pub fn apply_fixture_material_overrides_any(
+    fx: &FixtureIR,
+    aliases: &[&str],
+    mat: &mut MaterialDef,
+) {
     if fx.material_overrides.is_empty() {
         return;
     }
+    let mat_name = mat.name.clone();
     if let Some(wild) = fx.material_overrides.get("*") {
         apply_material_override(mat, wild);
     }
+    for alias in aliases {
+        for (key, ovr) in &fx.material_overrides {
+            if key != "*" && key.eq_ignore_ascii_case(alias) {
+                apply_material_override(mat, ovr);
+            }
+        }
+    }
     for (key, ovr) in &fx.material_overrides {
-        if key == "*" {
+        if key == "*" || aliases.iter().any(|alias| key.eq_ignore_ascii_case(alias)) {
             continue;
         }
-        if key.eq_ignore_ascii_case(sub_part) || key.eq_ignore_ascii_case(&mat.name) {
+        if key.eq_ignore_ascii_case(&mat_name) {
             apply_material_override(mat, ovr);
         }
     }
+}
+
+/// Apply any matching entry from `fx.material_overrides` onto `mat` (by `sub_part`, `mat.name`, or `"*"`).
+pub fn apply_fixture_material_overrides(fx: &FixtureIR, sub_part: &str, mat: &mut MaterialDef) {
+    apply_fixture_material_overrides_any(fx, &[sub_part], mat);
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

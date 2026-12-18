@@ -4581,10 +4581,11 @@ class FixturePropertiesWidget(Gtk.Box):
                 slots.append(name)
         if not slots:
             cat = str(spec.get("category") or "")
-            if cat == "kitchen_cabinet" or "cabinet" in str(fx.symbol_type) or "vanity" in str(
-                fx.symbol_type
+            sym_low = str(fx.symbol_type).lower()
+            if cat == "kitchen_cabinet" or any(
+                k in sym_low for k in ("cabinet", "vanity", "pantry")
             ):
-                slots.extend(["Body", "Doors", "Hardware"])
+                slots.extend(["CabinetBody", "Doors", "Hardware"])
             elif cat in ("bathroom_plumbing", "plumbing"):
                 slots.extend(["Body", "Trim", "Hardware"])
             elif cat in ("appliances", "kitchen_appliance"):
@@ -4593,8 +4594,15 @@ class FixturePropertiesWidget(Gtk.Box):
                 slots.extend(["Body", "Shade", "Hardware"])
             else:
                 slots.extend(["Body", "Trim", "Hardware"])
-        if getattr(fx, "has_countertop", False) and "RunCountertop" not in slots:
-            slots.append("RunCountertop")
+        if getattr(fx, "has_countertop", False):
+            sym_low = str(fx.symbol_type).lower()
+            ct_slot = (
+                "CornerCountertop"
+                if "corner" in sym_low and "cabinet" in sym_low
+                else "RunCountertop"
+            )
+            if ct_slot not in slots:
+                slots.append(ct_slot)
         overrides = getattr(fx, "material_overrides", None)
         if isinstance(overrides, dict):
             for k in overrides:
@@ -4910,13 +4918,24 @@ class FixturePropertiesWidget(Gtk.Box):
         prev_has_ct = any(
             bool(getattr(f, "has_countertop", False)) for f in self.current_fixtures
         )
+        ct_changed_combo = _widget is self.ct_mat_combo
         for f in self.current_fixtures:
             f.has_countertop = has_ct
             f.countertop_material = mat
             f.countertop_overhang = oh
             f.countertop_thickness = th
             f.has_backsplash = bs
-        if has_ct != prev_has_ct:
+            if ct_changed_combo:
+                f.countertop_color = None
+                ov = getattr(f, "material_overrides", None)
+                if isinstance(ov, dict):
+                    for k in [
+                        k
+                        for k in list(ov.keys())
+                        if k.lower() in ("runcountertop", "cornercountertop", "countertop")
+                    ]:
+                        del ov[k]
+        if has_ct != prev_has_ct or ct_changed_combo:
             self._block_updates = True
             try:
                 self._rebuild_material_slots()

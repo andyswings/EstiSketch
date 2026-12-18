@@ -31,7 +31,9 @@ Point2D = tuple[float, float]
 Point3D = tuple[float, float, float]
 
 ROOF_MATERIAL_OPTIONS: tuple[str, ...] = ("asphalt_shingle", "metal", "tile", "slate")
-_COUNTERTOP_SUB_PARTS: frozenset[str] = frozenset({"RunCountertop", "Countertop", "Backsplash"})
+_COUNTERTOP_SUB_PARTS: frozenset[str] = frozenset(
+    {"RunCountertop", "CornerCountertop", "Countertop", "Backsplash"}
+)
 _LEFT_WALL_SUB_PARTS: frozenset[str] = frozenset({"LeftFace", "BaseboardLeft"})
 _RIGHT_WALL_SUB_PARTS: frozenset[str] = frozenset({"RightFace", "BaseboardRight"})
 
@@ -1272,6 +1274,8 @@ class Editor3DController:
                     "body",
                     "carcass",
                     "cabinet",
+                    "cabinetbody",
+                    "doors",
                     "frame",
                     "upholstery",
                 ):
@@ -1282,10 +1286,12 @@ class Editor3DController:
             elif hit.sub_part in _COUNTERTOP_SUB_PARTS:
                 fx.countertop_color = _hex_to_rgb(self.brush.countertop_color)
                 ov_dict = getattr(fx, "material_overrides", None)
-                if isinstance(ov_dict, dict) and hit.sub_part in ov_dict:
-                    del ov_dict[hit.sub_part]
+                if isinstance(ov_dict, dict):
+                    ct_keys_lower = {s.lower() for s in _COUNTERTOP_SUB_PARTS}
+                    for k in [k for k in list(ov_dict.keys()) if k.lower() in ct_keys_lower]:
+                        del ov_dict[k]
                 msg = f"Painted countertop: {self.brush.countertop_color}"
-            elif hit.sub_part and hit.sub_part not in ("Body", "Carcass"):
+            elif hit.sub_part and hit.sub_part not in ("Body", "Carcass", "CabinetBody"):
                 rgb = _hex_to_rgb(self.brush.fixture_color)
                 if not isinstance(getattr(fx, "material_overrides", None), dict):
                     fx.material_overrides = {}
@@ -1295,6 +1301,14 @@ class Editor3DController:
                 msg = f"Painted {hit.sub_part}: {self.brush.fixture_color}"
             else:
                 fx.fill_color = _hex_to_rgb(self.brush.fixture_color)
+                ov_dict = getattr(fx, "material_overrides", None)
+                if isinstance(ov_dict, dict):
+                    for k in [
+                        k
+                        for k in list(ov_dict.keys())
+                        if k.lower() in ("body", "carcass", "cabinetbody")
+                    ]:
+                        del ov_dict[k]
                 msg = f"Painted fixture: {self.brush.fixture_color}"
             commit_canvas_mutation(canvas)
             return EditActionResult(
