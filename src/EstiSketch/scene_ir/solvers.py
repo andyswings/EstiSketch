@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Callable, Sequence
 
 from ..geometry.arc_wall import arc_wall_params, normalize_signed_angle
 from ..geometry.beams import point_in_beam
@@ -23,12 +23,14 @@ from ..geometry.room_holes import (
     polygon_area,
     triangulate_polygon,
 )
+from ..geometry.shed_roof import polygon_edge_outward_normals
 from .parsed import (
     INCH_TO_M,
     Line2D,
     ParsedBeam,
     ParsedColumn,
     ParsedFixture,
+    ParsedLevel,
     ParsedProject,
     ParsedRoof,
     ParsedRoofEdge,
@@ -1489,6 +1491,20 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
                 )
             )
 
+    if roof.roof_type == "shed" and eave_defs:
+        gable_infills.extend(
+            _collect_shed_flat_ceiling_infills(
+                roof=roof,
+                project=project,
+                level_by_id=level_by_id,
+                roof_lvl=roof_lvl,
+                outline=outline,
+                eave_defs=eave_defs,
+                existing_infills=gable_infills,
+                wall_top_max_z=_wall_top_max_z,
+            )
+        )
+
     return SolvedRoofGeometry(
         roof_id=roof.identifier,
         level_id=roof.level_id,
@@ -1496,6 +1512,190 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
         facets=facets,
         gable_infills=gable_infills,
     )
+
+
+def _collect_shed_flat_ceiling_infills(
+    roof: ParsedRoof,
+    project: ParsedProject,
+    level_by_id: dict[str, ParsedLevel],
+    roof_lvl: ParsedLevel,
+    outline: list[Point2D],
+    eave_defs: list[_EavePlaneDef],
+    existing_infills: list[SolvedGableInfill],
+    wall_top_max_z: Callable[[ParsedWall], float],
+) -> list[SolvedGableInfill]:
+    """Build siding rake-triangle infills between a shed roof and flat room ceilings."""
+    candidate_rooms: list[ParsedRoom] = []
+    if roof.source_room_id:
+        for room in project.rooms:
+            if room.identifier == roof.source_room_id:
+                if normalize_ceiling_type(room.ceiling_type) == "flat":
+                    candidate_rooms.append(room)
+                break
+    elif len(outline) >= 3:
+        for room in project.rooms:
+            if normalize_ceiling_type(room.ceiling_type) != "flat":
+                continue
+            r_lvl_id = room.level_id or roof_lvl.id
+            if r_lvl_id != roof_lvl.id:
+                continue
+            pts_chk = _clean_polygon_pts(list(room.points), tol=0.25)
+            if len(pts_chk) < 3:
+                continue
+            rcx = sum(p[0] for p in pts_chk) / len(pts_chk)
+            rcy = sum(p[1] for p in pts_chk) / len(pts_chk)
+            if _pt_in_poly_2d(rcx, rcy, outline):
+                candidate_rooms.append(room)
+
+    if not candidate_rooms:
+        return []
+
+    default_siding = ""
+    for pw in project.walls:
+        if pw.symbolic or not pw.exterior_wall:
+            continue
+        fin = (pw.exterior_finish or "").strip()
+        if fin and fin.lower() != "drywall":
+            default_siding = fin
+            break
+    if not default_siding:
+        default_siding = "Vinyl Siding"
+
+    eave_in = eave_defs[0].inward_normal
+    infills: list[SolvedGableInfill] = []
+
+    for room in candidate_rooms:
+        pts = _clean_polygon_pts(list(room.points), tol=0.25)
+        n = len(pts)
+        if n < 3:
+            continue
+        out_normals = polygon_edge_outward_normals(pts)
+        room_lvl = level_by_id.get(room.level_id, roof_lvl)
+        z_base = room_lvl.elevation + room.height
+
+        for i in range(n):
+            nx_out, ny_out = out_normals[i]
+            if abs(nx_out * eave_in[0] + ny_out * eave_in[1]) > 0.5:
+                continue
+            a = pts[i]
+            b = pts[(i + 1) % n]
+            if math.hypot(b[0] - a[0], b[1] - a[1]) <= 1.0:
+                continue
+
+            za = max(ep.elevation_at(a[0], a[1]) for ep in eave_defs)
+            zb = max(ep.elevation_at(b[0], b[1]) for ep in eave_defs)
+            if abs(zb - za) <= 2.0 or max(za, zb) <= z_base + 2.0:
+                continue
+
+            if za < z_base < zb:
+                t = (z_base - za) / (zb - za)
+                a = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+                za = z_base
+            elif zb < z_base < za:
+                t = (z_base - zb) / (za - zb)
+                b = (b[0] + t * (a[0] - b[0]), b[1] + t * (a[1] - b[1]))
+                zb = z_base
+
+            seg_dx = b[0] - a[0]
+            seg_dy = b[1] - a[1]
+            seg_len = math.hypot(seg_dx, seg_dy)
+            if seg_len <= 1.0:
+                continue
+            seg_ux = seg_dx / seg_len
+            seg_uy = seg_dy / seg_len
+
+            dup = False
+            for inf in existing_infills + infills:
+                idx = inf.p_end[0] - inf.p_start[0]
+                idy = inf.p_end[1] - inf.p_start[1]
+                ilen = math.hypot(idx, idy)
+                if ilen <= 1.0:
+                    continue
+                if abs((idx / ilen) * seg_ux + (idy / ilen) * seg_uy) < 0.98:
+                    continue
+                perp = abs((inf.p_start[0] - a[0]) * (-seg_uy) + (inf.p_start[1] - a[1]) * seg_ux)
+                if perp > max(inf.thickness, 6.0) + 2.0:
+                    continue
+                p0 = (inf.p_start[0] - a[0]) * seg_ux + (inf.p_start[1] - a[1]) * seg_uy
+                p1 = (inf.p_end[0] - a[0]) * seg_ux + (inf.p_end[1] - a[1]) * seg_uy
+                overlap = min(seg_len, max(p0, p1)) - max(0.0, min(p0, p1))
+                if overlap >= 0.5 * seg_len:
+                    dup = True
+                    break
+            if dup:
+                continue
+
+            covered = False
+            matched_wall: ParsedWall | None = None
+            for ow in project.walls:
+                if ow.symbolic or ow.is_curved:
+                    continue
+                odx = ow.end[0] - ow.start[0]
+                ody = ow.end[1] - ow.start[1]
+                olen = math.hypot(odx, ody)
+                if olen <= 1.0:
+                    continue
+                if abs((odx / olen) * seg_ux + (ody / olen) * seg_uy) < 0.98:
+                    continue
+                perp = abs((ow.start[0] - a[0]) * (-seg_uy) + (ow.start[1] - a[1]) * seg_ux)
+                if perp > max(ow.width, 6.0) + 2.0:
+                    continue
+                p0 = (ow.start[0] - a[0]) * seg_ux + (ow.start[1] - a[1]) * seg_uy
+                p1 = (ow.end[0] - a[0]) * seg_ux + (ow.end[1] - a[1]) * seg_uy
+                overlap = min(seg_len, max(p0, p1)) - max(0.0, min(p0, p1))
+                if overlap < 0.5 * seg_len:
+                    continue
+                o_base = level_by_id.get(ow.level_id, project.levels[0]).elevation
+                o_top = wall_top_max_z(ow)
+                if o_base <= max(za, zb) + 12.0 and (
+                    abs(ow.height - ow.height_at_end) > 2.0 or o_top > z_base + 2.0
+                ):
+                    covered = True
+                    break
+                if o_top <= z_base + 2.0 and matched_wall is None:
+                    matched_wall = ow
+            if covered:
+                continue
+
+            p_peak = a if za >= zb else b
+            z_peak = max(za, zb)
+            p_start, p_end = a, b
+            # Orient edge so +n in mesher.rs (after Y-flip) extrudes inward toward the room.
+            in_x, in_y = -nx_out, -ny_out
+            if seg_uy * in_x - seg_ux * in_y < 0.0:
+                p_start, p_end = b, a
+
+            ext_fin = default_siding
+            thickness = 6.0
+            wall_id = ""
+            if matched_wall is not None:
+                thickness = matched_wall.width
+                wall_id = matched_wall.identifier
+                for cand in (
+                    matched_wall.exterior_finish,
+                    matched_wall.right_finish,
+                    matched_wall.left_finish,
+                ):
+                    c_clean = (cand or "").strip()
+                    if c_clean and c_clean.lower() != "drywall":
+                        ext_fin = c_clean
+                        break
+
+            infills.append(
+                SolvedGableInfill(
+                    p_start=p_start,
+                    p_end=p_end,
+                    p_peak=p_peak,
+                    z_base=z_base,
+                    z_peak=z_peak,
+                    thickness=thickness,
+                    level_id=room.level_id or roof_lvl.id,
+                    wall_id=wall_id,
+                    exterior_finish=ext_fin,
+                )
+            )
+
+    return infills
 
 
 def _facet_contains_2d(
@@ -1878,6 +2078,37 @@ def _tie_in_shed_roof_facets(
                     best = (t_hit, (a_f, b_f, c_f))
         return best
 
+    def _ray_pullback(origin: Point2D) -> tuple[float, tuple[float, float, float]] | None:
+        if roof.overhang <= 0.5:
+            return None
+        z_shed_o = a_s * origin[0] + b_s * origin[1] + c_s
+        z_other_o = _z_other_top(origin[0], origin[1])
+        if z_other_o is None or z_shed_o > z_other_o + 0.25:
+            return None
+        bx = origin[0] - roof.overhang * ux
+        by = origin[1] - roof.overhang * uy
+        z_shed_b = a_s * bx + b_s * by + c_s
+        z_other_b = _z_other_top(bx, by)
+        if z_other_b is None or z_shed_b <= z_other_b + 0.25:
+            return None
+
+        best: tuple[float, tuple[float, float, float]] | None = None
+        for f_poly, (a_f, b_f, c_f), s_f, _segs in candidate_facets:
+            z_f_o = a_f * origin[0] + b_f * origin[1] + c_f
+            t_hit = (z_shed_o - z_f_o) / (s_f - s_shed)
+            if t_hit >= -0.25 or t_hit < -roof.overhang - 0.5:
+                continue
+            hx = origin[0] + t_hit * ux
+            hy = origin[1] + t_hit * uy
+            if not _facet_contains_2d(hx, hy, f_poly, tol_in=0.5):
+                continue
+            z_shed_h = a_s * hx + b_s * hy + c_s
+            z_top = _z_other_top(hx, hy)
+            if z_top is not None and abs(z_top - z_shed_h) <= 0.75:
+                if best is None or abs(t_hit) < abs(best[0]):
+                    best = (t_hit, (a_f, b_f, c_f))
+        return best
+
     # Pre-collect 2D points whose projection along -u onto upslope edges creates clean kinks.
     crit_points: list[Point2D] = []
     all_cand_segs: list[Line2D] = []
@@ -1901,9 +2132,12 @@ def _tie_in_shed_roof_facets(
     for f_poly, _ in other_planes:
         crit_points.extend(f_poly)
 
-    new_poly: list[Point2D] = []
-    extended = False
     n_verts = len(poly_2d)
+    edge_outputs: list[list[Point2D] | None] = [None] * n_verts
+    pulled_corners: set[int] = set()
+    modified = False
+    max_proj_r = max(0.0, float(roof.overhang)) + 1e-3
+
     for i in range(n_verts):
         pa = poly_2d[i]
         pb = poly_2d[(i + 1) % n_verts]
@@ -1911,12 +2145,10 @@ def _tie_in_shed_roof_facets(
         edy = pb[1] - pa[1]
         elen = math.hypot(edx, edy)
         if elen <= 1e-6:
-            new_poly.append(pa)
             continue
         # poly_2d is CCW, so outward edge normal is (edy / elen, -edx / elen).
         out_dot = (edy * ux - edx * uy) / elen
         if out_dot <= 0.25:
-            new_poly.append(pa)
             continue
 
         crit_s: list[float] = [0.0, 1.0]
@@ -1924,7 +2156,7 @@ def _tie_in_shed_roof_facets(
             proj = _line_intersect_2d(pa, pb, cpt, (cpt[0] + ux, cpt[1] + uy))
             if proj is not None:
                 _, _, s_ab, r_u = proj
-                if r_u <= 1e-3 and 0.0 < s_ab < 1.0:
+                if r_u <= max_proj_r and 0.0 < s_ab < 1.0:
                     crit_s.append(s_ab)
         crit_s.sort()
         uniq_s: list[float] = []
@@ -1934,35 +2166,73 @@ def _tie_in_shed_roof_facets(
         if uniq_s[-1] < 1.0:
             uniq_s[-1] = 1.0
 
-        new_poly.append(pa)
-        for k in range(len(uniq_s) - 1):
+        segs_pts: list[Point2D] = []
+        n_segs = len(uniq_s) - 1
+        for k in range(n_segs):
             s0, s1 = uniq_s[k], uniq_s[k + 1]
             p0 = (pa[0] + s0 * edx, pa[1] + s0 * edy)
             p1 = (pa[0] + s1 * edx, pa[1] + s1 * edy)
             pm = (0.5 * (p0[0] + p1[0]), 0.5 * (p0[1] + p1[1]))
             hit = _ray_hit(pm)
-            if hit is None:
-                new_poly.append(p0)
-                new_poly.append(p1)
-            else:
+            if hit is not None:
                 _, (a_f, b_f, c_f) = hit
                 s_f = a_f * ux + b_f * uy
                 denom = s_f - s_shed
                 if denom <= 1e-6:
-                    new_poly.append(p0)
-                    new_poly.append(p1)
+                    segs_pts.extend((p0, p1))
                 else:
                     z0_diff = (a_s * p0[0] + b_s * p0[1] + c_s) - (a_f * p0[0] + b_f * p0[1] + c_f)
                     z1_diff = (a_s * p1[0] + b_s * p1[1] + c_s) - (a_f * p1[0] + b_f * p1[1] + c_f)
                     t0 = max(0.0, z0_diff / denom)
                     t1 = max(0.0, z1_diff / denom)
-                    new_poly.append((p0[0] + t0 * ux, p0[1] + t0 * uy))
-                    new_poly.append((p1[0] + t1 * ux, p1[1] + t1 * uy))
-                    extended = True
-        new_poly.append(pb)
+                    segs_pts.append((p0[0] + t0 * ux, p0[1] + t0 * uy))
+                    segs_pts.append((p1[0] + t1 * ux, p1[1] + t1 * uy))
+                    modified = True
+            else:
+                pb_hit = _ray_pullback(pm)
+                if pb_hit is None:
+                    segs_pts.extend((p0, p1))
+                else:
+                    _, (a_f, b_f, c_f) = pb_hit
+                    s_f = a_f * ux + b_f * uy
+                    denom = s_f - s_shed
+                    if denom <= 1e-6:
+                        segs_pts.extend((p0, p1))
+                    else:
+                        z0_shed = a_s * p0[0] + b_s * p0[1] + c_s
+                        z0_other = a_f * p0[0] + b_f * p0[1] + c_f
+                        z1_shed = a_s * p1[0] + b_s * p1[1] + c_s
+                        z1_other = a_f * p1[0] + b_f * p1[1] + c_f
+                        z0_diff = z0_shed - z0_other
+                        z1_diff = z1_shed - z1_other
+                        min_t = -float(roof.overhang) - 0.5
+                        t0 = max(min_t, min(0.0, z0_diff / denom))
+                        t1 = max(min_t, min(0.0, z1_diff / denom))
+                        segs_pts.append((p0[0] + t0 * ux, p0[1] + t0 * uy))
+                        segs_pts.append((p1[0] + t1 * ux, p1[1] + t1 * uy))
+                        if k == 0 and t0 < -1e-4:
+                            pulled_corners.add(i)
+                        if k == n_segs - 1 and t1 < -1e-4:
+                            pulled_corners.add((i + 1) % n_verts)
+                        modified = True
+        edge_outputs[i] = segs_pts
 
-    if not extended:
+    if not modified:
         return solved
+
+    new_poly: list[Point2D] = []
+    for i in range(n_verts):
+        out_seg = edge_outputs[i]
+        if out_seg is None:
+            if i not in pulled_corners:
+                new_poly.append(poly_2d[i])
+        else:
+            if i not in pulled_corners:
+                new_poly.append(poly_2d[i])
+            new_poly.extend(out_seg)
+            next_idx = (i + 1) % n_verts
+            if next_idx not in pulled_corners:
+                new_poly.append(poly_2d[next_idx])
 
     simplified = _simplify_collinear_polygon_2d(new_poly)
     if len(simplified) < 3 or abs(_polygon_signed_area_2d(simplified)) <= 1.0:

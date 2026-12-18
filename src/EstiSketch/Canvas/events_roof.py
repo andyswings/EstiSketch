@@ -14,6 +14,7 @@ from ..geometry.shed_roof import (
     clean_footprint_polygon,
     compute_shed_roof_geometry,
     detect_abutting_footprint_edges,
+    detect_blocking_footprint_edges,
 )
 from ..roof_components import Roof, RoofEdge, RoofLine
 
@@ -296,6 +297,68 @@ class CanvasRoofEventsMixin:
                         abutting.add(wid)
                     break
         return abutting
+
+    def _get_level_elevation(self, level_id: str) -> float:
+        """Return base elevation (inches) for ``level_id``, or ``0.0``."""
+        if not level_id:
+            return 0.0
+        for lvl in getattr(self, "levels", []):
+            if getattr(lvl, "id", "") == level_id:
+                return float(getattr(lvl, "elevation", 0.0) or 0.0)
+        return 0.0
+
+    def _detect_shed_blocking_edges(
+        self,
+        footprint: list[tuple[float, float]],
+        eave_idx: int,
+        z_eave: float,
+        pitch_rise: float,
+        pitch_run: float,
+        overhang: float,
+        exclude_roof: Optional[Roof] = None,
+    ) -> set[int]:
+        """Return footprint edge indices blocked by a wall or gable infill above the shed plane."""
+        gable_peak_by_wid: dict[str, float] = {}
+        for other in getattr(self, "roofs", []):
+            if other is exclude_roof:
+                continue
+            r_run = float(getattr(other, "pitch_run", 12.0) or 12.0)
+            r_slope = float(getattr(other, "pitch_rise", 0.0) or 0.0) / r_run
+            factor = 1.0 if getattr(other, "roof_type", "") == "shed" else 0.5
+            for edge in getattr(other, "edges", []) or []:
+                if getattr(edge, "edge_type", "") != "gable":
+                    continue
+                wid = getattr(edge, "wall_identifier", "") or ""
+                if not wid:
+                    continue
+                w = self.get_wall_by_identifier(wid)
+                if w is None:
+                    continue
+                w_len = math.hypot(
+                    float(w.end[0]) - float(w.start[0]),
+                    float(w.end[1]) - float(w.start[1]),
+                )
+                w_top = max(self.get_wall_top_elevations(w))
+                peak_z = w_top + factor * w_len * r_slope
+                if peak_z > gable_peak_by_wid.get(wid, -1e9):
+                    gable_peak_by_wid[wid] = peak_z
+
+        def _wall_top_with_gable(wall: object) -> float:
+            w_top = max(self.get_wall_top_elevations(wall))
+            wid = getattr(wall, "identifier", "") or ""
+            return max(w_top, gable_peak_by_wid.get(wid, -1e9))
+
+        return detect_blocking_footprint_edges(
+            footprint,
+            self.get_all_walls(),
+            eave_edge_index=eave_idx,
+            z_eave=z_eave,
+            pitch_rise=pitch_rise,
+            pitch_run=pitch_run,
+            overhang=overhang,
+            wall_base_lookup=self._get_wall_base_elevation,
+            wall_top_lookup=_wall_top_with_gable,
+        )
 
     def _calculate_gable_roof_geometry(self, eave_walls, gable_walls, overhang: float, ratio: float = 0.5):
         """
@@ -937,18 +1000,26 @@ class CanvasRoofEventsMixin:
                 (i for i, item in enumerate(ordered) if item.get("edge_type") == "eave"),
                 0,
             )
-            zero_edges: set[int] = set()
-            for i, item in enumerate(ordered):
-                wid = getattr(item.get("wall"), "identifier", "")
-                if item.get("edge_type") == "tie_in":
-                    zero_edges.add(i)
-                elif item.get("edge_type") != "eave" and wid in abutting_ids:
-                    zero_edges.add(i)
+            p_run = float(pitch_run or 12.0)
+            eave_wall = ordered[eave_idx].get("wall") if ordered else None
+            z_eave = min(self.get_wall_top_elevations(eave_wall)) if eave_wall is not None else 0.0
+            zero_edges = (
+                self._detect_shed_blocking_edges(
+                    footprint_pts,
+                    eave_idx,
+                    z_eave,
+                    float(pitch_rise),
+                    p_run,
+                    float(overhang),
+                )
+                if len(footprint_pts) >= 3
+                else set()
+            )
             geom = compute_shed_roof_geometry(
                 footprint_pts,
                 eave_edge_index=eave_idx,
                 pitch_rise=float(pitch_rise),
-                pitch_run=float(pitch_run or 12.0),
+                pitch_run=p_run,
                 overhang=float(overhang),
                 zero_overhang_edges=zero_edges,
             )
@@ -1152,6 +1223,9 @@ class CanvasRoofEventsMixin:
         roof: Roof,
     ) -> tuple[list[tuple[float, float]], int, set[int], float]:
         """Resolve source polygon, eave index, zero-overhang edges, and effective overhang."""
+        p_rise = float(getattr(roof, "pitch_rise", 3.0) or 3.0)
+        p_run = float(getattr(roof, "pitch_run", 12.0) or 12.0)
+        eff_oh = float(getattr(roof, "overhang", 12.0) or 0.0)
         src_room_id = getattr(roof, "source_room_id", "") or ""
         if src_room_id:
             room = next(
@@ -1162,14 +1236,23 @@ class CanvasRoofEventsMixin:
                 pts = clean_footprint_polygon(getattr(room, "points", []) or [])
                 if len(pts) >= 3:
                     room_lvl = self._resolve_level_id_for_obj(room)
-                    abutting = detect_abutting_footprint_edges(
-                        pts,
-                        self.get_all_walls(),
-                        level_id=room_lvl,
-                        wall_level_lookup=self._resolve_level_id_for_obj,
+                    lvl_elev = self._get_level_elevation(room_lvl)
+                    raw_eh = getattr(roof, "eave_height", None)
+                    eh = float(raw_eh) if raw_eh is not None else float(
+                        getattr(room, "height", 96.0) or 96.0
                     )
+                    z_eave = lvl_elev + eh
                     eave_idx = int(getattr(roof, "shed_eave_edge_index", 0) or 0) % len(pts)
-                    return pts, eave_idx, (abutting - {eave_idx}), float(roof.overhang)
+                    zero_edges = self._detect_shed_blocking_edges(
+                        pts,
+                        eave_idx,
+                        z_eave,
+                        p_rise,
+                        p_run,
+                        eff_oh,
+                        exclude_roof=roof,
+                    )
+                    return pts, eave_idx, zero_edges, eff_oh
 
         if getattr(roof, "edges", None):
             from .complex_roof import order_walls_into_loop
@@ -1186,20 +1269,32 @@ class CanvasRoofEventsMixin:
             ordered = order_walls_into_loop(all_walls, markings)
             if len(ordered) >= 3:
                 pts = [item["start"] for item in ordered]
-                abutting_ids = self._find_abutting_taller_wall_ids(all_walls)
                 raw_eave = next(
                     (i for i, item in enumerate(ordered) if item.get("edge_type") == "eave"),
                     int(getattr(roof, "shed_eave_edge_index", 0) or 0),
                 )
                 eave_idx = raw_eave % len(pts)
-                zero_edges: set[int] = set()
-                for i, item in enumerate(ordered):
-                    wid = getattr(item.get("wall"), "identifier", "")
-                    if item.get("edge_type") == "tie_in":
-                        zero_edges.add(i)
-                    elif i != eave_idx and wid in abutting_ids:
-                        zero_edges.add(i)
-                return pts, eave_idx, zero_edges, float(roof.overhang)
+                roof_lvl = self._resolve_level_id_for_obj(roof)
+                raw_eh = getattr(roof, "eave_height", None)
+                if raw_eh is not None:
+                    z_eave = self._get_level_elevation(roof_lvl) + float(raw_eh)
+                else:
+                    eave_wall = ordered[eave_idx].get("wall")
+                    z_eave = (
+                        min(self.get_wall_top_elevations(eave_wall))
+                        if eave_wall is not None
+                        else self._get_level_elevation(roof_lvl)
+                    )
+                zero_edges = self._detect_shed_blocking_edges(
+                    pts,
+                    eave_idx,
+                    z_eave,
+                    p_rise,
+                    p_run,
+                    eff_oh,
+                    exclude_roof=roof,
+                )
+                return pts, eave_idx, zero_edges, eff_oh
 
         outline = clean_footprint_polygon(getattr(roof, "outline_points", []) or [])
         if len(outline) >= 3:
@@ -1220,10 +1315,11 @@ class CanvasRoofEventsMixin:
     ) -> Optional[Roof]:
         """Generate a single-pitch shed roof directly from a drawn floor/porch ``room``.
 
-        Works with or without exterior walls around the porch. Edges abutting existing
-        walls receive 0-inch overhang and act as tie-ins; freestanding edges receive the
-        configured overhang. For open porches (0-2 abutting walls), sets the room's
-        ``ceiling_type`` to ``"none"`` so no flat ceiling hovers above the porch slab.
+        Works with or without exterior walls around the porch. Edges blocked by taller
+        or abutting upper walls receive 0-inch overhang; unobstructed edges (including
+        freestanding upper edges) receive the configured overhang. For open porches
+        (0-2 abutting walls), sets ``ceiling_type`` to ``"none"`` so no flat ceiling
+        hovers above the porch slab.
         """
         if room is None:
             return None
@@ -1250,20 +1346,29 @@ class CanvasRoofEventsMixin:
         else:
             eave_idx = int(eave_edge_index) % len(clean_pts)
 
-        zero_edges = abutting - {eave_idx}
-        geom = compute_shed_roof_geometry(
-            clean_pts,
-            eave_edge_index=eave_idx,
-            pitch_rise=float(pitch_rise),
-            pitch_run=float(pitch_run or 12.0),
-            overhang=float(overhang),
-            zero_overhang_edges=zero_edges,
-        )
-
         if eave_height is not None:
             resolved_eave_h = float(eave_height)
         else:
             resolved_eave_h = float(getattr(room, "height", 96.0) or 96.0)
+
+        p_run = float(pitch_run or 12.0)
+        z_eave = self._get_level_elevation(room_lvl) + resolved_eave_h
+        zero_edges = self._detect_shed_blocking_edges(
+            clean_pts,
+            eave_idx,
+            z_eave,
+            float(pitch_rise),
+            p_run,
+            float(overhang),
+        )
+        geom = compute_shed_roof_geometry(
+            clean_pts,
+            eave_edge_index=eave_idx,
+            pitch_rise=float(pitch_rise),
+            pitch_run=p_run,
+            overhang=float(overhang),
+            zero_overhang_edges=zero_edges,
+        )
 
         # Open porches should not emit a flat drywall ceiling slab underneath the shed roof.
         cur_ceil = (getattr(room, "ceiling_type", "flat") or "flat").strip().lower()

@@ -21,6 +21,7 @@ from EstiSketch.geometry.shed_roof import (  # noqa: E402
     compute_shed_roof_geometry,
     compute_shed_slope_arrow,
     detect_abutting_footprint_edges,
+    detect_blocking_footprint_edges,
 )
 from EstiSketch.project_io import open_project, save_project  # noqa: E402
 from EstiSketch.roof_components import Roof  # noqa: E402
@@ -33,8 +34,10 @@ from EstiSketch.scene_ir.parsed import (  # noqa: E402
     ParsedProject,
     ParsedRoof,
     ParsedRoofEdge,
+    ParsedRoom,
     ParsedWall,
     parse_estisketch_canvas,
+    parse_estisketch_xml,
 )
 from EstiSketch.scene_ir.solvers import (  # noqa: E402
     solve_project_roofs_3d,
@@ -139,7 +142,8 @@ def test_shed_roof_from_porch_floor_3d_rotation_and_resize() -> None:
     assert len(roof.tie_in_lines) == 1
     assert len(roof.rake_lines) == 2
 
-    # 3D SceneIR: single sloped facet rising from low south eave (88") to north house wall (~115")
+    # 3D SceneIR: single sloped facet rising from low south eave (88") past unobstructed
+    # 108" house wall (overhangs 12" north to y=-12, where rise = 120/12 * 3 = 30" -> 118")
     scene = build_scene_ir_from_canvas(canvas)
     assert len(scene.roofs) == 1
     roof_ir = scene.roofs[0]
@@ -147,11 +151,10 @@ def test_shed_roof_from_porch_floor_3d_rotation_and_resize() -> None:
     assert len(roof_ir.facets) == 1
     facet_verts = roof_ir.facets[0].vertices_m
     z_by_y = [(v[1], v[2]) for v in facet_verts]
-    # Check low eave elevation (~88" = 2.2352m) vs high edge (rise = 108/12 * 3 = 27" -> ~115")
     low_z_m = min(z for _, z in z_by_y)
     high_z_m = max(z for _, z in z_by_y)
     assert low_z_m == pytest.approx(88.0 * INCH_TO_M, abs=1e-3)
-    assert high_z_m == pytest.approx((88.0 + 27.0) * INCH_TO_M, abs=1e-3)
+    assert high_z_m == pytest.approx((88.0 + 30.0) * INCH_TO_M, abs=1e-3)
 
     # Open porch room must not emit a floating flat ceiling slab above its floor
     porch_ir = next(rm for rm in scene.rooms if rm.id == porch.identifier)
@@ -220,7 +223,7 @@ def test_wall_bound_shed_roof_and_xml_roundtrip(tmp_path) -> None:
     assert len(loaded_roof.eave_lines) == 1
     assert len(loaded_roof.tie_in_lines) == 1
     assert len(loaded_roof.roof_planes) == 1
-    expected_area_2d = (144.0 * 132.0) / 144.0
+    expected_area_2d = (144.0 * 144.0) / 144.0
     assert loaded_roof.roof_planes[0]["area_2d_sqft"] == pytest.approx(expected_area_2d)
     assert math.isfinite(loaded_roof.roof_planes[0]["area_3d_sqft"])
 
@@ -521,3 +524,215 @@ def test_shed_roof_meeting_valley_creates_kinked_intersection() -> None:
     for vx, vy, vz in verts:
         d_up = (vx - ex0) * s2 + (vy - ey0) * s2
         assert vz == pytest.approx(96.0 + 0.25 * d_up, abs=1e-3)
+
+
+def test_detect_blocking_footprint_edges_elevation_rules() -> None:
+    """Headless blocking checks distinguish taller/2nd-story walls from non-blocking walls."""
+    porch = [(0.0, 0.0), (144.0, 0.0), (144.0, 96.0), (0.0, 96.0)]
+    # Eave on south edge (idx=2) at z=88" + 12" overhang -> y=0 shed height is 115".
+    base_kw = {
+        "eave_edge_index": 2,
+        "z_eave": 88.0,
+        "pitch_rise": 3.0,
+        "pitch_run": 12.0,
+        "overhang": 12.0,
+    }
+
+    low_north = Wall(start=(0.0, 0.0), end=(144.0, 0.0), width=6.0, height=108.0)
+    assert detect_blocking_footprint_edges(porch, [low_north], **base_kw) == set()
+
+    tall_north = Wall(start=(0.0, 0.0), end=(144.0, 0.0), width=6.0, height=120.0)
+    assert detect_blocking_footprint_edges(porch, [tall_north], **base_kw) == {0}
+
+    # 2nd-story wall starting at z=108" blocks the y=0 shed edge rising to 115".
+    second_story_north = SimpleNamespace(
+        start=(0.0, 0.0),
+        end=(144.0, 0.0),
+        width=6.0,
+        height=96.0,
+        height_at_end=96.0,
+        base_z=108.0,
+        is_curved=False,
+        symbolic=False,
+    )
+    assert detect_blocking_footprint_edges(
+        porch,
+        [second_story_north],
+        wall_base_lookup=lambda w: float(getattr(w, "base_z", 0.0)),
+        wall_top_lookup=lambda w: float(getattr(w, "base_z", 0.0)) + float(w.height),
+        **base_kw,
+    ) == {0}
+
+    # Interior partition wall along y=48" does not match perimeter edges.
+    interior_wall = Wall(start=(0.0, 48.0), end=(144.0, 48.0), width=6.0, height=144.0)
+    assert detect_blocking_footprint_edges(porch, [interior_wall], **base_kw) == set()
+
+
+def test_porch_shed_upper_overhang_clamped_only_by_blocking_wall_or_gable() -> None:
+    _require_gtk_display()
+    canvas = _make_canvas()
+    lid = canvas.active_layer_id
+
+    # Case 1: Taller 120" house wall along y=0 blocks the 115" shed roof -> 0" north overhang.
+    tall_wall = Wall(start=(-24.0, 0.0), end=(192.0, 0.0), width=6.0, height=120.0, layer_id=lid)
+    porch_pts = [(0.0, 0.0), (144.0, 0.0), (144.0, 96.0), (0.0, 96.0)]
+    porch = Room(points=list(porch_pts), height=96.0, layer_id=lid)
+    canvas.wall_sets.append([tall_wall])
+    canvas.rooms.append(porch)
+
+    roof = canvas.generate_shed_roof_from_room(
+        porch, pitch_rise=3.0, overhang=12.0, eave_height=88.0
+    )
+    assert roof is not None
+    assert min(pt[1] for pt in roof.outline_points) == pytest.approx(0.0)
+    scene = build_scene_ir_from_canvas(canvas)
+    high_z_m = max(v[2] for v in scene.roofs[0].facets[0].vertices_m)
+    assert high_z_m == pytest.approx((88.0 + 27.0) * INCH_TO_M, abs=1e-3)
+
+    # Case 2: Porch abutting a gable end wall of an adjacent roof also clamps to 0" overhang.
+    canvas2 = _make_canvas()
+    lid2 = canvas2.active_layer_id
+    w_s = Wall(start=(0.0, 0.0), end=(240.0, 0.0), width=6.0, height=96.0, layer_id=lid2)
+    w_e = Wall(start=(240.0, 0.0), end=(240.0, -240.0), width=6.0, height=96.0, layer_id=lid2)
+    w_n = Wall(start=(240.0, -240.0), end=(0.0, -240.0), width=6.0, height=96.0, layer_id=lid2)
+    w_w = Wall(start=(0.0, -240.0), end=(0.0, 0.0), width=6.0, height=96.0, layer_id=lid2)
+    canvas2.wall_sets.append([w_s, w_e, w_n, w_w])
+    canvas2.mark_walls_as_eave([w_w, w_e])
+    canvas2.mark_walls_as_gable([w_n, w_s])
+    main_roof = canvas2.generate_roof_from_marked_walls(pitch_rise=6, pitch_run=12, overhang=12.0)
+    assert main_roof is not None
+
+    porch2 = Room(
+        points=[(48.0, 0.0), (192.0, 0.0), (192.0, 96.0), (48.0, 96.0)],
+        height=96.0,
+        layer_id=lid2,
+    )
+    canvas2.rooms.append(porch2)
+    porch_roof = canvas2.generate_shed_roof_from_room(
+        porch2, pitch_rise=3.0, overhang=12.0, eave_height=88.0
+    )
+    assert porch_roof is not None
+    # Main gable on w_s peaks at 96 + 0.5*120 = 156", exceeding porch's 115" high edge.
+    assert min(pt[1] for pt in porch_roof.outline_points) == pytest.approx(0.0)
+
+
+def test_shed_roof_flat_ceiling_siding_triangle_infills_and_clipping() -> None:
+    """Flat-ceiling shed rooms get inward-oriented siding rake infills; non-flat ceilings do not."""
+    lvl = ParsedLevel(id="lvl_1", name="Level 1", elevation=0.0, height=96.0)
+    house_wall = ParsedWall(
+        identifier="house_w",
+        set_index=0,
+        wall_index=0,
+        start=(-24.0, 0.0),
+        end=(168.0, 0.0),
+        width=6.0,
+        height=120.0,
+        height_at_end=120.0,
+        exterior_wall=True,
+        level_id="lvl_1",
+        layer_id="lay_1",
+        exterior_finish="Hardie Lap Siding",
+    )
+
+    def _make_porch_proj(ceiling_type: str, eave_height: float) -> ParsedProject:
+        porch = ParsedRoom(
+            identifier="porch_1",
+            name="Porch",
+            points=[(0.0, 0.0), (144.0, 0.0), (144.0, 96.0), (0.0, 96.0)],
+            height=96.0,
+            level_id="lvl_1",
+            ceiling_type=ceiling_type,
+        )
+        shed = ParsedRoof(
+            identifier="roof_porch",
+            level_id="lvl_1",
+            layer_id="lay_1",
+            roof_type="shed",
+            pitch_rise=3.0,
+            pitch_run=12.0,
+            overhang=12.0,
+            material="asphalt_shingle",
+            eave_height=eave_height,
+            eave_lines=[((156.0, 108.0), (-12.0, 108.0))],
+            outline_points=[(-12.0, 0.0), (156.0, 0.0), (156.0, 108.0), (-12.0, 108.0)],
+            source_room_id="porch_1",
+        )
+        return ParsedProject(levels=[lvl], walls=[house_wall], rooms=[porch], roofs=[shed])
+
+    # Flat ceiling with roof above ceiling along the entire rake (eave_height=96")
+    proj_flat = _make_porch_proj("flat", 96.0)
+    solved_flat = solve_roof_3d(proj_flat.roofs[0], proj_flat)
+    assert len(solved_flat.gable_infills) == 2
+    for inf in solved_flat.gable_infills:
+        assert inf.exterior_finish == "Hardie Lap Siding"
+        assert inf.z_base == pytest.approx(96.0)
+        assert inf.z_peak == pytest.approx(96.0 + 27.0, abs=1e-3)
+        assert min(inf.p_start[1], inf.p_end[1]) == pytest.approx(0.0, abs=1e-3)
+        assert max(inf.p_start[1], inf.p_end[1]) == pytest.approx(96.0, abs=1e-3)
+        # Verify mesher +n direction points inward toward room center x=72
+        dx_m = inf.p_end[0] - inf.p_start[0]
+        dy_m = -(inf.p_end[1] - inf.p_start[1])
+        nx_m, ny_m = -dy_m, dx_m
+        mid_x = 0.5 * (inf.p_start[0] + inf.p_end[0])
+        assert nx_m * (72.0 - mid_x) > 0.0
+
+    # Flat ceiling with lower eave (eave_height=88") clips low corner where z_roof == 96 (y=76")
+    proj_clip = _make_porch_proj("flat", 88.0)
+    solved_clip = solve_roof_3d(proj_clip.roofs[0], proj_clip)
+    assert len(solved_clip.gable_infills) == 2
+    for inf in solved_clip.gable_infills:
+        assert inf.z_base == pytest.approx(96.0)
+        assert inf.z_peak == pytest.approx(115.0, abs=1e-3)
+        assert min(inf.p_start[1], inf.p_end[1]) == pytest.approx(0.0, abs=1e-3)
+        assert max(inf.p_start[1], inf.p_end[1]) == pytest.approx(76.0, abs=1e-3)
+
+    # Freestanding fallback without exterior walls uses Vinyl Siding
+    proj_free = _make_porch_proj("flat", 96.0)
+    proj_free.walls = []
+    solved_free = solve_roof_3d(proj_free.roofs[0], proj_free)
+    assert len(solved_free.gable_infills) == 2
+    assert all(inf.exterior_finish == "Vinyl Siding" for inf in solved_free.gable_infills)
+
+    # Non-flat ceilings do not receive triangle siding infills
+    for ctype in ("none", "cathedral", "vaulted"):
+        proj_nf = _make_porch_proj(ctype, 96.0)
+        solved_nf = solve_roof_3d(proj_nf.roofs[0], proj_nf)
+        assert solved_nf.gable_infills == []
+
+
+def test_shed_roof_with_upper_overhang_ties_in_and_pulls_back_overshoot() -> None:
+    """Shed roofs with a 12\" upper overhang extend or pull back cleanly onto main roofs."""
+    # Extending case: upper overhang at x=12 is still above main roof -> extends to x=60
+    oh_extend = _make_shed_roof("roof_ext", -60.0, 12.0, 36.0, 204.0, "west", eave_height=96.0)
+    solved_ext = solve_project_roofs_3d(_make_gable_main_project([oh_extend]))
+    ext_verts = solved_ext[1].facets[0].vertices_3d
+    assert max(v[0] for v in ext_verts) == pytest.approx(60.0, abs=1e-3)
+
+    # Overshoot pullback case: eave_height=82 -> exact tie-in at x=4, 12" overhang reaches x=12
+    oh_pull = _make_shed_roof("roof_pull", -60.0, 12.0, 36.0, 204.0, "west", eave_height=82.0)
+    solved_pull = solve_project_roofs_3d(_make_gable_main_project([oh_pull]))
+    pull_verts = solved_pull[1].facets[0].vertices_3d
+    assert max(v[0] for v in pull_verts) == pytest.approx(4.0, abs=1e-3)
+    for vx, _vy, vz in pull_verts:
+        assert vz == pytest.approx(82.0 + 0.25 * (vx + 60.0), abs=1e-3)
+
+
+def test_parsed_roof_preserves_source_room_id(tmp_path) -> None:
+    _require_gtk_display()
+    canvas = _make_canvas()
+    porch = Room(
+        points=[(0.0, 0.0), (120.0, 0.0), (120.0, 96.0), (0.0, 96.0)],
+        height=96.0,
+        layer_id=canvas.active_layer_id,
+    )
+    canvas.rooms.append(porch)
+    roof = canvas.generate_shed_roof_from_room(porch, pitch_rise=3.0, overhang=12.0)
+    assert roof is not None
+
+    parsed_canvas = parse_estisketch_canvas(canvas)
+    assert parsed_canvas.roofs[0].source_room_id == porch.identifier
+
+    xml_path = tmp_path / "shed_source_room.xml"
+    save_project(canvas, 800, 600, str(xml_path))
+    parsed_xml = parse_estisketch_xml(str(xml_path))
+    assert parsed_xml.roofs[0].source_room_id == porch.identifier

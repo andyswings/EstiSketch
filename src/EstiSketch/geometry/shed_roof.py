@@ -151,6 +151,128 @@ def detect_abutting_footprint_edges(
     return abutting
 
 
+def detect_blocking_footprint_edges(
+    points: Sequence[Point2D],
+    walls: Sequence[object],
+    eave_edge_index: int,
+    z_eave: float,
+    pitch_rise: float = 3.0,
+    pitch_run: float = 12.0,
+    overhang: float = 12.0,
+    wall_base_lookup: Callable[[object], float] | None = None,
+    wall_top_lookup: Callable[[object], float] | None = None,
+) -> set[int]:
+    """Return 0-based edge indices blocked by a wall extending above the shed roof plane.
+
+    Unlike :func:`detect_abutting_footprint_edges`, this function ignores level
+    boundaries and checks 3D wall elevations against the sloped shed plane
+    anchored at ``z_eave`` along the overhung eave edge. Walls that stop at or
+    below the shed roof plane do not block the overhang. All coordinates,
+    widths, overhangs, and elevations are in inches.
+
+    Args:
+        points: Clean closed footprint polygon vertices in inches.
+        walls: Candidate project walls (across all levels) in inches.
+        eave_edge_index: 0-based edge index serving as the low bearing eave.
+        z_eave: Roof bearing elevation along the overhung eave line in inches.
+        pitch_rise: Shed roof rise per ``pitch_run`` in inches.
+        pitch_run: Horizontal pitch run reference in inches.
+        overhang: Nominal roof overhang distance in inches.
+        wall_base_lookup: Optional callable returning a wall's base Z in inches.
+        wall_top_lookup: Optional callable returning a wall's max top Z in inches.
+
+    Returns:
+        Set of 0-based non-eave edge indices blocked by walls rising above the
+        shed roof plane.
+    """
+    n = len(points)
+    blocking: set[int] = set()
+    if n < 3 or not walls:
+        return blocking
+
+    out_normals = polygon_edge_outward_normals(points)
+    eave_idx = int(eave_edge_index) % n
+    eave_nx, eave_ny = out_normals[eave_idx]
+    in_x, in_y = -eave_nx, -eave_ny
+
+    eff_oh = max(0.0, float(overhang))
+    ea = points[eave_idx]
+    eave_oh_x = float(ea[0]) + eave_nx * eff_oh
+    eave_oh_y = float(ea[1]) + eave_ny * eff_oh
+
+    run = float(pitch_run) if pitch_run and pitch_run > 0 else 12.0
+    slope = float(pitch_rise) / run
+    z0_eave = float(z_eave)
+
+    def _roof_z(px: float, py: float) -> float:
+        upslope_d = (px - eave_oh_x) * in_x + (py - eave_oh_y) * in_y
+        return z0_eave + slope * upslope_d
+
+    for i in range(n):
+        if i == eave_idx:
+            continue
+        ax = float(points[i][0])
+        ay = float(points[i][1])
+        bx = float(points[(i + 1) % n][0])
+        by = float(points[(i + 1) % n][1])
+        edx = bx - ax
+        edy = by - ay
+        elen = math.hypot(edx, edy)
+        if elen < 1.0:
+            continue
+        eux = edx / elen
+        euy = edy / elen
+        out_nx, out_ny = out_normals[i]
+
+        for wall in walls:
+            if getattr(wall, "is_curved", False) or getattr(wall, "symbolic", False):
+                continue
+            ws = getattr(wall, "start", None)
+            we = getattr(wall, "end", None)
+            if ws is None or we is None:
+                continue
+            wsx, wsy = float(ws[0]), float(ws[1])
+            wex, wey = float(we[0]), float(we[1])
+            wdx = wex - wsx
+            wdy = wey - wsy
+            wlen = math.hypot(wdx, wdy)
+            if wlen < 1.0:
+                continue
+            if abs((wdx / wlen) * eux + (wdy / wlen) * euy) < 0.96:
+                continue
+
+            p0 = (wsx - ax) * eux + (wsy - ay) * euy
+            p1 = (wex - ax) * eux + (wey - ay) * euy
+            ov0 = max(0.0, min(p0, p1))
+            ov1 = min(elen, max(p0, p1))
+            if ov1 - ov0 < min(12.0, 0.3 * elen):
+                continue
+
+            w_width = float(getattr(wall, "width", 6.0) or 6.0)
+            signed_out = (wsx - ax) * out_nx + (wsy - ay) * out_ny
+            min_out = -(max(w_width, 6.0) * 0.5 + 3.0)
+            max_out = max(max(w_width, 6.0) + 6.0, eff_oh + w_width * 0.5)
+            if signed_out < min_out or signed_out > max_out:
+                continue
+
+            o_base = float(wall_base_lookup(wall)) if wall_base_lookup is not None else 0.0
+            if wall_top_lookup is not None:
+                o_top = float(wall_top_lookup(wall))
+            else:
+                wh0 = float(getattr(wall, "height", 96.0) or 96.0)
+                wh1 = float(getattr(wall, "height_at_end", wh0) or wh0)
+                o_top = max(wh0, wh1)
+
+            z_ov0 = _roof_z(ax + ov0 * eux, ay + ov0 * euy)
+            z_ov1 = _roof_z(ax + ov1 * eux, ay + ov1 * euy)
+            z_low = min(z_ov0, z_ov1)
+            z_high = max(z_ov0, z_ov1)
+            if o_top > z_low + 2.0 and o_base <= z_high + 12.0:
+                blocking.add(i)
+                break
+    return blocking
+
+
 def choose_default_shed_eave_edge(
     points: Sequence[Point2D],
     abutting_indices: set[int],

@@ -154,6 +154,7 @@ class ParsedRoof:
     eave_lines: list[Line2D] = field(default_factory=list)
     tie_in_lines: list[Line2D] = field(default_factory=list)
     outline_points: list[Point2D] = field(default_factory=list)
+    source_room_id: str = ""
 
 
 @dataclass
@@ -893,6 +894,7 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                     eave_lines=_parse_lines(r_el, "EaveLines"),
                     tie_in_lines=_parse_lines(r_el, "TieInLines"),
                     outline_points=outline_pts,
+                    source_room_id=r_el.get("source_room_id", "") or "",
                 )
             )
 
@@ -1473,6 +1475,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 eave_lines=_coerce_lines(getattr(roof, "eave_lines", [])),
                 tie_in_lines=_coerce_lines(getattr(roof, "tie_in_lines", [])),
                 outline_points=outline_pts,
+                source_room_id=_coerce_str(getattr(roof, "source_room_id", "")) or "",
             )
         )
 
