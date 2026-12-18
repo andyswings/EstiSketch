@@ -20,6 +20,10 @@ from EstiSketch.Canvas import canvas_area  # noqa: E402
 from EstiSketch.Canvas.wall_room_renderer import draw_walls  # noqa: E402
 from EstiSketch.Dialogs.properties_dock import WallPropertiesWidget  # noqa: E402
 from EstiSketch.components import Wall  # noqa: E402
+from EstiSketch.geometry.wall_joins import (  # noqa: E402
+    WallJoinSegment,
+    compute_baseboard_polylines,
+)
 from EstiSketch.roof_components import Roof, RoofEdge  # noqa: E402
 from EstiSketch.project_io import save_project, open_project  # noqa: E402
 from EstiSketch.scene_ir.builder import build_scene_ir, diff_scene_ir  # noqa: E402
@@ -243,3 +247,121 @@ def test_gable_infill_and_rim_band_inherit_wall_colors(tmp_path: Path) -> None:
         col is not None and all(abs(a - b) < 1e-4 for a, b in zip(col, crimson))
         for col in colors
     )
+
+
+def test_baseboard_polylines_l_corner_single_side_rectangle_t_and_levels():
+    """Baseboards miter at outside/inside corners, split at T-junctions, and stay level-scoped."""
+    # 1. 90-degree L-corner with baseboards on both sides
+    w1 = WallJoinSegment(
+        wall_id=1, start=(0.0, 100.0), end=(0.0, 0.0), width=6.0, level_id="lvl_1",
+        left_baseboard=True, right_baseboard=True,
+    )
+    w2 = WallJoinSegment(
+        wall_id=2, start=(0.0, 0.0), end=(100.0, 0.0), width=6.0, level_id="lvl_1",
+        left_baseboard=True, right_baseboard=True,
+    )
+    polys = compute_baseboard_polylines([w1, w2], bb_offset=0.5)
+    assert len(polys) == 2
+    assert all(not closed for _pts, closed, _op in polys)
+    vertices = {tuple(round(c, 2) for c in pt) for pts, _c, _o in polys for pt in pts}
+    assert (-3.5, -3.5) in vertices
+    assert (3.5, 3.5) in vertices
+    # Neither polyline should contain any unmitered centerline/overshoot endpoints at (3.5, 0) etc.
+    assert (3.5, 0.0) not in vertices
+    assert (0.0, 3.5) not in vertices
+
+    # 2. 90-degree L-corner where only wall 1 has baseboards -> stops flush at wall 2's faces
+    w2_no_bb = WallJoinSegment(
+        wall_id=2, start=(0.0, 0.0), end=(100.0, 0.0), width=6.0, level_id="lvl_1",
+        left_baseboard=False, right_baseboard=False,
+    )
+    single_polys = compute_baseboard_polylines([w1, w2_no_bb], bb_offset=0.5)
+    assert len(single_polys) == 2
+    single_pts = {tuple(round(c, 2) for c in pt) for pts, _c, _o in single_polys for pt in pts}
+    assert (-3.5, -3.0) in single_pts
+    assert (3.5, 3.0) in single_pts
+
+    # 3. Closed 4-wall rectangle -> 2 closed loops (outer at +-3.5 outside, inner inside)
+    rect = [
+        WallJoinSegment(1, (0.0, 0.0), (100.0, 0.0), 6.0, 1.0, "lvl_1", True, True),
+        WallJoinSegment(2, (100.0, 0.0), (100.0, 80.0), 6.0, 1.0, "lvl_1", True, True),
+        WallJoinSegment(3, (100.0, 80.0), (0.0, 80.0), 6.0, 1.0, "lvl_1", True, True),
+        WallJoinSegment(4, (0.0, 80.0), (0.0, 0.0), 6.0, 1.0, "lvl_1", True, True),
+    ]
+    rect_polys = compute_baseboard_polylines(rect, bb_offset=0.5)
+    assert len(rect_polys) == 2
+    assert all(closed and len(pts) == 4 for pts, closed, _op in rect_polys)
+    bounds = sorted(
+        (min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts))
+        for pts, _c, _o in rect_polys
+    )
+    assert bounds[0] == pytest.approx((-3.5, 103.5, -3.5, 83.5))
+    assert bounds[1] == pytest.approx((3.5, 96.5, 3.5, 76.5))
+
+    # 4. Mid-wall T-junction: host split cleanly around stem, no baseboard running through stem
+    host = WallJoinSegment(10, (0.0, 0.0), (200.0, 0.0), 6.0, 1.0, "lvl_1", True, False)
+    stem = WallJoinSegment(11, (100.0, 0.0), (100.0, 100.0), 6.0, 1.0, "lvl_1", True, True)
+    t_polys = compute_baseboard_polylines([host, stem], bb_offset=0.5)
+    assert len(t_polys) == 2
+    t_pts = {tuple(round(c, 2) for c in pt) for pts, _c, _o in t_polys for pt in pts}
+    assert (96.5, 3.5) in t_pts
+    assert (103.5, 3.5) in t_pts
+    # Host must be cut across stem width [96.5, 103.5] at y=3.5 rather than crossing (100, 3.5)
+    for pts, _c, _o in t_polys:
+        for pa, pb in zip(pts[:-1], pts[1:]):
+            if abs(pa[1] - 3.5) < 1e-3 and abs(pb[1] - 3.5) < 1e-3:
+                assert not (min(pa[0], pb[0]) < 100.0 < max(pa[0], pb[0]))
+
+    # 5. Cross-level isolation: walls on separate levels never join/trim each other
+    w_lvl2 = WallJoinSegment(
+        wall_id=2, start=(0.0, 0.0), end=(100.0, 0.0), width=6.0, level_id="lvl_2",
+        left_baseboard=True, right_baseboard=True,
+    )
+    iso_polys = compute_baseboard_polylines([w1, w_lvl2], bb_offset=0.5)
+    iso_pts = {tuple(round(c, 2) for c in pt) for pts, _c, _o in iso_polys for pt in pts}
+    assert (-3.5, -3.5) not in iso_pts
+    assert (-3.5, 0.0) in iso_pts
+
+
+def test_cairo_draw_walls_miters_baseboard_corner_without_overshoot():
+    """Cairo wall rendering strokes a clean mitered baseboard at outside/inside L-corners."""
+    w1 = Wall((0.0, 40.0), (0.0, 0.0), width=6.0, height=96.0)
+    w2 = Wall((0.0, 0.0), (40.0, 0.0), width=6.0, height=96.0)
+    for w in (w1, w2):
+        w.left_baseboard = True
+        w.right_baseboard = True
+
+    c = _make_canvas()
+    c.wall_sets = [[w1, w2]]
+
+    scale = 10
+    width_px, height_px = 600, 600
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width_px, height_px)
+    cr = cairo.Context(surface)
+    cr.set_source_rgb(1.0, 1.0, 1.0)
+    cr.paint()
+    cr.translate(200.0, 200.0)
+    cr.scale(scale, scale)
+    draw_walls(c, cr, printing=True)
+    surface.flush()
+
+    buf = bytes(surface.get_data())
+    stride = surface.get_stride()
+
+    def _pixel_rgb(ux: float, uy: float) -> tuple[int, int, int]:
+        px = int(round(200.0 + ux * scale))
+        py = int(round(200.0 + uy * scale))
+        off = py * stride + px * 4
+        # Cairo ARGB32 on little-endian stores B, G, R, A.
+        return (buf[off + 2], buf[off + 1], buf[off])
+
+    def _is_brown(rgb: tuple[int, int, int]) -> bool:
+        r, g, b = rgb
+        return r > b + 30 and r > 80
+
+    # Outside miter corner (-3.5, -3.5) and inside miter corner (3.5, 3.5) must be brown.
+    assert _is_brown(_pixel_rgb(-3.5, -3.5))
+    assert _is_brown(_pixel_rgb(3.5, 3.5))
+    # Spots where unmitered straight segments used to overshoot into black/empty corner must stay non-brown.
+    assert not _is_brown(_pixel_rgb(0.0, 3.5))
+    assert not _is_brown(_pixel_rgb(3.5, 0.0))

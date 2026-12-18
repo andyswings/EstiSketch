@@ -9,6 +9,7 @@ from ..geometry.room_summary import format_room_tag_lines, polygon_label_anchor
 from ..geometry.wall_joins import (
     WallJoinSegment,
     collect_wall_corner_joins,
+    compute_baseboard_polylines,
 )
 from .stroke_utils import resolve_stroke_width
 from ..scene_ir import (
@@ -139,6 +140,8 @@ def _stroke_wall_chain(
                     width=float(width_user),
                     opacity=float(opacity),
                     level_id=_resolve_wall_level_id(canvas, wall),
+                    left_baseboard=bool(getattr(wall, "left_baseboard", False)),
+                    right_baseboard=bool(getattr(wall, "right_baseboard", False)),
                 )
             )
 
@@ -192,6 +195,7 @@ def _draw_wall_side_accents(
     is_visible,
     get_opacity,
     bb_line_width: float = 0.7,
+    draw_straight_baseboards: bool = True,
 ):
     """Draw optional per-side finish colors and baseboard trim indicators on straight and curved walls."""
     import math
@@ -276,7 +280,7 @@ def _draw_wall_side_accents(
                 cr.move_to(x1 + nx * off, y1 + ny * off)
                 cr.line_to(x2 + nx * off, y2 + ny * off)
                 cr.stroke()
-            if has_bb:
+            if has_bb and draw_straight_baseboards:
                 off = sign * (half_w + 0.5)
                 cr.set_line_width(bb_line_width)
                 cr.set_source_rgba(0.55, 0.35, 0.18, opacity * 0.85)
@@ -363,7 +367,37 @@ def draw_walls(self, cr, printing=False):
         bb_lw = resolve_stroke_width(self, "walls_outline", 0.7, self.zoom * ppi, factor=0.7)
     for wall_set in self.wall_sets:
         if wall_set:
-            _draw_wall_side_accents(cr, wall_set, is_visible, get_opacity, bb_line_width=bb_lw)
+            _draw_wall_side_accents(
+                cr,
+                wall_set,
+                is_visible,
+                get_opacity,
+                bb_line_width=bb_lw,
+                draw_straight_baseboards=False,
+            )
+
+    bb_polylines = compute_baseboard_polylines(
+        join_segments, bb_offset=0.5, join_tol=0.5, miter_limit=10.0
+    )
+    if bb_polylines:
+        cr.save()
+        try:
+            cr.set_line_width(bb_lw)
+            cr.set_line_join(cairo.LINE_JOIN_MITER)
+            cr.set_line_cap(cairo.LINE_CAP_BUTT)
+            cr.set_miter_limit(10.0)
+            for pts, closed, bb_opacity in bb_polylines:
+                if len(pts) < 2:
+                    continue
+                cr.set_source_rgba(0.55, 0.35, 0.18, bb_opacity * 0.85)
+                cr.move_to(*pts[0])
+                for pt in pts[1:]:
+                    cr.line_to(*pt)
+                if closed:
+                    cr.close_path()
+                cr.stroke()
+        finally:
+            cr.restore()
 
     if not printing and getattr(self, "show_unit_overlay", False):
         unit_colors = _unit_color_map(self)
