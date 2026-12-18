@@ -50,6 +50,7 @@ class BugReportInput:
         steps_to_reproduce: Ordered steps or notes to reproduce the issue.
         include_screenshot: Whether to embed ``screenshot.png`` in the ZIP bundle.
         include_project: Whether to embed ``project.esk`` in the ZIP bundle.
+        crash_log: Optional scrubbed traceback or fault log text.
     """
 
     title: str
@@ -57,6 +58,7 @@ class BugReportInput:
     steps_to_reproduce: str = ""
     include_screenshot: bool = True
     include_project: bool = False
+    crash_log: str = ""
 
 
 def _flatten_wall_sets(canvas: object) -> list[object]:
@@ -324,29 +326,44 @@ def format_bug_report_markdown(
         "## Steps to Reproduce",
         steps,
         "",
-        "## Environment & View State",
-        "| Field | Value |",
-        "| :--- | :--- |",
-        f"| EstiSketch Version | `{app_info.get('version', __version__)}` |",
-        f"| OS / Platform | `{sys_info.get('platform', platform.platform())}` |",
-        f"| Python | `{sys_info.get('python_version', platform.python_version())}` |",
-        f"| Native 3D Engine | `{sys_info.get('native_3d_available', False)}` |",
-        f"| View Mode | `{app_info.get('view_mode', '2d')}` |",
-        f"| Active Tool | `{view_info.get('tool_mode') or 'none'}` |",
-        (
-            f"| Zoom / Pan | `zoom={view_info.get('zoom', 1.0)}, "
-            f"offset=({view_info.get('offset_x', 0.0)}, {view_info.get('offset_y', 0.0)})`"
-        ),
-        (
-            f"| Active Level / Layer | `{view_info.get('active_level_id', '')}` / "
-            f"`{view_info.get('active_layer_id', '')}` |"
-        ),
-        (
-            f"| Undo / Redo Depth | `{view_info.get('undo_depth', 0)}` / "
-            f"`{view_info.get('redo_depth', 0)}` |"
-        ),
-        "",
     ]
+    crash_text = report_input.crash_log.strip()
+    if crash_text:
+        lines.extend(
+            [
+                "## Crash / Traceback Log",
+                "```text",
+                crash_text,
+                "```",
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            "## Environment & View State",
+            "| Field | Value |",
+            "| :--- | :--- |",
+            f"| EstiSketch Version | `{app_info.get('version', __version__)}` |",
+            f"| OS / Platform | `{sys_info.get('platform', platform.platform())}` |",
+            f"| Python | `{sys_info.get('python_version', platform.python_version())}` |",
+            f"| Native 3D Engine | `{sys_info.get('native_3d_available', False)}` |",
+            f"| View Mode | `{app_info.get('view_mode', '2d')}` |",
+            f"| Active Tool | `{view_info.get('tool_mode') or 'none'}` |",
+            (
+                f"| Zoom / Pan | `zoom={view_info.get('zoom', 1.0)}, "
+                f"offset=({view_info.get('offset_x', 0.0)}, {view_info.get('offset_y', 0.0)})`"
+            ),
+            (
+                f"| Active Level / Layer | `{view_info.get('active_level_id', '')}` / "
+                f"`{view_info.get('active_layer_id', '')}` |"
+            ),
+            (
+                f"| Undo / Redo Depth | `{view_info.get('undo_depth', 0)}` / "
+                f"`{view_info.get('redo_depth', 0)}` |"
+            ),
+            "",
+        ]
+    )
 
     if levels:
         lines.extend(
@@ -411,6 +428,8 @@ def format_bug_report_markdown(
             f"- Project (`.esk`) included: `{report_input.include_project}`",
         ]
     )
+    if report_input.crash_log.strip():
+        lines.append("- Crash log included: `True`")
     return "\n".join(lines) + "\n"
 
 
@@ -478,6 +497,8 @@ def write_bug_report_bundle(
             zf.writestr("diagnostics.json", diag_json)
             if report_input.include_screenshot and screenshot_png:
                 zf.writestr("screenshot.png", screenshot_png)
+            if report_input.crash_log.strip():
+                zf.writestr("crash.log", report_input.crash_log)
             if report_input.include_project and canvas is not None:
                 with tempfile.NamedTemporaryFile(
                     prefix="bug_proj_", suffix=".esk", delete=False

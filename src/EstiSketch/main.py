@@ -14,6 +14,7 @@ from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, GObject
 from .version import VIDEO_TUTORIALS_URL, WEBSITE_URL, __version__  # noqa: E402
 from .measurement_utils import UNIT_SYSTEMS, set_unit_system  # noqa: E402
 from .autosave import AutoSaveManager, RecoveryEntry  # noqa: E402
+from .crash_handler import CrashHandler, CrashReport  # noqa: E402
 from .project_io import save_project, open_project
 from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
 from .sh3d_exporter import export_sh3d  # noqa: E402
@@ -39,6 +40,7 @@ from .Dialogs.update_dialog import (  # noqa: E402
 )
 from .Dialogs.sample_projects_dialog import SampleProjectsDialog  # noqa: E402
 from .Dialogs import bug_report_dialog  # noqa: E402
+from .Dialogs import crash_dialog  # noqa: E402
 from .Dialogs import image_export_dialog  # noqa: E402
 from .Dialogs import summary_panel  # noqa: E402
 from .Dialogs import building_units_dialog  # noqa: E402
@@ -171,6 +173,7 @@ class EstimatorApp(Gtk.Application):
         demo_replay_path: Optional[str] = None,
         demo_speed: float = 1.0,
         demo_exit_on_finish: bool = False,
+        pending_crash_report: CrashReport | None = None,
     ) -> None:
         """
         Initialize the application.
@@ -180,6 +183,7 @@ class EstimatorApp(Gtk.Application):
             demo_replay_path: Optional project path for automated promo demo replay mode.
             demo_speed: Playback speed multiplier for demo replay mode.
             demo_exit_on_finish: Whether to exit automatically once demo playback finishes.
+            pending_crash_report: Optional fault report recovered from a previous crash.
         """
         super().__init__(application_id=APP_ID)
         self.config = config_constants
@@ -190,6 +194,8 @@ class EstimatorApp(Gtk.Application):
         self._demo_mode_active: bool = False
         self._demo_controller: object | None = None
         self._suppress_tool_popups: bool = False
+        self._pending_crash_report: CrashReport | None = pending_crash_report
+        self._crash_dialog_open: bool = False
         # Remember where the current project is saved
         self.current_filepath = None
         self._project_display_name: Optional[str] = None
@@ -1220,10 +1226,18 @@ class EstimatorApp(Gtk.Application):
         if self._check_crash_recovery():
             self._schedule_startup_update_check()
             return False
+        self._present_pending_crash_report()
         if bool(getattr(self.config, "SHOW_WELCOME_PANEL", True)):
             self.show_welcome_panel()
         self._schedule_startup_update_check()
         return False
+
+    def _present_pending_crash_report(self) -> None:
+        """Show any recovered native fault report queued before startup."""
+        report = self._pending_crash_report
+        self._pending_crash_report = None
+        if report is not None:
+            self.show_crash_dialog(report)
 
     def _check_crash_recovery(self) -> bool:
         """Check at startup for orphaned auto-save snapshots and prompt recovery."""
@@ -1233,12 +1247,14 @@ class EstimatorApp(Gtk.Application):
         entries = self.autosave_manager.find_recoverable_sessions()
         if not entries or not self.window:
             return False
-        recovery_dialog.show_recovery_dialog(
+        dlg = recovery_dialog.show_recovery_dialog(
             self.window,
             entries,
             on_recover=self._recover_autosave_entry,
             on_discard_all=self.autosave_manager.discard_all_recovery_entries,
         )
+        if self._pending_crash_report is not None:
+            dlg.connect("destroy", lambda *_a: self._present_pending_crash_report())
         return True
 
     def _recover_autosave_entry(self, entry: RecoveryEntry) -> None:
@@ -2608,6 +2624,59 @@ class EstimatorApp(Gtk.Application):
         )
         dlg.present()
 
+    def open_bug_report_for_crash(self, report: CrashReport) -> None:
+        """Open the Bug Reporter dialog pre-filled with details from ``report``."""
+        if not self.window:
+            return
+        win_w = self.window.get_width() or getattr(self.config, "WINDOW_WIDTH", 1024)
+        win_h = self.window.get_height() or getattr(self.config, "WINDOW_HEIGHT", 900)
+        default_desc = (
+            "EstiSketch closed unexpectedly during my previous session.\n\nWhat I was doing:"
+            if report.is_previous_session
+            else "EstiSketch hit an unexpected error.\n\nWhat I was doing:"
+        )
+        dlg = bug_report_dialog.create_bug_report_dialog(
+            self.window,
+            canvas=self.canvas,
+            view_mode=self.view_mode,
+            viewport_3d=self.viewport_3d,
+            config=self.config,
+            current_filepath=str(self.current_filepath or ""),
+            window_size=(int(win_w), int(win_h)),
+            window_title="Report a Crash",
+            initial_title=report.title,
+            initial_description=default_desc,
+            initial_crash_log=report.traceback_text,
+        )
+        dlg.present()
+
+    def show_crash_dialog(self, report: CrashReport) -> None:
+        """Schedule a modal crash prompt dialog on the GTK main thread."""
+        is_demo_fn = getattr(self, "_is_demo_active", None)
+        if callable(is_demo_fn) and is_demo_fn():
+            return
+
+        def _present() -> bool:
+            if self._crash_dialog_open or not self.window:
+                return False
+            self._crash_dialog_open = True
+            dlg = crash_dialog.create_crash_dialog(
+                self.window,
+                report,
+                on_report=self.open_bug_report_for_crash,
+                on_quit=None if report.is_previous_session else self.quit,
+            )
+
+            def _clear_flag(*_args: object) -> bool:
+                self._crash_dialog_open = False
+                return False
+
+            dlg.connect("close-request", _clear_flag)
+            dlg.present()
+            return False
+
+        GLib.idle_add(_present)
+
     def on_browse_examples(self, *_args: object) -> None:
         """Open or focus the searchable Example Projects Gallery dialog."""
         if self._sample_projects_dialog is not None:
@@ -3437,13 +3506,20 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     config_dict = config.load_config()
     settings = SimpleNamespace(**config_dict)
+    crash_mgr = CrashHandler(enable_faulthandler=True)
+    pending_crash = crash_mgr.install()
     app = EstimatorApp(
         settings,
         demo_replay_path=parsed.demo_replay_path,
         demo_speed=parsed.demo_speed,
         demo_exit_on_finish=parsed.demo_exit_on_finish,
+        pending_crash_report=pending_crash,
     )
-    app.run(None)
+    crash_mgr.set_callback(app.show_crash_dialog)
+    try:
+        app.run(None)
+    finally:
+        crash_mgr.uninstall(clean_exit=True)
 
 
 if __name__ == "__main__":
