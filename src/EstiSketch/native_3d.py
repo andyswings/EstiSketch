@@ -12,6 +12,7 @@ import importlib
 import json
 from pathlib import Path
 import struct
+import sys
 from typing import Protocol, cast
 import zlib
 
@@ -455,6 +456,75 @@ def is_native_3d_available() -> bool:
 def native_3d_load_error() -> str | None:
     """Return the import error string if ``_native_3d`` failed to load, else ``None``."""
     return _LOAD_ERROR
+
+
+def is_source_checkout() -> bool:
+    """Return ``True`` when running directly from a source checkout with packaging scripts."""
+    if getattr(sys, "frozen", False):
+        return False
+    try:
+        repo_root = Path(__file__).resolve().parents[2]
+    except IndexError:
+        return False
+    return (repo_root / "packaging" / "build_native_3d.py").is_file()
+
+
+def format_native_3d_unavailable_message(
+    detail: str | None = None,
+    *,
+    source_checkout: bool | None = None,
+) -> tuple[str, str | None]:
+    """Return ``(message, copyable_command)`` explaining why ``_native_3d`` could not load.
+
+    Args:
+        detail: Optional import/load error text from :func:`native_3d_load_error`.
+        source_checkout: Optional override for :func:`is_source_checkout`.
+
+    Returns:
+        Tuple of user-facing explanatory text and an optional shell command to copy.
+    """
+    err = (detail or "").strip()
+    in_checkout = is_source_checkout() if source_checkout is None else bool(source_checkout)
+
+    shared_lib_tokens = (
+        "GLIBC_",
+        "GLIBCXX_",
+        "CXXABI_",
+        "cannot open shared object file",
+        "libpython",
+    )
+    if any(tok in err for tok in shared_lib_tokens):
+        msg = (
+            "The 3D viewport's native engine could not load because a required system "
+            "library is missing or older than the version it was built against (such as "
+            "an older GLIBC on this Linux distribution).\n\n"
+            "2D drafting continues to work normally. On Linux, try the AppImage, Flatpak, "
+            "or Snap package (which bundle compatible runtime libraries), or share the "
+            "error details below when reporting this issue."
+        )
+        cmd: str | None = None
+    elif in_checkout:
+        msg = (
+            "The live 3D viewport uses a compiled Rust engine (_native_3d) that has not "
+            "been built in this source checkout yet. 2D drafting continues to work normally.\n\n"
+            "Run the command below from the repository root to compile the Rust 3D "
+            "extension locally using cargo (requires a Rust toolchain and Python "
+            "development headers) and install it into src/EstiSketch/:"
+        )
+        cmd = "python3 packaging/build_native_3d.py"
+    else:
+        msg = (
+            "The bundled 3D viewport engine (_native_3d) failed to load in this "
+            "installation. 2D drafting continues to work normally.\n\n"
+            "Try reinstalling the latest official package (or the AppImage, Flatpak, or "
+            "Snap build on Linux). If the problem persists, copy the error details below "
+            "when filing a bug report."
+        )
+        cmd = None
+
+    if err:
+        msg = f"{msg}\n\nDetails: {err}"
+    return msg, cmd
 
 
 def native_3d_version() -> str | None:

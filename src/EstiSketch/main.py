@@ -12,7 +12,7 @@ import zipfile
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, GObject
 from .version import VIDEO_TUTORIALS_URL, WEBSITE_URL, __version__  # noqa: E402
-from .measurement_utils import set_unit_system  # noqa: E402
+from .measurement_utils import UNIT_SYSTEMS, set_unit_system  # noqa: E402
 from .autosave import AutoSaveManager, RecoveryEntry  # noqa: E402
 from .project_io import save_project, open_project
 from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
@@ -995,12 +995,28 @@ class EstimatorApp(Gtk.Application):
         self.status_label = Gtk.Label(label="Ready")
         status_box.set_center_widget(self.status_label)
 
+        self._syncing_units_dropdown = False
+        self.units_dropdown = Gtk.DropDown.new_from_strings(
+            ["Units: ft/in", "Units: m", "Units: cm", "Units: mm"]
+        )
+        self.units_dropdown.add_css_class("flat")
+        self.units_dropdown.set_tooltip_text(
+            "Measurement units (also in Settings -> General & Canvas)"
+        )
+        self.units_dropdown.connect("notify::selected", self._on_quick_units_changed)
+        self._sync_units_dropdown()
+
         self.version_label = Gtk.Label(label=f"v{__version__}")
         self.version_label.add_css_class("dim-label")
         self.version_label.set_tooltip_text(f"EstiSketch {__version__}")
-        status_box.set_end_widget(self.version_label)
+
+        status_end_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        status_end_box.append(self.units_dropdown)
+        status_end_box.append(self.version_label)
+        status_box.set_end_widget(status_end_box)
 
         self.canvas.connect("status-update", self.on_status_update)
+        self.canvas.connect("config-changed", lambda _c: self._sync_units_dropdown())
 
     def _finalize_workspace(self, _state: dict[str, object]) -> None:
         """Connect shortcuts, dirty state tracking, close handler, and autosave."""
@@ -1029,6 +1045,39 @@ class EstimatorApp(Gtk.Application):
     def on_status_update(self, canvas: canvas_area.CanvasArea, message: str) -> None:
         """Update the status bar text."""
         self.status_label.set_label(message)
+
+    def _sync_units_dropdown(self) -> None:
+        """Synchronize the status-bar unit switcher with ``self.config.UNITS``."""
+        dropdown = getattr(self, "units_dropdown", None)
+        if dropdown is None:
+            return
+        current = str(getattr(self.config, "UNITS", "feet_inches"))
+        idx = UNIT_SYSTEMS.index(current) if current in UNIT_SYSTEMS else 0
+        self._syncing_units_dropdown = True
+        try:
+            if int(dropdown.get_selected()) != idx:
+                dropdown.set_selected(idx)
+        finally:
+            self._syncing_units_dropdown = False
+
+    def _on_quick_units_changed(
+        self, dropdown: Gtk.DropDown, _pspec: object
+    ) -> None:
+        """Apply a unit-system change selected from the status-bar switcher."""
+        if self._syncing_units_dropdown:
+            return
+        idx = int(dropdown.get_selected())
+        if not (0 <= idx < len(UNIT_SYSTEMS)):
+            return
+        new_unit = UNIT_SYSTEMS[idx]
+        if new_unit == str(getattr(self.config, "UNITS", "feet_inches")):
+            return
+        self.config.UNITS = new_unit
+        set_unit_system(new_unit)
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+        self.canvas.queue_draw()
 
     def on_toolset_changed(self, dropdown: Gtk.DropDown, pspec: GObject.ParamSpec) -> None:
         """
@@ -2195,6 +2244,7 @@ class EstimatorApp(Gtk.Application):
                 self.recent_files = self.recent_files[:max_recent]
                 self.config.RECENT_FILES = self.recent_files
             config.save_config(self.config.__dict__)
+            self._sync_units_dropdown()
             self._configure_autosave_timer()
             self.configure_mcp_server()
         dialog.destroy()

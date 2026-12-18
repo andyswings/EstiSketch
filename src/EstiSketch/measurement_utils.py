@@ -6,7 +6,9 @@ lengths are displayed and how unit-less typed numbers are interpreted.
 
 from __future__ import annotations
 
+import locale
 import math
+import os
 import re
 
 UNITS_FEET_INCHES = "feet_inches"
@@ -32,8 +34,43 @@ _METRIC_SYSTEMS: dict[str, tuple[str, int]] = {
     UNITS_MILLIMETERS: ("mm", 0),
 }
 _METRIC_RE = re.compile(r"\s*(-?\d+(?:\.\d+)?)\s*(mm|cm|m)\s*")
+_IMPERIAL_TERRITORIES: frozenset[str] = frozenset({"US", "LR", "MM"})
 
 _active_unit_system: str = UNITS_FEET_INCHES
+
+
+def detect_locale_unit_system(locale_name: str | None = None) -> str:
+    """Infer an initial unit system from ``locale_name`` or the process locale.
+
+    Args:
+        locale_name: Optional POSIX/BCP-47 locale string (e.g. ``"fr_FR.UTF-8"``).
+
+    Returns:
+        ``UNITS_FEET_INCHES`` for ``US``/``LR``/``MM`` or ambiguous/C locales, and
+        ``UNITS_METERS`` for metric-territory locales.
+    """
+    raw = locale_name
+    if raw is None:
+        for env_key in ("LC_ALL", "LC_MEASUREMENT", "LANG"):
+            val = os.environ.get(env_key, "").strip()
+            if val:
+                raw = val
+                break
+        if not raw:
+            try:
+                raw = locale.getlocale()[0] or ""
+            except (ValueError, TypeError):
+                raw = ""
+    cleaned = raw.strip().split("@", 1)[0].split(".", 1)[0]
+    if not cleaned or cleaned.upper() in ("C", "POSIX"):
+        return UNITS_FEET_INCHES
+    parts = [p for p in re.split(r"[_-]", cleaned) if p]
+    if len(parts) < 2:
+        return UNITS_FEET_INCHES
+    territory = parts[-1].upper()
+    if len(territory) != 2 or not territory.isalpha():
+        return UNITS_FEET_INCHES
+    return UNITS_FEET_INCHES if territory in _IMPERIAL_TERRITORIES else UNITS_METERS
 
 
 def set_unit_system(unit_system: str) -> None:

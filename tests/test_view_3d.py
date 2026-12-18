@@ -113,3 +113,55 @@ def test_viewport_3d_hud_panels_non_modal_and_dismiss_cleanly() -> None:
     widget._on_unmap(widget)  # noqa: SLF001
     assert widget._is_hud_panel_open() is False  # noqa: SLF001
     assert widget._export_btn.get_active() is False  # noqa: SLF001
+
+
+def test_format_native_3d_unavailable_message_variants() -> None:
+    """Fallback guidance adapts to source checkouts, packaged installs, and GLIBC errors."""
+    src_msg, src_cmd = native_3d.format_native_3d_unavailable_message(
+        "No module named 'EstiSketch._native_3d'",
+        source_checkout=True,
+    )
+    assert src_cmd == "python3 packaging/build_native_3d.py"
+    assert "cargo" in src_msg.lower()
+    assert "2D drafting" in src_msg
+    assert "No module named 'EstiSketch._native_3d'" in src_msg
+
+    pkg_msg, pkg_cmd = native_3d.format_native_3d_unavailable_message(
+        "cannot locate _native_3d",
+        source_checkout=False,
+    )
+    assert pkg_cmd is None
+    assert "build_native_3d.py" not in pkg_msg
+    assert "reinstalling" in pkg_msg.lower()
+
+    glibc_msg, glibc_cmd = native_3d.format_native_3d_unavailable_message(
+        "/lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.39' not found",
+        source_checkout=False,
+    )
+    assert glibc_cmd is None
+    assert "GLIBC" in glibc_msg
+    assert "AppImage" in glibc_msg
+    assert "build_native_3d.py" not in glibc_msg
+
+
+def test_viewport_fallback_banner_is_selectable_and_exposes_copy_buttons() -> None:
+    """Fallback overlay labels are selectable and toggle the Copy Command button."""
+    _require_gtk_display()
+    cfg = SimpleNamespace(**config.DEFAULT_SETTINGS)
+    canvas = canvas_area.create_canvas_area(cfg)
+    widget = Viewport3DWidget(canvas)
+
+    widget._show_fallback(  # noqa: SLF001
+        "Build needed", command="python3 packaging/build_native_3d.py"
+    )
+    assert widget._fallback_box.get_visible() is True  # noqa: SLF001
+    assert widget._fallback_label.get_selectable() is True  # noqa: SLF001
+    assert widget._fallback_cmd_label.get_selectable() is True  # noqa: SLF001
+    assert widget._fallback_cmd_label.get_visible() is True  # noqa: SLF001
+    assert widget._fallback_copy_cmd_btn.get_visible() is True  # noqa: SLF001
+    assert widget._fallback_copy_details_btn.get_visible() is True  # noqa: SLF001
+
+    widget._show_fallback("Packaged failure", command=None)  # noqa: SLF001
+    assert widget._fallback_cmd_label.get_visible() is False  # noqa: SLF001
+    assert widget._fallback_copy_cmd_btn.get_visible() is False  # noqa: SLF001
+    assert widget._fallback_copy_details_btn.get_visible() is True  # noqa: SLF001

@@ -170,11 +170,10 @@ class Viewport3DWidget(Gtk.Overlay):
         self.connect("unmap", self._on_unmap)
 
         if not native_3d.is_native_3d_available():
-            detail = native_3d.native_3d_load_error() or "module not compiled"
-            self._show_fallback(
-                f"Native 3D extension (_native_3d) is unavailable:\n{detail}\n\n"
-                "Run `python3 packaging/build_native_3d.py` to enable live 3D rendering."
+            msg, cmd = native_3d.format_native_3d_unavailable_message(
+                native_3d.native_3d_load_error()
             )
+            self._show_fallback(msg, command=cmd)
 
     def _attach_input_controllers(self) -> None:
         drag = Gtk.GestureDrag()
@@ -207,20 +206,89 @@ class Viewport3DWidget(Gtk.Overlay):
         self._gl_area.add_controller(key_ctrl)
 
     def _build_fallback_banner(self) -> None:
-        self._fallback_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._fallback_command: str = ""
+        self._fallback_full_text: str = ""
+
+        self._fallback_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self._fallback_box.set_halign(Gtk.Align.CENTER)
         self._fallback_box.set_valign(Gtk.Align.CENTER)
+        self._fallback_box.set_margin_start(24)
+        self._fallback_box.set_margin_end(24)
+        self._fallback_box.set_margin_top(24)
+        self._fallback_box.set_margin_bottom(24)
         self._fallback_box.set_visible(False)
 
         self._fallback_label = Gtk.Label()
         self._fallback_label.set_justify(Gtk.Justification.CENTER)
         self._fallback_label.set_wrap(True)
+        self._fallback_label.set_max_width_chars(72)
+        self._fallback_label.set_selectable(True)
         self._fallback_box.append(self._fallback_label)
+
+        self._fallback_cmd_label = Gtk.Label()
+        self._fallback_cmd_label.add_css_class("monospace")
+        self._fallback_cmd_label.set_justify(Gtk.Justification.CENTER)
+        self._fallback_cmd_label.set_wrap(True)
+        self._fallback_cmd_label.set_selectable(True)
+        self._fallback_cmd_label.set_visible(False)
+        self._fallback_box.append(self._fallback_cmd_label)
+
+        self._fallback_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._fallback_btn_box.set_halign(Gtk.Align.CENTER)
+
+        self._fallback_copy_cmd_btn = Gtk.Button(label="Copy Command")
+        self._fallback_copy_cmd_btn.set_visible(False)
+        self._fallback_copy_cmd_btn.connect(
+            "clicked",
+            lambda btn: self._copy_fallback_text(
+                self._fallback_command, btn, "Copy Command"
+            ),
+        )
+        self._fallback_btn_box.append(self._fallback_copy_cmd_btn)
+
+        self._fallback_copy_details_btn = Gtk.Button(label="Copy Details")
+        self._fallback_copy_details_btn.connect(
+            "clicked",
+            lambda btn: self._copy_fallback_text(
+                self._fallback_full_text, btn, "Copy Details"
+            ),
+        )
+        self._fallback_btn_box.append(self._fallback_copy_details_btn)
+
+        self._fallback_box.append(self._fallback_btn_box)
         self.add_overlay(self._fallback_box)
 
-    def _show_fallback(self, message: str) -> None:
+    def _copy_fallback_text(
+        self,
+        text: str,
+        button: Gtk.Button,
+        default_label: str,
+    ) -> None:
+        if not text:
+            return
+        display = self.get_display()
+        if display is None:
+            return
+        display.get_clipboard().set(text)
+        button.set_label("Copied!")
+        GLib.timeout_add(
+            1500,
+            lambda: (button.set_label(default_label), GLib.SOURCE_REMOVE)[1],
+        )
+
+    def _show_fallback(self, message: str, *, command: str | None = None) -> None:
         self._gl_error = message
+        self._fallback_command = (command or "").strip()
+        self._fallback_full_text = (
+            f"{message}\n\n{self._fallback_command}"
+            if self._fallback_command
+            else message
+        )
         self._fallback_label.set_text(message)
+        has_cmd = bool(self._fallback_command)
+        self._fallback_cmd_label.set_text(self._fallback_command)
+        self._fallback_cmd_label.set_visible(has_cmd)
+        self._fallback_copy_cmd_btn.set_visible(has_cmd)
         self._fallback_box.set_visible(True)
 
     def _build_status_pill(self) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +14,7 @@ from EstiSketch.measurement_utils import (
     SQFT_TO_SQM,
     area_unit_label,
     degrees_to_pitch_rise,
+    detect_locale_unit_system,
     format_area_sqft,
     format_length,
     format_length_compact,
@@ -187,3 +189,26 @@ def test_pitch_compact_length_and_spin_step_helpers() -> None:
     assert metric_spin_step_digits(0.25, "millimeters") == (1.0, 1)
     assert metric_spin_step_digits(1.0, "centimeters") == (1.0, 1)
     assert metric_spin_step_digits(1.0, "meters") == (0.05, 3)
+
+
+def test_detect_locale_unit_system_and_first_run_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """First-run config infers metric units for non-US locales while preserving saved configs."""
+    assert detect_locale_unit_system("en_US.UTF-8") == "feet_inches"
+    assert detect_locale_unit_system("fr_FR.UTF-8") == "meters"
+    assert detect_locale_unit_system("de_DE.UTF-8") == "meters"
+    assert detect_locale_unit_system("en_GB.UTF-8") == "meters"
+    assert detect_locale_unit_system("en-CA") == "meters"
+    assert detect_locale_unit_system("C") == "feet_inches"
+    assert detect_locale_unit_system("POSIX") == "feet_inches"
+    assert detect_locale_unit_system("") == "feet_inches"
+
+    missing_cfg = tmp_path / "settings.json"
+    monkeypatch.setattr(config, "CONFIG_FILE", str(missing_cfg))
+    monkeypatch.setenv("LC_ALL", "fr_FR.UTF-8")
+    assert config.load_config()["UNITS"] == "meters"
+
+    # Existing config without UNITS preserves DEFAULT_SETTINGS["UNITS"] ("feet_inches")
+    missing_cfg.write_text('{"SHOW_GRID": true}', encoding="utf-8")
+    assert config.load_config()["UNITS"] == "feet_inches"

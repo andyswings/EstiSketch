@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 
+from .measurement_utils import detect_locale_unit_system
 from .settings_schema import normalize_settings
 
 
@@ -157,6 +158,8 @@ def load_config() -> dict[str, object]:
                         settings.update(loaded)
         except (json.JSONDecodeError, OSError):
             pass
+    else:
+        settings["UNITS"] = detect_locale_unit_system()
     return normalize_settings(settings, DEFAULT_SETTINGS)
 
 
