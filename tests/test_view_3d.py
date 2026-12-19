@@ -143,6 +143,49 @@ def test_format_native_3d_unavailable_message_variants() -> None:
     assert "AppImage" in glibc_msg
     assert "build_native_3d.py" not in glibc_msg
 
+    outdated_msg, outdated_cmd = native_3d.format_native_3d_unavailable_message(
+        "Outdated _native_3d binary: NativeSceneSession is missing required methods "
+        "(set_ground_plane_enabled). Rebuild the native 3D extension.",
+        source_checkout=True,
+    )
+    assert outdated_cmd == "python3 packaging/build_native_3d.py"
+    assert "out of date" in outdated_msg.lower()
+    assert "rebuild" in outdated_msg.lower()
+    assert "cargo" in outdated_msg.lower()
+    assert "2D drafting" in outdated_msg
+
+
+def test_validate_native_module_detects_missing_methods() -> None:
+    """Native module validation flags missing session class or outdated session methods."""
+    missing_cls_err = native_3d._validate_native_module(SimpleNamespace())  # noqa: SLF001
+    assert missing_cls_err is not None
+    assert "NativeSceneSession" in missing_cls_err
+
+    incomplete_methods = {
+        name: (lambda *_args, **_kwargs: None)
+        for name in native_3d._REQUIRED_SESSION_METHODS  # noqa: SLF001
+        if name != "set_ground_plane_enabled"
+    }
+    incomplete_session = type("DummySession", (), incomplete_methods)
+    missing_method_err = native_3d._validate_native_module(  # noqa: SLF001
+        SimpleNamespace(NativeSceneSession=incomplete_session)
+    )
+    assert missing_method_err is not None
+    assert "Outdated _native_3d binary" in missing_method_err
+    assert "set_ground_plane_enabled" in missing_method_err
+
+    complete_methods = {
+        name: (lambda *_args, **_kwargs: None)
+        for name in native_3d._REQUIRED_SESSION_METHODS  # noqa: SLF001
+    }
+    complete_session = type("CompleteSession", (), complete_methods)
+    assert (
+        native_3d._validate_native_module(  # noqa: SLF001
+            SimpleNamespace(NativeSceneSession=complete_session)
+        )
+        is None
+    )
+
 
 def test_viewport_fallback_banner_is_selectable_and_exposes_copy_buttons() -> None:
     """Fallback overlay labels are selectable and toggle the Copy Command button."""

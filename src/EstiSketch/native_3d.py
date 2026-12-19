@@ -438,12 +438,56 @@ class _NativeModuleProtocol(Protocol):
         ...
 
 
+_REQUIRED_SESSION_METHODS: tuple[str, ...] = (
+    "load_scene",
+    "init_gl",
+    "destroy_gl",
+    "resize_gl",
+    "render_gl",
+    "set_camera_preset",
+    "set_render_style",
+    "set_time_of_day",
+    "set_dollhouse_level",
+    "set_auto_hide_roofs",
+    "set_ssao_enabled",
+    "ssao_enabled",
+    "set_ground_plane_enabled",
+    "ground_plane_enabled",
+    "register_encoded_texture",
+    "render_offscreen_rgba",
+    "render_raytrace_rgba",
+    "start_photo_render",
+)
+
+
+def _validate_native_module(mod: object) -> str | None:
+    """Verify the loaded ``_native_3d`` module exposes required session methods."""
+    session_cls = getattr(mod, "NativeSceneSession", None)
+    if session_cls is None:
+        return (
+            "Outdated _native_3d binary: module does not expose NativeSceneSession. "
+            "Rebuild the native 3D extension."
+        )
+    missing = [name for name in _REQUIRED_SESSION_METHODS if not hasattr(session_cls, name)]
+    if missing:
+        joined = ", ".join(missing)
+        return (
+            "Outdated _native_3d binary: NativeSceneSession is missing required methods "
+            f"({joined}). Rebuild the native 3D extension."
+        )
+    return None
+
+
 _NATIVE_MOD: _NativeModuleProtocol | None = None
 _LOAD_ERROR: str | None = None
 
 try:
     _imported = importlib.import_module("._native_3d", package=__package__ or "EstiSketch")
-    _NATIVE_MOD = cast(_NativeModuleProtocol, _imported)
+    _compat_err = _validate_native_module(_imported)
+    if _compat_err is not None:
+        _LOAD_ERROR = _compat_err
+    else:
+        _NATIVE_MOD = cast(_NativeModuleProtocol, _imported)
 except (ImportError, OSError) as exc:
     _LOAD_ERROR = str(exc)
 
@@ -510,6 +554,15 @@ def format_native_3d_unavailable_message(
             "error details below when reporting this issue."
         )
         cmd: str | None = None
+    elif in_checkout and "Outdated _native_3d" in err:
+        msg = (
+            "The live 3D viewport uses a compiled Rust engine (_native_3d) that is out of "
+            "date in this source checkout. 2D drafting continues to work normally.\n\n"
+            "Run the command below from the repository root to rebuild the Rust 3D "
+            "extension locally using cargo (requires a Rust toolchain and Python "
+            "development headers) and install it into src/EstiSketch/:"
+        )
+        cmd = "python3 packaging/build_native_3d.py"
     elif in_checkout:
         msg = (
             "The live 3D viewport uses a compiled Rust engine (_native_3d) that has not "
