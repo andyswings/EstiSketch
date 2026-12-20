@@ -581,6 +581,10 @@ class EstimatorApp(Gtk.Application):
         set_active_plugin_manager(self.plugin_manager)
         self._sync_plugin_actions()
         self._apply_app_branding()
+        if hasattr(self, "viewport_3d") and self.plugin_context is not None:
+            self.viewport_3d.set_framing_provider(
+                self.plugin_context.active_framing_provider()
+            )
 
     def _apply_app_branding(self) -> None:
         """Apply active plugin branding (title and icon) or revert to Free defaults."""

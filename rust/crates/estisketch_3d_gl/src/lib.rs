@@ -668,6 +668,8 @@ pub struct GlRenderer {
     pub ground_plane_enabled: bool,
     /// Enable GPU point lights extracted from emissive interior fixtures (`default true`).
     pub interior_lights_enabled: bool,
+    /// Render architectural walls and roofs semi-transparently around opaque framing (`default false`).
+    pub ghost_shell: bool,
     /// Queued RGBA8 image textures pending GPU upload keyed by logical `texture_id`.
     pending_textures: HashMap<String, TexturePayload>,
     /// Retained texture registry for re-upload if GL context re-realizes.
@@ -707,6 +709,7 @@ impl GlRenderer {
             ssao_enabled: true,
             ground_plane_enabled: true,
             interior_lights_enabled: true,
+            ghost_shell: false,
             pending_textures: HashMap::new(),
             registered_textures: HashMap::new(),
         }
@@ -986,7 +989,12 @@ impl GlRenderer {
             gl.use_program(Some(gpu.shadow_prog));
             set_uniform_mat4(gl, gpu.shadow_prog, "u_light_vp", &light_vp);
             for part in &gpu.parts {
-                if part.material.transparent || !self.part_visible(part, &filter) {
+                let is_ghost_shadow_skip =
+                    self.ghost_shell && (part.is_wall || part.is_roof_or_ceiling);
+                if part.material.transparent
+                    || is_ghost_shadow_skip
+                    || !self.part_visible(part, &filter)
+                {
                     continue;
                 }
                 let model_mat = self.part_model_matrix(&part.entity_id);
@@ -1110,13 +1118,16 @@ impl GlRenderer {
             }
 
             let is_xray = self.render_style == RenderStyle::XRay;
+            let is_ghost_shell = self.ghost_shell;
             for part in &gpu.parts {
                 if !self.part_visible(part, &filter) {
                     continue;
                 }
+                let is_ghost = (is_xray && part.is_wall)
+                    || (is_ghost_shell && (part.is_wall || part.is_roof_or_ceiling));
                 let is_trans = part.material.transparent
                     || part.material.style == MaterialStyle::Glass
-                    || (is_xray && part.is_wall);
+                    || is_ghost;
                 if is_trans {
                     continue;
                 }
@@ -1142,13 +1153,20 @@ impl GlRenderer {
                 if !self.part_visible(part, &filter) {
                     continue;
                 }
-                let is_xray_wall = is_xray && part.is_wall;
+                let is_ghost = (is_xray && part.is_wall)
+                    || (is_ghost_shell && (part.is_wall || part.is_roof_or_ceiling));
                 let is_glass =
                     part.material.transparent || part.material.style == MaterialStyle::Glass;
-                if !is_xray_wall && !is_glass {
+                if !is_ghost && !is_glass {
                     continue;
                 }
-                let alpha_ovr = if is_xray_wall { 0.25 } else { 1.0 };
+                let alpha_ovr = if is_ghost_shell && (part.is_wall || part.is_roof_or_ceiling) {
+                    0.22
+                } else if is_xray && part.is_wall {
+                    0.25
+                } else {
+                    1.0
+                };
                 let model_mat = self.part_model_matrix(&part.entity_id);
                 let hl_mode = self.part_highlight_mode(part);
                 draw_gpu_part(

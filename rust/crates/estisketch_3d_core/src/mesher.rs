@@ -13,11 +13,14 @@ use crate::materials::{
     floor_material, glass_material, railing_custom_material, railing_material, roof_material,
     stair_tread_material, trim_material, wall_finish_material,
 };
-use crate::mesh::{BuiltSceneMesh, LevelBounds, LightPortal, MeshBuilder, MeshPart, PartFlags};
+use crate::mesh::{
+    BuiltSceneMesh, LevelBounds, LightPortal, MaterialDef, MaterialStyle, MeshBuilder, MeshPart,
+    PartFlags,
+};
 use crate::openings::{emit_opening_meshes, extract_opening_portal};
 use crate::scene_ir::{
-    BeamIR, ColumnIR, FixtureIR, FooterIR, LevelIR, RailingIR, RimBandIR, RoofIR, RoomIR, StairIR,
-    WallIR, WallSegmentIR,
+    BeamIR, ColumnIR, FixtureIR, FooterIR, FramingMemberIR, LevelIR, RailingIR, RimBandIR, RoofIR,
+    RoomIR, StairIR, WallIR, WallSegmentIR,
 };
 use crate::sinks::{fixture_sink_cuts, SinkCut};
 
@@ -169,6 +172,12 @@ pub fn build_scene_mesh_with_assets(
 
     for rail in state.railings.values() {
         emit_railing_meshes(rail, &mut parts);
+    }
+
+    for member in state.framing_members.values() {
+        if let Some(p) = mesh_framing_member(member) {
+            parts.push(p);
+        }
     }
 
     // Custom `.glb` assets from Sketch / Blender sync (graceful beveled box fallback if missing)
@@ -2034,6 +2043,179 @@ fn emit_railing_meshes(rail: &RailingIR, parts: &mut Vec<MeshPart>) {
     }
 }
 
+fn framing_material(member: &FramingMemberIR) -> MaterialDef {
+    let (name, default_rgb, roughness, metallic, style) =
+        match member.material.trim().to_ascii_lowercase().as_str() {
+            "pt_wood" | "pt" | "treated" => (
+                "Framing PT Wood",
+                [0.46, 0.56, 0.40],
+                0.80,
+                0.0,
+                MaterialStyle::Wood,
+            ),
+            "lvl" | "glulam" | "engineered" => (
+                "Framing LVL",
+                [0.76, 0.56, 0.30],
+                0.72,
+                0.0,
+                MaterialStyle::WoodFine,
+            ),
+            "concrete" => (
+                "Framing Concrete",
+                [0.64, 0.64, 0.62],
+                0.88,
+                0.0,
+                MaterialStyle::Concrete,
+            ),
+            "steel" | "metal" => (
+                "Framing Steel",
+                [0.34, 0.37, 0.40],
+                0.38,
+                0.82,
+                MaterialStyle::BrushedMetal,
+            ),
+            _ => (
+                "Framing SPF",
+                [0.83, 0.71, 0.52],
+                0.78,
+                0.0,
+                MaterialStyle::Wood,
+            ),
+        };
+    let rgb = match member.color {
+        Some(c) => [c[0] as f32, c[1] as f32, c[2] as f32],
+        None => default_rgb,
+    };
+    MaterialDef {
+        name: name.to_string(),
+        base_color: [rgb[0], rgb[1], rgb[2], 1.0],
+        roughness,
+        metallic,
+        style,
+        pattern_scale: 1.0,
+        ..MaterialDef::default()
+    }
+}
+
+/// Build an oriented prism or cylinder [`MeshPart`] for one generic [`FramingMemberIR`].
+///
+/// Uses centered **meters** (Z-up) and keeps `is_wall = false` and `is_roof_or_ceiling = false`
+/// so ghost-shell transparency and roof auto-hide never hide structural framing.
+pub fn mesh_framing_member(member: &FramingMemberIR) -> Option<MeshPart> {
+    let start = Vec3::new(
+        member.start_m[0] as f32,
+        member.start_m[1] as f32,
+        member.start_m[2] as f32,
+    );
+    let end = Vec3::new(
+        member.end_m[0] as f32,
+        member.end_m[1] as f32,
+        member.end_m[2] as f32,
+    );
+    let delta = end - start;
+    let len = delta.length();
+    if !len.is_finite() || len < 1e-4 {
+        return None;
+    }
+    let axis = delta / len;
+    let (c, s) = (member.roll_rad as f32).cos_sin_or_fallback();
+    let (side, up) = if axis.z.abs() > 0.99 {
+        (Vec3::new(c, s, 0.0), Vec3::new(-s, c, 0.0))
+    } else {
+        let side0 = axis.cross(Vec3::Z).normalize_or_zero();
+        let up0 = side0.cross(axis).normalize_or_zero();
+        (side0 * c + up0 * s, -side0 * s + up0 * c)
+    };
+
+    let mut mb = MeshBuilder::new();
+    let is_cyl = member.shape.trim().eq_ignore_ascii_case("cylinder");
+    if is_cyl {
+        let r = (member.width_m as f32 * 0.5).max(0.005);
+        let segs: usize = 16;
+        let mut ring0 = Vec::with_capacity(segs);
+        let mut ring1 = Vec::with_capacity(segs);
+        for i in 0..segs {
+            let ang = (i as f32 / segs as f32) * std::f32::consts::TAU;
+            let offset = (side * ang.cos() + up * ang.sin()) * r;
+            ring0.push(start + offset);
+            ring1.push(end + offset);
+        }
+        for i in 0..segs {
+            let j = (i + 1) % segs;
+            let u0 = i as f32 / segs as f32;
+            let u1 = (i + 1) as f32 / segs as f32;
+            mb.push_quad_uv(
+                [ring0[i], ring0[j], ring1[j], ring1[i]],
+                [[u0, 0.0], [u1, 0.0], [u1, len], [u0, len]],
+            );
+            mb.push_tri(
+                start,
+                ring0[j],
+                ring0[i],
+                [[0.5, 0.5], [0.0, 0.0], [1.0, 0.0]],
+            );
+            mb.push_tri(
+                end,
+                ring1[i],
+                ring1[j],
+                [[0.5, 0.5], [0.0, 0.0], [1.0, 0.0]],
+            );
+        }
+    } else {
+        let hw = (member.width_m as f32 * 0.5).max(0.002);
+        let hd = (member.depth_m as f32 * 0.5).max(0.002);
+        let s_off = side * hw;
+        let u_off = up * hd;
+        let p00 = start - s_off - u_off;
+        let p10 = start + s_off - u_off;
+        let p11 = start + s_off + u_off;
+        let p01 = start - s_off + u_off;
+        let q00 = end - s_off - u_off;
+        let q10 = end + s_off - u_off;
+        let q11 = end + s_off + u_off;
+        let q01 = end - s_off + u_off;
+
+        // Outward-facing quads verified against (axis, side, up) right-handedness
+        mb.push_quad(p10, p11, q11, q10); // +side
+        mb.push_quad(p01, p00, q00, q01); // -side
+        mb.push_quad(p11, p01, q01, q11); // +up
+        mb.push_quad(p00, p10, q10, q00); // -up
+        mb.push_quad(p00, p01, p11, p10); // -axis cap (start)
+        mb.push_quad(q10, q11, q01, q00); // +axis cap (end)
+    }
+
+    let sub_part = if member.role.is_empty() {
+        "framing"
+    } else {
+        member.role.as_str()
+    };
+    mb.into_part(
+        &member.id,
+        "framing_member",
+        &member.level_id,
+        sub_part,
+        PartFlags {
+            is_roof_or_ceiling: false,
+            is_wall: false,
+        },
+        framing_material(member),
+    )
+}
+
+trait CosSinHelper {
+    fn cos_sin_or_fallback(self) -> (f32, f32);
+}
+
+impl CosSinHelper for f32 {
+    fn cos_sin_or_fallback(self) -> (f32, f32) {
+        if self.is_finite() {
+            (self.cos(), self.sin())
+        } else {
+            (1.0, 0.0)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2238,6 +2420,7 @@ mod tests {
             beams: vec![],
             railings: vec![],
             custom_assets: vec![],
+            framing_members: vec![],
         }
     }
 
@@ -3503,6 +3686,7 @@ mod tests {
             beams: vec![],
             railings: vec![],
             custom_assets: vec![],
+            framing_members: vec![],
         };
         let mut state = SceneState::new();
         state.load_scene(scene).unwrap();
@@ -3589,6 +3773,7 @@ mod tests {
             beams: vec![],
             railings: vec![],
             custom_assets: vec![],
+            framing_members: vec![],
         };
         let mut state = SceneState::new();
         state.load_scene(scene).unwrap();
@@ -4752,5 +4937,68 @@ mod tests {
         let emitted_ids: Vec<&str> = left_faces.iter().map(|p| p.entity_id.as_str()).collect();
         assert!(emitted_ids.contains(&base_wall.id.as_str()));
         assert!(emitted_ids.contains(&"wall_rect_a"));
+    }
+
+    #[test]
+    fn meshes_framing_members_box_rolled_and_cylinder() {
+        let stud = FramingMemberIR {
+            id: "fm:stud_1".into(),
+            level_id: "lvl_1".into(),
+            system: "wall".into(),
+            role: "stud".into(),
+            label: "2x4 Stud".into(),
+            start_m: [0.0, 0.0, 0.0],
+            end_m: [0.0, 0.0, 2.35],
+            width_m: 0.0381,
+            depth_m: 0.0889,
+            roll_rad: 0.5,
+            shape: "box".into(),
+            material: "spf".into(),
+            color: None,
+        };
+        let p_stud = mesh_framing_member(&stud).unwrap();
+        assert_eq!(p_stud.entity_id, "fm:stud_1");
+        assert_eq!(p_stud.entity_kind, "framing_member");
+        assert_eq!(p_stud.sub_part, "stud");
+        assert!(!p_stud.is_wall);
+        assert!(!p_stud.is_roof_or_ceiling);
+        assert_eq!(p_stud.indices.len(), 36);
+
+        let purlin = FramingMemberIR {
+            id: "fm:purlin_1".into(),
+            level_id: "lvl_1".into(),
+            system: "roof".into(),
+            role: "purlin".into(),
+            label: "2x4 Flat Purlin".into(),
+            start_m: [-3.0, 1.0, 4.0],
+            end_m: [3.0, 1.0, 4.0],
+            width_m: 0.0889,
+            depth_m: 0.0381,
+            roll_rad: 0.32175,
+            shape: "box".into(),
+            material: "spf".into(),
+            color: Some([0.2, 0.6, 0.9]),
+        };
+        let p_purlin = mesh_framing_member(&purlin).unwrap();
+        assert!((p_purlin.material.base_color[2] - 0.9).abs() < 1e-4);
+
+        let pad = FramingMemberIR {
+            id: "fm:pad_1".into(),
+            level_id: "lvl_1".into(),
+            system: "foundation".into(),
+            role: "footing_pad".into(),
+            label: "18\" Concrete Pad".into(),
+            start_m: [0.0, 0.0, -1.2],
+            end_m: [0.0, 0.0, -1.05],
+            width_m: 0.4572,
+            depth_m: 0.4572,
+            roll_rad: 0.0,
+            shape: "cylinder".into(),
+            material: "concrete".into(),
+            color: None,
+        };
+        let p_pad = mesh_framing_member(&pad).unwrap();
+        assert_eq!(p_pad.material.style, crate::mesh::MaterialStyle::Concrete);
+        assert!(p_pad.indices.len() >= 16 * 12);
     }
 }

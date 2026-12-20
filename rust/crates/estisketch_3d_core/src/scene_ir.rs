@@ -439,6 +439,49 @@ pub struct CustomAssetIR {
     pub scale: Point3D,
 }
 
+fn default_box_shape() -> String {
+    "box".to_string()
+}
+
+fn default_spf_material() -> String {
+    "spf".to_string()
+}
+
+/// Generic oriented prism or cylinder framing member in meters (Z-up world space).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FramingMemberIR {
+    pub id: String,
+    #[serde(default)]
+    pub level_id: String,
+    /// Structural system: `"foundation"`, `"floor"`, `"wall"`, or `"roof"`.
+    #[serde(default)]
+    pub system: String,
+    /// Structural role identifier (e.g. `"stud"`, `"top_plate"`, `"post"`, `"purlin"`).
+    #[serde(default)]
+    pub role: String,
+    /// Human-readable inspection readout shown when selected in 3D.
+    #[serde(default)]
+    pub label: String,
+    pub start_m: Point3D,
+    pub end_m: Point3D,
+    /// Cross-section width in **meters** (or diameter when `shape == "cylinder"`).
+    pub width_m: f64,
+    /// Cross-section depth in **meters** (unused when `shape == "cylinder"`).
+    pub depth_m: f64,
+    /// Roll rotation around member axis in **radians**.
+    #[serde(default)]
+    pub roll_rad: f64,
+    /// Primitive shape: `"box"` (default) or `"cylinder"`.
+    #[serde(default = "default_box_shape")]
+    pub shape: String,
+    /// Material key: `"spf"`, `"pt_wood"`, `"lvl"`, `"concrete"`, or `"steel"`.
+    #[serde(default = "default_spf_material")]
+    pub material: String,
+    /// Optional sRGB `[r, g, b]` color override in `0.0..=1.0`.
+    #[serde(default)]
+    pub color: Option<RgbColor>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SceneIR {
     pub schema_version: u32,
@@ -472,6 +515,8 @@ pub struct SceneIR {
     pub railings: Vec<RailingIR>,
     #[serde(default)]
     pub custom_assets: Vec<CustomAssetIR>,
+    #[serde(default)]
+    pub framing_members: Vec<FramingMemberIR>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -507,6 +552,8 @@ pub struct SceneDeltaIR {
     pub railings: Vec<RailingIR>,
     #[serde(default)]
     pub custom_assets: Vec<CustomAssetIR>,
+    #[serde(default)]
+    pub framing_members: Vec<FramingMemberIR>,
     #[serde(default)]
     pub removed_ids: Vec<String>,
 }

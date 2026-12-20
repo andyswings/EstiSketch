@@ -1683,6 +1683,7 @@ mod tests {
                 beams: vec![],
                 railings: vec![],
                 custom_assets: vec![],
+                framing_members: vec![],
             })
             .unwrap();
         let built = build_scene_mesh(&state);
@@ -1810,6 +1811,7 @@ mod tests {
                 beams: vec![],
                 railings: vec![],
                 custom_assets: vec![],
+                framing_members: vec![],
             })
             .unwrap();
         let built = crate::mesher::build_scene_mesh_with_assets(&state, Some(&mut lib));

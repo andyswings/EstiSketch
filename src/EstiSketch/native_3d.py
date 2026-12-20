@@ -290,6 +290,10 @@ class NativeSceneSessionProtocol(Protocol):
         """Set visual style (``textured``, ``clay``, ``sketch``, ``xray``)."""
         ...
 
+    def set_ghost_shell(self, enabled: bool) -> None:
+        """Render architectural walls and roofs semi-transparently around opaque framing."""
+        ...
+
     def set_time_of_day(self, hour: float) -> None:
         """Set sun daylight hour (`6.0` to `20.0`)."""
         ...

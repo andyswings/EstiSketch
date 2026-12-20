@@ -1043,5 +1043,8 @@ def diff_scene_ir(prev: SceneIR, curr: SceneIR) -> SceneDeltaIR:
         beams=_diff_entity_list(prev.beams, curr.beams, removed_ids),
         railings=_diff_entity_list(prev.railings, curr.railings, removed_ids),
         custom_assets=_diff_entity_list(prev.custom_assets, curr.custom_assets, removed_ids),
+        framing_members=_diff_entity_list(
+            prev.framing_members, curr.framing_members, removed_ids
+        ),
         removed_ids=sorted(set(removed_ids)),
     )

@@ -7,6 +7,7 @@ from .api import (
     PLUGIN_ENTRY_POINT_GROUP,
     BrandingSpec,
     EstiSketchPlugin,
+    FramingViewProviderSpec,
     MenuItemSpec,
     PluginContext,
     PluginMetadata,
@@ -27,6 +28,7 @@ from .manager import (
 __all__ = [
     "BrandingSpec",
     "EstiSketchPlugin",
+    "FramingViewProviderSpec",
     "MenuItemSpec",
     "PLUGIN_API_VERSION",
     "PLUGIN_ENTRY_POINT_GROUP",

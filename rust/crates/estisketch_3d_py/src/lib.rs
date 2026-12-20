@@ -477,6 +477,10 @@ impl NativeSceneSession {
         Ok(())
     }
 
+    fn set_ghost_shell(&mut self, enabled: bool) {
+        self.renderer.ghost_shell = enabled;
+    }
+
     fn set_time_of_day(&mut self, hour: f32) {
         self.renderer.time_of_day_hour = hour.clamp(6.0, 20.0);
     }

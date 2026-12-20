@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::scene_ir::{
-    BeamIR, ColumnIR, CustomAssetIR, FixtureIR, FooterIR, LevelIR, OpeningIR, Point2D, RailingIR,
-    RimBandIR, RoofIR, RoomIR, SceneDeltaIR, SceneIR, StairIR, SunIR, WallIR,
+    BeamIR, ColumnIR, CustomAssetIR, FixtureIR, FooterIR, FramingMemberIR, LevelIR, OpeningIR,
+    Point2D, RailingIR, RimBandIR, RoofIR, RoomIR, SceneDeltaIR, SceneIR, StairIR, SunIR, WallIR,
     SCENE_IR_SCHEMA_VERSION,
 };
 
@@ -25,6 +25,7 @@ pub struct SceneSummary {
     pub beam_count: usize,
     pub railing_count: usize,
     pub custom_asset_count: usize,
+    pub framing_member_count: usize,
     pub total_entities: usize,
 }
 
@@ -46,6 +47,7 @@ pub struct SceneState {
     pub beams: BTreeMap<String, BeamIR>,
     pub railings: BTreeMap<String, RailingIR>,
     pub custom_assets: BTreeMap<String, CustomAssetIR>,
+    pub framing_members: BTreeMap<String, FramingMemberIR>,
 }
 
 impl Default for SceneState {
@@ -67,6 +69,7 @@ impl Default for SceneState {
             beams: BTreeMap::new(),
             railings: BTreeMap::new(),
             custom_assets: BTreeMap::new(),
+            framing_members: BTreeMap::new(),
         }
     }
 }
@@ -130,6 +133,9 @@ impl SceneState {
         for item in scene.custom_assets {
             self.custom_assets.insert(item.id.clone(), item);
         }
+        for item in scene.framing_members {
+            self.framing_members.insert(item.id.clone(), item);
+        }
         Ok(self.summary())
     }
 
@@ -180,6 +186,9 @@ impl SceneState {
         for item in delta.custom_assets {
             self.custom_assets.insert(item.id.clone(), item);
         }
+        for item in delta.framing_members {
+            self.framing_members.insert(item.id.clone(), item);
+        }
         Ok(self.summary())
     }
 
@@ -203,6 +212,7 @@ impl SceneState {
             self.beams.remove(id);
             self.railings.remove(id);
             self.custom_assets.remove(id);
+            self.framing_members.remove(id);
         }
     }
 
@@ -220,6 +230,7 @@ impl SceneState {
         self.beams.clear();
         self.railings.clear();
         self.custom_assets.clear();
+        self.framing_members.clear();
     }
 
     pub fn entity_count(&self) -> usize {
@@ -235,6 +246,7 @@ impl SceneState {
             + self.beams.len()
             + self.railings.len()
             + self.custom_assets.len()
+            + self.framing_members.len()
     }
 
     pub fn summary(&self) -> SceneSummary {
@@ -255,6 +267,7 @@ impl SceneState {
             beam_count: self.beams.len(),
             railing_count: self.railings.len(),
             custom_asset_count: self.custom_assets.len(),
+            framing_member_count: self.framing_members.len(),
             total_entities: self.entity_count(),
         }
     }
@@ -314,6 +327,7 @@ mod tests {
             beams: Vec::new(),
             railings: Vec::new(),
             custom_assets: Vec::new(),
+            framing_members: Vec::new(),
         }
     }
 
@@ -368,6 +382,7 @@ mod tests {
             beams: Vec::new(),
             railings: Vec::new(),
             custom_assets: Vec::new(),
+            framing_members: Vec::new(),
             removed_ids: vec!["wall_1".into()],
         };
         let sum2 = state.apply_delta(delta).expect("delta");

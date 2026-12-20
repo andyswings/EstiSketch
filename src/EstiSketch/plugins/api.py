@@ -98,6 +98,19 @@ class WelcomeTemplateSpec:
     order: int = 100
 
 
+@dataclass(frozen=True)
+class FramingViewProviderSpec:
+    """Declarative hook letting a plugin supply 3D structural framing geometry."""
+
+    provider_id: str
+    build_members: Callable[[object, object, dict[str, object]], dict[str, object]]
+    get_construction_type: Callable[[object], str]
+    set_construction_type: Callable[[object, str], None]
+    label: str = "Framing"
+    check_access: Callable[[], bool] | None = None
+    priority: int = 0
+
+
 @dataclass
 class PluginContext:
     """Host context passed to ``EstiSketchPlugin.register`` at startup."""
@@ -116,6 +129,7 @@ class PluginContext:
     branding: list[BrandingSpec] = field(default_factory=list)
     print_handlers: list[tuple[int, Callable[..., object]]] = field(default_factory=list)
     welcome_templates: list[WelcomeTemplateSpec] = field(default_factory=list)
+    framing_providers: list[FramingViewProviderSpec] = field(default_factory=list)
 
     def register_toolbar_button(self, spec: ToolbarButtonSpec) -> None:
         """Register a toolbar button specification."""
@@ -159,6 +173,16 @@ class PluginContext:
     def register_welcome_template(self, spec: WelcomeTemplateSpec) -> None:
         """Register a starter template entry shown in the Welcome Panel."""
         self.welcome_templates.append(spec)
+
+    def register_framing_provider(self, spec: FramingViewProviderSpec) -> None:
+        """Register a 3D framing component provider displayed in the 3D viewport HUD."""
+        self.framing_providers.append(spec)
+
+    def active_framing_provider(self) -> FramingViewProviderSpec | None:
+        """Return the highest-priority registered :class:`FramingViewProviderSpec`, if any."""
+        if not self.framing_providers:
+            return None
+        return max(self.framing_providers, key=lambda item: item.priority)
 
     def active_branding(self) -> BrandingSpec | None:
         """Return the highest-priority registered :class:`BrandingSpec`, if any."""

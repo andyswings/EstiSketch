@@ -24,6 +24,7 @@ from ..components import WALL_FINISH_OPTIONS  # noqa: E402
 from ..config import get_config_dir  # noqa: E402
 from ..material_library import get_all_materials  # noqa: E402
 from ..scene_ir import (  # noqa: E402
+    FramingMemberIR,
     SceneIR,
     build_scene_ir_from_canvas,
     diff_scene_ir,
@@ -93,6 +94,7 @@ class Viewport3DWidget(Gtk.Overlay):
         on_export_glb: Callable[[], None] | None = None,
         on_export_image: Callable[[], None] | None = None,
         on_render_image: Callable[[], None] | None = None,
+        framing_provider: object | None = None,
     ) -> None:
         """Initialize the 3D overlay widget bound to an EstiSketch 2D ``canvas``.
 
@@ -101,12 +103,18 @@ class Viewport3DWidget(Gtk.Overlay):
             on_export_glb: Optional callback invoked when the user clicks ``Export .glb``.
             on_export_image: Optional callback invoked when the user clicks ``Snapshot``.
             on_render_image: Optional callback invoked when the user clicks ``Render``.
+            framing_provider: Optional ``FramingViewProviderSpec`` enabling 3D framing mode.
         """
         super().__init__()
         self._canvas = canvas
         self._on_export_glb = on_export_glb
         self._on_export_image = on_export_image
         self._on_render_image = on_render_image
+        self._framing_provider: object | None = framing_provider
+        self._framing_enabled: bool = False
+        self._framing_member_meta: dict[str, dict[str, str]] = {}
+        self._framing_scene_needs_reload: bool = False
+        self._saved_ground_plane_for_framing: bool | None = None
         self._session: native_3d.NativeSceneSessionProtocol | None = None
         self._editor = Editor3DController()
         self._last_ir: SceneIR | None = None
@@ -527,6 +535,14 @@ class Viewport3DWidget(Gtk.Overlay):
         )
         hud.append(self._floors_btn)
 
+        self._framing_btn = self._make_hud_menu_button(
+            "Framing",
+            "Toggle 3D structural framing component view",
+            "framing",
+        )
+        self._framing_btn.set_visible(self._framing_provider is not None)
+        hud.append(self._framing_btn)
+
         self._display_btn = self._make_hud_menu_button(
             "Display",
             "Visual style, SSAO, and sun time of day",
@@ -562,6 +578,7 @@ class Viewport3DWidget(Gtk.Overlay):
         self._hud_panel_stack.add_named(self._build_brush_panel(), "brush")
         self._hud_panel_stack.add_named(self._build_camera_panel(), "camera")
         self._hud_panel_stack.add_named(self._build_floors_panel(), "floors")
+        self._hud_panel_stack.add_named(self._build_framing_panel(), "framing")
         self._hud_panel_stack.add_named(self._build_display_panel(), "display")
         self._hud_panel_stack.add_named(self._build_export_panel(), "export")
 
@@ -617,6 +634,281 @@ class Viewport3DWidget(Gtk.Overlay):
         self._auto_hide_btn.connect("toggled", self._on_auto_hide_toggled)
         box.append(self._auto_hide_btn)
         return box
+
+    def _build_framing_panel(self) -> Gtk.Box:
+        box = self._make_panel_box()
+
+        self._framing_enable_switch = Gtk.Switch()
+        self._framing_enable_switch.set_active(False)
+        self._framing_enable_switch.set_halign(Gtk.Align.START)
+        self._framing_enable_switch.connect("notify::active", self._on_framing_toggled)
+        box.append(self._labeled_row("Show Framing:", self._framing_enable_switch))
+
+        self._framing_type_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(["Stick-Frame", "Post-Frame (Pole Barn)"])
+        )
+        self._framing_type_combo.set_hexpand(True)
+        self._framing_type_combo.connect("notify::selected", self._on_framing_type_changed)
+        box.append(self._labeled_row("Building:", self._framing_type_combo))
+
+        self._framing_shell_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(["Framing Only (Skeleton)", "Ghosted Shell (X-Ray)"])
+        )
+        self._framing_shell_combo.set_hexpand(True)
+        self._framing_shell_combo.connect("notify::selected", self._on_framing_option_changed)
+        box.append(self._labeled_row("Shell Mode:", self._framing_shell_combo))
+
+        self._framing_color_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(["Natural Lumber", "Color-Coded by Role"])
+        )
+        self._framing_color_combo.set_hexpand(True)
+        self._framing_color_combo.connect("notify::selected", self._on_framing_option_changed)
+        box.append(self._labeled_row("Color Mode:", self._framing_color_combo))
+
+        self._framing_chk_foundation = Gtk.CheckButton(label="Foundation / Footings")
+        self._framing_chk_foundation.set_active(True)
+        self._framing_chk_floors = Gtk.CheckButton(label="Floors")
+        self._framing_chk_floors.set_active(True)
+        self._framing_chk_walls = Gtk.CheckButton(label="Walls")
+        self._framing_chk_walls.set_active(True)
+        self._framing_chk_roof = Gtk.CheckButton(label="Roof")
+        self._framing_chk_roof.set_active(True)
+        for chk in (
+            self._framing_chk_foundation,
+            self._framing_chk_floors,
+            self._framing_chk_walls,
+            self._framing_chk_roof,
+        ):
+            chk.connect("toggled", self._on_framing_option_changed)
+            box.append(chk)
+
+        self._framing_summary_label = Gtk.Label(label="")
+        self._framing_summary_label.set_xalign(0.0)
+        self._framing_summary_label.set_wrap(True)
+        self._framing_summary_label.add_css_class("dim-label")
+        box.append(self._framing_summary_label)
+        return box
+
+    def set_framing_provider(self, provider: object | None) -> None:
+        """Attach or detach the plugin-supplied 3D framing provider."""
+        self._framing_provider = provider
+        self._framing_btn.set_visible(provider is not None)
+        if provider is None:
+            if self._framing_enabled:
+                self._framing_enabled = False
+                self._updating_dropdowns = True
+                try:
+                    self._framing_enable_switch.set_active(False)
+                finally:
+                    self._updating_dropdowns = False
+                self._framing_scene_needs_reload = True
+                self._framing_member_meta.clear()
+                self._framing_summary_label.set_text("")
+                if self._session is not None:
+                    self._session.set_ghost_shell(False)
+                self._restore_ground_plane_after_framing()
+                self.schedule_sync()
+            return
+        self._sync_framing_type_dropdown()
+        if self._framing_enabled:
+            self._framing_scene_needs_reload = True
+            self.schedule_sync()
+
+    def _sync_framing_type_dropdown(self) -> None:
+        provider = self._framing_provider
+        if provider is None:
+            return
+        get_fn = getattr(provider, "get_construction_type", None)
+        if not callable(get_fn):
+            return
+        ctype = str(get_fn(self._canvas) or "stick_frame").strip().lower()
+        self._updating_dropdowns = True
+        try:
+            self._framing_type_combo.set_selected(1 if ctype == "post_frame" else 0)
+        finally:
+            self._updating_dropdowns = False
+
+    def _framing_options(self) -> dict[str, object]:
+        return {
+            "color_mode": "role" if int(self._framing_color_combo.get_selected()) == 1 else "natural",
+            "shell_mode": "ghosted" if int(self._framing_shell_combo.get_selected()) == 1 else "skeleton",
+            "show_foundation": bool(self._framing_chk_foundation.get_active()),
+            "show_floors": bool(self._framing_chk_floors.get_active()),
+            "show_walls": bool(self._framing_chk_walls.get_active()),
+            "show_roof": bool(self._framing_chk_roof.get_active()),
+        }
+
+    def _restore_ground_plane_after_framing(self) -> None:
+        if self._saved_ground_plane_for_framing is None:
+            return
+        saved = self._saved_ground_plane_for_framing
+        self._saved_ground_plane_for_framing = None
+        self._updating_dropdowns = True
+        try:
+            self._ground_plane_btn.set_active(saved)
+        finally:
+            self._updating_dropdowns = False
+        if self._session is not None:
+            self._session.set_ground_plane_enabled(saved)
+
+    def _on_framing_toggled(self, switch: Gtk.Switch, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        want = bool(switch.get_active())
+        provider = self._framing_provider
+        if want and provider is not None:
+            check_fn = getattr(provider, "check_access", None)
+            if callable(check_fn) and not bool(check_fn()):
+                self._updating_dropdowns = True
+                try:
+                    switch.set_active(False)
+                finally:
+                    self._updating_dropdowns = False
+                return
+            self._sync_framing_type_dropdown()
+        self._framing_enabled = want
+        self._framing_scene_needs_reload = True
+        if not want:
+            self._framing_member_meta.clear()
+            self._framing_summary_label.set_text("")
+            self._set_hud_message("")
+            self._restore_ground_plane_after_framing()
+        self.sync_from_canvas()
+
+    def _on_framing_type_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns or self._framing_provider is None:
+            return
+        mode = "post_frame" if int(combo.get_selected()) == 1 else "stick_frame"
+        set_fn = getattr(self._framing_provider, "set_construction_type", None)
+        if callable(set_fn):
+            set_fn(self._canvas, mode)
+        if self._framing_enabled:
+            self._framing_scene_needs_reload = True
+            self.sync_from_canvas()
+
+    def _on_framing_option_changed(self, *_args: object) -> None:
+        if self._updating_dropdowns or not self._framing_enabled:
+            return
+        self._framing_scene_needs_reload = True
+        self.sync_from_canvas()
+
+    @staticmethod
+    def _coerce_framing_members(raw_members: object) -> list[FramingMemberIR]:
+        out: list[FramingMemberIR] = []
+        if not isinstance(raw_members, list):
+            return out
+        for item in raw_members:
+            if isinstance(item, FramingMemberIR):
+                out.append(item)
+            elif isinstance(item, dict):
+                s = item.get("start_m", (0.0, 0.0, 0.0))
+                e = item.get("end_m", (0.0, 0.0, 0.0))
+                col = item.get("color")
+                color_t = (
+                    (float(col[0]), float(col[1]), float(col[2]))
+                    if isinstance(col, (list, tuple)) and len(col) >= 3
+                    else None
+                )
+                out.append(
+                    FramingMemberIR(
+                        id=str(item.get("id", "")),
+                        level_id=str(item.get("level_id", "")),
+                        system=str(item.get("system", "wall")),
+                        role=str(item.get("role", "framing")),
+                        label=str(item.get("label", "")),
+                        start_m=(float(s[0]), float(s[1]), float(s[2])),
+                        end_m=(float(e[0]), float(e[1]), float(e[2])),
+                        width_m=float(item.get("width_m", 0.038)),
+                        depth_m=float(item.get("depth_m", 0.089)),
+                        roll_rad=float(item.get("roll_rad", 0.0)),
+                        shape=str(item.get("shape", "box")),
+                        material=str(item.get("material", "spf")),
+                        color=color_t,
+                    )
+                )
+        return out
+
+    def _build_framing_display_scene(
+        self,
+        base_ir: SceneIR,
+        session: native_3d.NativeSceneSessionProtocol,
+    ) -> SceneIR:
+        provider = self._framing_provider
+        opts = self._framing_options()
+        build_fn = getattr(provider, "build_members", None)
+        payload = build_fn(self._canvas, base_ir, opts) if callable(build_fn) else {}
+        members = self._coerce_framing_members(
+            payload.get("members", []) if isinstance(payload, dict) else []
+        )
+        summary = str(payload.get("summary", "") if isinstance(payload, dict) else "")
+        self._framing_summary_label.set_text(summary)
+        self._framing_member_meta = {
+            m.id: {"label": m.label, "system": m.system, "role": m.role}
+            for m in members
+        }
+
+        has_below_grade = any(min(m.start_m[2], m.end_m[2]) < -0.05 for m in members)
+        if has_below_grade:
+            if self._saved_ground_plane_for_framing is None:
+                self._saved_ground_plane_for_framing = bool(self._ground_plane_btn.get_active())
+                self._updating_dropdowns = True
+                try:
+                    self._ground_plane_btn.set_active(False)
+                finally:
+                    self._updating_dropdowns = False
+            session.set_ground_plane_enabled(False)
+        else:
+            self._restore_ground_plane_after_framing()
+
+        is_ghosted = opts["shell_mode"] == "ghosted"
+        session.set_ghost_shell(is_ghosted)
+        if is_ghosted:
+            return SceneIR(
+                schema_version=base_ir.schema_version,
+                plan_center_in=base_ir.plan_center_in,
+                sun=base_ir.sun,
+                levels=base_ir.levels,
+                walls=base_ir.walls,
+                openings=base_ir.openings,
+                rooms=base_ir.rooms,
+                roofs=base_ir.roofs,
+                footers=base_ir.footers,
+                rim_bands=base_ir.rim_bands,
+                stairs=base_ir.stairs,
+                fixtures=base_ir.fixtures,
+                columns=base_ir.columns,
+                beams=base_ir.beams,
+                railings=base_ir.railings,
+                custom_assets=base_ir.custom_assets,
+                framing_members=members,
+            )
+
+        slab_ids = {
+            str(getattr(r, "identifier", ""))
+            for r in (getattr(self._canvas, "rooms", None) or [])
+            if getattr(r, "is_slab", False)
+        }
+        show_found = bool(opts["show_foundation"])
+        show_walls_or_floors = bool(opts["show_walls"]) or bool(opts["show_floors"])
+        return SceneIR(
+            schema_version=base_ir.schema_version,
+            plan_center_in=base_ir.plan_center_in,
+            sun=base_ir.sun,
+            levels=base_ir.levels,
+            walls=[],
+            openings=[],
+            rooms=[r for r in base_ir.rooms if show_found and r.id in slab_ids],
+            roofs=[],
+            footers=base_ir.footers if show_found else [],
+            rim_bands=[],
+            stairs=[],
+            fixtures=[],
+            columns=base_ir.columns if show_walls_or_floors else [],
+            beams=base_ir.beams if show_walls_or_floors else [],
+            railings=[],
+            custom_assets=[],
+            framing_members=members,
+        )
 
     def _build_display_panel(self) -> Gtk.Box:
         box = self._make_panel_box()
@@ -989,23 +1281,35 @@ class Viewport3DWidget(Gtk.Overlay):
 
     def sync_from_canvas(self) -> None:
         """Rebuild ``SceneIR`` from canvas, push incremental delta to Rust, and redraw."""
-        curr = build_scene_ir_from_canvas(self._canvas)
-        prev = self._last_ir
-        self._last_ir = curr
+        base_ir = build_scene_ir_from_canvas(self._canvas)
         self._dirty = False
-        self._refresh_hud_lists(curr)
+        self._refresh_hud_lists(base_ir)
 
         session = self._ensure_session()
         if session is None:
+            self._last_ir = base_ir
             return
         self.register_user_asset_roots()
         self._sync_scene_textures(session)
-        if prev is None:
+
+        if self._framing_enabled and self._framing_provider is not None:
+            self._sync_framing_type_dropdown()
+            curr = self._build_framing_display_scene(base_ir, session)
+        else:
+            session.set_ghost_shell(False)
+            curr = base_ir
+
+        prev = self._last_ir
+        self._last_ir = curr
+        force_reload = self._framing_scene_needs_reload
+        self._framing_scene_needs_reload = False
+
+        if prev is None or force_reload:
             session.load_scene(curr.to_json())
-            if self._pending_fit_camera:
+            if prev is None and self._pending_fit_camera:
                 session.set_camera_preset("iso")
                 self._pending_fit_camera = False
-            if self._pending_view_state:
+            if prev is None and self._pending_view_state:
                 pending = dict(self._pending_view_state)
                 self._pending_view_state = {}
                 self.apply_view_state(pending)
@@ -1210,6 +1514,9 @@ class Viewport3DWidget(Gtk.Overlay):
         shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
         alt = bool(state & Gdk.ModifierType.ALT_MASK)
         hit, origin, direction = self._pick_at_widget_xy(x, y)
+        if hit is not None and hit.entity_id.startswith("fm:"):
+            self._drag_editing = False
+            return
         res = self._editor.begin_drag(
             self._canvas,
             hit,
@@ -1287,6 +1594,17 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._drag_start_x + offset_x,
                 self._drag_start_y + offset_y,
             )
+            if hit is not None and hit.entity_id.startswith("fm:"):
+                meta = self._framing_member_meta.get(hit.entity_id, {})
+                lbl = meta.get("label") or hit.entity_id
+                role = meta.get("role") or ""
+                msg = f"Framing: {lbl} [{role}]" if role else f"Framing: {lbl}"
+                self._set_hud_message(msg)
+                if self._session is not None:
+                    self._session.set_selected_entities([hit.entity_id])
+                if self._gl_error is None:
+                    self._gl_area.queue_render()
+                return
             self._syncing_from_3d = True
             try:
                 res = self._editor.handle_click(self._canvas, hit, shift=shift, alt=alt)
