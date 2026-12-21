@@ -18,10 +18,6 @@
 
 *Goal: Make tools, contextual actions, and framing/project controls effortless to discover without adding permanent toolbar clutter. Shared UI flow across EstiSketch + EstiSketch Pro: compact single-row toolbar, dynamic Contextual Action Bar, streamlined Properties Dock, natural intent-based header menus, and `Ctrl+K` Command Palette.*
 
-- [ ] **Contextual Action Bar (2D Canvas):** Add a slim contextual strip or floating top-of-canvas pill (matching the 3D HUD style) that appears only for active multi-step tools and current selections—keeping right-click as a fast mirror rather than the sole discovery path:
-  - `Design Roof`: `Mark Eave`, `Mark Gable`, `Mark Tie-In`, `Generate Shed Roof from Floor`, `Generate Roof (N marked)`, and `Clear Markings`.
-  - `Draw Walls` / `Straighten Blueprint`: `Straight / Curved (Shift+C)`, `Exact Length (Enter)`, `Apply Straighten`, `Cancel`.
-  - Active selections (Pointer): surface right-click-only modeling actions (`Split Wall`, `Merge Walls`, `Join Walls`, `Snap to Nearest Ft/m`, `Place Columns Along Edge`, `Center Columns on Door/Window`, `Flip Cantilevers`, `Flush Beam to Ceiling`, `Flip Railing Ends`, `Mirror Offset`, `Rotate/Scale/Ungroup`).
 - [ ] **Global Command Palette (`Ctrl+K`) & Plugin Command Hook:** *(Promoted from Stage 5)* Add a zero-chrome searchable command/action palette indexing all 2D/3D tools, contextual selection actions, dialogs, settings, and plugin-registered commands (via a new `PluginContext` command-provider hook), displaying keyboard shortcuts inline.
 - [ ] **Streamline `PropertiesDock` & Expose Object Identity/Actions:**
   - Replace the permanent 40px vertical strip of 18 mostly-disabled icon tabs (`Dialogs/properties_dock.py`) with a clean selection header + compact horizontal pill switcher shown only on mixed-type selections.
@@ -101,6 +97,11 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Contextual Action Bar (2D Canvas) & Shared Headless Action Resolver (2026-12-21)**:
+  - Added headless action resolver `src/EstiSketch/ui/context_actions.py` (`ContextActionSpec`, `ContextBarState`, `resolve_context_actions`) covering blueprint tools, `design_roof`, active wall drawing (`Exact Length...`, `Curved Wall`, `Finish`), and selection actions (walls, rooms, columns/symmetry, beams, railings, fixtures, doors, dimensions, roofs, stairs, non-ceiling floor openings, and groups) while keeping right-click menus intact.
+  - Added floating top-of-canvas GTK4 pill widget `src/EstiSketch/ui/context_action_bar.py` (`ContextActionBar`) clearing the 20px top ruler and auto-hiding when idle, wrapped `self.canvas` in `self.canvas_overlay` across 2D/Split/3D view modes in `src/EstiSketch/main.py`, and added `_activate_tool_mode` to keep toolbar toggle buttons synced.
+  - Added `tool-state-changed` signal (`CanvasArea`, `set_tool_mode`, `events_roof.py`, `events_wall.py`), `finish_wall_chain()` helper (shared with `Esc` in `main.py`), and popover-optional edit methods (`events_edit.py`, `events_selection.py`) with undo/signal hygiene, plus regression coverage in `tests/test_context_action_bar.py`.
 
 - [x] **AppImage `xkbcommon` Crash Fix (`XKB_CONFIG_ROOT` + Bundled `xkeyboard-config`) (2026-12-18)**:
   - `packaging/build_pyinstaller_appimage.sh` now bundles a symlink-dereferenced `xkeyboard-config` fallback into `$APPDIR/usr/share/X11/xkb/` (preferring `$CONDA_PREFIX/share/xkeyboard-config-2`, then `$CONDA_PREFIX/share/X11/xkb`, `/usr/share/xkeyboard-config-2`, and `/usr/share/X11/xkb`, failing if `rules/evdev` cannot be found).

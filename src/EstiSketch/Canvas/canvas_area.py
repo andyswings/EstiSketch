@@ -71,6 +71,8 @@ class CanvasArea(Gtk.DrawingArea,
         'config-changed': (GObject.SignalFlags.RUN_FIRST, None, ()),
         # when canvas content changes (objects added/removed/properties changed)
         'content-changed': (GObject.SignalFlags.RUN_FIRST, None, ()),
+        # when active tool mode or in-progress tool state changes
+        'tool-state-changed': (GObject.SignalFlags.RUN_FIRST, None, ()),
     }
 
     def __init__(self, config_constants):

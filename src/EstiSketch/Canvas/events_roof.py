@@ -33,6 +33,12 @@ class CanvasRoofEventsMixin:
             self._roof_edge_markings = {}
         return self._roof_edge_markings
 
+    def _emit_tool_state_changed(self) -> None:
+        """Emit ``tool-state-changed`` when the host canvas exposes GObject signals."""
+        emit_fn = getattr(self, "emit", None)
+        if callable(emit_fn):
+            emit_fn("tool-state-changed")
+
     def mark_walls_as_eave(self, walls: Optional[list] = None):
         """
         Mark selected walls as eave edges for roof generation.
@@ -50,6 +56,7 @@ class CanvasRoofEventsMixin:
         for wall in walls:
             markings[wall.identifier] = "eave"
         
+        self._emit_tool_state_changed()
         self.queue_draw()
         print(f"Marked {len(walls)} wall(s) as eave")
 
@@ -70,12 +77,14 @@ class CanvasRoofEventsMixin:
         for wall in walls:
             markings[wall.identifier] = "gable"
         
+        self._emit_tool_state_changed()
         self.queue_draw()
         print(f"Marked {len(walls)} wall(s) as gable")
 
     def clear_roof_markings(self):
         """Clear all roof edge markings."""
         self._roof_edge_markings = {}
+        self._emit_tool_state_changed()
         self.queue_draw()
 
     def get_wall_by_identifier(self, identifier: str):
@@ -1774,6 +1783,7 @@ class CanvasRoofEventsMixin:
         for wall in walls:
             markings[wall.identifier] = "tie_in"
         
+        self._emit_tool_state_changed()
         self.queue_draw()
         print(f"Marked {len(walls)} wall(s) as tie-in")
 

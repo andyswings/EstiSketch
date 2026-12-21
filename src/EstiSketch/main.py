@@ -54,6 +54,7 @@ from .Canvas.project_reset import reset_canvas_content
 from .components import CustomAsset
 from . import toolbar
 from . import config
+from .ui.context_action_bar import ContextActionBar  # noqa: E402
 from .mcp import LocalMcpHttpServer, McpSession, build_mcp_server  # noqa: E402
 from . import blender_bridge
 from .blender_bridge.live_delta import DeltaWatcher, apply_live_delta
@@ -946,7 +947,16 @@ class EstimatorApp(Gtk.Application):
         self.workspace_paned.set_resize_end_child(True)
         self.workspace_paned.set_shrink_start_child(True)
         self.workspace_paned.set_shrink_end_child(True)
-        self.workspace_paned.set_start_child(self.canvas)
+        self.canvas_overlay = Gtk.Overlay()
+        self.canvas_overlay.set_hexpand(True)
+        self.canvas_overlay.set_vexpand(True)
+        self.canvas_overlay.set_child(self.canvas)
+        self.context_action_bar = ContextActionBar(
+            self.canvas,
+            on_activate_tool=self._activate_tool_mode,
+        )
+        self.canvas_overlay.add_overlay(self.context_action_bar)
+        self.workspace_paned.set_start_child(self.canvas_overlay)
         self.viewport_3d.set_visible(False)
 
         main_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
@@ -1408,16 +1418,7 @@ class EstimatorApp(Gtk.Application):
                     self.canvas.cancel_blueprint_tool()
                     return True
                 if self.canvas.tool_mode == "draw_walls" and self.canvas.drawing_wall:
-                    self.canvas.wall_sets.append(self.canvas.walls.copy())
-                    self.canvas.walls = []
-                    self.canvas.current_wall = None
-                    self.canvas.drawing_wall = False
-                    self.canvas.wall_curve_mode = False
-                    self.canvas.wall_curve_point = None
-                    from EstiSketch.Resources.tool_hints import TOOL_HINTS
-                    self.canvas.update_hint(TOOL_HINTS["draw_walls"])
-                    self.canvas.save_state()
-                    self.canvas.queue_draw()
+                    self.canvas.finish_wall_chain()
                     return True
                 if self.canvas.tool_mode == "add_polyline" and self.canvas.drawing_polyline:
                     self.canvas.save_state()
@@ -1777,27 +1778,42 @@ class EstimatorApp(Gtk.Application):
         )
         self._building_units_window = win
 
+    def _activate_tool_mode(self, mode: str) -> None:
+        """Activate a drafting tool mode while keeping toolbar toggle buttons synced."""
+        tool_buttons = getattr(self, "tool_buttons", None)
+        if isinstance(tool_buttons, dict) and mode in tool_buttons:
+            btn = tool_buttons[mode]
+            if isinstance(btn, Gtk.ToggleButton):
+                if not btn.get_active():
+                    btn.set_active(True)
+                return
+        self.canvas.set_tool_mode(mode)
+
     def set_view_mode(self, mode: str) -> None:
         """Switch central workspace between ``'2d'``, ``'split'``, and ``'3d'``."""
         norm = mode.lower()
         if norm not in ("2d", "split", "3d"):
             return
         self.view_mode = norm
+        canvas_widget = getattr(self, "canvas_overlay", None) or self.canvas
         self.workspace_paned.set_start_child(None)
         self.workspace_paned.set_end_child(None)
         if norm == "2d":
             self.canvas.set_visible(True)
+            canvas_widget.set_visible(True)
             self.viewport_3d.set_visible(False)
-            self.workspace_paned.set_start_child(self.canvas)
+            self.workspace_paned.set_start_child(canvas_widget)
         elif norm == "3d":
             self.canvas.set_visible(False)
+            canvas_widget.set_visible(False)
             self.viewport_3d.set_visible(True)
             self.workspace_paned.set_end_child(self.viewport_3d)
             self.viewport_3d.mark_dirty()
         else:
             self.canvas.set_visible(True)
+            canvas_widget.set_visible(True)
             self.viewport_3d.set_visible(True)
-            self.workspace_paned.set_start_child(self.canvas)
+            self.workspace_paned.set_start_child(canvas_widget)
             self.workspace_paned.set_end_child(self.viewport_3d)
             alloc_w = self.workspace_paned.get_allocated_width()
             if alloc_w > 100:
