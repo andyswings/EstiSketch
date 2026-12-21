@@ -57,6 +57,7 @@
 
 ## ⚡ Stage 6 — v2.0 Free Version Upgrade
 
+- [ ] Add support for multiple languages.
 - [ ] Dormer drawing capability (popup/shed dormers and standard gable/hip dormers) *(Free)*.
 - [ ] Add option to display or hide object names in the plan.
 - [ ] Add dark mode
