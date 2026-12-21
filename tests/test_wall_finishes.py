@@ -365,3 +365,36 @@ def test_cairo_draw_walls_miters_baseboard_corner_without_overshoot():
     # Spots where unmitered straight segments used to overshoot into black/empty corner must stay non-brown.
     assert not _is_brown(_pixel_rgb(0.0, 3.5))
     assert not _is_brown(_pixel_rgb(3.5, 0.0))
+
+
+def test_metal_siding_option_and_native_3d_meshing() -> None:
+    """Metal Siding is exposed as an exterior finish and meshes cleanly in native 3D."""
+    from EstiSketch.components import EXTERIOR_WALL_FINISHES, WALL_FINISH_OPTIONS
+
+    assert "Metal Siding" in WALL_FINISH_OPTIONS
+    assert "Metal Siding" in EXTERIOR_WALL_FINISHES
+    assert WALL_FINISH_OPTIONS.index("Vinyl Siding") == 6
+    assert WALL_FINISH_OPTIONS.index("Hardie Lap Siding") == 7
+    assert WALL_FINISH_OPTIONS.index("Metal Siding") == 8
+
+    if not native_3d.is_native_3d_available():
+        return
+
+    c = _make_canvas()
+    w = Wall(
+        (0.0, 0.0),
+        (120.0, 0.0),
+        width=5.5,
+        height=96.0,
+        exterior_wall=True,
+        identifier="w-metal-1",
+        layer_id=c.active_layer_id,
+    )
+    w.right_finish = "Metal Siding"
+    w.right_color = (0.2, 0.35, 0.55)
+    c.wall_sets = [[w]]
+
+    scene = build_scene_ir(parse_estisketch_canvas(c))
+    stats = native_3d.scene_mesh_stats(scene)
+    assert int(stats["part_count"]) >= 1
+    assert int(stats["triangle_count"]) > 0

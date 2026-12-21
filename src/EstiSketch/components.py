@@ -114,6 +114,7 @@ WALL_FINISH_OPTIONS = [
     "Wainscoting",
     "Vinyl Siding",
     "Hardie Lap Siding",
+    "Metal Siding",
     "Stucco",
     "Brick",
     "Stone Veneer",
@@ -124,6 +125,7 @@ WALL_FINISH_OPTIONS = [
 EXTERIOR_WALL_FINISHES = {
     "Vinyl Siding",
     "Hardie Lap Siding",
+    "Metal Siding",
     "Stucco",
     "Brick",
     "Stone Veneer",

@@ -63,6 +63,24 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             1.5,
             rgb_override.is_some(),
         )
+    } else if lower.contains("metal") {
+        with_builtin_pbr(
+            MaterialDef {
+                name: finish.to_string(),
+                base_color: color3(rgb_override, [0.58, 0.62, 0.66]),
+                roughness: 0.42,
+                metallic: 0.60,
+                style: MaterialStyle::Solid,
+                pattern_scale: 1.0,
+                pattern_rotation_deg: 0.0,
+                transparent: false,
+                albedo_texture: None,
+                ..MaterialDef::default()
+            },
+            "roof_metal",
+            1.2,
+            true,
+        )
     } else if lower.contains("siding") || lower.contains("lap") || lower.contains("board") {
         with_builtin_pbr(
             MaterialDef {
@@ -1279,5 +1297,27 @@ mod tests {
         assert!(!wall_pbr.is_glass);
         assert!(!wall_pbr.is_emissive);
         assert_eq!(wall_pbr.transmission, 0.0);
+    }
+
+    #[test]
+    fn metal_siding_uses_vertical_metal_pbr_and_supports_tint() {
+        let default_mat = wall_finish_material("Metal Siding", None);
+        assert_eq!(
+            default_mat.albedo_texture.as_deref(),
+            Some("builtin/roof_metal/albedo")
+        );
+        assert!(default_mat.metallic > 0.5);
+        assert!(default_mat.albedo_texture_is_tinted);
+
+        let tinted = wall_finish_material("Metal Siding", Some([0.2, 0.35, 0.55]));
+        assert_eq!(
+            tinted.albedo_texture.as_deref(),
+            Some("builtin/roof_metal/albedo")
+        );
+        assert!(tinted.metallic > 0.5);
+        assert!(tinted.albedo_texture_is_tinted);
+        assert!((tinted.base_color[0] - 0.2).abs() < 1e-5);
+        assert!((tinted.base_color[1] - 0.35).abs() < 1e-5);
+        assert!((tinted.base_color[2] - 0.55).abs() < 1e-5);
     }
 }

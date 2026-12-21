@@ -137,6 +137,7 @@ _WALL_FINISH_PRESETS: Dict[str, Tuple[str, Tuple[float, float, float], Optional[
     "wainscoting": ("WOOD", (0.88, 0.87, 0.84), (0.76, 0.75, 0.72), 0.42, {"tile_h": 4 * INCH_TO_M}),
     "vinyl siding": ("TILE", (0.76, 0.79, 0.81), (0.58, 0.61, 0.64), 0.52, {"tile_w": 2.4, "tile_h": 7 * INCH_TO_M, "running_bond": False, "grout_size": 0.006}),
     "hardie lap siding": ("TILE", (0.62, 0.66, 0.64), (0.44, 0.48, 0.46), 0.62, {"tile_w": 2.4, "tile_h": 7 * INCH_TO_M, "running_bond": False, "grout_size": 0.007}),
+    "metal siding": ("TILE", (0.58, 0.62, 0.66), (0.42, 0.46, 0.50), 0.40, {"tile_w": 9 * INCH_TO_M, "tile_h": 3.0, "running_bond": False, "grout_size": 0.008}),
     "stucco": ("SOLID", (0.84, 0.79, 0.70), None, 0.88, {}),
     "brick": ("TILE", (0.55, 0.24, 0.17), (0.72, 0.70, 0.66), 0.82, {"tile_w": 8 * INCH_TO_M, "tile_h": 2.67 * INCH_TO_M, "running_bond": True, "grout_size": 0.010}),
     "stone veneer": ("STONE", (0.54, 0.52, 0.48), (0.36, 0.34, 0.32), 0.82, {}),
@@ -170,7 +171,9 @@ def _get_or_create_wall_finish_material(
     key = (finish_name or "drywall").strip().lower()
     preset = _WALL_FINISH_PRESETS.get(key)
     if preset is None:
-        if "siding" in key:
+        if "metal" in key:
+            preset = _WALL_FINISH_PRESETS["metal siding"]
+        elif "siding" in key:
             preset = _WALL_FINISH_PRESETS["hardie lap siding"]
         elif "stucco" in key:
             preset = _WALL_FINISH_PRESETS["stucco"]

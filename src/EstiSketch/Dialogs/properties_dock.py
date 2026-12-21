@@ -1136,7 +1136,7 @@ class WallPropertiesWidget(Gtk.Box):
         ext_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         ext_row.append(Gtk.Label(label="Exterior Finish:"))
         self.exterior_combo = Gtk.ComboBoxText()
-        for val in ["Hardie Lap siding", "Vinyl siding", "Stucco"]:
+        for val in ["Hardie Lap siding", "Vinyl siding", "Metal Siding", "Stucco"]:
             self.exterior_combo.append_text(val)
         self.exterior_combo.set_active(0)
         ext_row.append(self.exterior_combo)
