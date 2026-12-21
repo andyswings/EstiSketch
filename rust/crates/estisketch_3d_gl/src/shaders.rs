@@ -619,7 +619,9 @@ void main() {
     }
 
     frag_color = vec4(lit, 1.0);
-    frag_normal = vec4(normalize(n) * 0.5 + 0.5, 1.0);
+    // Write the geometric normal so half-res SSAO and screen-space crease ink respond
+    // to real 3D geometry rather than normal-map micro-bevels (such as metal siding ribs).
+    frag_normal = vec4(normalize(geom_n) * 0.5 + 0.5, 1.0);
 }
 "#;
 

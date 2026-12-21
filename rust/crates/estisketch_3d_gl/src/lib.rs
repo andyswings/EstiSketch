@@ -328,6 +328,7 @@ struct GlGpuState {
     parts: Vec<GpuPart>,
     point_lights: Vec<GpuPointLight>,
     textures: HashMap<String, glow::Texture>,
+    max_anisotropy: f32,
 }
 
 impl GlGpuState {
@@ -436,6 +437,19 @@ impl GlGpuState {
             gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, 8, 0);
             gl.bind_vertex_array(None);
 
+            let exts = gl.supported_extensions();
+            let ver = gl.version();
+            let has_aniso = exts.contains("GL_EXT_texture_filter_anisotropic")
+                || exts.contains("GL_ARB_texture_filter_anisotropic")
+                || ver.major > 4
+                || (ver.major == 4 && ver.minor >= 6);
+            let max_anisotropy = if has_aniso {
+                gl.get_parameter_f32(glow::MAX_TEXTURE_MAX_ANISOTROPY_EXT)
+                    .clamp(1.0, 16.0)
+            } else {
+                1.0
+            };
+
             Ok(Self {
                 gl,
                 shadow_prog,
@@ -455,6 +469,7 @@ impl GlGpuState {
                 parts: Vec::new(),
                 point_lights: Vec::new(),
                 textures: HashMap::new(),
+                max_anisotropy,
             })
         }
     }
@@ -580,6 +595,13 @@ impl GlGpuState {
                 .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
             self.gl
                 .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
+            if self.max_anisotropy > 1.0 {
+                self.gl.tex_parameter_f32(
+                    glow::TEXTURE_2D,
+                    glow::TEXTURE_MAX_ANISOTROPY_EXT,
+                    self.max_anisotropy,
+                );
+            }
             self.gl.bind_texture(glow::TEXTURE_2D, None);
             self.textures.insert(tex_id.to_string(), tex);
         }
@@ -1665,5 +1687,13 @@ mod tests {
         let filter = r.active_pick_filter();
         assert!(!filter.hide_roofs);
         assert_eq!(filter.dollhouse_level_id.as_deref(), Some("lvl_1"));
+    }
+
+    #[test]
+    fn scene_frag_writes_geometric_normal_for_ssao_and_crease_ink() {
+        assert!(
+            shaders::SCENE_FRAG.contains("frag_normal = vec4(normalize(geom_n) * 0.5 + 0.5, 1.0);")
+        );
+        assert!(!shaders::SCENE_FRAG.contains("frag_normal = vec4(normalize(n) * 0.5 + 0.5, 1.0);"));
     }
 }
