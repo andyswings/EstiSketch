@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 import math
 from pathlib import Path
 import sys
@@ -899,7 +900,19 @@ class Viewport3DWidget(Gtk.Overlay):
             levels=base_ir.levels,
             walls=[],
             openings=[],
-            rooms=[r for r in base_ir.rooms if show_found and r.id in slab_ids],
+            rooms=[
+                replace(
+                    r,
+                    ceiling_z_m=0.0,
+                    ceiling_facets_m=[],
+                    ceiling_holes_m=[],
+                    ceiling_tray_inner_m=[],
+                    ceiling_gable_walls_m=[],
+                    guardrail_paths_m=[],
+                )
+                for r in base_ir.rooms
+                if show_found and r.id in slab_ids
+            ],
             roofs=[],
             footers=base_ir.footers if show_found else [],
             rim_bands=[],
