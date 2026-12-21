@@ -377,6 +377,13 @@ def test_metal_siding_option_and_native_3d_meshing() -> None:
     assert WALL_FINISH_OPTIONS.index("Hardie Lap Siding") == 7
     assert WALL_FINISH_OPTIONS.index("Metal Siding") == 8
 
+    w_ui = WallPropertiesWidget()
+    assert not hasattr(w_ui, "interior_combo")
+    assert not hasattr(w_ui, "exterior_combo")
+    assert hasattr(w_ui, "material_combo")
+    assert hasattr(w_ui, "left_finish_combo")
+    assert hasattr(w_ui, "right_finish_combo")
+
     if not native_3d.is_native_3d_available():
         return
 

@@ -1122,36 +1122,6 @@ class WallPropertiesWidget(Gtk.Box):
         mat_row.append(self.material_combo)
         mat_box.append(mat_row)
 
-        # Interior Finish
-        int_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        int_row.append(Gtk.Label(label="Interior Finish:"))
-        self.interior_combo = Gtk.ComboBoxText()
-        for val in ["Drywall", "T&G Wood"]:
-            self.interior_combo.append_text(val)
-        self.interior_combo.set_active(0)
-        int_row.append(self.interior_combo)
-        mat_box.append(int_row)
-
-        # Exterior Finish
-        ext_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        ext_row.append(Gtk.Label(label="Exterior Finish:"))
-        self.exterior_combo = Gtk.ComboBoxText()
-        for val in ["Hardie Lap siding", "Vinyl siding", "Metal Siding", "Stucco"]:
-            self.exterior_combo.append_text(val)
-        self.exterior_combo.set_active(0)
-        ext_row.append(self.exterior_combo)
-        mat_box.append(ext_row)
-
-        # ─────────── Per-Side Finishes & Baseboards ───────────
-        side_frame = Gtk.Frame(label="Per-Side Finishes & Baseboards")
-        side_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        side_box.set_margin_top(6)
-        side_box.set_margin_bottom(6)
-        side_box.set_margin_start(6)
-        side_box.set_margin_end(6)
-        side_frame.set_child(side_box)
-        self.append(side_frame)
-
         # Left side
         left_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         left_row.append(Gtk.Label(label="Left:"))
@@ -1167,10 +1137,10 @@ class WallPropertiesWidget(Gtk.Box):
         self.left_color_clear_btn = Gtk.Button(label="×")
         self.left_color_clear_btn.set_tooltip_text("Clear left side color")
         left_row.append(self.left_color_clear_btn)
-        side_box.append(left_row)
+        mat_box.append(left_row)
 
         self.left_baseboard_check = Gtk.CheckButton(label="Left Baseboard")
-        side_box.append(self.left_baseboard_check)
+        mat_box.append(self.left_baseboard_check)
 
         # Right side
         right_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -1187,14 +1157,14 @@ class WallPropertiesWidget(Gtk.Box):
         self.right_color_clear_btn = Gtk.Button(label="×")
         self.right_color_clear_btn.set_tooltip_text("Clear right side color")
         right_row.append(self.right_color_clear_btn)
-        side_box.append(right_row)
+        mat_box.append(right_row)
 
         self.right_baseboard_check = Gtk.CheckButton(label="Right Baseboard")
-        side_box.append(self.right_baseboard_check)
+        mat_box.append(self.right_baseboard_check)
 
         self.swap_sides_btn = Gtk.Button(label="⇄ Swap Left / Right")
         self.swap_sides_btn.set_tooltip_text("Swap left and right wall finishes, colors, and baseboards")
-        side_box.append(self.swap_sides_btn)
+        mat_box.append(self.swap_sides_btn)
 
         # ─────────── Structural Details ───────────
         struct_frame = Gtk.Frame(label="Structural Details")
@@ -1291,8 +1261,6 @@ class WallPropertiesWidget(Gtk.Box):
         self.footer_depth_combo.connect(
             "changed", self.on_footer_depth_changed)
         self.material_combo.connect("changed", self.on_material_changed)
-        self.interior_combo.connect("changed", self.on_interior_changed)
-        self.exterior_combo.connect("changed", self.on_ext_finish_changed)
         self.left_finish_combo.connect("changed", self.on_left_finish_changed)
         self.right_finish_combo.connect("changed", self.on_right_finish_changed)
         self.left_color_btn.connect("color-set", self.on_left_color_changed)
@@ -1534,24 +1502,6 @@ class WallPropertiesWidget(Gtk.Box):
         if text:
             for wall in self.current_walls:
                 wall.material = text
-        self.emit_property_changed()
-
-    def on_interior_changed(self, combo):
-        if self._block_updates or not self.current_walls:
-            return
-        text = combo.get_active_text()
-        if text:
-            for wall in self.current_walls:
-                wall.interior_finish = text
-        self.emit_property_changed()
-
-    def on_ext_finish_changed(self, combo):
-        if self._block_updates or not self.current_walls:
-            return
-        text = combo.get_active_text()
-        if text:
-            for wall in self.current_walls:
-                wall.exterior_finish = text
         self.emit_property_changed()
 
     def on_left_finish_changed(self, combo):
@@ -2064,14 +2014,6 @@ class WallPropertiesWidget(Gtk.Box):
         self.material_combo.set_active(
             self._find_combo_index(self.material_combo, first_wall.material)
         )
-        self.interior_combo.set_active(
-            self._find_combo_index(
-                self.interior_combo,
-                first_wall.interior_finish))
-        self.exterior_combo.set_active(
-            self._find_combo_index(
-                self.exterior_combo,
-                first_wall.exterior_finish))
 
         # Per-side finishes & baseboards
         self.left_finish_combo.set_active(

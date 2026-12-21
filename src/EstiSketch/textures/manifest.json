@@ -171,6 +171,19 @@
       "generator": "EstiSketch Procedural NumPy Pipeline",
       "license": "Procedurally generated for EstiSketch (repository license)",
       "description": "Seamless natural olive-meadow lawn turf with organic blade micro-relief."
+    },
+    {
+      "id": "metal_siding",
+      "name": "Ribbed Metal Siding",
+      "category": "Wall & Exterior",
+      "tile_scale_m": 0.92,
+      "tintable": true,
+      "albedo": "metal_siding/albedo.png",
+      "normal": "metal_siding/normal.png",
+      "roughness": "metal_siding/roughness.png",
+      "generator": "EstiSketch Procedural NumPy Pipeline",
+      "license": "Procedurally generated for EstiSketch (repository license)",
+      "description": "Vertical 36-inch ribbed agricultural steel siding with pronounced major and minor ribs."
     }
   ]
 }

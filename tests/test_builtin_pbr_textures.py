@@ -27,6 +27,7 @@ EXPECTED_IDS = {
     "concrete",
     "carpet_plush",
     "grass",
+    "metal_siding",
 }
 
 
@@ -103,13 +104,13 @@ def test_builtin_textures_manifest_and_png_quality() -> None:
 
 
 def test_create_native_session_registers_builtin_textures_and_renders() -> None:
-    """Verify create_native_session registers all 39 builtin maps and renders RT."""
+    """Verify create_native_session registers all 42 builtin maps and renders RT."""
     if not native_3d.is_native_3d_available():
         pytest.skip("_native_3d native extension not built")
 
     session = native_3d.create_native_session()
-    assert len(native_3d._BUILTIN_TEXTURE_CACHE) == 39
-    assert native_3d.register_builtin_textures(session) == 39
+    assert len(native_3d._BUILTIN_TEXTURE_CACHE) == 42
+    assert native_3d.register_builtin_textures(session) == 42
 
     scene = SceneIR(
         levels=[
