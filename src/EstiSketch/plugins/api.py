@@ -116,6 +116,15 @@ class FramingViewProviderSpec:
     post_footing_choices: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class McpProviderSpec:
+    """Declarative hook letting a plugin register MCP tools and resources."""
+
+    provider_id: str
+    register_mcp: Callable[[object, object], None]
+    priority: int = 0
+
+
 @dataclass
 class PluginContext:
     """Host context passed to ``EstiSketchPlugin.register`` at startup."""
@@ -135,6 +144,7 @@ class PluginContext:
     print_handlers: list[tuple[int, Callable[..., object]]] = field(default_factory=list)
     welcome_templates: list[WelcomeTemplateSpec] = field(default_factory=list)
     framing_providers: list[FramingViewProviderSpec] = field(default_factory=list)
+    mcp_providers: list[McpProviderSpec] = field(default_factory=list)
 
     def register_toolbar_button(self, spec: ToolbarButtonSpec) -> None:
         """Register a toolbar button specification."""
@@ -188,6 +198,17 @@ class PluginContext:
         if not self.framing_providers:
             return None
         return max(self.framing_providers, key=lambda item: item.priority)
+
+    def register_mcp_provider(self, spec: McpProviderSpec) -> None:
+        """Register an MCP tool/resource provider for the local MCP server."""
+        self.mcp_providers.append(spec)
+
+    def sorted_mcp_providers(self) -> list[McpProviderSpec]:
+        """Return registered MCP providers ordered by descending priority, then ID."""
+        return sorted(
+            self.mcp_providers,
+            key=lambda item: (-item.priority, item.provider_id),
+        )
 
     def active_branding(self) -> BrandingSpec | None:
         """Return the highest-priority registered :class:`BrandingSpec`, if any."""

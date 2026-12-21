@@ -12,6 +12,7 @@ import json
 import math
 import re
 from typing import Iterable
+import warnings
 
 from EstiSketch.components import Door, Wall, Window
 from EstiSketch.fixtures_catalog import FIXTURE_CATALOG
@@ -642,6 +643,7 @@ def build_mcp_server(
     session: McpSession,
     read_only: bool = False,
     executor: object | None = None,
+    mcp_providers: Iterable[object] | None = None,
 ) -> McpServer:
     """Create and populate a complete ``McpServer`` bound to ``session``.
 
@@ -651,6 +653,8 @@ def build_mcp_server(
         read_only: When ``True``, mutating tool invocations are rejected at
             dispatch time.
         executor: Optional thread-dispatch callback for GTK main-loop safety.
+        mcp_providers: Optional iterable of plugin ``McpProviderSpec`` objects
+            (or callables ``(server, session) -> None``) to extend the server.
 
     Returns:
         Configured ``McpServer`` ready to serve ``stdio`` or HTTP requests.
@@ -1228,4 +1232,27 @@ def build_mcp_server(
     )
 
     register_edit_tools(server, session)
+    if mcp_providers is not None:
+        ordered = sorted(
+            list(mcp_providers),
+            key=lambda item: (
+                -int(getattr(item, "priority", 0) or 0),
+                str(getattr(item, "provider_id", "")),
+            ),
+        )
+        for provider in ordered:
+            provider_id = str(getattr(provider, "provider_id", provider))
+            register_fn = getattr(provider, "register_mcp", None)
+            if register_fn is None and callable(provider):
+                register_fn = provider
+            if not callable(register_fn):
+                continue
+            try:
+                register_fn(server, session)
+            except Exception as exc:  # noqa: BLE001 - isolate third-party plugins
+                warnings.warn(
+                    f"MCP provider '{provider_id}' failed to register: {exc}",
+                    UserWarning,
+                    stacklevel=2,
+                )
     return server

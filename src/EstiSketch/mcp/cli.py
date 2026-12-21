@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 import threading
+import warnings
 
 from .headless_canvas import HeadlessCanvas, McpSession
 from .tools import build_mcp_server
@@ -54,7 +55,34 @@ def build_mcp_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Expose inspection tools only; reject mutating tool calls.",
     )
+    parser.add_argument(
+        "--no-plugins",
+        action="store_true",
+        help="Skip loading EstiSketch plugins into the headless MCP server.",
+    )
     return parser
+
+
+def _load_headless_mcp_providers(canvas: HeadlessCanvas) -> list[object]:
+    """Lazily load enabled plugin MCP providers without importing GTK."""
+    from types import SimpleNamespace
+
+    try:
+        from EstiSketch.plugins import PluginContext, PluginManager
+
+        cfg_ns = SimpleNamespace(**canvas.config)
+        ctx = PluginContext(canvas=canvas, config=cfg_ns)
+        disabled_raw = canvas.config.get("DISABLED_PLUGINS")
+        disabled = set(disabled_raw) if isinstance(disabled_raw, (list, tuple, set)) else set()
+        PluginManager().load_all(ctx, disabled_plugins=disabled)
+        return list(ctx.sorted_mcp_providers())
+    except (ImportError, OSError, RuntimeError) as exc:
+        warnings.warn(
+            f"Failed to load plugin MCP providers in headless mode: {exc}",
+            UserWarning,
+            stacklevel=2,
+        )
+        return []
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -71,7 +99,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.project:
         session.load_project_file(args.project)
 
-    server = build_mcp_server(session, read_only=bool(args.read_only))
+    providers = () if args.no_plugins else _load_headless_mcp_providers(canvas)
+    server = build_mcp_server(
+        session,
+        read_only=bool(args.read_only),
+        mcp_providers=providers,
+    )
 
     if args.http:
         http_server = LocalMcpHttpServer(

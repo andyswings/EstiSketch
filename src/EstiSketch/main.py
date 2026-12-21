@@ -675,6 +675,11 @@ class EstimatorApp(Gtk.Application):
         ):
             toolset_info["refresh_plugin_buttons"](self.plugin_context.toolbar_buttons)
         self._apply_app_branding()
+        if getattr(self, "canvas", None) is not None and (
+            self._mcp_http_server is not None
+            or bool(getattr(self.config, "MCP_ENABLED", False))
+        ):
+            self.configure_mcp_server()
         return loaded
 
     def _init_menu_and_viewport(self, state: dict[str, object]) -> None:
@@ -2330,10 +2335,16 @@ class EstimatorApp(Gtk.Application):
             app=self,
             on_mutated=self._refresh_sidebar_layers,
         )
+        providers = (
+            self.plugin_context.sorted_mcp_providers()
+            if self.plugin_context is not None
+            else ()
+        )
         server = build_mcp_server(
             session,
             read_only=read_only,
             executor=self._run_on_main_thread,
+            mcp_providers=providers,
         )
         http_srv = LocalMcpHttpServer(
             server,

@@ -636,3 +636,77 @@ def test_default_settings_and_snippet_generation() -> None:
         parsed["mcpServers"]["estisketch-live"]["headers"]["Authorization"] == "Bearer secret"
     )
     assert "/tmp/a.esk" in parsed["mcpServers"]["estisketch-headless"]["args"]
+
+
+def test_plugin_mcp_provider_hook_ordering_read_only_and_isolation() -> None:
+    """Verify PluginContext MCP provider sorting, isolation, and read-only enforcement."""
+    from EstiSketch.mcp.protocol import McpToolSpec
+    from EstiSketch.plugins import McpProviderSpec, PluginContext
+
+    ctx = PluginContext()
+    order_log: list[str] = []
+
+    def _low_register(server: object, _session: object) -> None:
+        order_log.append("low")
+        assert isinstance(server, McpServer)
+        server.register_tool(
+            McpToolSpec(
+                name="plugin_mutating_tool",
+                description="Mutating plugin tool.",
+                input_schema={"type": "object", "properties": {}},
+                handler=lambda _a: {"mutated": True},
+                mutating=True,
+                read_only_hint=False,
+            )
+        )
+
+    def _high_register(server: object, _session: object) -> None:
+        order_log.append("high")
+        assert isinstance(server, McpServer)
+        server.register_tool(
+            McpToolSpec(
+                name="plugin_read_tool",
+                description="Read-only plugin tool.",
+                input_schema={"type": "object", "properties": {}},
+                handler=lambda _a: {"ok": True},
+                mutating=False,
+                read_only_hint=True,
+            )
+        )
+
+    def _broken_register(_server: object, _session: object) -> None:
+        raise RuntimeError("boom")
+
+    ctx.register_mcp_provider(
+        McpProviderSpec(provider_id="z_low", register_mcp=_low_register, priority=10)
+    )
+    ctx.register_mcp_provider(
+        McpProviderSpec(provider_id="a_high", register_mcp=_high_register, priority=100)
+    )
+    ctx.register_mcp_provider(
+        McpProviderSpec(provider_id="broken", register_mcp=_broken_register, priority=50)
+    )
+
+    sorted_ids = [spec.provider_id for spec in ctx.sorted_mcp_providers()]
+    assert sorted_ids == ["a_high", "broken", "z_low"]
+
+    canvas = HeadlessCanvas()
+    session = McpSession(canvas=canvas)
+    with pytest.warns(UserWarning, match="broken"):
+        server = build_mcp_server(
+            session,
+            read_only=True,
+            mcp_providers=ctx.sorted_mcp_providers(),
+        )
+
+    assert order_log == ["high", "low"]
+    assert _tool_call(server, "plugin_read_tool") == {"ok": True}
+
+    blocked = _rpc_call(
+        server,
+        "tools/call",
+        {"name": "plugin_mutating_tool", "arguments": {}},
+        req_id=2,
+    )
+    assert blocked["result"]["isError"] is True
+    assert "read-only" in blocked["result"]["content"][0]["text"].lower()
