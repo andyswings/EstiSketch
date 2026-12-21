@@ -16,10 +16,6 @@
 
 ## 🏗️ Stage 4 — v1.2 Core Builder Expansion & Native Ray Tracing
 
-*(No open Stage 4 backlog items — see **Done** below.)*
-
-#### Milestone v1.2.5 — Cross-Platform Packaging & Documentation Polish
-
 - [ ] Packaging & CI Verification: Verify core `estisketch_3d_rt` builds cleanly and passes checks in `packaging/build_pyinstaller_appimage.sh`, `packaging/build_deb.py`, `packaging/build_windows_installer.ps1`, and `packaging/qa_packaging.py` (no bundled denoiser libraries required in Free).
 - [ ] Documentation & Release Notes: Document the OpenGL 3.3 default viewport, opt-in native preview rendering, Blender 3D export / Cycles for advanced offline rendering, and Pro production rendering capabilities in `help_content.py` and `README.md`.
 
