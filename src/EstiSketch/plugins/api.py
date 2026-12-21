@@ -109,6 +109,11 @@ class FramingViewProviderSpec:
     label: str = "Framing"
     check_access: Callable[[], bool] | None = None
     priority: int = 0
+    get_roof_framing_method: Callable[[object], str] | None = None
+    set_roof_framing_method: Callable[[object, str], None] | None = None
+    get_post_footing_type: Callable[[object], str] | None = None
+    set_post_footing_type: Callable[[object, str], None] | None = None
+    post_footing_choices: tuple[str, ...] = ()
 
 
 @dataclass

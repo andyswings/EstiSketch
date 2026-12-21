@@ -383,6 +383,8 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._hud_panel_stack.set_visible_child_name(panel_name)
                 self._hud_panel_frame.set_visible(True)
                 self._active_hud_panel = panel_name
+                if panel_name == "framing":
+                    self._sync_framing_type_dropdown()
             finally:
                 self._updating_hud_panels = False
         elif self._active_hud_panel == panel_name:
@@ -654,6 +656,32 @@ class Viewport3DWidget(Gtk.Overlay):
         self._framing_type_combo.connect("notify::selected", self._on_framing_type_changed)
         box.append(self._labeled_row("Building:", self._framing_type_combo))
 
+        self._framing_roof_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(["Trusses", "Stick-Framed (Rafters)"])
+        )
+        self._framing_roof_combo.set_hexpand(True)
+        self._framing_roof_combo.connect("notify::selected", self._on_framing_roof_method_changed)
+        self._framing_roof_row = self._labeled_row("Roof Framing:", self._framing_roof_combo)
+        box.append(self._framing_roof_row)
+
+        self._framing_footing_choices: list[str] = [
+            "Direct-Burial (Concrete Pad)",
+            "Concrete Pier + Bracket",
+            "Precast Perma-Column",
+            "Concrete Slab (Post Brackets)",
+        ]
+        self._framing_footing_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(self._framing_footing_choices)
+        )
+        self._framing_footing_combo.set_hexpand(True)
+        self._framing_footing_combo.connect(
+            "notify::selected", self._on_framing_post_footing_changed
+        )
+        self._framing_footing_row = self._labeled_row(
+            "Post Foundation:", self._framing_footing_combo
+        )
+        box.append(self._framing_footing_row)
+
         self._framing_shell_combo = Gtk.DropDown(
             model=Gtk.StringList.new(["Framing Only (Skeleton)", "Ghosted Shell (X-Ray)"])
         )
@@ -725,9 +753,32 @@ class Viewport3DWidget(Gtk.Overlay):
         if not callable(get_fn):
             return
         ctype = str(get_fn(self._canvas) or "stick_frame").strip().lower()
+        get_rf = getattr(provider, "get_roof_framing_method", None)
+        get_ft = getattr(provider, "get_post_footing_type", None)
+        raw_choices = tuple(getattr(provider, "post_footing_choices", ()) or ())
         self._updating_dropdowns = True
         try:
             self._framing_type_combo.set_selected(1 if ctype == "post_frame" else 0)
+            show_rf = ctype == "stick_frame" and callable(get_rf)
+            self._framing_roof_row.set_visible(show_rf)
+            if callable(get_rf):
+                rf_val = str(get_rf(self._canvas) or "truss").strip().lower()
+                self._framing_roof_combo.set_selected(1 if rf_val == "stick" else 0)
+            if raw_choices and list(raw_choices) != self._framing_footing_choices:
+                self._framing_footing_choices = list(raw_choices)
+                self._framing_footing_combo.set_model(
+                    Gtk.StringList.new(self._framing_footing_choices)
+                )
+            show_ft = ctype == "post_frame" and callable(get_ft)
+            self._framing_footing_row.set_visible(show_ft)
+            if callable(get_ft):
+                cur_ft = str(get_ft(self._canvas) or "")
+                idx = (
+                    self._framing_footing_choices.index(cur_ft)
+                    if cur_ft in self._framing_footing_choices
+                    else 0
+                )
+                self._framing_footing_combo.set_selected(idx)
         finally:
             self._updating_dropdowns = False
 
@@ -785,6 +836,30 @@ class Viewport3DWidget(Gtk.Overlay):
         set_fn = getattr(self._framing_provider, "set_construction_type", None)
         if callable(set_fn):
             set_fn(self._canvas, mode)
+        self._sync_framing_type_dropdown()
+        if self._framing_enabled:
+            self._framing_scene_needs_reload = True
+            self.sync_from_canvas()
+
+    def _on_framing_roof_method_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns or self._framing_provider is None:
+            return
+        method = "stick" if int(combo.get_selected()) == 1 else "truss"
+        set_fn = getattr(self._framing_provider, "set_roof_framing_method", None)
+        if callable(set_fn):
+            set_fn(self._canvas, method)
+        if self._framing_enabled:
+            self._framing_scene_needs_reload = True
+            self.sync_from_canvas()
+
+    def _on_framing_post_footing_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns or self._framing_provider is None:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(self._framing_footing_choices):
+            set_fn = getattr(self._framing_provider, "set_post_footing_type", None)
+            if callable(set_fn):
+                set_fn(self._canvas, self._framing_footing_choices[idx])
         if self._framing_enabled:
             self._framing_scene_needs_reload = True
             self.sync_from_canvas()
@@ -850,7 +925,10 @@ class Viewport3DWidget(Gtk.Overlay):
             for m in members
         }
 
-        has_below_grade = any(min(m.start_m[2], m.end_m[2]) < -0.05 for m in members)
+        has_below_grade = any(
+            m.role != "slab" and min(m.start_m[2], m.end_m[2]) < -0.20
+            for m in members
+        )
         if has_below_grade:
             if self._saved_ground_plane_for_framing is None:
                 self._saved_ground_plane_for_framing = bool(self._ground_plane_btn.get_active())

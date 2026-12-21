@@ -119,3 +119,36 @@ def test_plugin_context_framing_provider_priority() -> None:
     ctx.register_framing_provider(high)
     active = ctx.active_framing_provider()
     assert active is not None and active.provider_id == "high"
+    assert active.get_roof_framing_method is None
+    assert active.get_post_footing_type is None
+    assert active.post_footing_choices == ()
+
+
+def test_framing_provider_optional_roof_and_footing_hooks() -> None:
+    state = {"roof": "truss", "footing": "Direct-Burial (Concrete Pad)"}
+    choices = (
+        "Direct-Burial (Concrete Pad)",
+        "Concrete Pier + Bracket",
+        "Precast Perma-Column",
+        "Concrete Slab (Post Brackets)",
+    )
+    spec = FramingViewProviderSpec(
+        provider_id="pro",
+        build_members=lambda _c, _s, _o: {},
+        get_construction_type=lambda _c: "post_frame",
+        set_construction_type=lambda _c, _m: None,
+        get_roof_framing_method=lambda _c: state["roof"],
+        set_roof_framing_method=lambda _c, m: state.__setitem__("roof", m),
+        get_post_footing_type=lambda _c: state["footing"],
+        set_post_footing_type=lambda _c, f: state.__setitem__("footing", f),
+        post_footing_choices=choices,
+    )
+    assert spec.get_roof_framing_method is not None
+    assert spec.set_roof_framing_method is not None
+    assert spec.get_post_footing_type is not None
+    assert spec.set_post_footing_type is not None
+    spec.set_roof_framing_method(None, "stick")
+    spec.set_post_footing_type(None, "Concrete Slab (Post Brackets)")
+    assert spec.get_roof_framing_method(None) == "stick"
+    assert spec.get_post_footing_type(None) == "Concrete Slab (Post Brackets)"
+    assert spec.post_footing_choices == choices
