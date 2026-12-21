@@ -3,6 +3,7 @@
 //!
 //! Coordinates and distances use centered **meters** in right-handed **Z-up** world space.
 
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
@@ -109,6 +110,10 @@ pub struct RenderConfig {
     pub firefly_clamp: f32,
     /// Render an infinite shadow-receiving ground plane at `scene.ground_z_m` (`default true`).
     pub ground_plane: bool,
+    /// Optional maximum worker threads (`None` or `Some(0)` uses gentle auto allocation
+    /// reserving 1–2 cores for the UI thread).
+    #[serde(default)]
+    pub max_threads: Option<usize>,
     /// Deterministic PRNG seed.
     pub seed: u64,
     /// Physical sun & sky dome configuration.
@@ -131,10 +136,48 @@ impl Default for RenderConfig {
             sky_ambient_strength: 0.0,
             firefly_clamp: 30.0,
             ground_plane: true,
+            max_threads: None,
             seed: 0,
             sky: SkyConfig::default(),
         }
     }
+}
+
+/// Detect the number of logical CPU threads available on this host (`>= 1`).
+pub fn detected_cpu_threads() -> usize {
+    std::thread::available_parallelism()
+        .map(NonZeroUsize::get)
+        .unwrap_or(1)
+}
+
+/// Compute the gentle default worker thread count reserving 1–2 cores for the GTK 4 UI thread.
+pub fn default_gentle_thread_count(available_cores: usize) -> usize {
+    let avail = available_cores.max(1);
+    if avail <= 2 {
+        1
+    } else if avail <= 4 {
+        avail - 1
+    } else {
+        avail - 2
+    }
+}
+
+/// Resolve an optional user thread cap against `available_cores` (`None`/`Some(0)` = gentle auto).
+pub fn resolve_render_thread_count(max_threads: Option<usize>, available_cores: usize) -> usize {
+    let avail = available_cores.max(1);
+    match max_threads {
+        None | Some(0) => default_gentle_thread_count(avail),
+        Some(cap) => cap.clamp(1, avail),
+    }
+}
+
+/// Construct a scoped `rayon::ThreadPool` dedicated to one ray-tracing render.
+pub(crate) fn build_render_thread_pool(thread_count: usize) -> Result<rayon::ThreadPool, String> {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(thread_count.max(1))
+        .thread_name(|idx| format!("estisketch-rt-{idx}"))
+        .build()
+        .map_err(|e| format!("Failed to build ray-trace thread pool: {e}"))
 }
 
 /// Completed or cancelled render framebuffer in linear HDR and sRGB RGBA8.
@@ -146,6 +189,8 @@ pub struct RenderOutput {
     pub height: u32,
     /// Requested samples per pixel.
     pub samples: u32,
+    /// Effective worker thread count used to render this frame.
+    pub effective_threads: usize,
     /// Linear-light RGB framebuffer (`width * height` entries, top-to-bottom).
     pub hdr_rgb: Vec<[f32; 3]>,
     /// Tone-mapped sRGB RGBA8 bytes (`width * height * 4` bytes, top-to-bottom).
@@ -800,38 +845,42 @@ pub fn render_image_cancellable(
 
     type TileBuffer = (u32, u32, u32, u32, Vec<[f32; 3]>);
     let inv_samples = 1.0 / (config.samples as f32);
-    let tile_outputs: Vec<Option<TileBuffer>> = tiles
-        .into_par_iter()
-        .map(|(tx, ty, tw, th)| {
-            if cancel.load(Ordering::Relaxed) {
-                return None;
-            }
-            let mut tile_buf = vec![[0.0f32; 3]; (tw as usize) * (th as usize)];
-            for dy in 0..th {
+    let effective_threads = resolve_render_thread_count(config.max_threads, detected_cpu_threads());
+    let pool = build_render_thread_pool(effective_threads)?;
+    let tile_outputs: Vec<Option<TileBuffer>> = pool.install(|| {
+        tiles
+            .into_par_iter()
+            .map(|(tx, ty, tw, th)| {
                 if cancel.load(Ordering::Relaxed) {
                     return None;
                 }
-                let py = ty + dy;
-                for dx in 0..tw {
-                    let px = tx + dx;
-                    let mut sum = Vec3::ZERO;
-                    for s in 0..config.samples {
-                        let mut rng = Rng::for_pixel(px, py, s, config.seed);
-                        let (ju, jv) = if config.samples == 1 {
-                            (0.5, 0.5)
-                        } else {
-                            (rng.next_f32(), rng.next_f32())
-                        };
-                        let ray = rt_cam.generate_ray(px, py, ju, jv);
-                        sum += shade_primary_ray(scene, &sky, config, &ray, &mut rng);
+                let mut tile_buf = vec![[0.0f32; 3]; (tw as usize) * (th as usize)];
+                for dy in 0..th {
+                    if cancel.load(Ordering::Relaxed) {
+                        return None;
                     }
-                    let avg = sum * inv_samples;
-                    tile_buf[(dy as usize) * (tw as usize) + (dx as usize)] = avg.to_array();
+                    let py = ty + dy;
+                    for dx in 0..tw {
+                        let px = tx + dx;
+                        let mut sum = Vec3::ZERO;
+                        for s in 0..config.samples {
+                            let mut rng = Rng::for_pixel(px, py, s, config.seed);
+                            let (ju, jv) = if config.samples == 1 {
+                                (0.5, 0.5)
+                            } else {
+                                (rng.next_f32(), rng.next_f32())
+                            };
+                            let ray = rt_cam.generate_ray(px, py, ju, jv);
+                            sum += shade_primary_ray(scene, &sky, config, &ray, &mut rng);
+                        }
+                        let avg = sum * inv_samples;
+                        tile_buf[(dy as usize) * (tw as usize) + (dx as usize)] = avg.to_array();
+                    }
                 }
-            }
-            Some((tx, ty, tw, th, tile_buf))
-        })
-        .collect();
+                Some((tx, ty, tw, th, tile_buf))
+            })
+            .collect()
+    });
 
     let mut hdr_rgb = vec![[0.0f32; 3]; pixel_count];
     let mut cancelled = cancel.load(Ordering::Relaxed);
@@ -855,6 +904,7 @@ pub fn render_image_cancellable(
         width: config.width,
         height: config.height,
         samples: config.samples,
+        effective_threads,
         hdr_rgb,
         rgba8,
         elapsed_ms,
@@ -1611,5 +1661,29 @@ mod tests {
         let col_shadow = trace_path(&ground_scene, &sky, &ground_cfg, &r_shadow, &mut rng_a);
         let col_sunlit = trace_path(&ground_scene, &sky, &ground_cfg, &r_sunlit, &mut rng_b);
         assert!(col_sunlit.length() > col_shadow.length() * 2.0);
+    }
+
+    #[test]
+    fn thread_cap_helpers_reserve_ui_cores_and_clamp() {
+        let cases = [
+            (0, 1),
+            (1, 1),
+            (2, 1),
+            (3, 2),
+            (4, 3),
+            (5, 3),
+            (6, 4),
+            (8, 6),
+            (16, 14),
+        ];
+        for (avail, expected) in cases {
+            assert_eq!(default_gentle_thread_count(avail), expected);
+            assert_eq!(resolve_render_thread_count(None, avail), expected);
+            assert_eq!(resolve_render_thread_count(Some(0), avail), expected);
+        }
+        assert_eq!(resolve_render_thread_count(Some(1), 8), 1);
+        assert_eq!(resolve_render_thread_count(Some(4), 8), 4);
+        assert_eq!(resolve_render_thread_count(Some(64), 8), 8);
+        assert!(detected_cpu_threads() >= 1);
     }
 }

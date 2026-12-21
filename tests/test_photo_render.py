@@ -178,3 +178,37 @@ def test_file_menu_exposes_render_photo_alongside_blender() -> None:
     actions = _collect_menu_actions(build_file_menu_model())
     assert "app.open_in_blender" in actions
     assert "app.render_photo" in actions
+
+
+@pytest.mark.skipif(
+    not native_3d.is_native_3d_available(),
+    reason="EstiSketch._native_3d extension is not compiled",
+)
+def test_photo_render_respects_max_threads_cap() -> None:
+    """Verify gentle default thread reservation and explicit max_threads capping."""
+    gentle_default, total_cores = native_3d.get_rt_thread_defaults()
+    assert 1 <= gentle_default <= max(1, total_cores)
+    if total_cores >= 5:
+        assert gentle_default == total_cores - 2
+    elif total_cores >= 3:
+        assert gentle_default == total_cores - 1
+    else:
+        assert gentle_default == 1
+
+    scene = build_scene_ir_from_xml(str(DEMO_HOUSE_XML))
+    session = native_3d.create_native_session()
+    session.load_scene(scene.to_json())
+    session.set_camera_preset("iso")
+
+    w, h = 64, 48
+    sync_auto = session.render_raytrace_rgba(w, h, samples=4, seed=5, max_threads=None)
+    sync_single = session.render_raytrace_rgba(w, h, samples=4, seed=5, max_threads=1)
+    assert sync_single == sync_auto
+
+    job_auto = session.start_photo_render(w, h, samples=4, tile_size=16, seed=5, max_threads=None)
+    job_single = session.start_photo_render(w, h, samples=4, tile_size=16, seed=5, max_threads=1)
+
+    assert job_auto.effective_threads() == gentle_default
+    assert job_single.effective_threads() == 1
+    assert native_3d.parse_render_progress(job_single.wait_json()).effective_threads == 1
+    assert native_3d.parse_render_progress(job_auto.wait_json()).effective_threads == gentle_default

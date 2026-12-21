@@ -290,6 +290,18 @@ class PhotoRenderDialog(Gtk.Window):
             session = self._session_source.prepare_native_session()
             width, height = self._selected_resolution()
             samples = self._selected_samples()
+            canvas_obj = getattr(self._session_source, "canvas", None)
+            cfg_obj = getattr(canvas_obj, "config", None) if canvas_obj is not None else None
+            raw_threads = (
+                cfg_obj.get("RT_MAX_THREADS")
+                if isinstance(cfg_obj, dict)
+                else getattr(cfg_obj, "RT_MAX_THREADS", None)
+            )
+            max_threads: int | None = None
+            if isinstance(raw_threads, (int, float)) and not isinstance(raw_threads, bool):
+                parsed_threads = int(raw_threads)
+                if parsed_threads > 0:
+                    max_threads = parsed_threads
             job = session.start_photo_render(
                 width,
                 height,
@@ -299,6 +311,7 @@ class PhotoRenderDialog(Gtk.Window):
                 exposure_ev=self._selected_exposure_ev(),
                 tone_mapper=self._selected_tone_mapper(),
                 seed=0,
+                max_threads=max_threads,
             )
         except (RuntimeError, ValueError) as exc:
             self._show_error("Render Failed", str(exc))

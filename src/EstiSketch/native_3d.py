@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import importlib
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -130,6 +131,7 @@ class RenderProgress:
     cancelled: bool
     dirty: bool
     error: str | None = None
+    effective_threads: int = 1
 
 
 def parse_render_progress(raw_json: str) -> RenderProgress:
@@ -152,7 +154,26 @@ def parse_render_progress(raw_json: str) -> RenderProgress:
         cancelled=bool(parsed.get("cancelled", False)),
         dirty=bool(parsed.get("dirty", False)),
         error=str(err_raw) if isinstance(err_raw, str) and err_raw else None,
+        effective_threads=int(parsed.get("effective_threads", 1)),
     )
+
+
+def get_rt_thread_defaults() -> tuple[int, int]:
+    """Return ``(gentle_default_threads, total_logical_cores)`` for CPU ray tracing."""
+    if is_native_3d_available():
+        mod = _require_native()
+        fn = getattr(mod, "rt_thread_info", None)
+        if callable(fn):
+            default_t, total_t = fn()
+            return int(default_t), int(total_t)
+    avail = max(1, int(os.cpu_count() or 1))
+    if avail <= 2:
+        gentle = 1
+    elif avail <= 4:
+        gentle = avail - 1
+    else:
+        gentle = avail - 2
+    return gentle, avail
 
 
 class PyRenderJobProtocol(Protocol):
@@ -164,6 +185,10 @@ class PyRenderJobProtocol(Protocol):
 
     def height(self) -> int:
         """Return render height in pixels."""
+        ...
+
+    def effective_threads(self) -> int:
+        """Return effective worker thread count allocated for this job."""
         ...
 
     def poll_json(self) -> str:
@@ -335,6 +360,7 @@ class NativeSceneSessionProtocol(Protocol):
         exposure_ev: float = 0.0,
         tone_mapper: str = "aces",
         seed: int = 0,
+        max_threads: int | None = None,
     ) -> bytes:
         """Render the active 3D view via ``estisketch_3d_rt`` CPU path tracing to RGBA8 ``bytes``."""
         ...
@@ -349,6 +375,7 @@ class NativeSceneSessionProtocol(Protocol):
         exposure_ev: float = 0.0,
         tone_mapper: str = "aces",
         seed: int = 0,
+        max_threads: int | None = None,
     ) -> PyRenderJobProtocol:
         """Launch a progressive foreground CPU path-tracing job for the active 3D view."""
         ...

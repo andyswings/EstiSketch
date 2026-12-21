@@ -15,7 +15,10 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::camera::RtCamera;
-use crate::integrator::{trace_path, RenderConfig, RtScene};
+use crate::integrator::{
+    build_render_thread_pool, detected_cpu_threads, resolve_render_thread_count, trace_path,
+    RenderConfig, RtScene,
+};
 use crate::rng::Rng;
 use crate::sky::PreethamSky;
 use crate::tonemap::{encode_rgba8, ToneMapper};
@@ -47,6 +50,9 @@ pub struct RenderProgress {
     pub cancelled: bool,
     /// True when new pixel samples have been written since the last [`RenderJob::copy_tonemapped_rgba`].
     pub dirty: bool,
+    /// Effective worker thread count allocated for this render job.
+    #[serde(default)]
+    pub effective_threads: usize,
     /// Optional fatal error message if rendering failed.
     pub error: Option<String>,
 }
@@ -95,6 +101,7 @@ pub struct RenderJob {
     target_samples: u32,
     total_tiles: usize,
     total_passes: u32,
+    effective_threads: usize,
     default_exposure_ev: f32,
     default_tone_mapper: ToneMapper,
     started_at: Instant,
@@ -124,6 +131,9 @@ impl RenderJob {
             .ok_or_else(|| "Render resolution overflows pixel count".to_string())?;
 
         let rt_cam = RtCamera::new(&camera, config.width, config.height)?;
+        let effective_threads =
+            resolve_render_thread_count(config.max_threads, detected_cpu_threads());
+        let pool = build_render_thread_pool(effective_threads)?;
         let schedule = build_pass_schedule(config.samples);
         let tiles = build_tile_rects(config.width, config.height, config.tile_size);
         let total_passes = schedule.len() as u32;
@@ -156,67 +166,71 @@ impl RenderJob {
             .name("estisketch-rt-job".to_string())
             .spawn(move || {
                 let sky = PreethamSky::new(&config.sky);
-                for (start_sample, batch_count) in schedule {
-                    if worker_cancel.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    tiles.par_iter().for_each(|&(tx, ty, tw, th)| {
+                pool.install(|| {
+                    for (start_sample, batch_count) in schedule {
                         if worker_cancel.load(Ordering::Relaxed) {
-                            return;
+                            break;
                         }
-                        let mut tile_sums = vec![[0.0f32; 3]; (tw as usize) * (th as usize)];
-                        for dy in 0..th {
+                        tiles.par_iter().for_each(|&(tx, ty, tw, th)| {
                             if worker_cancel.load(Ordering::Relaxed) {
                                 return;
                             }
-                            let py = ty + dy;
-                            for dx in 0..tw {
-                                let px = tx + dx;
-                                let mut sum = Vec3::ZERO;
-                                for s in 0..batch_count {
-                                    let sample_idx = start_sample + s;
-                                    let mut rng = Rng::for_pixel(px, py, sample_idx, config.seed);
-                                    let (ju, jv) = if config.samples == 1 {
-                                        (0.5, 0.5)
-                                    } else {
-                                        (rng.next_f32(), rng.next_f32())
-                                    };
-                                    let ray = rt_cam.generate_ray(px, py, ju, jv);
-                                    sum += trace_path(&scene, &sky, &config, &ray, &mut rng);
+                            let mut tile_sums = vec![[0.0f32; 3]; (tw as usize) * (th as usize)];
+                            for dy in 0..th {
+                                if worker_cancel.load(Ordering::Relaxed) {
+                                    return;
                                 }
-                                tile_sums[(dy as usize) * (tw as usize) + (dx as usize)] =
-                                    sum.to_array();
+                                let py = ty + dy;
+                                for dx in 0..tw {
+                                    let px = tx + dx;
+                                    let mut sum = Vec3::ZERO;
+                                    for s in 0..batch_count {
+                                        let sample_idx = start_sample + s;
+                                        let mut rng =
+                                            Rng::for_pixel(px, py, sample_idx, config.seed);
+                                        let (ju, jv) = if config.samples == 1 {
+                                            (0.5, 0.5)
+                                        } else {
+                                            (rng.next_f32(), rng.next_f32())
+                                        };
+                                        let ray = rt_cam.generate_ray(px, py, ju, jv);
+                                        sum += trace_path(&scene, &sky, &config, &ray, &mut rng);
+                                    }
+                                    tile_sums[(dy as usize) * (tw as usize) + (dx as usize)] =
+                                        sum.to_array();
+                                }
                             }
-                        }
+
+                            if worker_cancel.load(Ordering::Relaxed) {
+                                return;
+                            }
+                            let mut st = lock_unpoisoned(&worker_shared);
+                            for dy in 0..th {
+                                let src_row = (dy as usize) * (tw as usize);
+                                let dst_row =
+                                    ((ty + dy) as usize) * (width as usize) + (tx as usize);
+                                for dx in 0..(tw as usize) {
+                                    let dst = dst_row + dx;
+                                    let src = tile_sums[src_row + dx];
+                                    st.accum_hdr[dst][0] += src[0];
+                                    st.accum_hdr[dst][1] += src[1];
+                                    st.accum_hdr[dst][2] += src[2];
+                                    st.sample_counts[dst] += batch_count;
+                                }
+                            }
+                            st.completed_tiles += 1;
+                            st.dirty = true;
+                        });
 
                         if worker_cancel.load(Ordering::Relaxed) {
-                            return;
+                            break;
                         }
                         let mut st = lock_unpoisoned(&worker_shared);
-                        for dy in 0..th {
-                            let src_row = (dy as usize) * (tw as usize);
-                            let dst_row = ((ty + dy) as usize) * (width as usize) + (tx as usize);
-                            for dx in 0..(tw as usize) {
-                                let dst = dst_row + dx;
-                                let src = tile_sums[src_row + dx];
-                                st.accum_hdr[dst][0] += src[0];
-                                st.accum_hdr[dst][1] += src[1];
-                                st.accum_hdr[dst][2] += src[2];
-                                st.sample_counts[dst] += batch_count;
-                            }
-                        }
-                        st.completed_tiles += 1;
+                        st.completed_samples = start_sample + batch_count;
+                        st.pass_index += 1;
                         st.dirty = true;
-                    });
-
-                    if worker_cancel.load(Ordering::Relaxed) {
-                        break;
                     }
-                    let mut st = lock_unpoisoned(&worker_shared);
-                    st.completed_samples = start_sample + batch_count;
-                    st.pass_index += 1;
-                    st.dirty = true;
-                }
+                });
 
                 let mut st = lock_unpoisoned(&worker_shared);
                 st.is_done = true;
@@ -232,6 +246,7 @@ impl RenderJob {
             target_samples,
             total_tiles,
             total_passes,
+            effective_threads,
             default_exposure_ev,
             default_tone_mapper,
             started_at,
@@ -261,6 +276,11 @@ impl RenderJob {
         self.default_tone_mapper
     }
 
+    /// Effective worker thread count allocated for this render job.
+    pub fn effective_threads(&self) -> usize {
+        self.effective_threads
+    }
+
     /// Poll current tile/sample progress and elapsed time without blocking workers.
     pub fn poll(&self) -> RenderProgress {
         let st = lock_unpoisoned(&self.shared);
@@ -282,6 +302,7 @@ impl RenderJob {
             is_done: st.is_done,
             cancelled: st.cancelled,
             dirty: st.dirty,
+            effective_threads: self.effective_threads,
             error: st.error.clone(),
         }
     }
@@ -470,5 +491,42 @@ mod tests {
         let done = job.wait();
         assert!(done.is_done);
         assert!(done.cancelled || done.completed_samples == 64);
+    }
+
+    #[test]
+    fn render_job_respects_thread_cap_and_matches_auto() {
+        let mut cam = Camera3D::default();
+        cam.fit_bounds([-2.0, -2.0, 0.0], [2.0, 2.0, 1.5]);
+
+        let cfg_auto = RenderConfig {
+            width: 32,
+            height: 24,
+            samples: 4,
+            tile_size: 16,
+            seed: 9,
+            max_threads: None,
+            ..RenderConfig::default()
+        };
+        let cfg_single = RenderConfig {
+            max_threads: Some(1),
+            ..cfg_auto.clone()
+        };
+
+        let expected_auto = resolve_render_thread_count(None, detected_cpu_threads());
+        let mut job_auto = RenderJob::start(sample_rt_scene(), cam.clone(), cfg_auto).unwrap();
+        let mut job_single = RenderJob::start(sample_rt_scene(), cam, cfg_single).unwrap();
+
+        assert_eq!(job_auto.effective_threads(), expected_auto);
+        assert_eq!(job_single.effective_threads(), 1);
+        assert_eq!(job_single.poll().effective_threads, 1);
+
+        let done_auto = job_auto.wait();
+        let done_single = job_single.wait();
+        assert_eq!(done_auto.effective_threads, expected_auto);
+        assert_eq!(done_single.effective_threads, 1);
+
+        let rgba_auto = job_auto.copy_tonemapped_rgba(0.0, ToneMapper::AcesFilmic);
+        let rgba_single = job_single.copy_tonemapped_rgba(0.0, ToneMapper::AcesFilmic);
+        assert_eq!(rgba_auto, rgba_single);
     }
 }

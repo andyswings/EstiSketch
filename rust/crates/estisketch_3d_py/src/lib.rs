@@ -9,8 +9,8 @@ use estisketch_3d_core::{
 };
 use estisketch_3d_gl::{CameraMode, CameraPreset, GlRenderer, RenderStyle};
 use estisketch_3d_rt::{
-    render_image as rt_render_image, RenderConfig, RenderJob, RtScene, SkyConfig, SunConfig,
-    TextureLibrary, ToneMapper,
+    default_gentle_thread_count, detected_cpu_threads, render_image as rt_render_image,
+    RenderConfig, RenderJob, RtScene, SkyConfig, SunConfig, TextureLibrary, ToneMapper,
 };
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -22,6 +22,12 @@ fn to_py_value_error(err: impl std::fmt::Display) -> PyErr {
 
 fn to_py_runtime_error(err: impl std::fmt::Display) -> PyErr {
     PyRuntimeError::new_err(err.to_string())
+}
+
+#[pyfunction]
+fn rt_thread_info() -> (usize, usize) {
+    let avail = detected_cpu_threads();
+    (default_gentle_thread_count(avail), avail)
 }
 
 #[pyfunction]
@@ -184,6 +190,7 @@ impl NativeSceneSession {
         exposure_ev: f32,
         tone_mapper: &str,
         seed: u64,
+        max_threads: Option<usize>,
     ) -> PyResult<(RtScene, RenderConfig)> {
         let parsed_mapper = ToneMapper::parse(tone_mapper).map_err(to_py_value_error)?;
         let built = self.ensure_mesh(!self.has_loaded_once).clone();
@@ -216,6 +223,7 @@ impl NativeSceneSession {
             tone_mapper: parsed_mapper,
             exposure_ev,
             ground_plane: self.renderer.ground_plane_enabled,
+            max_threads,
             seed,
             sky: sky_cfg,
             ..RenderConfig::default()
@@ -237,6 +245,10 @@ impl PyRenderJob {
 
     fn height(&self) -> u32 {
         self.inner.height()
+    }
+
+    fn effective_threads(&self) -> usize {
+        self.inner.effective_threads()
     }
 
     fn poll_json(&self) -> PyResult<String> {
@@ -523,7 +535,7 @@ impl NativeSceneSession {
         Ok(PyBytes::new(py, &img.rgba))
     }
 
-    #[pyo3(signature = (width, height, samples = 8, max_bounces = 4, exposure_ev = 0.0, tone_mapper = "aces", seed = 0))]
+    #[pyo3(signature = (width, height, samples = 8, max_bounces = 4, exposure_ev = 0.0, tone_mapper = "aces", seed = 0, max_threads = None))]
     #[allow(clippy::too_many_arguments)]
     fn render_raytrace_rgba<'py>(
         &mut self,
@@ -535,6 +547,7 @@ impl NativeSceneSession {
         exposure_ev: f32,
         tone_mapper: &str,
         seed: u64,
+        max_threads: Option<usize>,
     ) -> PyResult<Bound<'py, PyBytes>> {
         let (rt_scene, config) = self.build_rt_scene_and_config(
             width,
@@ -545,13 +558,14 @@ impl NativeSceneSession {
             exposure_ev,
             tone_mapper,
             seed,
+            max_threads,
         )?;
         let out = rt_render_image(&rt_scene, &self.renderer.camera, &config)
             .map_err(to_py_runtime_error)?;
         Ok(PyBytes::new(py, &out.rgba8))
     }
 
-    #[pyo3(signature = (width, height, samples = 32, max_bounces = 4, tile_size = 32, exposure_ev = 0.0, tone_mapper = "aces", seed = 0))]
+    #[pyo3(signature = (width, height, samples = 32, max_bounces = 4, tile_size = 32, exposure_ev = 0.0, tone_mapper = "aces", seed = 0, max_threads = None))]
     #[allow(clippy::too_many_arguments)]
     fn start_photo_render(
         &mut self,
@@ -563,6 +577,7 @@ impl NativeSceneSession {
         exposure_ev: f32,
         tone_mapper: &str,
         seed: u64,
+        max_threads: Option<usize>,
     ) -> PyResult<PyRenderJob> {
         let (rt_scene, config) = self.build_rt_scene_and_config(
             width,
@@ -573,6 +588,7 @@ impl NativeSceneSession {
             exposure_ev,
             tone_mapper,
             seed,
+            max_threads,
         )?;
         let job = RenderJob::start(rt_scene, self.renderer.camera.clone(), config)
             .map_err(to_py_runtime_error)?;
@@ -645,6 +661,7 @@ fn _native_3d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(import_3d_asset_to_glb, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_3d_asset_with_options, m)?)?;
     m.add_function(wrap_pyfunction!(import_3d_asset_with_options, m)?)?;
+    m.add_function(wrap_pyfunction!(rt_thread_info, m)?)?;
     m.add_class::<NativeSceneSession>()?;
     m.add_class::<PyRenderJob>()?;
     Ok(())
