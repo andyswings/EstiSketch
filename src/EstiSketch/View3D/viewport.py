@@ -168,6 +168,8 @@ class Viewport3DWidget(Gtk.Overlay):
         self._attach_input_controllers()
         self._build_fallback_banner()
         self._build_hud_bar()
+        if self._framing_provider is not None:
+            self._sync_framing_type_dropdown()
         self._build_status_pill()
         self.connect("notify::root", self._on_root_changed)
         self.connect("unmap", self._on_unmap)

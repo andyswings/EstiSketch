@@ -659,6 +659,10 @@ class EstimatorApp(Gtk.Application):
         )
         set_active_plugin_manager(self.plugin_manager)
         self._sync_plugin_actions()
+        if hasattr(self, "viewport_3d") and self.plugin_context is not None:
+            self.viewport_3d.set_framing_provider(
+                self.plugin_context.active_framing_provider()
+            )
 
         if getattr(self, "header_menus", None) is not None:
             refresh_header_menus(
@@ -713,6 +717,11 @@ class EstimatorApp(Gtk.Application):
             on_export_glb=self.show_export_glb_dialog,
             on_export_image=lambda: self.show_image_export_dialog(initial_source="3d"),
             on_render_image=self.show_photo_render_dialog,
+            framing_provider=(
+                self.plugin_context.active_framing_provider()
+                if getattr(self, "plugin_context", None) is not None
+                else None
+            ),
         )
         self.view_mode: str = "2d"
         self.canvas.connect("content-changed", self._on_canvas_content_changed)
