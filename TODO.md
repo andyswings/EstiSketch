@@ -14,10 +14,28 @@
 
 *(No open Stage 3 backlog items — see **Done** below.)*
 
+## 🎨 Next Priority — UX, Discoverability & Unified UI Flow (Before Continuing Stage 4)
+
+*Goal: Make tools, contextual actions, and framing/project controls effortless to discover without adding permanent toolbar clutter. Shared UI flow across EstiSketch + EstiSketch Pro: compact single-row toolbar, dynamic Contextual Action Bar, streamlined Properties Dock, natural intent-based header menus, and `Ctrl+K` Command Palette.*
+
+- [ ] **Contextual Action Bar (2D Canvas):** Add a slim contextual strip or floating top-of-canvas pill (matching the 3D HUD style) that appears only for active multi-step tools and current selections—keeping right-click as a fast mirror rather than the sole discovery path:
+  - `Design Roof`: `Mark Eave`, `Mark Gable`, `Mark Tie-In`, `Generate Shed Roof from Floor`, `Generate Roof (N marked)`, and `Clear Markings`.
+  - `Draw Walls` / `Straighten Blueprint`: `Straight / Curved (Shift+C)`, `Exact Length (Enter)`, `Apply Straighten`, `Cancel`.
+  - Active selections (Pointer): surface right-click-only modeling actions (`Split Wall`, `Merge Walls`, `Join Walls`, `Snap to Nearest Ft/m`, `Place Columns Along Edge`, `Center Columns on Door/Window`, `Flip Cantilevers`, `Flush Beam to Ceiling`, `Flip Railing Ends`, `Mirror Offset`, `Rotate/Scale/Ungroup`).
+- [ ] **Global Command Palette (`Ctrl+K`) & Plugin Command Hook:** *(Promoted from Stage 5)* Add a zero-chrome searchable command/action palette indexing all 2D/3D tools, contextual selection actions, dialogs, settings, and plugin-registered commands (via a new `PluginContext` command-provider hook), displaying keyboard shortcuts inline.
+- [ ] **Streamline `PropertiesDock` & Expose Object Identity/Actions:**
+  - Replace the permanent 40px vertical strip of 18 mostly-disabled icon tabs (`Dialogs/properties_dock.py`) with a clean selection header + compact horizontal pill switcher shown only on mixed-type selections.
+  - Add an inline **Name, Notes/Comment, and Layer** block plus a compact **Quick Actions** row to selected-object properties (currently hidden in `LayersPanel` or canvas right-click).
+  - Hide `Building Units...` from the Properties header unless multi-family units are active in the project (keeping `Tools → Building Units (Multi-Family)...` always accessible) to avoid confusion with imperial/metric measurement units.
+  - Add a `PluginContext` **Project Overview Card** slot in the `PropertiesDock` empty state (beside `BasicSummaryPanel`) so plugins like EstiSketch Pro can show active project framing/build specs with a 1-click edit button.
+- [ ] **Contextual Header Menu Routing & Toolbar Flyout Clarity:**
+  - Extend `file_menu.py` and `PluginContext` with a `file_import` submenu hook (and clean `file_new`, `export`, `tools`, and optional `estimating`/`pro` grouping) so add-ons place generators, importers, and exporters where users naturally look (`File`, `File → Import`, `File → Export`, `Tools`).
+  - Add lightweight group headers inside the 5 toolbar flyout popovers (`toolbar.py`) and hint in featured tooltips (*"Click ▾ for more..."*) so tucked tools (`Beam`, `Railing`, `Cabinet Run`, `Kitchen Layout`, `Roof Line`, `Dimension Chain`, `Leader`) are easier to discover.
+
 ## 🏗️ Stage 4 — v1.2 Core Builder Expansion & Native Ray Tracing
 
 - [ ] Packaging & CI Verification: Verify core `estisketch_3d_rt` builds cleanly and passes checks in `packaging/build_pyinstaller_appimage.sh`, `packaging/build_deb.py`, `packaging/build_windows_installer.ps1`, and `packaging/qa_packaging.py` (no bundled denoiser libraries required in Free).
-- [ ] Documentation & Release Notes: Document the OpenGL 3.3 default viewport, opt-in native preview rendering, Blender 3D export / Cycles for advanced offline rendering, and Pro production rendering capabilities in `help_content.py` and `README.md`.
+- [ ] Documentation & Release Notes: Document the OpenGL 3.3 default viewport, opt-in native preview rendering, Blender 3D export / Cycles for advanced offline rendering, and Pro production rendering capabilities in `help_content.py` and `README.md`. *(UI flow: Also document the Contextual Action Bar, `Ctrl+K` Command Palette, and reorganized header menus.)*
 
 
 
@@ -27,46 +45,45 @@
 
 *Goal: User-extensible 3D asset ecosystem (`A4–A5`), studio drafting/UI polish, and codebase modularization.*
 
-- [ ] 3D Asset Library Phases A4–A5 (`docs/3d_asset_library_plan.md`: 4-step `.glb`/`.obj` Import Wizard with zero Blender dependency + `.esk` asset embedding + `.esk-pack` Pack Manager & initial downloadable release packs).
-- [ ] Dark mode toggle & UI/canvas Themes.
-- [ ] Colors by layer.
-- [ ] Line weights/types control on screen (10-category print line weights already exist in `estisketch-pro`).
-- [ ] 2D rendering styles (sketch, blueprint, presentation; 3D `Textured`/`Clay`/`Sketch`/`X-Ray` styles already complete).
-- [ ] Ceiling texture patterns in 3D (deferred from 2D Phase 4).
-- [ ] Saved named 3D camera views / perspectives (active camera/style state saves in `views.json` + 6 standard presets; add multi-bookmark UI).
-- [ ] Vertical / angled 3D section cuts (slice through building; horizontal dollhouse level slicing & auto-hide roofs already complete).
-- [ ] Photorealistic in-app 3D rendering polish (optional; real-time SSAO + one-click live Blender sync already complete).
-- [ ] OBJ export for 3D models (if still desired alongside existing `.glb` export).
-- [ ] Radial/diameter dimensions.
-- [ ] Text styles (save and reuse formatting).
-- [ ] Live associative dimension updates (live drawing preview & chain segment editing exist; link dimensions to walls).
-- [ ] Moldings (crown, chair rail, selectable casing/baseboard profiles; 2D/3D baseboards & 3D casings already exist).
-- [ ] Backsplash patterns & wall tile layouts (floor tile patterns already complete).
-- [ ] Favorites/palette (quick access to tools & fixtures).
-- [ ] Global command/object search palette (`Ctrl+K`; Layers panel & Fixture browser search already exist).
-- [ ] Inline modeless measurement input (type exact dimensions directly while drawing; `LengthInputDialog` & chain double-click already exist).
-- [ ] Customizable UI.
-- [ ] Parametric objects with general user-defined rules & constraints (doors/windows/stairs/roofs/cabinets are already parametric).
-- [ ] Smart guides (equal-spacing / distribution suggestions; alignment, face-flush, & tangent guides already exist).
-- [ ] Polar object snap tracking.
-- [ ] Clean up and split oversized codebase modules (`Dialogs/properties_dock.py`, `Canvas/events_selection.py`, `Canvas/canvas_draw.py`, and legacy roof solver wrappers).
+- [ ] 3D Asset Library Phases A4–A5 (`docs/3d_asset_library_plan.md`: 4-step `.glb`/`.obj` Import Wizard with zero Blender dependency + `.esk` asset embedding + `.esk-pack` Pack Manager & initial downloadable release packs). *(UI flow: Upgrade `File → Import → 3D Fixture / Model...` to the 4-step wizard; surface `.esk-pack` Pack Manager inside `Fixture Browser`, `☰ → Add-on Manager`, and `Ctrl+K`—no new main toolbar button.)*
+- [ ] Dark mode toggle & UI/canvas Themes. *(UI flow: `Settings → General & Canvas`, `Ctrl+K`, and optional quick toggle in the `☰` App Menu.)*
+- [ ] Colors by layer. *(UI flow: Inline color swatch on each layer row in `LayersPanel` + `Color by Layer` toggle in `LayersPanel` header and `Settings`.)*
+- [ ] Line weights/types control on screen (10-category print line weights already exist in `estisketch-pro`). *(UI flow: Per-object style/weight in `PropertiesDock` + layer defaults in `LayersPanel` + quick `Show Line Weights` toggle in `Settings` / `Ctrl+K`.)*
+- [ ] 2D rendering styles (sketch, blueprint, presentation; 3D `Textured`/`Clay`/`Sketch`/`X-Ray` styles already complete). *(UI flow: Compact 2D View/Style pill or status-bar selector mirroring the 3D `Display` HUD popover + `Ctrl+K`.)*
+- [ ] Ceiling texture patterns in 3D (deferred from 2D Phase 4). *(UI flow: `RoomPropertiesWidget` Ceiling section in `PropertiesDock` + 3D `Paint Brush` HUD panel.)*
+- [ ] Saved named 3D camera views / perspectives (active camera/style state saves in `views.json` + 6 standard presets; add multi-bookmark UI). *(UI flow: Add saved view bookmarks and `+ Save View` inside the existing 3D `Camera` HUD popover + `Ctrl+K`.)*
+- [ ] Vertical / angled 3D section cuts (slice through building; horizontal dollhouse level slicing & auto-hide roofs already complete). *(UI flow: Add alongside `Level Slice` inside the existing 3D `Floors` HUD popover—renamed `Floors & Sections`—with an on-canvas drag handle when active.)*
+- [ ] Photorealistic in-app 3D rendering polish (optional; real-time SSAO + one-click live Blender sync already complete). *(UI flow: Keep inside existing 3D `Display` HUD popover and `PhotoRenderDialog` via 3D `Render` button / `File → Export`.)*
+- [ ] OBJ export for 3D models (if still desired alongside existing `.glb` export). *(UI flow: Place under `File → Export` and the 3D `Export` HUD popover alongside `.glb`.)*
+- [ ] Radial/diameter dimensions. *(UI flow: Add under the existing `Annotation Tools` toolbar flyout + mode switcher in the Contextual Action Bar when dimensioning + `Ctrl+K`.)*
+- [ ] Text styles (save and reuse formatting). *(UI flow: Preset dropdown + `Save Style` in `TextPropertiesWidget` (`PropertiesDock`) and quick-pick in the Contextual Action Bar while `Add Text` is active.)*
+- [ ] Live associative dimension updates (live drawing preview & chain segment editing exist; link dimensions to walls). *(UI flow: Automatic when snapping to walls, with an `Associative` toggle in `DimensionPropertiesWidget` and Contextual Action Bar.)*
+- [ ] Moldings (crown, chair rail, selectable casing/baseboard profiles; 2D/3D baseboards & 3D casings already exist). *(UI flow: Group under `Trim & Moldings` inside `Wall`, `Room`, and `Door/Window` pages in `PropertiesDock` + 3D `Paint Brush` sync.)*
+- [ ] Backsplash patterns & wall tile layouts (floor tile patterns already complete). *(UI flow: Inside `WallPropertiesWidget` (`Materials & Finishes`) in `PropertiesDock` + 3D `Paint Brush` HUD panel.)*
+- [ ] Favorites/palette (quick access to tools & fixtures). *(UI flow: Favorites filter/tab inside `FixtureBrowser` + pinned favorites section at top of `Ctrl+K` Command Palette—avoid adding a second permanent toolbar.)*
+- [ ] Inline modeless measurement input (type exact dimensions directly while drawing; `LengthInputDialog` & chain double-click already exist). *(UI flow: Cursor-adjacent HUD readout + Contextual Action Bar length input while drawing walls/rooms/polylines/beams/railings, replacing modal popups.)*
+- [ ] Customizable UI. *(UI flow: Configure flyout defaults, dock layout, and pinned shortcuts inside `Settings → Workspace / UI` + `Ctrl+K`.)*
+- [ ] Parametric objects with general user-defined rules & constraints (doors/windows/stairs/roofs/cabinets are already parametric). *(UI flow: Surface constraint actions on multi-selection in the Contextual Action Bar and list/edit active constraints in `PropertiesDock`.)*
+- [ ] Smart guides (equal-spacing / distribution suggestions; alignment, face-flush, & tangent guides already exist). *(UI flow: Toggle in `Settings → Snapping`, a compact status-bar Snapping quick popover next to Units, and `Ctrl+K`.)*
+- [ ] Polar object snap tracking. *(UI flow: Toggle and angle increment picker in `Settings → Snapping`, the status-bar Snapping quick popover, and `Ctrl+K`.)*
+- [ ] Clean up and split oversized codebase modules (`Dialogs/properties_dock.py`, `Canvas/events_selection.py`, `Canvas/canvas_draw.py`, and legacy roof solver wrappers). *(UI flow: Align `properties_dock.py` and `events_selection.py` splits around a shared action registry powering Contextual Action Bar, Properties Dock, right-click menu, and `Ctrl+K`.)*
 
 ## ⚡ Stage 6 — v2.0 Free Version Upgrade
 
-- [ ] Add support for multiple languages.
-- [ ] Dormer drawing capability (popup/shed dormers and standard gable/hip dormers) *(Free)*.
-- [ ] Add option to display or hide object names in the plan.
-- [ ] Add dark mode
+- [ ] Add support for multiple languages. *(UI flow: Language selector at the top of `Settings → General & Canvas`.)*
+- [ ] Dormer drawing capability (popup/shed dormers and standard gable/hip dormers) *(Free)*. *(UI flow: Add under the `Roof Tools` toolbar flyout with dormer style/placement controls in the Contextual Action Bar and geometry/pitch editing in `PropertiesDock`.)*
+- [ ] Add option to display or hide object names in the plan. *(UI flow: Toggle in `Settings → General & Canvas`, 2D View options, and `Ctrl+K`, pairing with the inline Name field in `PropertiesDock`.)*
+- [ ] Add dark mode *(see Stage 5 Dark mode toggle & UI/canvas Themes)*
 
 ## ⚡ Stage 7 — v2.0 Paid / Major Platform Upgrades
 
 *Goal: Foundational performance, code-compliance, and platform upgrades.*
 
-- [ ] Add support for brick and block walls. Should be able to do takeoffs for these 
+- [ ] Add support for brick and block walls. Should be able to do takeoffs for these *(UI flow: Wall construction/material type in `WallPropertiesWidget` and `Wall Assemblies`; Pro masonry takeoff specs live in unified `Project Build Specs & Materials`.)*
 - [ ] Benchmark critical paths and selectively migrate hot 2D geometry, snapping, and file I/O paths to Rust.
-- [ ] Expanded IRC/IBC code compliance checking (11 architectural layout checks already complete in `geometry/design_checks.py`).
-- [ ] Advanced roof join tools.
-- [ ] Built-in Excel (`.xlsx`) workbook preview & light editor in `estisketch-pro` (multi-tab worksheet preview with live formulas, column/sheet visibility toggles, and inline cell adjustments prior to export).
+- [ ] Expanded IRC/IBC code compliance checking (11 architectural layout checks already complete in `geometry/design_checks.py`). *(UI flow: Keep under `Tools → Check Architectural Layout...` + `Ctrl+K`; clicking an issue selects the canvas object to expose its `PropertiesDock` and Contextual Action Bar fixes.)*
+- [ ] Advanced roof join tools. *(UI flow: Surface inside the `Design Roof` Contextual Action Bar and `RoofPropertiesWidget` Actions row—no new top-level roof toolbar icons or right-click-only tools.)*
+- [ ] Built-in Excel (`.xlsx`) workbook preview & light editor in `estisketch-pro` (multi-tab worksheet preview with live formulas, column/sheet visibility toggles, and inline cell adjustments prior to export). *(UI flow: Open as an interactive preview/edit step from `Takeoff` / `Cost Estimate` Excel export actions + `Ctrl+K`.)*
 - [ ] Native macOS Apple Developer signing & notarization (native `.pkg` packaging & CI builds complete; signing/notarization contingent on Apple Developer enrollment).
 
 ## ⚪ Deferred / Out-of-Scope (Beyond v1.x 1–4 Unit Residential Guardrail)

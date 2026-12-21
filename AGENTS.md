@@ -111,6 +111,8 @@ Mandatory standards for all LLM-generated and edited code in the EstiSketch repo
     - Verify HTML tag balance, local asset paths, and `site/script.js` syntax (`node --check site/script.js`) before tagging or shipping.
 - **TODO / Backlog hygiene (`TODO.md`)**:
   - Whenever an item from `TODO.md` is implemented, you must **both** add a dated summary entry at the top of `## Done ✅ (latest first)` (matching the existing format) **and** remove the completed item from the upper open TODO/backlog section—never just flip `[ ]` to `[x]` and leave it in place.
+- **Feature & Functionality Preservation**:
+  - Whenever a feature, control, menu item, shortcut, dialog, or setting is added, moved, consolidated, or refactored, explicitly audit and verify that no existing features, actions, options, keyboard shortcuts, persistence fields, or workflows are forgotten, disconnected, or lost. Preserve full functional parity across all moved/refactored entry points and cover preserved behaviors with regression tests.
 - **Scoped changes**:
   - Keep diffs strictly scoped to the request. Do not leave debug `print` statements, scratch files, or commented-out dead code in the repository.
   - Never commit or track generated build/packaging artifacts (`dist/`, `build/`, `build_deb/`, `build_pyinstaller/`, `.venv/`, `__pycache__/`, `rust/target/`, `src/EstiSketch/_native_3d*.{so,pyd,dylib}`).
