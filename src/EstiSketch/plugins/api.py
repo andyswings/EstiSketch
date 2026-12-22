@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Iterable, Protocol
+from typing import Callable, Iterable, Protocol, Sequence
 
 from ..models.building_units import (
     BuildingUnit,
@@ -125,6 +125,31 @@ class McpProviderSpec:
     priority: int = 0
 
 
+@dataclass(frozen=True)
+class CommandSpec:
+    """Declarative command surfaced in the global ``Ctrl+K`` Command Palette."""
+
+    command_id: str
+    label: str
+    category: str
+    callback: Callable[[], None]
+    description: str = ""
+    shortcut: str = ""
+    keywords: tuple[str, ...] = ()
+    enabled: bool = True
+    order: int = 100
+    context: str = ""
+
+
+@dataclass(frozen=True)
+class CommandProviderSpec:
+    """Dynamic command provider queried when opening the ``Ctrl+K`` Command Palette."""
+
+    provider_id: str
+    get_commands: Callable[[], Sequence[CommandSpec]]
+    priority: int = 0
+
+
 @dataclass
 class PluginContext:
     """Host context passed to ``EstiSketchPlugin.register`` at startup."""
@@ -145,6 +170,8 @@ class PluginContext:
     welcome_templates: list[WelcomeTemplateSpec] = field(default_factory=list)
     framing_providers: list[FramingViewProviderSpec] = field(default_factory=list)
     mcp_providers: list[McpProviderSpec] = field(default_factory=list)
+    commands: list[CommandSpec] = field(default_factory=list)
+    command_providers: list[CommandProviderSpec] = field(default_factory=list)
 
     def register_toolbar_button(self, spec: ToolbarButtonSpec) -> None:
         """Register a toolbar button specification."""
@@ -207,6 +234,21 @@ class PluginContext:
         """Return registered MCP providers ordered by descending priority, then ID."""
         return sorted(
             self.mcp_providers,
+            key=lambda item: (-item.priority, item.provider_id),
+        )
+
+    def register_command(self, spec: CommandSpec) -> None:
+        """Register a static command entry for the global ``Ctrl+K`` Command Palette."""
+        self.commands.append(spec)
+
+    def register_command_provider(self, spec: CommandProviderSpec) -> None:
+        """Register a dynamic command provider queried when the Command Palette opens."""
+        self.command_providers.append(spec)
+
+    def sorted_command_providers(self) -> list[CommandProviderSpec]:
+        """Return registered command providers ordered by descending priority, then ID."""
+        return sorted(
+            self.command_providers,
             key=lambda item: (-item.priority, item.provider_id),
         )
 

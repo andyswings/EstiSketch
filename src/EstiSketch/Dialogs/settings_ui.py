@@ -316,6 +316,7 @@ def create_settings_dialog(
     canvas: object,
     extra_groups: Sequence[tuple[str, SettingGroup]] = (),
     extra_defaults: dict[str, object] | None = None,
+    initial_page_id: str | None = None,
 ) -> Gtk.Dialog:
     """Create the categorized GTK4 Settings dialog with ``Gtk.StackSidebar``."""
     title = getattr(config_constants, "SETTINGS_TITLE", "Settings")
@@ -606,5 +607,8 @@ def create_settings_dialog(
         "response",
         lambda _d, response: _apply_changes() if response == Gtk.ResponseType.OK else None,
     )
+
+    if initial_page_id and initial_page_id in page_containers:
+        stack.set_visible_child_name(initial_page_id)
 
     return dialog

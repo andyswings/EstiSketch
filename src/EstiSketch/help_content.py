@@ -634,6 +634,7 @@ KEYBOARD_SHORTCUTS: tuple[ShortcutEntry, ...] = (
     ShortcutEntry("Delete / Backspace", "Delete selected objects", "Editing & Selection", "2D"),
     # View & Navigation
     ShortcutEntry("Ctrl+= / Ctrl+- / Ctrl+0", "Zoom In / Zoom Out / Reset Zoom", "View & Navigation", "2D"),
+    ShortcutEntry("Ctrl+K", "Open Command Palette", "View & Navigation", "2D & 3D"),
     ShortcutEntry("F1", "Open EstiSketch Help Center", "View & Navigation", "2D & 3D"),
     ShortcutEntry("Ctrl+,", "Open Settings", "View & Navigation", "2D"),
     # File & Project

@@ -54,6 +54,8 @@ from .Canvas.project_reset import reset_canvas_content
 from .components import CustomAsset
 from . import toolbar
 from . import config
+from .ui.command_palette import CommandPaletteDialog  # noqa: E402
+from .ui.command_registry import build_command_catalog  # noqa: E402
 from .ui.context_action_bar import ContextActionBar  # noqa: E402
 from .mcp import LocalMcpHttpServer, McpSession, build_mcp_server  # noqa: E402
 from . import blender_bridge
@@ -68,6 +70,7 @@ from .update_checker import (  # noqa: E402
 )
 from .plugins import (  # noqa: E402
     BrandingSpec,
+    CommandSpec,
     PluginContext,
     PluginManager,
     PluginMetadata,
@@ -225,6 +228,8 @@ class EstimatorApp(Gtk.Application):
         self._mcp_http_server: Optional[LocalMcpHttpServer] = None
         self._mcp_session: Optional[McpSession] = None
         self._mcp_dialog: Optional[Gtk.Window] = None
+        self._command_palette: Optional[CommandPaletteDialog] = None
+        self._command_palette_recent: list[str] = []
 
     def do_startup(self) -> None:
         """
@@ -243,6 +248,11 @@ class EstimatorApp(Gtk.Application):
         new_action = Gio.SimpleAction.new("new")
         new_action.connect("activate", self.on_new)
         self.add_action(new_action)
+
+        # Global searchable Command Palette (Ctrl+K)
+        command_palette_action = Gio.SimpleAction.new("command_palette", None)
+        command_palette_action.connect("activate", self.open_command_palette)
+        self.add_action(command_palette_action)
 
         # Print / export PDF
         print_action = Gio.SimpleAction.new("print", None)
@@ -1094,6 +1104,21 @@ class EstimatorApp(Gtk.Application):
         finally:
             self._syncing_units_dropdown = False
 
+    def set_measurement_units(self, new_unit: str) -> None:
+        """Switch the active measurement unit system and sync config, status bar, and canvas."""
+        if new_unit not in UNIT_SYSTEMS:
+            return
+        if new_unit == str(getattr(self.config, "UNITS", "feet_inches")):
+            self._sync_units_dropdown()
+            return
+        self.config.UNITS = new_unit
+        set_unit_system(new_unit)
+        self._sync_units_dropdown()
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+        self.canvas.queue_draw()
+
     def _on_quick_units_changed(
         self, dropdown: Gtk.DropDown, _pspec: object
     ) -> None:
@@ -1103,15 +1128,7 @@ class EstimatorApp(Gtk.Application):
         idx = int(dropdown.get_selected())
         if not (0 <= idx < len(UNIT_SYSTEMS)):
             return
-        new_unit = UNIT_SYSTEMS[idx]
-        if new_unit == str(getattr(self.config, "UNITS", "feet_inches")):
-            return
-        self.config.UNITS = new_unit
-        set_unit_system(new_unit)
-        if not self._is_demo_active():
-            config.save_config(self.config.__dict__)
-        self.canvas.emit("config-changed")
-        self.canvas.queue_draw()
+        self.set_measurement_units(UNIT_SYSTEMS[idx])
 
     def on_toolset_changed(self, dropdown: Gtk.DropDown, pspec: GObject.ParamSpec) -> None:
         """
@@ -1650,6 +1667,9 @@ class EstimatorApp(Gtk.Application):
                 if hasattr(self.canvas, "group_selected"):
                     self.canvas.group_selected()
                 return True
+            elif keyname == "k" and not alt_pressed:
+                self.open_command_palette()
+                return True
 
         if ctrl_pressed and shift_pressed:
             if keyname == "g":
@@ -1675,6 +1695,41 @@ class EstimatorApp(Gtk.Application):
                     return True
 
         return False
+
+    def _record_recent_command(self, cmd: CommandSpec) -> None:
+        """Record an executed Command Palette item at the front of recent history."""
+        cid = cmd.command_id
+        if cid in self._command_palette_recent:
+            self._command_palette_recent.remove(cid)
+        self._command_palette_recent.insert(0, cid)
+        del self._command_palette_recent[12:]
+
+    def open_command_palette(self, *_args: object) -> CommandPaletteDialog | None:
+        """Open (or toggle closed) the global ``Ctrl+K`` Command Palette dialog."""
+        existing = self._command_palette
+        if existing is not None:
+            existing.close_palette()
+            self._command_palette = None
+            return None
+
+        commands = build_command_catalog(self)
+        palette = CommandPaletteDialog(
+            getattr(self, "window", None),
+            commands,
+            recent_ids=self._command_palette_recent,
+            on_executed=self._record_recent_command,
+        )
+
+        def _on_palette_closed(*_close_args: object) -> bool:
+            if self._command_palette is palette:
+                self._command_palette = None
+            return False
+
+        palette.connect("close-request", _on_palette_closed)
+        palette.connect("destroy", lambda *_a: _on_palette_closed())
+        self._command_palette = palette
+        palette.present()
+        return palette
 
     def on_zoom_in_clicked(self, button: Gtk.Button) -> None:
         """
@@ -2253,7 +2308,12 @@ class EstimatorApp(Gtk.Application):
         )
         self._wall_cleanup_window = win
 
-    def on_settings_clicked(self, button: Gtk.Button, *args) -> None:
+    def on_settings_clicked(
+        self,
+        button: Gtk.Button | None,
+        *args: object,
+        initial_page_id: str | None = None,
+    ) -> None:
         """
         Open the application settings dialog.
 
@@ -2277,6 +2337,7 @@ class EstimatorApp(Gtk.Application):
             self.canvas,
             extra_groups=extra_groups,
             extra_defaults=extra_defaults,
+            initial_page_id=initial_page_id,
         )
         dialog.connect("response", self.on_settings_response)
         dialog.present()

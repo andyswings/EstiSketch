@@ -98,6 +98,7 @@ def build_tools_menu_model(
     menu_model = Gio.Menu()
 
     tools_sec = Gio.Menu()
+    tools_sec.append("Command Palette...", "app.command_palette")
     tools_sec.append("Project Summary...", "app.project_summary")
     tools_sec.append("Building Units (Multi-Family)...", "app.building_units")
     tools_sec.append("Check Architectural Layout...", "app.layout_checks")

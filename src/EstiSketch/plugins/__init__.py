@@ -6,6 +6,8 @@ from .api import (
     PLUGIN_API_VERSION,
     PLUGIN_ENTRY_POINT_GROUP,
     BrandingSpec,
+    CommandProviderSpec,
+    CommandSpec,
     EstiSketchPlugin,
     FramingViewProviderSpec,
     McpProviderSpec,
@@ -28,6 +30,8 @@ from .manager import (
 
 __all__ = [
     "BrandingSpec",
+    "CommandProviderSpec",
+    "CommandSpec",
     "EstiSketchPlugin",
     "FramingViewProviderSpec",
     "McpProviderSpec",

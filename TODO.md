@@ -18,7 +18,6 @@
 
 *Goal: Make tools, contextual actions, and framing/project controls effortless to discover without adding permanent toolbar clutter. Shared UI flow across EstiSketch + EstiSketch Pro: compact single-row toolbar, dynamic Contextual Action Bar, streamlined Properties Dock, natural intent-based header menus, and `Ctrl+K` Command Palette.*
 
-- [ ] **Global Command Palette (`Ctrl+K`) & Plugin Command Hook:** *(Promoted from Stage 5)* Add a zero-chrome searchable command/action palette indexing all 2D/3D tools, contextual selection actions, dialogs, settings, and plugin-registered commands (via a new `PluginContext` command-provider hook), displaying keyboard shortcuts inline.
 - [ ] **Streamline `PropertiesDock` & Expose Object Identity/Actions:**
   - Replace the permanent 40px vertical strip of 18 mostly-disabled icon tabs (`Dialogs/properties_dock.py`) with a clean selection header + compact horizontal pill switcher shown only on mixed-type selections.
   - Add an inline **Name, Notes/Comment, and Layer** block plus a compact **Quick Actions** row to selected-object properties (currently hidden in `LayersPanel` or canvas right-click).
@@ -97,6 +96,12 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Global Command Palette (`Ctrl+K`) & Plugin Command Hook (2026-12-21)**:
+  - Added `CommandSpec`, `CommandProviderSpec`, `register_command()`, `register_command_provider()`, and `sorted_command_providers()` to `src/EstiSketch/plugins/api.py` (re-exported in `src/EstiSketch/plugins/__init__.py`).
+  - Built headless command catalog & multi-token fuzzy search engine in `src/EstiSketch/ui/command_registry.py` (`build_command_catalog`, `filter_commands`, `format_shortcut_spec`, `CommandMatch`) indexing active contextual selection/tool actions (reusing `resolve_context_actions`), all 24 2D tools, 3D viewport modes/camera presets/render styles/toggles, edit actions, File/Import/Export/Tools/Help dialogs, unit switchers, built-in & plugin Settings pages, explicit/dynamic plugin commands (with fault isolation), and fallback plugin menu items with matched inline shortcuts.
+  - Built zero-chrome GTK4 `CommandPaletteDialog` (`src/EstiSketch/ui/command_palette.py`) with inline shortcut keycaps, live fuzzy filtering, full keyboard navigation (`↑`/`↓`/`PgUp`/`PgDn`/`Enter`/`Esc`/`Ctrl+K`), and recent-command tracking.
+  - Added public 3D viewport command helpers (`View3D/viewport.py`), Settings `initial_page_id` deep-linking (`Dialogs/settings_ui.py`), `app.command_palette` + `Ctrl+K` + `set_measurement_units()` wiring (`main.py`), `Tools -> Command Palette...` (`file_menu.py`), Help Center shortcut documentation (`help_content.py`), and headless + GTK4 regression tests in `tests/test_command_palette.py`.
 
 - [x] **Contextual Action Bar (2D Canvas) & Shared Headless Action Resolver (2026-12-21)**:
   - Added headless action resolver `src/EstiSketch/ui/context_actions.py` (`ContextActionSpec`, `ContextBarState`, `resolve_context_actions`) covering blueprint tools, `design_roof`, active wall drawing (`Exact Length...`, `Curved Wall`, `Finish`), and selection actions (walls, rooms, columns/symmetry, beams, railings, fixtures, doors, dimensions, roofs, stairs, non-ceiling floor openings, and groups) while keeping right-click menus intact.

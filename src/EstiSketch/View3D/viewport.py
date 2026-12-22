@@ -1937,6 +1937,78 @@ class Viewport3DWidget(Gtk.Overlay):
         """Return True when the native 3D session is initialized without GL errors."""
         return self._session is not None and self._gl_error is None
 
+    def has_framing_provider(self) -> bool:
+        """Return True when a plugin 3D structural framing provider is active."""
+        return self._framing_provider is not None
+
+    def set_interaction_mode(self, mode: str) -> None:
+        """Activate a 3D viewport interaction mode (``select``, ``orbit``, ``paint``, ``walk``)."""
+        mode_buttons = {
+            "select": self._select_btn,
+            "orbit": self._orbit_btn,
+            "paint": self._paint_btn,
+            "walk": self._walk_btn,
+            "walkthrough": self._walk_btn,
+        }
+        btn = mode_buttons.get(mode.lower())
+        if btn is not None and not btn.get_active():
+            btn.set_active(True)
+
+    def apply_camera_preset(self, preset: str) -> None:
+        """Apply a named 3D camera preset (``iso``, ``top``, ``front``, ``back``, ``left``, ``right``)."""
+        presets = ["iso", "top", "front", "back", "left", "right"]
+        norm = preset.lower()
+        if norm not in presets:
+            return
+        idx = presets.index(norm)
+        if self._walk_btn.get_active():
+            self._select_btn.set_active(True)
+        if int(self._view_combo.get_selected()) != idx:
+            self._view_combo.set_selected(idx)
+        elif self._session is not None:
+            self._session.set_camera_preset(norm)
+            self._gl_area.queue_render()
+
+    def fit_camera(self) -> None:
+        """Frame the entire building inside the 3D viewport."""
+        if self._session is None:
+            self._pending_fit_camera = True
+            return
+        self._on_fit_clicked(self._select_btn)
+
+    def set_render_style(self, style: str) -> None:
+        """Switch 3D viewport render style (``textured``, ``clay``, ``sketch``, ``xray``)."""
+        styles = ["textured", "clay", "sketch", "xray"]
+        norm = style.lower()
+        if norm not in styles:
+            return
+        idx = styles.index(norm)
+        if int(self._style_combo.get_selected()) != idx:
+            self._style_combo.set_selected(idx)
+        elif self._session is not None:
+            self._session.set_render_style(norm)
+            self._gl_area.queue_render()
+
+    def toggle_auto_hide_roofs(self) -> None:
+        """Toggle automatic roof hiding when looking downward in 3D."""
+        self._auto_hide_btn.set_active(not self._auto_hide_btn.get_active())
+
+    def toggle_ssao(self) -> None:
+        """Toggle real-time screen-space ambient occlusion in 3D."""
+        self._ssao_btn.set_active(not self._ssao_btn.get_active())
+
+    def toggle_ground_plane(self) -> None:
+        """Toggle the exterior ground/lawn plane in 3D."""
+        self._ground_plane_btn.set_active(not self._ground_plane_btn.get_active())
+
+    def toggle_framing_view(self) -> None:
+        """Toggle the 3D structural framing component view when a provider is registered."""
+        if self._framing_provider is None:
+            return
+        self._framing_enable_switch.set_active(
+            not self._framing_enable_switch.get_active()
+        )
+
     def demo_reset_camera_preset(self, preset: str = "iso") -> bool:
         """Reset camera to Orbit mode and apply a named preset for automated playback."""
         session = self._session
