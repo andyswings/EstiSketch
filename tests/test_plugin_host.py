@@ -294,3 +294,122 @@ def test_toolbar_file_menu_and_settings_free_vs_plugin_registration() -> None:
         assert getattr(cfg, "PLUGIN_CHOICE", None) == "b"
     finally:
         dlg.destroy()
+
+
+def _extract_menu_structure(model: object) -> dict[str, list[str]]:
+    """Return mapping of section/submenu title -> list of action strings."""
+    grouped: dict[str, list[str]] = {}
+
+    def _walk(menu: object, bucket: str) -> None:
+        for i in range(menu.get_n_items()):
+            lbl_val = menu.get_item_attribute_value(i, "label")
+            label = lbl_val.get_string() if lbl_val is not None else ""
+            act_val = menu.get_item_attribute_value(i, "action")
+            if act_val is not None:
+                grouped.setdefault(bucket, []).append(act_val.get_string())
+            sec = menu.get_item_link(i, "section")
+            if sec is not None:
+                _walk(sec, label or bucket)
+            sub = menu.get_item_link(i, "submenu")
+            if sub is not None:
+                _walk(sub, label or bucket)
+
+    _walk(model, "root")
+    return grouped
+
+
+def test_contextual_header_menu_routing_and_section_grouping() -> None:
+    """Plugin menu items route into File, File->Import, File->Export, Tools, Estimating, and Pro."""
+    from EstiSketch.file_menu import build_file_menu_model, build_tools_menu_model
+    from EstiSketch.plugins import VALID_MENU_SECTIONS
+
+    for expected_sec in (
+        "file_new",
+        "file_import",
+        "export",
+        "tools",
+        "estimating",
+        "pro",
+        "plugins",
+    ):
+        assert expected_sec in VALID_MENU_SECTIONS
+
+    # Free build omits optional Estimating, EstiSketch Pro, and Plugins sections.
+    free_tools = _extract_menu_structure(build_tools_menu_model())
+    assert "Estimating" not in free_tools
+    assert "EstiSketch Pro" not in free_tools
+    assert "Plugins" not in free_tools
+
+    noop = lambda *_a: None  # noqa: E731
+    items = [
+        MenuItemSpec("pro_gen", "Generate Floor Plan...", noop, section="file_new", order=5),
+        MenuItemSpec("pro_dxf_in", "DXF Drawing (.dxf)...", noop, section="file_import", order=10),
+        MenuItemSpec("pro_dxf_out", "DXF Drawing (.dxf)...", noop, section="export", order=10),
+        MenuItemSpec("pro_tool", "Helper Tool...", noop, section="tools", order=10),
+        MenuItemSpec("pro_takeoff", "Estimate Materials...", noop, section="estimating", order=10),
+        MenuItemSpec("pro_license", "Pro License...", noop, section="pro", order=10),
+        MenuItemSpec("ext_other", "Third-Party...", noop, section="plugins", order=10),
+    ]
+
+    file_groups = _extract_menu_structure(build_file_menu_model(plugin_items=items))
+    assert "app.pro_gen" in file_groups["root"]
+    assert "app.pro_dxf_in" in file_groups["Import"]
+    assert "app.pro_dxf_out" in file_groups["Export"]
+
+    tools_groups = _extract_menu_structure(build_tools_menu_model(plugin_items=items))
+    assert "app.pro_tool" in tools_groups["root"]
+    assert "app.pro_takeoff" in tools_groups["Estimating"]
+    assert "app.pro_license" in tools_groups["EstiSketch Pro"]
+    assert "app.ext_other" in tools_groups["Plugins"]
+
+
+def test_toolbar_flyout_group_headers_and_featured_tooltip_hints() -> None:
+    """All 5 toolbar flyouts include group headers and 'Click ▾ for more' tooltip hints."""
+    _require_gtk_display()
+
+    cfg = SimpleNamespace(**config.DEFAULT_SETTINGS)
+    canvas = CanvasArea(cfg)
+    _tb, tool_buttons, _extra, toolset_info = create_toolbar(cfg, {}, canvas)
+
+    flyouts = toolset_info["flyout_groups"]
+    expected_headers = {
+        "structural": "Structural Elements",
+        "interior": "Interior & Cabinets",
+        "roof": "Roof Tools",
+        "annotate": "Annotation Tools",
+        "shapes": "2D Drafting & Shapes",
+    }
+    assert set(flyouts.keys()) == set(expected_headers.keys())
+
+    for grp_id, expected_title in expected_headers.items():
+        info = flyouts[grp_id]
+        header_lbl = info["header_label"]
+        assert isinstance(header_lbl, Gtk.Label)
+        assert header_lbl.get_text() == expected_title
+        popover = info["popover"]
+        pop_box = popover.get_child()
+        assert pop_box.get_first_child() is header_lbl
+        assert isinstance(header_lbl.get_next_sibling(), Gtk.Separator)
+
+        menu_tip = info["menu_button"].get_tooltip_text() or ""
+        assert expected_title in menu_tip
+
+    # Featured buttons mention tucked tools via 'Click ▾ for more:'.
+    col_tip = tool_buttons["add_column"].get_tooltip_text() or ""
+    assert "Click \u25be for more:" in col_tip
+    assert "Beam" in col_tip
+    assert "Railing" in col_tip
+
+    fixture_tip = tool_buttons["add_fixture"].get_tooltip_text() or ""
+    assert "Click \u25be for more:" in fixture_tip
+    assert "Cabinet Run" in fixture_tip
+    assert "Kitchen & Bath Layout" in fixture_tip
+
+    roof_tip = tool_buttons["design_roof"].get_tooltip_text() or ""
+    assert "Click \u25be for more:" in roof_tip
+    assert "Draw Roof Line" in roof_tip
+
+    dim_tip = tool_buttons["add_dimension"].get_tooltip_text() or ""
+    assert "Click \u25be for more:" in dim_tip
+    assert "Dimension Chain" in dim_tip
+    assert "Leader Callout" in dim_tip

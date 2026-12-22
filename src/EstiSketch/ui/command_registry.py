@@ -1219,6 +1219,17 @@ def _append_plugin_commands(app: object, commands: list[CommandSpec]) -> None:
             if formatted and id(sc.callback) not in shortcut_by_cb:
                 shortcut_by_cb[id(sc.callback)] = formatted
 
+    section_categories = {
+        "file_new": "File",
+        "file": "File",
+        "file_import": "Import",
+        "import": "Import",
+        "export": "Export",
+        "file_export": "Export",
+        "tools": "Tools",
+        "estimating": "Estimating",
+    }
+
     menu_items: Sequence[MenuItemSpec] = getattr(plugin_ctx, "menu_items", ()) or ()
     for item in sorted(menu_items, key=lambda m: (m.order, m.label)):
         if not isinstance(item, MenuItemSpec):
@@ -1230,11 +1241,12 @@ def _append_plugin_commands(app: object, commands: list[CommandSpec]) -> None:
             continue
         seen_ids.add(cmd_id)
         seen_callbacks.add(id(item.callback))
+        cat = section_categories.get(str(item.section or "").strip().lower(), "Plugins")
         commands.append(
             CommandSpec(
                 command_id=cmd_id,
                 label=item.label,
-                category="Plugins",
+                category=cat,
                 description="Plugin action",
                 shortcut=shortcut_by_cb.get(id(item.callback), ""),
                 keywords=("plugin", item.section, item.action_name),

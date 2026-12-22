@@ -18,9 +18,7 @@
 
 *Goal: Make tools, contextual actions, and framing/project controls effortless to discover without adding permanent toolbar clutter. Shared UI flow across EstiSketch + EstiSketch Pro: compact single-row toolbar, dynamic Contextual Action Bar, streamlined Properties Dock, natural intent-based header menus, and `Ctrl+K` Command Palette.*
 
-- [ ] **Contextual Header Menu Routing & Toolbar Flyout Clarity:**
-  - Extend `file_menu.py` and `PluginContext` with a `file_import` submenu hook (and clean `file_new`, `export`, `tools`, and optional `estimating`/`pro` grouping) so add-ons place generators, importers, and exporters where users naturally look (`File`, `File → Import`, `File → Export`, `Tools`).
-  - Add lightweight group headers inside the 5 toolbar flyout popovers (`toolbar.py`) and hint in featured tooltips (*"Click ▾ for more..."*) so tucked tools (`Beam`, `Railing`, `Cabinet Run`, `Kitchen Layout`, `Roof Line`, `Dimension Chain`, `Leader`) are easier to discover.
+*(No open host UX backlog items — see **Done** below; paired Pro UX items live in `estisketch-pro/TODO.md`.)*
 
 ## 🏗️ Stage 4 — v1.2 Core Builder Expansion & Native Ray Tracing
 
@@ -91,6 +89,11 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Contextual Header Menu Routing & Toolbar Flyout Clarity (2026-12-21)**:
+  - Extended `VALID_MENU_SECTIONS` (`src/EstiSketch/plugins/api.py`, re-exported in `src/EstiSketch/plugins/__init__.py`) and `src/EstiSketch/file_menu.py` with `file_import` (`File -> Import` submenu), `estimating` (`Tools -> Estimating` section), and `pro` (`Tools -> EstiSketch Pro` section) alongside `file_new`, `export`, `tools`, and `plugins` (plus alias normalization for `file`/`import`/`file_export`), keeping optional sections hidden in Free builds; aligned fallback plugin command categories in `src/EstiSketch/ui/command_registry.py`.
+  - Added lightweight `.toolbar-flyout-header` group headers and separators inside all 5 toolbar flyout popovers (`src/EstiSketch/toolbar.py`), updated `▾` dropdown tooltips with group contents, and appended `Click ▾ for more: ...` sibling-tool hints to every featured flyout button tooltip (`Beam`, `Railing`, `Cabinet Run`, `Kitchen & Bath Layout`, `Draw Roof Line`, `Dimension Chain`, `Leader Callout`, `Circle`, `Arc`).
+  - Added menu routing and flyout clarity regression tests in `tests/test_plugin_host.py`.
 
 - [x] **Streamlined `PropertiesDock`, Inline Object Identity & Quick Actions, Smart Building Units Visibility & Project Overview Card Slot (2026-12-21)**:
   - Added `ProjectOverviewCardSpec`, `register_overview_card()`, and `sorted_overview_cards()` on `PluginContext` (`src/EstiSketch/plugins/api.py`, re-exported in `src/EstiSketch/plugins/__init__.py`) and wired startup + `reload_plugins()` synchronization in `src/EstiSketch/main.py`.

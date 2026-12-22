@@ -21,7 +21,15 @@ from ..settings_schema import SettingGroup
 PLUGIN_API_VERSION: int = 1
 PLUGIN_ENTRY_POINT_GROUP: str = "estisketch.plugins"
 
-VALID_MENU_SECTIONS: tuple[str, ...] = ("file_new", "export", "tools", "plugins")
+VALID_MENU_SECTIONS: tuple[str, ...] = (
+    "file_new",
+    "file_import",
+    "export",
+    "tools",
+    "estimating",
+    "pro",
+    "plugins",
+)
 
 
 @dataclass(frozen=True)

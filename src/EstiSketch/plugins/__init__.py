@@ -5,6 +5,7 @@ from __future__ import annotations
 from .api import (
     PLUGIN_API_VERSION,
     PLUGIN_ENTRY_POINT_GROUP,
+    VALID_MENU_SECTIONS,
     BrandingSpec,
     CommandProviderSpec,
     CommandSpec,
@@ -47,6 +48,7 @@ __all__ = [
     "ProjectOverviewCardSpec",
     "ShortcutSpec",
     "ToolbarButtonSpec",
+    "VALID_MENU_SECTIONS",
     "WelcomeTemplateSpec",
     "discover_startup_branding",
     "get_active_plugin_manager",
