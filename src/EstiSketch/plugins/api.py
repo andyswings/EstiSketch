@@ -122,6 +122,7 @@ class FramingViewProviderSpec:
     get_post_footing_type: Callable[[object], str] | None = None
     set_post_footing_type: Callable[[object, str], None] | None = None
     post_footing_choices: tuple[str, ...] = ()
+    on_edit_build_specs: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)

@@ -718,12 +718,32 @@ class Viewport3DWidget(Gtk.Overlay):
         self._framing_summary_label.set_wrap(True)
         self._framing_summary_label.add_css_class("dim-label")
         box.append(self._framing_summary_label)
+
+        self._framing_edit_specs_btn = Gtk.Button(label="Edit Build Specs...")
+        self._framing_edit_specs_btn.set_tooltip_text(
+            "Open Project Build Specs & Materials to configure framing details"
+        )
+        self._framing_edit_specs_btn.connect("clicked", self._on_framing_edit_specs_clicked)
+        self._framing_edit_specs_btn.set_visible(
+            callable(getattr(self._framing_provider, "on_edit_build_specs", None))
+        )
+        box.append(self._framing_edit_specs_btn)
         return box
+
+    def _on_framing_edit_specs_clicked(self, _btn: Gtk.Button) -> None:
+        cb = getattr(self._framing_provider, "on_edit_build_specs", None)
+        if callable(cb):
+            self._close_hud_panel()
+            cb()
 
     def set_framing_provider(self, provider: object | None) -> None:
         """Attach or detach the plugin-supplied 3D framing provider."""
         self._framing_provider = provider
         self._framing_btn.set_visible(provider is not None)
+        if hasattr(self, "_framing_edit_specs_btn"):
+            self._framing_edit_specs_btn.set_visible(
+                callable(getattr(provider, "on_edit_build_specs", None))
+            )
         if provider is None:
             if self._framing_enabled:
                 self._framing_enabled = False
@@ -1377,6 +1397,8 @@ class Viewport3DWidget(Gtk.Overlay):
         base_ir = build_scene_ir_from_canvas(self._canvas)
         self._dirty = False
         self._refresh_hud_lists(base_ir)
+        if self._framing_provider is not None:
+            self._sync_framing_type_dropdown()
 
         session = self._ensure_session()
         if session is None:
@@ -1386,7 +1408,6 @@ class Viewport3DWidget(Gtk.Overlay):
         self._sync_scene_textures(session)
 
         if self._framing_enabled and self._framing_provider is not None:
-            self._sync_framing_type_dropdown()
             curr = self._build_framing_display_scene(base_ir, session)
         else:
             session.set_ghost_shell(False)

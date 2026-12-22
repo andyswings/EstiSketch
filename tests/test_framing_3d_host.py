@@ -152,3 +152,16 @@ def test_framing_provider_optional_roof_and_footing_hooks() -> None:
     assert spec.get_roof_framing_method(None) == "stick"
     assert spec.get_post_footing_type(None) == "Concrete Slab (Post Brackets)"
     assert spec.post_footing_choices == choices
+    assert spec.on_edit_build_specs is None
+
+    opened: list[bool] = []
+    spec_with_cb = FramingViewProviderSpec(
+        provider_id="pro",
+        build_members=lambda _c, _s, _o: {},
+        get_construction_type=lambda _c: "stick_frame",
+        set_construction_type=lambda _c, _m: None,
+        on_edit_build_specs=lambda: opened.append(True),
+    )
+    assert spec_with_cb.on_edit_build_specs is not None
+    spec_with_cb.on_edit_build_specs()
+    assert opened == [True]
