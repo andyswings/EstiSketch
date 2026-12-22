@@ -9,6 +9,12 @@ from .building_units_dialog import show_building_units_dialog  # noqa: E402
 from .properties_beam import BeamPropertiesWidget  # noqa: E402
 from .properties_railing import RailingPropertiesWidget  # noqa: E402
 from .properties_column import ColumnPropertiesWidget
+from .properties_chrome import (  # noqa: E402
+    ObjectIdentityBar,
+    ObjectQuickActionsBar,
+    ProjectOverviewCardsBox,
+    ensure_properties_chrome_css,
+)
 from .properties_stair import StairPropertiesWidget
 from .summary_panel import BasicSummaryPanel
 from .unit_widgets import LengthSpinAdapter, PitchSpinAdapter  # noqa: E402
@@ -5201,11 +5207,46 @@ class PropertiesDock(Gtk.Box):
         'sidebar-toggled': (GObject.SignalFlags.RUN_FIRST, None, (bool,)),
     }
 
-    def __init__(self, canvas, config=None):
+    _TYPE_LABELS: dict[str, tuple[str, str]] = {
+        "wall": ("Wall", "Walls"),
+        "room": ("Room", "Rooms"),
+        "floor_opening": ("Opening", "Openings"),
+        "fixture": ("Fixture", "Fixtures"),
+        "column": ("Column", "Columns"),
+        "beam": ("Beam", "Beams"),
+        "railing": ("Railing", "Railings"),
+        "text": ("Text", "Texts"),
+        "dimension": ("Dimension", "Dimensions"),
+        "dimension_chain": ("Dim Chain", "Dim Chains"),
+        "leader": ("Leader", "Leaders"),
+        "window": ("Window", "Windows"),
+        "door": ("Door", "Doors"),
+        "circle": ("Circle", "Circles"),
+        "arc": ("Arc", "Arcs"),
+        "polyline": ("Polyline", "Polylines"),
+        "roof": ("Roof", "Roofs"),
+        "stair": ("Stair", "Stairs"),
+    }
+
+    def __init__(
+        self,
+        canvas,
+        config=None,
+        *,
+        overview_cards=(),
+        on_activate_tool=None,
+    ):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL)
 
         self.canvas = canvas
         self.config = config
+        self._on_activate_tool = on_activate_tool
+
+        ensure_properties_chrome_css(self.get_display() or Gdk.Display.get_default())
+        self.connect(
+            "realize",
+            lambda _w: ensure_properties_chrome_css(self.get_display()),
+        )
 
         # Go up one level from Dialogs to root, then into Icons
         icon_dir = os.path.join(
@@ -5213,21 +5254,22 @@ class PropertiesDock(Gtk.Box):
                 os.path.dirname(__file__)),
             "Icons")
 
-        # Icon bar (fixed width, just toggle button)
+        # Slim collapse/expand rail (toggle button only — no permanent 18-icon strip)
         self.icon_bar = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        self.icon_bar.set_margin_top(48)
-        self.icon_bar.set_size_request(40, -1)
+            orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        self.icon_bar.set_margin_top(6)
+        self.icon_bar.set_size_request(32, -1)
         self.icon_bar.set_vexpand(True)
         self.append(self.icon_bar)
 
         # Add toggle button at the top
         self.toggle_button = Gtk.Button()
+        self.toggle_button.add_css_class("flat")
         self.toggle_open_image = Gtk.Image.new_from_file(
             os.path.join(icon_dir, "right_panel_open.png"))
         self.toggle_close_image = Gtk.Image.new_from_file(
             os.path.join(icon_dir, "right_panel_close.png"))
-        self.toggle_button.set_child(self.toggle_open_image)  # Start with open icon (panel starts visible)
+        self.toggle_button.set_child(self.toggle_open_image)
         self.toggle_button.set_tooltip_text("Toggle Sidebar")
         self.toggle_button.connect('clicked', self._on_toggle_sidebar)
         self.icon_bar.append(self.toggle_button)
@@ -5242,13 +5284,12 @@ class PropertiesDock(Gtk.Box):
         layers_frame = Gtk.Frame(label="Layers & Objects")
         layers_frame.set_vexpand(True)
         self.layers_page = LayersPanel(canvas)
-        
-        # Wrap in scrolled window for long layer lists
+
         layers_scroll = Gtk.ScrolledWindow()
         layers_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         layers_scroll.set_child(self.layers_page)
         layers_frame.set_child(layers_scroll)
-        
+
         self.content_paned.set_start_child(layers_frame)
         self.content_paned.set_resize_start_child(True)
         self.content_paned.set_shrink_start_child(False)
@@ -5257,32 +5298,67 @@ class PropertiesDock(Gtk.Box):
         properties_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         properties_box.set_vexpand(True)
 
-        # Properties header
-        properties_header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
-        properties_header.set_margin_start(4)
+        # Clean selection header
+        properties_header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        properties_header.set_margin_start(6)
         properties_header.set_margin_end(4)
-        properties_header.set_margin_top(4)
+        properties_header.set_margin_top(6)
         properties_header.set_margin_bottom(4)
-        
-        # Label for Properties section
-        props_label = Gtk.Label(label="Properties")
-        props_label.set_xalign(0)
-        props_label.set_hexpand(True)
-        properties_header.append(props_label)
+
+        self.selection_header_label = Gtk.Label(label="Project Overview")
+        self.selection_header_label.add_css_class("props-selection-header")
+        self.selection_header_label.set_xalign(0.0)
+        self.selection_header_label.set_hexpand(True)
+        properties_header.append(self.selection_header_label)
 
         self.manage_units_btn = Gtk.Button(label="Building Units...")
+        self.manage_units_btn.add_css_class("flat")
         self.manage_units_btn.set_tooltip_text(
             "Manage multi-family building units / apartments (1–4). "
             "Change measurement units (imperial/metric) in Settings."
         )
         self.manage_units_btn.connect("clicked", self._on_manage_units_clicked)
+        self.manage_units_btn.set_visible(False)
         properties_header.append(self.manage_units_btn)
 
         properties_box.append(properties_header)
 
+        # Compact horizontal pill switcher — shown ONLY on mixed-type selections
+        self.tab_scroll = Gtk.ScrolledWindow()
+        self.tab_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+        self.tab_scroll.set_propagate_natural_height(True)
+        self.tab_scroll.set_margin_start(4)
+        self.tab_scroll.set_margin_end(4)
+        self.tab_scroll.set_margin_bottom(4)
+        self.tab_scroll.set_visible(False)
+        self.type_switcher_scroll = self.tab_scroll
+
+        self.tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.tab_scroll.set_child(self.tab_bar)
+        self.type_switcher_bar = self.tab_bar
+        properties_box.append(self.tab_scroll)
+
+        # Scrollable inspector body: Quick Actions + Inline Identity + Unit bar + Page Stack
+        props_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        props_inner.set_hexpand(True)
+        props_inner.set_vexpand(True)
+
+        self.quick_actions_bar = ObjectQuickActionsBar(
+            canvas,
+            on_activate_tool=self._on_activate_tool,
+            on_after_action=self._on_quick_action_executed,
+        )
+        props_inner.append(self.quick_actions_bar)
+
+        self.identity_bar = ObjectIdentityBar(
+            canvas,
+            on_mutated=self._on_identity_mutated,
+        )
+        props_inner.append(self.identity_bar)
+
         self.unit_assign_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        self.unit_assign_bar.set_margin_start(4)
-        self.unit_assign_bar.set_margin_end(4)
+        self.unit_assign_bar.set_margin_start(6)
+        self.unit_assign_bar.set_margin_end(6)
         self.unit_assign_bar.set_margin_bottom(4)
         unit_lbl = Gtk.Label(label="Building unit:")
         unit_lbl.set_xalign(0.0)
@@ -5296,63 +5372,42 @@ class PropertiesDock(Gtk.Box):
         self.unit_assign_combo.connect("changed", self._on_unit_assign_changed)
         self.unit_assign_bar.append(self.unit_assign_combo)
         self.unit_assign_bar.set_visible(False)
-        properties_box.append(self.unit_assign_bar)
-        
-        # Spacer to position tabs next to Properties section
-        # Height is dynamically synced with paned split position
-        self.icon_bar_spacer = Gtk.Box()
-        self.icon_bar.append(self.icon_bar_spacer)
-        
-        # Scrollable vertical tab button bar in icon_bar (aligned with Properties section)
-        self.tab_scroll = Gtk.ScrolledWindow()
-        self.tab_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.tab_scroll.set_propagate_natural_height(False)
-        self.tab_scroll.set_propagate_natural_width(True)
-        self.tab_scroll.set_vexpand(True)
-        self.tab_scroll.set_min_content_height(100)
-        self.tab_scroll.set_margin_top(4)
+        props_inner.append(self.unit_assign_bar)
 
-        self.tab_bar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        self.tab_scroll.set_child(self.tab_bar)
-        self.icon_bar.append(self.tab_scroll)
-        
-        # Properties content stack (takes remaining space)
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.NONE)
         self.stack.set_vhomogeneous(False)
         self.stack.set_vexpand(True)
         self.stack.set_hexpand(True)
+        props_inner.append(self.stack)
 
-        # Wrap in scrolled window
         props_scroll = Gtk.ScrolledWindow()
         props_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         props_scroll.set_vexpand(True)
         props_scroll.set_hexpand(True)
-        props_scroll.set_child(self.stack)
+        props_scroll.set_child(props_inner)
         self.props_scroll = props_scroll
         properties_box.append(props_scroll)
-        
+
         self.content_paned.set_end_child(properties_box)
         self.content_paned.set_resize_end_child(True)
         self.content_paned.set_shrink_end_child(False)
-        
-        # Set initial split position from config or default, clamped so the
-        # Properties section and tab buttons are never pushed off-screen.
+
         raw_split = int(getattr(self.config, 'LAYERS_PROPERTIES_SPLIT', 200)) if self.config else 200
         initial_split = max(120, min(raw_split, 450))
         self.content_paned.set_position(initial_split)
-        self._sync_tab_spacer(initial_split)
-        
-        # Sync tab spacer height when paned is resized or first mapped
-        self.content_paned.connect('notify::position', self._on_paned_position_changed)
         self.content_paned.connect('map', self._on_paned_mapped)
 
-        # Track tabs
+        # Track per-type pill buttons (keyed in canonical order)
         self.tabs = {}
+        self._tab_labels = {}
 
-        # ─── Add empty state / basic summary page ───
+        # ─── Empty state: Plugin Project Overview Cards + BasicSummaryPanel ───
         empty_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        empty_page.set_margin_top(6)
+        empty_page.set_margin_top(4)
         empty_page.set_margin_bottom(6)
+
+        self.overview_cards_box = ProjectOverviewCardsBox(canvas, cards=overview_cards)
+        empty_page.append(self.overview_cards_box)
 
         empty_hint = Gtk.Label(label="Select an object to inspect properties")
         empty_hint.set_xalign(0.0)
@@ -5365,167 +5420,236 @@ class PropertiesDock(Gtk.Box):
         empty_page.append(self.summary_panel)
 
         if hasattr(canvas, "connect"):
-            canvas.connect("content-changed", lambda _c: self.summary_panel.refresh())
-            canvas.connect("content-changed", lambda _c: self._sync_unit_assign_bar())
+            canvas.connect("content-changed", lambda _c: self._on_canvas_content_updated())
             canvas.connect("config-changed", lambda _c: self._refresh_unit_labels())
 
         self.stack.add_titled(empty_page, "empty", "Project Summary")
 
-        # ─── Pre-create all property pages and tab buttons ───
+        # ─── Pre-create all property pages and mixed-selection pill buttons ───
         self.wall_page = WallPropertiesWidget()
         self.wall_page.canvas = canvas
         self.stack.add_titled(self.wall_page, "wall", "Wall Properties")
-        wall_btn = self._make_tab_button("wall", icon_dir, "wall_properties")
-        self.tab_bar.append(wall_btn)
-        self.tabs["wall"] = wall_btn
+        self._register_tab_pill("wall", icon_dir, "wall_properties", "Wall")
 
         self.room_page = RoomPropertiesWidget()
         self.room_page.canvas = canvas
         self.stack.add_titled(self.room_page, "room", "Room Properties")
-        room_btn = self._make_tab_button("room", icon_dir, "draw_rooms")
-        self.tab_bar.append(room_btn)
-        self.tabs["room"] = room_btn
+        self._register_tab_pill("room", icon_dir, "draw_rooms", "Room")
 
         self.floor_opening_page = FloorOpeningPropertiesWidget()
         self.floor_opening_page.canvas = canvas
         self.stack.add_titled(self.floor_opening_page, "floor_opening", "Floor Opening Properties")
-        opening_btn = self._make_tab_button("floor_opening", icon_dir, "add_floor_opening")
-        opening_btn.set_tooltip_text("Floor Opening")
-        self.tab_bar.append(opening_btn)
-        self.tabs["floor_opening"] = opening_btn
+        self._register_tab_pill(
+            "floor_opening", icon_dir, "add_floor_opening", "Opening", tooltip="Floor Opening"
+        )
 
         self.fixture_page = FixturePropertiesWidget()
         self.fixture_page.canvas = canvas
         self.stack.add_titled(self.fixture_page, "fixture", "Fixture & Cabinet Properties")
-        fixture_btn = self._make_tab_button("fixture", icon_dir, "add_fixture")
-        fixture_btn.set_tooltip_text("Fixtures & Cabinets")
-        self.tab_bar.append(fixture_btn)
-        self.tabs["fixture"] = fixture_btn
+        self._register_tab_pill(
+            "fixture", icon_dir, "add_fixture", "Fixture", tooltip="Fixtures & Cabinets"
+        )
 
         self.column_page = ColumnPropertiesWidget()
         self.column_page.canvas = canvas
         self.stack.add_titled(self.column_page, "column", "Column / Post Properties")
-        column_btn = self._make_tab_button("column", icon_dir, "add_column")
-        column_btn.set_tooltip_text("Columns / Posts")
-        self.tab_bar.append(column_btn)
-        self.tabs["column"] = column_btn
+        self._register_tab_pill(
+            "column", icon_dir, "add_column", "Column", tooltip="Columns / Posts"
+        )
 
         self.beam_page = BeamPropertiesWidget()
         self.beam_page.canvas = canvas
         self.stack.add_titled(self.beam_page, "beam", "Beam Properties")
-        beam_btn = self._make_tab_button("beam", icon_dir, "add_beam")
-        beam_btn.set_tooltip_text("Beams")
-        self.tab_bar.append(beam_btn)
-        self.tabs["beam"] = beam_btn
+        self._register_tab_pill("beam", icon_dir, "add_beam", "Beam", tooltip="Beams")
 
         self.railing_page = RailingPropertiesWidget()
         self.railing_page.canvas = canvas
         self.stack.add_titled(self.railing_page, "railing", "Railing Properties")
-        railing_btn = self._make_tab_button("railing", icon_dir, "add_railing")
-        railing_btn.set_tooltip_text("Railings / Guardrails")
-        self.tab_bar.append(railing_btn)
-        self.tabs["railing"] = railing_btn
+        self._register_tab_pill(
+            "railing", icon_dir, "add_railing", "Railing", tooltip="Railings / Guardrails"
+        )
 
         self.text_page = TextPropertiesWidget()
         self.text_page.canvas = canvas
         self.stack.add_titled(self.text_page, "text", "Text Properties")
-        text_btn = self._make_tab_button("text", icon_dir, "add_text")
-        self.tab_bar.append(text_btn)
-        self.tabs["text"] = text_btn
+        self._register_tab_pill("text", icon_dir, "add_text", "Text")
 
         self.dimension_page = DimensionPropertiesWidget()
         self.dimension_page.canvas = canvas
         self.stack.add_titled(self.dimension_page, "dimension", "Dimension Properties")
-        dimension_btn = self._make_tab_button("dimension", icon_dir, "add_dimension")
-        self.tab_bar.append(dimension_btn)
-        self.tabs["dimension"] = dimension_btn
+        self._register_tab_pill("dimension", icon_dir, "add_dimension", "Dim")
 
         self.dimension_chain_page = DimensionChainPropertiesWidget()
         self.dimension_chain_page.canvas = canvas
-        self.stack.add_titled(self.dimension_chain_page, "dimension_chain", "Dimension Chain Properties")
-        dim_chain_btn = self._make_tab_button("dimension_chain", icon_dir, "add_dimension_chain")
-        self.tab_bar.append(dim_chain_btn)
-        self.tabs["dimension_chain"] = dim_chain_btn
+        self.stack.add_titled(
+            self.dimension_chain_page, "dimension_chain", "Dimension Chain Properties"
+        )
+        self._register_tab_pill(
+            "dimension_chain", icon_dir, "add_dimension_chain", "Chain", tooltip="Dimension Chain"
+        )
 
         self.leader_page = LeaderCalloutPropertiesWidget()
         self.leader_page.canvas = canvas
         self.stack.add_titled(self.leader_page, "leader", "Leader Callout Properties")
-        leader_btn = self._make_tab_button("leader", icon_dir, "add_leader")
-        self.tab_bar.append(leader_btn)
-        self.tabs["leader"] = leader_btn
+        self._register_tab_pill(
+            "leader", icon_dir, "add_leader", "Leader", tooltip="Leader Callout"
+        )
 
         self.window_page = WindowPropertiesWidget()
         self.window_page.canvas = canvas
         self.stack.add_titled(self.window_page, "window", "Window Properties")
-        window_btn = self._make_tab_button("window", icon_dir, "add_windows")
-        self.tab_bar.append(window_btn)
-        self.tabs["window"] = window_btn
+        self._register_tab_pill("window", icon_dir, "add_windows", "Window")
 
         self.door_page = DoorPropertiesWidget()
         self.door_page.canvas = canvas
         self.stack.add_titled(self.door_page, "door", "Door Properties")
-        door_btn = self._make_tab_button("door", icon_dir, "add_doors")
-        self.tab_bar.append(door_btn)
-        self.tabs["door"] = door_btn
+        self._register_tab_pill("door", icon_dir, "add_doors", "Door")
 
         self.circle_page = CirclePropertiesWidget()
         self.circle_page.canvas = canvas
         self.stack.add_titled(self.circle_page, "circle", "Circle Properties")
-        circle_btn = self._make_tab_button("circle", icon_dir, "add_circle")
-        self.tab_bar.append(circle_btn)
-        self.tabs["circle"] = circle_btn
+        self._register_tab_pill("circle", icon_dir, "add_circle", "Circle")
 
         self.arc_page = ArcPropertiesWidget()
         self.arc_page.canvas = canvas
         self.stack.add_titled(self.arc_page, "arc", "Arc Properties")
-        arc_btn = self._make_tab_button("arc", icon_dir, "add_arc")
-        self.tab_bar.append(arc_btn)
-        self.tabs["arc"] = arc_btn
+        self._register_tab_pill("arc", icon_dir, "add_arc", "Arc")
 
         self.polyline_page = PolylinePropertiesWidget()
         self.polyline_page.canvas = canvas
         self.stack.add_titled(self.polyline_page, "polyline", "Polyline Properties")
-        polyline_btn = self._make_tab_button("polyline", icon_dir, "add_polyline")
-        self.tab_bar.append(polyline_btn)
-        self.tabs["polyline"] = polyline_btn
+        self._register_tab_pill("polyline", icon_dir, "add_polyline", "Polyline")
 
         self.roof_page = RoofPropertiesWidget()
         self.roof_page.canvas = canvas
         self.stack.add_titled(self.roof_page, "roof", "Roof Properties")
-        roof_btn = self._make_tab_button("roof", icon_dir, "roof")
-        self.tab_bar.append(roof_btn)
-        self.tabs["roof"] = roof_btn
+        self._register_tab_pill("roof", icon_dir, "roof", "Roof")
 
         self.stair_page = StairPropertiesWidget()
         self.stair_page.canvas = canvas
         self.stack.add_titled(self.stair_page, "stair", "Stair Properties")
-        stair_btn = self._make_tab_button("stair", icon_dir, "stairs")
-        self.tab_bar.append(stair_btn)
-        self.tabs["stair"] = stair_btn
+        self._register_tab_pill("stair", icon_dir, "stairs", "Stair")
 
         # Group inspector stack page (shown when selected items belong to a group;
-        # kept out of self.tabs so the icon tab bar lists individual object types).
+        # kept out of self.tabs so the pill switcher lists individual object types).
         self.group_page = GroupPropertiesWidget()
         self.group_page.canvas = canvas
         self.stack.add_titled(self.group_page, "group", "Group Properties")
 
-        # Start with empty state
+        self._sync_unit_assign_bar([])
         self.stack.set_visible_child_name("empty")
 
-    def _make_tab_button(self, name, icon_dir, icon_name):
-        btn = Gtk.ToggleButton()
-        image = Gtk.Image.new_from_file(
-            os.path.join(icon_dir, f"{icon_name}.png"))
-        # Make icons smaller for tab bar
-        image.set_pixel_size(20)
-        btn.set_child(image)
-        btn.set_tooltip_text(name.capitalize())
-        btn.set_sensitive(False)  # Start disabled until selection includes this type
-        handler_id = btn.connect(
-            'toggled',
-            lambda b: self._on_tab_toggled(b, name))
-        btn.handler_id = handler_id
+    def _register_tab_pill(
+        self,
+        name: str,
+        icon_dir: str,
+        icon_name: str,
+        short_label: str,
+        *,
+        tooltip: str | None = None,
+    ) -> Gtk.ToggleButton:
+        btn = self._make_tab_button(
+            name, icon_dir, icon_name, short_label=short_label, tooltip=tooltip
+        )
+        self.tab_bar.append(btn)
+        self.tabs[name] = btn
         return btn
+
+    def _make_tab_button(
+        self,
+        name: str,
+        icon_dir: str,
+        icon_name: str,
+        *,
+        short_label: str = "",
+        tooltip: str | None = None,
+    ) -> Gtk.ToggleButton:
+        btn = Gtk.ToggleButton()
+        btn.add_css_class("props-type-pill")
+
+        pill_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        image = Gtk.Image.new_from_file(os.path.join(icon_dir, f"{icon_name}.png"))
+        image.set_pixel_size(16)
+        pill_box.append(image)
+
+        lbl = Gtk.Label(label=short_label or name.replace("_", " ").title())
+        pill_box.append(lbl)
+        btn.set_child(pill_box)
+
+        btn.set_tooltip_text(tooltip or name.replace("_", " ").title())
+        btn.set_sensitive(False)
+        btn.set_visible(False)
+        handler_id = btn.connect('toggled', lambda b: self._on_tab_toggled(b, name))
+        btn.handler_id = handler_id
+        self._tab_labels[name] = lbl
+        return btn
+
+    def set_overview_cards(self, cards) -> None:
+        """Replace plugin Project Overview Cards shown in the empty state."""
+        if hasattr(self, "overview_cards_box"):
+            self.overview_cards_box.set_cards(cards)
+
+    def refresh_overview_cards(self) -> None:
+        """Refresh plugin Project Overview Cards from current project state."""
+        if hasattr(self, "overview_cards_box"):
+            self.overview_cards_box.refresh()
+
+    def _on_canvas_content_updated(self) -> None:
+        """Refresh empty-state summary, overview cards, and Building Units visibility."""
+        if hasattr(self, "summary_panel"):
+            self.summary_panel.refresh()
+        if hasattr(self, "overview_cards_box"):
+            self.overview_cards_box.refresh()
+        self._sync_unit_assign_bar()
+
+    def _on_identity_mutated(self) -> None:
+        """Keep LayersPanel and selection header synced after inline Name/Notes/Layer edits."""
+        if hasattr(self, "layers_page") and hasattr(self.layers_page, "refresh_layer_contents"):
+            self.layers_page.refresh_layer_contents()
+        selected = getattr(self.canvas, "selected_items", None) or []
+        self._update_selection_header_only(selected)
+
+    def _on_quick_action_executed(self) -> None:
+        """Refresh dock widgets after a Quick Action executes."""
+        selected = getattr(self.canvas, "selected_items", None) or []
+        self.refresh_tabs(selected)
+
+    def _format_type_header(self, type_name: str, count: int) -> str:
+        singular, plural = self._TYPE_LABELS.get(
+            type_name,
+            (type_name.replace("_", " ").title(), type_name.replace("_", " ").title() + "s"),
+        )
+        if count == 1:
+            return singular
+        return f"{count} {plural}"
+
+    def _update_selection_header_only(self, selected_items) -> None:
+        """Update the selection header label (e.g. after renaming a selected group)."""
+        get_group_fn = getattr(self.canvas, "get_group_for_selection_item", None)
+        if callable(get_group_fn) and selected_items:
+            groups = []
+            seen_gids = set()
+            has_ungrouped = False
+            for item in selected_items:
+                grp = get_group_fn(item)
+                if grp is not None:
+                    if grp.identifier not in seen_gids:
+                        seen_gids.add(grp.identifier)
+                        groups.append(grp)
+                else:
+                    has_ungrouped = True
+            if groups and not has_ungrouped:
+                if len(groups) == 1:
+                    g_name = str(
+                        getattr(groups[0], "custom_name", "")
+                        or getattr(groups[0], "name", "")
+                        or ""
+                    ).strip()
+                    self.selection_header_label.set_text(
+                        f"Group: {g_name}" if g_name else "Group"
+                    )
+                else:
+                    self.selection_header_label.set_text(f"{len(groups)} Groups")
 
     def refresh_tabs(self, selected_items):
         """Update properties panel based on selection. Does NOT auto-open/close sidebar."""
@@ -5540,7 +5664,6 @@ class PropertiesDock(Gtk.Box):
         door_items = []
         circle_items = []
         arc_items = []
-        polyline_items = []
         polyline_items = []
         roof_items = []
         roof_line_items = []
@@ -5610,243 +5733,182 @@ class PropertiesDock(Gtk.Box):
             elif item_type == "opening_vertex":
                 obj = item["object"]
                 if isinstance(obj, tuple) and len(obj) == 2:
-                    op, idx = obj
+                    op, _idx = obj
                     if hasattr(op, 'points'):
                         opening_items.append({"type": "floor_opening", "object": op})
             elif item_type == "vertex":
-                # Only if it's a room vertex
                 obj = item["object"]
                 if isinstance(obj, tuple) and len(obj) == 2:
-                    room, idx = obj
-                    if hasattr(room, 'points'): # Verify it's a room
+                    room, _idx = obj
+                    if hasattr(room, 'points'):
                         room_items.append({"type": "room", "object": room})
 
-        wants_wall = len(wall_items) > 0
-        wants_text = len(text_items) > 0
-        wants_dimension = len(dimension_items) > 0
-        wants_dimension_chain = len(dimension_chain_items) > 0
-        wants_leader = len(leader_items) > 0
-        wants_window = len(window_items) > 0
-        wants_door = len(door_items) > 0
-        wants_circle = len(circle_items) > 0
-        wants_arc = len(arc_items) > 0
-        wants_polyline = len(polyline_items) > 0
-        wants_roof_line = len(roof_line_items) > 0
-        wants_roof = len(roof_items) > 0 or wants_roof_line
-        wants_stair = len(stair_items) > 0
-        wants_room = len(room_items) > 0
-        wants_opening = len(opening_items) > 0
-        wants_fixture = len(fixture_items) > 0
-        wants_column = len(column_items) > 0
-        wants_beam = len(beam_items) > 0
-        wants_railing = len(railing_items) > 0
+        def _dedupe(items):
+            seen = set()
+            unique = []
+            for it in items:
+                raw = it["object"]
+                if id(raw) not in seen:
+                    seen.add(id(raw))
+                    unique.append(raw)
+            return unique
 
-        # Enable/disable tabs based on selection
-        self.tabs["wall"].set_sensitive(wants_wall)
-        self.tabs["text"].set_sensitive(wants_text)
-        self.tabs["dimension"].set_sensitive(wants_dimension)
-        self.tabs["dimension_chain"].set_sensitive(wants_dimension_chain)
-        self.tabs["leader"].set_sensitive(wants_leader)
-        self.tabs["window"].set_sensitive(wants_window)
-        self.tabs["door"].set_sensitive(wants_door)
-        self.tabs["circle"].set_sensitive(wants_circle)
-        self.tabs["arc"].set_sensitive(wants_arc)
-        self.tabs["polyline"].set_sensitive(wants_polyline)
-        self.tabs["roof"].set_sensitive(wants_roof)
-        self.tabs["stair"].set_sensitive(wants_stair)
-        self.tabs["room"].set_sensitive(wants_room)
-        self.tabs["floor_opening"].set_sensitive(wants_opening)
-        self.tabs["fixture"].set_sensitive(wants_fixture)
-        self.tabs["column"].set_sensitive(wants_column)
-        self.tabs["beam"].set_sensitive(wants_beam)
-        self.tabs["railing"].set_sensitive(wants_railing)
+        unique_rooms = _dedupe(room_items)
+        unique_openings = _dedupe(opening_items)
+        unique_fixtures = _dedupe(fixture_items)
+        unique_columns = _dedupe(column_items)
+        unique_beams = _dedupe(beam_items)
+        unique_railings = _dedupe(railing_items)
+
+        type_counts: dict[str, int] = {
+            "wall": len(wall_items),
+            "room": len(unique_rooms),
+            "floor_opening": len(unique_openings),
+            "fixture": len(unique_fixtures),
+            "column": len(unique_columns),
+            "beam": len(unique_beams),
+            "railing": len(unique_railings),
+            "text": len(text_items),
+            "dimension": len(dimension_items),
+            "dimension_chain": len(dimension_chain_items),
+            "leader": len(leader_items),
+            "window": len(window_items),
+            "door": len(door_items),
+            "circle": len(circle_items),
+            "arc": len(arc_items),
+            "polyline": len(polyline_items),
+            "roof": len(roof_items) or len(roof_line_items),
+            "stair": len(stair_items),
+        }
+
+        active_types = [t for t, cnt in type_counts.items() if cnt > 0]
+        is_mixed_selection = len(active_types) > 1
+
+        # Update per-type pill buttons: only active types are sensitive and visible;
+        # the horizontal pill strip itself is visible ONLY on mixed-type selections.
+        for tname, btn in self.tabs.items():
+            cnt = type_counts[tname]
+            wants = cnt > 0
+            btn.set_sensitive(wants)
+            btn.set_visible(wants)
+            lbl = self._tab_labels.get(tname)
+            if lbl is not None:
+                singular, plural = self._TYPE_LABELS.get(
+                    tname, (tname.title(), tname.title() + "s")
+                )
+                lbl.set_text(f"{plural} ({cnt})" if cnt > 1 else singular)
+        self.tab_scroll.set_visible(is_mixed_selection)
 
         # Update content for each type
-        if wants_wall:
-            selected_walls = [item["object"] for item in wall_items]
-            self.wall_page.set_wall(selected_walls)
-
-        if wants_text:
-            selected_texts = [item["object"] for item in text_items]
-            self.text_page.set_text(selected_texts)
-
-        if wants_dimension:
-            selected_dimensions = [item["object"] for item in dimension_items]
-            self.dimension_page.set_dimension(selected_dimensions[0])
-
-        if wants_dimension_chain:
-            selected_chains = [item["object"] for item in dimension_chain_items]
-            self.dimension_chain_page.set_chain(selected_chains[0])
-
-        if wants_leader:
-            selected_leaders = [item["object"] for item in leader_items]
-            self.leader_page.set_leader(selected_leaders[0])
-
-        if wants_window:
+        if type_counts["wall"]:
+            self.wall_page.set_wall([item["object"] for item in wall_items])
+        if type_counts["text"]:
+            self.text_page.set_text([item["object"] for item in text_items])
+        if type_counts["dimension"]:
+            self.dimension_page.set_dimension(dimension_items[0]["object"])
+        if type_counts["dimension_chain"]:
+            self.dimension_chain_page.set_chain(dimension_chain_items[0]["object"])
+        if type_counts["leader"]:
+            self.leader_page.set_leader(leader_items[0]["object"])
+        if type_counts["window"]:
             self.window_page.set_window(window_items[0]["object"])
-
-        if wants_door:
+        if type_counts["door"]:
             self.door_page.set_door(door_items[0]["object"])
-
-        if wants_circle:
-            selected_circles = [item["object"] for item in circle_items]
-            self.circle_page.set_circle(selected_circles)
-
-        if wants_arc:
-            selected_arcs = [item["object"] for item in arc_items]
-            self.arc_page.set_arc(selected_arcs)
-
-        if wants_polyline:
-            selected_polylines = [item["object"] for item in polyline_items]
-            self.polyline_page.set_polyline(selected_polylines)
-
-        if wants_roof:
+        if type_counts["circle"]:
+            self.circle_page.set_circle([item["object"] for item in circle_items])
+        if type_counts["arc"]:
+            self.arc_page.set_arc([item["object"] for item in arc_items])
+        if type_counts["polyline"]:
+            self.polyline_page.set_polyline([item["object"] for item in polyline_items])
+        if type_counts["roof"]:
             selected_roofs = [item["object"] for item in roof_items]
             selected_roof_lines = [item["object"] for item in roof_line_items]
             self.roof_page.set_roof(selected_roofs, roof_lines=selected_roof_lines)
-
-
-        if wants_stair:
-            selected_stairs = [item["object"] for item in stair_items]
-            self.stair_page.set_stairs(selected_stairs)
-
-        if wants_room:
-            idx_seen = set()
-            unique_rooms = []
-            for item in room_items:
-                room = item["object"]
-                if id(room) not in idx_seen:
-                    unique_rooms.append(room)
-                    idx_seen.add(id(room))
+        if type_counts["stair"]:
+            self.stair_page.set_stairs([item["object"] for item in stair_items])
+        if type_counts["room"]:
             self.room_page.set_room(unique_rooms)
-
-        if wants_opening:
-            idx_seen = set()
-            unique_openings = []
-            for item in opening_items:
-                op = item["object"]
-                if id(op) not in idx_seen:
-                    unique_openings.append(op)
-                    idx_seen.add(id(op))
+        if type_counts["floor_opening"]:
             self.floor_opening_page.set_opening(unique_openings)
-
-        if wants_fixture:
-            idx_seen = set()
-            unique_fixtures = []
-            for item in fixture_items:
-                fx = item["object"]
-                if id(fx) not in idx_seen:
-                    unique_fixtures.append(fx)
-                    idx_seen.add(id(fx))
+        if type_counts["fixture"]:
             self.fixture_page.set_fixtures(unique_fixtures)
-
-        if wants_column:
-            idx_seen = set()
-            unique_columns = []
-            for item in column_items:
-                col = item["object"]
-                if id(col) not in idx_seen:
-                    unique_columns.append(col)
-                    idx_seen.add(id(col))
+        if type_counts["column"]:
             self.column_page.set_columns(unique_columns)
-
-        if wants_beam:
-            idx_seen = set()
-            unique_beams = []
-            for item in beam_items:
-                beam = item["object"]
-                if id(beam) not in idx_seen:
-                    unique_beams.append(beam)
-                    idx_seen.add(id(beam))
+        if type_counts["beam"]:
             self.beam_page.set_beams(unique_beams)
-
-        if wants_railing:
-            idx_seen = set()
-            unique_railings = []
-            for item in railing_items:
-                rail = item["object"]
-                if id(rail) not in idx_seen:
-                    unique_railings.append(rail)
-                    idx_seen.add(id(rail))
+        if type_counts["railing"]:
             self.railing_page.set_railings(unique_railings)
 
+        has_selection = bool(active_types)
         from_layers_panel = getattr(self.canvas, '_selection_from_layers_panel', False)
-        has_selection = any((
-            wants_wall,
-            wants_text,
-            wants_dimension,
-            wants_dimension_chain,
-            wants_leader,
-            wants_window,
-            wants_door,
-            wants_circle,
-            wants_arc,
-            wants_polyline,
-            wants_roof,
-            wants_stair,
-            wants_room,
-            wants_opening,
-            wants_fixture,
-            wants_column,
-            wants_beam,
-            wants_railing,
-        ))
+
+        # Update inline Identity block, Quick Actions row, and clean selection header
+        if has_selection:
+            identity_targets = self._selected_unit_taggable_objects(selected_items)
+            self.identity_bar.set_targets(identity_targets)
+            self.quick_actions_bar.refresh(selected_items)
+            if len(active_types) == 1:
+                only_type = active_types[0]
+                self.selection_header_label.set_text(
+                    self._format_type_header(only_type, type_counts[only_type])
+                )
+            else:
+                total_objs = sum(type_counts.values())
+                self.selection_header_label.set_text(f"{total_objs} Objects")
+        elif selected_groups:
+            self.identity_bar.set_targets(selected_groups)
+            self.quick_actions_bar.refresh(selected_items)
+            if len(selected_groups) == 1:
+                g_name = str(
+                    getattr(selected_groups[0], "custom_name", "")
+                    or getattr(selected_groups[0], "name", "")
+                    or ""
+                ).strip()
+                self.selection_header_label.set_text(
+                    f"Group: {g_name}" if g_name else "Group"
+                )
+            else:
+                self.selection_header_label.set_text(f"{len(selected_groups)} Groups")
+        else:
+            self.identity_bar.set_targets(())
+            self.quick_actions_bar.refresh(())
+            self.selection_header_label.set_text("Project Overview")
 
         if has_selection:
             if from_layers_panel:
                 return
-            # Decide which tab to show
             current_tab = self.stack.get_visible_child_name()
-            
-            # If current tab is still valid, keep it
-            keep_current = False
-            if current_tab == "wall" and wants_wall: keep_current = True
-            elif current_tab == "text" and wants_text: keep_current = True
-            elif current_tab == "dimension" and wants_dimension: keep_current = True
-            elif current_tab == "dimension_chain" and wants_dimension_chain: keep_current = True
-            elif current_tab == "leader" and wants_leader: keep_current = True
-            elif current_tab == "window" and wants_window: keep_current = True
-            elif current_tab == "door" and wants_door: keep_current = True
-            elif current_tab == "circle" and wants_circle: keep_current = True
-            elif current_tab == "arc" and wants_arc: keep_current = True
-            elif current_tab == "polyline" and wants_polyline: keep_current = True
-            elif current_tab == "roof" and wants_roof: keep_current = True
-            elif current_tab == "stair" and wants_stair: keep_current = True
-            elif current_tab == "room" and wants_room: keep_current = True
-            elif current_tab == "floor_opening" and wants_opening: keep_current = True
-            elif current_tab == "fixture" and wants_fixture: keep_current = True
-            elif current_tab == "column" and wants_column: keep_current = True
-            elif current_tab == "beam" and wants_beam: keep_current = True
-            elif current_tab == "railing" and wants_railing:
-                keep_current = True
-            
+            keep_current = bool(current_tab and type_counts.get(current_tab, 0) > 0)
+
             if not keep_current:
-                # Switch to first available type
-                if wants_wall: self._set_active_tab("wall"); self.stack.set_visible_child_name("wall")
-                elif wants_text: self._set_active_tab("text"); self.stack.set_visible_child_name("text")
-                elif wants_dimension_chain: self._set_active_tab("dimension_chain"); self.stack.set_visible_child_name("dimension_chain")
-                elif wants_leader: self._set_active_tab("leader"); self.stack.set_visible_child_name("leader")
-                elif wants_dimension: self._set_active_tab("dimension"); self.stack.set_visible_child_name("dimension")
-                elif wants_window: self._set_active_tab("window"); self.stack.set_visible_child_name("window")
-                elif wants_door: self._set_active_tab("door"); self.stack.set_visible_child_name("door")
-                elif wants_circle: self._set_active_tab("circle"); self.stack.set_visible_child_name("circle")
-                elif wants_arc: self._set_active_tab("arc"); self.stack.set_visible_child_name("arc")
-                elif wants_polyline: self._set_active_tab("polyline"); self.stack.set_visible_child_name("polyline")
-                elif wants_roof: self._set_active_tab("roof"); self.stack.set_visible_child_name("roof")
-                elif wants_stair: self._set_active_tab("stair"); self.stack.set_visible_child_name("stair")
-                elif wants_fixture: self._set_active_tab("fixture"); self.stack.set_visible_child_name("fixture")
-                elif wants_column: self._set_active_tab("column"); self.stack.set_visible_child_name("column")
-                elif wants_beam: self._set_active_tab("beam"); self.stack.set_visible_child_name("beam")
-                elif wants_railing:
-                    self._set_active_tab("railing")
-                    self.stack.set_visible_child_name("railing")
-                elif wants_opening: self._set_active_tab("floor_opening"); self.stack.set_visible_child_name("floor_opening")
-                elif wants_room: self._set_active_tab("room"); self.stack.set_visible_child_name("room")
+                priority_order = (
+                    "wall",
+                    "text",
+                    "dimension_chain",
+                    "leader",
+                    "dimension",
+                    "window",
+                    "door",
+                    "circle",
+                    "arc",
+                    "polyline",
+                    "roof",
+                    "stair",
+                    "fixture",
+                    "column",
+                    "beam",
+                    "railing",
+                    "floor_opening",
+                    "room",
+                )
+                for candidate in priority_order:
+                    if type_counts.get(candidate, 0) > 0:
+                        self._set_active_tab(candidate)
+                        self.stack.set_visible_child_name(candidate)
+                        break
                 self._reset_properties_scroll()
-            else:
-                # Ensure tab button is visually active
-                if not self.tabs[current_tab].get_active():
-                    self._set_active_tab(current_tab)
+            elif not self.tabs[current_tab].get_active():
+                self._set_active_tab(current_tab)
         else:
             prev_tab = self.stack.get_visible_child_name()
             for btn in self.tabs.values():
@@ -5859,6 +5921,8 @@ class PropertiesDock(Gtk.Box):
                 if prev_tab != "group":
                     self._reset_properties_scroll()
             else:
+                if hasattr(self, "overview_cards_box"):
+                    self.overview_cards_box.refresh()
                 if hasattr(self, "summary_panel"):
                     self.summary_panel.refresh()
                 self.stack.set_visible_child_name("empty")
@@ -5898,10 +5962,20 @@ class PropertiesDock(Gtk.Box):
         return objs
 
     def _sync_unit_assign_bar(self, selected_items=None) -> None:
-        """Synchronize the Building Unit assignment dropdown with current selection."""
+        """Synchronize Building Units header button and assignment dropdown.
+
+        Both the header ``Building Units...`` button and the inline ``Building unit:``
+        selector stay hidden unless multi-family units are active in the project,
+        avoiding confusion with imperial/metric measurement units while keeping
+        ``Tools -> Building Units (Multi-Family)...`` always accessible.
+        """
         units = list(getattr(self.canvas, "building_units", []) or [])
+        has_units = bool(units)
+        if hasattr(self, "manage_units_btn"):
+            self.manage_units_btn.set_visible(has_units)
+
         objs = self._selected_unit_taggable_objects(selected_items)
-        if not objs:
+        if not has_units or not objs:
             self.unit_assign_bar.set_visible(False)
             return
         self.unit_assign_bar.set_visible(True)
@@ -5962,7 +6036,9 @@ class PropertiesDock(Gtk.Box):
         show_building_units_dialog(parent, self.canvas)
 
     def _refresh_unit_labels(self) -> None:
-        """Refresh summary and active property page readouts after unit settings change."""
+        """Refresh summary, overview cards, and active property page readouts."""
+        if hasattr(self, "overview_cards_box"):
+            self.overview_cards_box.refresh()
         if hasattr(self, "summary_panel"):
             self.summary_panel.refresh()
         if hasattr(self, "room_page") and hasattr(self.room_page, "refresh_unit_labels"):
@@ -6014,14 +6090,12 @@ class PropertiesDock(Gtk.Box):
         if button.get_active():
             self.stack.set_visible_child_name(name)
             self._reset_properties_scroll()
-            # Untoggle others using signal blocking
             for n, b in self.tabs.items():
                 if n != name:
                     b.handler_block(b.handler_id)
                     b.set_active(False)
                     b.handler_unblock(b.handler_id)
         else:
-            # Clicking an active tab should re-activate it (no toggle off)
             button.handler_block(button.handler_id)
             button.set_active(True)
             button.handler_unblock(button.handler_id)
@@ -6031,38 +6105,15 @@ class PropertiesDock(Gtk.Box):
         is_visible = self.content_paned.get_visible()
         self.content_paned.set_visible(not is_visible)
 
-        # Update the icon based on the new state
         if not is_visible:
-            # Sidebar is now open
             self.toggle_button.set_child(self.toggle_open_image)
         else:
-            # Sidebar is now closed
             self.toggle_button.set_child(self.toggle_close_image)
 
         self.emit('sidebar-toggled', not is_visible)
 
-    def _sync_tab_spacer(self, position=None):
-        """Sync the tab spacer height with the paned split position."""
-        if position is None:
-            position = self.content_paned.get_position()
-        toggle_h = self.toggle_button.get_height() or 34
-        header_offset = self.icon_bar.get_margin_top() + toggle_h + 16
-        desired = max(0, int(position) - header_offset)
-        paned_h = self.content_paned.get_height()
-        if paned_h > 0:
-            min_tab_area = min(220, max(120, paned_h // 3))
-            max_spacer = max(0, paned_h - header_offset - min_tab_area)
-            clamped = max(0, min(desired, max_spacer))
-        else:
-            clamped = max(0, min(desired, 360))
-        self.icon_bar_spacer.set_size_request(-1, clamped)
-
-    def _on_paned_position_changed(self, paned, pspec):
-        """Sync the tab spacer height when the paned divider moves."""
-        self._sync_tab_spacer(paned.get_position())
-
     def _on_paned_mapped(self, paned):
-        """Re-clamp paned position and spacer once actual widget height is known."""
+        """Re-clamp paned position once actual widget height is known."""
         def _clamp():
             paned_h = self.content_paned.get_height()
             if paned_h > 0:
@@ -6072,7 +6123,6 @@ class PropertiesDock(Gtk.Box):
                     self.content_paned.set_position(max_pos)
                 elif pos < 120:
                     self.content_paned.set_position(120)
-                self._sync_tab_spacer()
             return False
 
         GLib.idle_add(_clamp)

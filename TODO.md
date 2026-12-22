@@ -18,11 +18,6 @@
 
 *Goal: Make tools, contextual actions, and framing/project controls effortless to discover without adding permanent toolbar clutter. Shared UI flow across EstiSketch + EstiSketch Pro: compact single-row toolbar, dynamic Contextual Action Bar, streamlined Properties Dock, natural intent-based header menus, and `Ctrl+K` Command Palette.*
 
-- [ ] **Streamline `PropertiesDock` & Expose Object Identity/Actions:**
-  - Replace the permanent 40px vertical strip of 18 mostly-disabled icon tabs (`Dialogs/properties_dock.py`) with a clean selection header + compact horizontal pill switcher shown only on mixed-type selections.
-  - Add an inline **Name, Notes/Comment, and Layer** block plus a compact **Quick Actions** row to selected-object properties (currently hidden in `LayersPanel` or canvas right-click).
-  - Hide `Building Units...` from the Properties header unless multi-family units are active in the project (keeping `Tools → Building Units (Multi-Family)...` always accessible) to avoid confusion with imperial/metric measurement units.
-  - Add a `PluginContext` **Project Overview Card** slot in the `PropertiesDock` empty state (beside `BasicSummaryPanel`) so plugins like EstiSketch Pro can show active project framing/build specs with a 1-click edit button.
 - [ ] **Contextual Header Menu Routing & Toolbar Flyout Clarity:**
   - Extend `file_menu.py` and `PluginContext` with a `file_import` submenu hook (and clean `file_new`, `export`, `tools`, and optional `estimating`/`pro` grouping) so add-ons place generators, importers, and exporters where users naturally look (`File`, `File → Import`, `File → Export`, `Tools`).
   - Add lightweight group headers inside the 5 toolbar flyout popovers (`toolbar.py`) and hint in featured tooltips (*"Click ▾ for more..."*) so tucked tools (`Beam`, `Railing`, `Cabinet Run`, `Kitchen Layout`, `Roof Line`, `Dimension Chain`, `Leader`) are easier to discover.
@@ -96,6 +91,11 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Streamlined `PropertiesDock`, Inline Object Identity & Quick Actions, Smart Building Units Visibility & Project Overview Card Slot (2026-12-21)**:
+  - Added `ProjectOverviewCardSpec`, `register_overview_card()`, and `sorted_overview_cards()` on `PluginContext` (`src/EstiSketch/plugins/api.py`, re-exported in `src/EstiSketch/plugins/__init__.py`) and wired startup + `reload_plugins()` synchronization in `src/EstiSketch/main.py`.
+  - Created modular chrome widgets in `src/EstiSketch/Dialogs/properties_chrome.py`: `ObjectIdentityBar` (inline Name, Layer, and Notes/Comment editor supporting single, multi-selection mixed states, groups, and lock/undo hygiene), `ObjectQuickActionsBar` (compact wrapping contextual action row powered by `resolve_context_actions`), and `ProjectOverviewCardsBox` (fault-isolated empty-state plugin overview cards with 1-click actions).
+  - Refactored `PropertiesDock` (`src/EstiSketch/Dialogs/properties_dock.py`) to remove the permanent 40px vertical strip of 18 mostly-disabled icon tabs in favor of a slim toggle rail, clean dynamic selection header, and compact horizontal pill switcher shown only on mixed-type selections; hid `Building Units...` and `Building unit:` unless multi-family units are active in the project; and expanded regression coverage in `tests/test_properties_dock_tabs.py`.
 
 - [x] **Global Command Palette (`Ctrl+K`) & Plugin Command Hook (2026-12-21)**:
   - Added `CommandSpec`, `CommandProviderSpec`, `register_command()`, `register_command_provider()`, and `sorted_command_providers()` to `src/EstiSketch/plugins/api.py` (re-exported in `src/EstiSketch/plugins/__init__.py`).

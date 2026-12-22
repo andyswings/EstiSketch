@@ -150,6 +150,21 @@ class CommandProviderSpec:
     priority: int = 0
 
 
+@dataclass(frozen=True)
+class ProjectOverviewCardSpec:
+    """Declarative hook for a compact plugin card in the ``PropertiesDock`` empty state."""
+
+    card_id: str
+    title: str
+    get_summary: Callable[[object], str]
+    action_label: str = ""
+    on_action: Callable[[], None] | None = None
+    get_detail: Callable[[object], str] | None = None
+    get_badge: Callable[[object], str] | None = None
+    is_visible: Callable[[object], bool] | None = None
+    priority: int = 0
+
+
 @dataclass
 class PluginContext:
     """Host context passed to ``EstiSketchPlugin.register`` at startup."""
@@ -172,6 +187,7 @@ class PluginContext:
     mcp_providers: list[McpProviderSpec] = field(default_factory=list)
     commands: list[CommandSpec] = field(default_factory=list)
     command_providers: list[CommandProviderSpec] = field(default_factory=list)
+    overview_cards: list[ProjectOverviewCardSpec] = field(default_factory=list)
 
     def register_toolbar_button(self, spec: ToolbarButtonSpec) -> None:
         """Register a toolbar button specification."""
@@ -250,6 +266,17 @@ class PluginContext:
         return sorted(
             self.command_providers,
             key=lambda item: (-item.priority, item.provider_id),
+        )
+
+    def register_overview_card(self, spec: ProjectOverviewCardSpec) -> None:
+        """Register a project overview card displayed in the ``PropertiesDock`` empty state."""
+        self.overview_cards.append(spec)
+
+    def sorted_overview_cards(self) -> list[ProjectOverviewCardSpec]:
+        """Return registered overview cards ordered by descending priority, then ID."""
+        return sorted(
+            self.overview_cards,
+            key=lambda item: (-item.priority, item.card_id),
         )
 
     def active_branding(self) -> BrandingSpec | None:

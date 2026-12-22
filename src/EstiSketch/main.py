@@ -674,6 +674,10 @@ class EstimatorApp(Gtk.Application):
             self.viewport_3d.set_framing_provider(
                 self.plugin_context.active_framing_provider()
             )
+        if hasattr(self, "properties_dock") and self.properties_dock is not None and self.plugin_context is not None:
+            self.properties_dock.set_overview_cards(
+                self.plugin_context.sorted_overview_cards()
+            )
 
         if getattr(self, "header_menus", None) is not None:
             refresh_header_menus(
@@ -977,7 +981,16 @@ class EstimatorApp(Gtk.Application):
             self._demo_replay_path is not None
         )
         if show_props:
-            self.properties_dock = PropertiesDock(self.canvas, self.config)
+            self.properties_dock = PropertiesDock(
+                self.canvas,
+                self.config,
+                overview_cards=(
+                    self.plugin_context.sorted_overview_cards()
+                    if self.plugin_context is not None
+                    else ()
+                ),
+                on_activate_tool=self._activate_tool_mode,
+            )
             self.canvas.properties_dock = self.properties_dock
 
             main_paned.set_end_child(self.properties_dock)
