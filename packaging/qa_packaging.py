@@ -45,6 +45,25 @@ def read_version_py(repo_root: Path = REPO_ROOT) -> str:
     return str(ast.literal_eval(match.group(1).strip()))
 
 
+def read_github_repo_py(repo_root: Path = REPO_ROOT) -> str:
+    """Read ``GITHUB_REPO`` from ``src/EstiSketch/version.py``."""
+    version_file = repo_root / "src" / "EstiSketch" / "version.py"
+    text = version_file.read_text(encoding="utf-8")
+    match = re.search(r"^GITHUB_REPO\s*=\s*(.+)$", text, re.MULTILINE)
+    if not match:
+        raise RuntimeError(f"Could not locate GITHUB_REPO in {version_file}")
+    return str(ast.literal_eval(match.group(1).strip()))
+
+
+def expected_appimage_update_info(
+    github_repo: str = "andyswings/EstiSketch",
+    arch: str = "x86_64",
+) -> str:
+    """Return the expected ``gh-releases-zsync`` AppImage update info string."""
+    owner, repo = github_repo.split("/", 1)
+    return f"gh-releases-zsync|{owner}|{repo}|latest|EstiSketch-*-{arch}.AppImage.zsync"
+
+
 def version_to_pep440(raw_version: str) -> str:
     """Convert SemVer-style tags (e.g. ``0.4.0-beta``) to PEP 440 (``0.4.0b0``)."""
     m = re.fullmatch(
@@ -204,7 +223,19 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
     appimage_sh = (
         repo_root / "packaging" / "build_pyinstaller_appimage.sh"
     ).read_text(encoding="utf-8")
-    for token in ("XKB_CONFIG_ROOT", "xkeyboard-config-2", "usr/share/X11/xkb"):
+    for token in (
+        "XKB_CONFIG_ROOT",
+        "xkeyboard-config-2",
+        "usr/share/X11/xkb",
+        "X-AppImage-Homepage=",
+        "X-AppImage-Name=",
+        "X-AppImage-Version=",
+        "X-AppImage-Arch=",
+        "X-AppImage-UpdateURL=",
+        "gh-releases-zsync|",
+        '-u "$UPDATE_INFO"',
+        "OUTPUT_ZSYNC",
+    ):
         if token not in appimage_sh:
             errors.append(
                 f"packaging/build_pyinstaller_appimage.sh is missing '{token}'"
@@ -297,6 +328,10 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
     desktop_text = (repo_root / "packaging" / "estisketch.desktop").read_text(encoding="utf-8")
     if "Exec=estisketch" not in desktop_text:
         errors.append("packaging/estisketch.desktop is missing 'Exec=estisketch'")
+    if "X-AppImage-Version=" in desktop_text:
+        errors.append(
+            "packaging/estisketch.desktop must not hardcode 'X-AppImage-Version='"
+        )
 
     flatpak_dir = repo_root / "packaging" / "flatpak"
     flatpak_manifest = flatpak_dir / "io.github.andyswings.EstiSketch.yml"
@@ -590,12 +625,115 @@ def check_apprun_xkb(sq_root: Path) -> list[str]:
     return errors
 
 
+def check_appimage_desktop_metadata(
+    sq_root: Path,
+    expected_version: str,
+    *,
+    github_repo: str = "andyswings/EstiSketch",
+    arch: str = "x86_64",
+) -> list[str]:
+    """Verify bundled AppImage desktop files include dynamic ``X-AppImage-*`` metadata."""
+    github_url = f"https://github.com/{github_repo}"
+    expected_lines = (
+        f"X-AppImage-Homepage={github_url}",
+        "X-AppImage-Name=EstiSketch",
+        f"X-AppImage-Version={expected_version}",
+        f"X-AppImage-Arch={arch}",
+        f"X-AppImage-UpdateURL={github_url}",
+    )
+    errors: list[str] = []
+    for rel in (
+        Path("estisketch.desktop"),
+        Path("usr") / "share" / "applications" / "estisketch.desktop",
+    ):
+        desktop_path = sq_root / rel
+        if not desktop_path.is_file():
+            errors.append(f"Extracted AppImage is missing {rel.as_posix()}")
+            continue
+        lines = {
+            line.strip()
+            for line in desktop_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        }
+        for entry in expected_lines:
+            if entry not in lines:
+                errors.append(
+                    f"Extracted AppImage {rel.as_posix()} is missing '{entry}'"
+                )
+    return errors
+
+
+def check_appimage_update_info(
+    appimage_path: Path,
+    *,
+    github_repo: str = "andyswings/EstiSketch",
+    arch: str = "x86_64",
+) -> list[str]:
+    """Verify the embedded AppImage ``.upd_info`` section matches the expected zsync string."""
+    expected = expected_appimage_update_info(github_repo=github_repo, arch=arch)
+    readelf = shutil.which("readelf")
+    if readelf is not None:
+        proc = subprocess.run(
+            [readelf, "-p", ".upd_info", str(appimage_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = proc.stderr.strip() or proc.stdout.strip()
+            return [f"readelf -p .upd_info failed for {appimage_path.name}: {detail}"]
+        if expected not in proc.stdout:
+            return [
+                f"AppImage .upd_info missing expected '{expected}' "
+                f"(got: {proc.stdout.strip()!r})"
+            ]
+        return []
+
+    try:
+        with appimage_path.open("rb") as fh:
+            header = fh.read(1024 * 1024)
+    except OSError as exc:
+        return [f"Could not read AppImage {appimage_path.name}: {exc}"]
+    if expected.encode("utf-8") not in header:
+        return [f"AppImage is missing embedded update info '{expected}'"]
+    return []
+
+
+def check_appimage_zsync(appimage_path: Path) -> list[str]:
+    """Verify the companion ``.AppImage.zsync`` file exists with valid header fields."""
+    zsync_path = appimage_path.parent / f"{appimage_path.name}.zsync"
+    if not zsync_path.is_file():
+        return [f"Missing companion zsync file: {zsync_path}"]
+    try:
+        data = zsync_path.read_bytes()
+    except OSError as exc:
+        return [f"Could not read companion zsync file {zsync_path.name}: {exc}"]
+    if not data:
+        return [f"Companion zsync file is empty: {zsync_path.name}"]
+
+    header_bytes = data.split(b"\n\n", 1)[0]
+    header_lines = header_bytes.decode("ascii", errors="replace").splitlines()
+    errors: list[str] = []
+    if not any(line.startswith("zsync: ") for line in header_lines):
+        errors.append(f"Companion zsync {zsync_path.name} is missing 'zsync: ' header")
+    expected_filename = f"Filename: {appimage_path.name}"
+    if expected_filename not in header_lines:
+        errors.append(
+            f"Companion zsync {zsync_path.name} is missing '{expected_filename}'"
+        )
+    expected_url = f"URL: {appimage_path.name}"
+    if expected_url not in header_lines:
+        errors.append(f"Companion zsync {zsync_path.name} is missing '{expected_url}'")
+    return errors
+
+
 def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list[str]:
     """Validate a built Linux AppImage bundle (`--version` and internal payload)."""
     errors: list[str] = []
     appimage_path = appimage_path.resolve()
     if not appimage_path.is_file():
         return [f"AppImage not found: {appimage_path}"]
+
+    github_repo = read_github_repo_py(REPO_ROOT)
 
     env = os.environ.copy()
     env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
@@ -624,6 +762,9 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
     if "xkbcommon: ERROR" in (ver_proc.stderr or ""):
         errors.append(f"AppImage emitted xkbcommon error on stderr: {ver_proc.stderr.strip()}")
 
+    errors.extend(check_appimage_update_info(appimage_path, github_repo=github_repo))
+    errors.extend(check_appimage_zsync(appimage_path))
+
     with tempfile.TemporaryDirectory(prefix="estisketch_appimage_qa_") as tmp:
         tmp_path = Path(tmp)
         ext = _run_cmd([str(appimage_path), "--appimage-extract"], cwd=tmp_path, env=env)
@@ -648,6 +789,13 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
             errors.extend(check_glibc_ceiling(sq))
             errors.extend(check_apprun_fontconfig(sq))
             errors.extend(check_apprun_xkb(sq))
+            errors.extend(
+                check_appimage_desktop_metadata(
+                    sq,
+                    expected_version,
+                    github_repo=github_repo,
+                )
+            )
         else:
             errors.append(f"AppImage --appimage-extract failed: {ext.stderr.strip()}")
 
