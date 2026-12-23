@@ -5,8 +5,8 @@ use estisketch_3d_core::{
     build_scene_mesh_with_assets, convert_3d_asset_to_glb, convert_3d_asset_to_glb_with_options,
     inspect_3d_asset_file, inspect_3d_asset_with_options as inspect_3d_asset_with_options_core,
     write_glb_file, write_glb_file_with_textures, AssetImportOptions, AssetLibrary, BuiltSceneMesh,
-    Camera3D, CameraState, EncodedImage, SceneDeltaIR, SceneIR, ScenePicker, SceneState,
-    SCENE_IR_SCHEMA_VERSION,
+    Camera3D, CameraState, EncodedImage, PickFilter, SceneDeltaIR, SceneIR, ScenePicker,
+    SceneState, SCENE_IR_SCHEMA_VERSION,
 };
 use estisketch_3d_gl::{CameraMode, CameraPreset, GlRenderer, RenderStyle};
 use estisketch_3d_rt::{
@@ -191,7 +191,7 @@ impl NativeSceneSession {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn build_rt_scene_and_config(
+    fn build_rt_parts_and_config(
         &mut self,
         width: u32,
         height: u32,
@@ -206,7 +206,7 @@ impl NativeSceneSession {
         sun_azimuth_deg: Option<f64>,
         sun_elevation_deg: Option<f64>,
         sky_turbidity: Option<f32>,
-    ) -> PyResult<(RtScene, RenderConfig)> {
+    ) -> PyResult<(BuiltSceneMesh, TextureLibrary, PickFilter, RenderConfig)> {
         let parsed_mapper = ToneMapper::parse(tone_mapper).map_err(to_py_value_error)?;
         let north_angle_deg = self.state.sun.north_angle_deg;
         let sun_cfg = match (sun_azimuth_deg, sun_elevation_deg) {
@@ -267,7 +267,6 @@ impl NativeSceneSession {
                 .map_err(to_py_runtime_error)?;
         }
         let filter = self.renderer.active_pick_filter();
-        let rt_scene = RtScene::new(built, textures, filter);
         let sky_cfg = SkyConfig {
             sun: sun_cfg,
             turbidity,
@@ -292,7 +291,7 @@ impl NativeSceneSession {
             sky: sky_cfg,
             ..RenderConfig::default()
         };
-        Ok((rt_scene, config))
+        Ok((built, textures, filter, config))
     }
 }
 
@@ -315,8 +314,9 @@ impl PyRenderJob {
         self.inner.effective_threads()
     }
 
-    fn poll_json(&self) -> PyResult<String> {
-        serde_json::to_string(&self.inner.poll()).map_err(to_py_runtime_error)
+    fn poll_json(&self, py: Python<'_>) -> PyResult<String> {
+        let progress = py.detach(|| self.inner.poll());
+        serde_json::to_string(&progress).map_err(to_py_runtime_error)
     }
 
     #[pyo3(signature = (exposure_ev = None, tone_mapper = None))]
@@ -331,7 +331,7 @@ impl PyRenderJob {
             Some(raw) => ToneMapper::parse(raw).map_err(to_py_value_error)?,
             None => self.inner.default_tone_mapper(),
         };
-        let rgba = self.inner.copy_tonemapped_rgba(ev, mapper);
+        let rgba = py.detach(|| self.inner.copy_tonemapped_rgba(ev, mapper));
         Ok(PyBytes::new(py, &rgba))
     }
 
@@ -345,7 +345,7 @@ impl PyRenderJob {
         Bound<'py, PyBytes>,
         Bound<'py, PyBytes>,
     ) {
-        let (hdr, alb, nrm) = self.inner.copy_hdr_and_aov_f32_bytes(clear_dirty);
+        let (hdr, alb, nrm) = py.detach(|| self.inner.copy_hdr_and_aov_f32_bytes(clear_dirty));
         (
             PyBytes::new(py, &hdr),
             PyBytes::new(py, &alb),
@@ -687,7 +687,7 @@ impl NativeSceneSession {
         camera_state_json: Option<&str>,
     ) -> PyResult<Bound<'py, PyBytes>> {
         let camera = self.resolve_render_camera(camera_state_json)?;
-        let (rt_scene, config) = self.build_rt_scene_and_config(
+        let (built, textures, filter, config) = self.build_rt_parts_and_config(
             width,
             height,
             samples,
@@ -702,7 +702,12 @@ impl NativeSceneSession {
             sun_elevation_deg,
             sky_turbidity,
         )?;
-        let out = rt_render_image(&rt_scene, &camera, &config).map_err(to_py_runtime_error)?;
+        let out = py
+            .detach(move || {
+                let rt_scene = RtScene::new(built, textures, filter);
+                rt_render_image(&rt_scene, &camera, &config)
+            })
+            .map_err(to_py_runtime_error)?;
         Ok(PyBytes::new(py, &out.rgba8))
     }
 
@@ -726,7 +731,7 @@ impl NativeSceneSession {
         camera_state_json: Option<&str>,
     ) -> PyResult<PyRenderJob> {
         let camera = self.resolve_render_camera(camera_state_json)?;
-        let (rt_scene, config) = self.build_rt_scene_and_config(
+        let (built, textures, filter, config) = self.build_rt_parts_and_config(
             width,
             height,
             samples,
@@ -741,7 +746,8 @@ impl NativeSceneSession {
             sun_elevation_deg,
             sky_turbidity,
         )?;
-        let job = RenderJob::start(rt_scene, camera, config).map_err(to_py_runtime_error)?;
+        let job = RenderJob::start_from_parts(built, textures, filter, camera, config)
+            .map_err(to_py_runtime_error)?;
         Ok(PyRenderJob { inner: job })
     }
 

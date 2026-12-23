@@ -16,7 +16,7 @@ from .. import image_export, native_3d  # noqa: E402
 MAX_PREVIEW_WIDTH: int = 1280
 MAX_PREVIEW_HEIGHT: int = 720
 MIN_PREVIEW_DIM: int = 64
-POLL_INTERVAL_MS: int = 50
+POLL_INTERVAL_MS: int = 150
 
 RESOLUTION_PRESETS: tuple[tuple[str, int, int], ...] = (
     ("854 × 480 (SD)", 854, 480),

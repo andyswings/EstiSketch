@@ -1,8 +1,38 @@
 //! Filmic tone mapping (ACES Filmic, AgX, Reinhard), exposure control, and sRGB RGBA8 encoding.
 
+use std::sync::OnceLock;
+
 use estisketch_3d_core::mesh::linear_to_srgb;
 use glam::{Mat3, Vec3};
 use serde::{Deserialize, Serialize};
+
+use crate::integrator::{default_gentle_thread_count, detected_cpu_threads};
+
+const SRGB_LUT_SIZE: usize = 4096;
+const PARALLEL_TONEMAP_MIN_PIXELS: usize = 131_072;
+
+fn srgb_lut() -> &'static [u8; SRGB_LUT_SIZE + 1] {
+    static LUT: OnceLock<[u8; SRGB_LUT_SIZE + 1]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        let mut table = [0u8; SRGB_LUT_SIZE + 1];
+        for (i, slot) in table.iter_mut().enumerate() {
+            let linear = (i as f32) / (SRGB_LUT_SIZE as f32);
+            *slot = (linear_to_srgb(linear).clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+        table
+    })
+}
+
+#[inline]
+fn linear_to_srgb_u8_fast(linear: f32) -> u8 {
+    let clamped = if linear.is_finite() {
+        linear.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let idx = (clamped * (SRGB_LUT_SIZE as f32) + 0.5) as usize;
+    srgb_lut()[idx.min(SRGB_LUT_SIZE)]
+}
 
 /// Selectable HDR-to-display tone mapping curve.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,10 +119,9 @@ pub fn reinhard(rgb: Vec3) -> Vec3 {
     clean / (Vec3::ONE + clean)
 }
 
-/// Apply exposure (`2^exposure_ev`) and `mapper` to linear HDR RGB, returning linear display `[0, 1]`.
+/// Apply linear exposure `gain` and `mapper` to linear HDR RGB, returning linear display `[0, 1]`.
 #[inline]
-pub fn apply_tone_map(rgb: Vec3, mapper: ToneMapper, exposure_ev: f32) -> Vec3 {
-    let gain = 2.0_f32.powf(exposure_ev.clamp(-10.0, 10.0));
+pub fn apply_tone_map_with_gain(rgb: Vec3, mapper: ToneMapper, gain: f32) -> Vec3 {
     let clean = Vec3::new(
         if rgb.x.is_finite() {
             rgb.x.max(0.0) * gain
@@ -117,16 +146,52 @@ pub fn apply_tone_map(rgb: Vec3, mapper: ToneMapper, exposure_ev: f32) -> Vec3 {
     }
 }
 
+/// Apply exposure (`2^exposure_ev`) and `mapper` to linear HDR RGB, returning linear display `[0, 1]`.
+#[inline]
+pub fn apply_tone_map(rgb: Vec3, mapper: ToneMapper, exposure_ev: f32) -> Vec3 {
+    let gain = 2.0_f32.powf(exposure_ev.clamp(-10.0, 10.0));
+    apply_tone_map_with_gain(rgb, mapper, gain)
+}
+
+#[inline]
+fn encode_pixel_chunk(src: &[[f32; 3]], dst: &mut [u8], mapper: ToneMapper, gain: f32) {
+    for (&[r, g, b], out_px) in src.iter().zip(dst.as_chunks_mut::<4>().0) {
+        let mapped = apply_tone_map_with_gain(Vec3::new(r, g, b), mapper, gain);
+        out_px[0] = linear_to_srgb_u8_fast(mapped.x);
+        out_px[1] = linear_to_srgb_u8_fast(mapped.y);
+        out_px[2] = linear_to_srgb_u8_fast(mapped.z);
+        out_px[3] = 255;
+    }
+}
+
 /// Tone-map and sRGB-encode a linear HDR framebuffer into tightly packed RGBA8 pixels.
 pub fn encode_rgba8(hdr_rgb: &[[f32; 3]], mapper: ToneMapper, exposure_ev: f32) -> Vec<u8> {
-    let mut rgba = Vec::with_capacity(hdr_rgb.len() * 4);
-    for &[r, g, b] in hdr_rgb {
-        let mapped = apply_tone_map(Vec3::new(r, g, b), mapper, exposure_ev);
-        rgba.push((linear_to_srgb(mapped.x).clamp(0.0, 1.0) * 255.0).round() as u8);
-        rgba.push((linear_to_srgb(mapped.y).clamp(0.0, 1.0) * 255.0).round() as u8);
-        rgba.push((linear_to_srgb(mapped.z).clamp(0.0, 1.0) * 255.0).round() as u8);
-        rgba.push(255);
+    let gain = 2.0_f32.powf(if exposure_ev.is_finite() {
+        exposure_ev.clamp(-10.0, 10.0)
+    } else {
+        0.0
+    });
+    let mut rgba = vec![0u8; hdr_rgb.len() * 4];
+    if hdr_rgb.len() < PARALLEL_TONEMAP_MIN_PIXELS {
+        encode_pixel_chunk(hdr_rgb, &mut rgba, mapper, gain);
+        return rgba;
     }
+    let n_threads = default_gentle_thread_count(detected_cpu_threads()).min(4);
+    if n_threads <= 1 {
+        encode_pixel_chunk(hdr_rgb, &mut rgba, mapper, gain);
+        return rgba;
+    }
+    let pixels_per_band = hdr_rgb.len().div_ceil(n_threads);
+    std::thread::scope(|scope| {
+        for (src_band, dst_band) in hdr_rgb
+            .chunks(pixels_per_band)
+            .zip(rgba.chunks_mut(pixels_per_band * 4))
+        {
+            scope.spawn(move || {
+                encode_pixel_chunk(src_band, dst_band, mapper, gain);
+            });
+        }
+    });
     rgba
 }
 

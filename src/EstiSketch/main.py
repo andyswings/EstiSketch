@@ -2252,16 +2252,22 @@ class EstimatorApp(Gtk.Application):
         """Update the subtle status-bar progress pill used by background tasks."""
         if not hasattr(self, "status_task_pill"):
             return
-        self._status_task_pill_cb = on_click if visible else None
+        vis = bool(visible)
+        spin = bool(spinning) and vis
+        self._status_task_pill_cb = on_click if vis else None
+        state = (vis, label, tooltip, spin)
+        if getattr(self, "_status_task_pill_state", None) == state:
+            return
+        self._status_task_pill_state = state
         self._status_task_label.set_text(label)
         self.status_task_pill.set_tooltip_text(tooltip)
-        if spinning and visible:
+        if spin:
             self._status_task_spinner.set_visible(True)
             self._status_task_spinner.start()
         else:
             self._status_task_spinner.stop()
             self._status_task_spinner.set_visible(False)
-        self.status_task_pill.set_visible(bool(visible))
+        self.status_task_pill.set_visible(vis)
 
     def on_render_photo(self, _action: Gio.SimpleAction, _parameter: object) -> None:
         """Open the ray-trace render dialog (or active plugin Render Studio)."""

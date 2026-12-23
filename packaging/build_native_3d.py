@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -74,7 +75,19 @@ def build_native_extension(debug: bool = False) -> Path:
         raise FileNotFoundError(f"Built _native_3d artifact not found (checked: {searched})")
 
     PACKAGE_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src_path, dest_path)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{dest_path.name}.",
+        suffix=".tmp",
+        dir=str(dest_path.parent),
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        shutil.copy2(src_path, tmp_path)
+        os.replace(tmp_path, dest_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
     return dest_path
 
 

@@ -335,3 +335,74 @@ def test_camera_state_serialization_and_per_render_override() -> None:
 
     normals = list(struct.iter_unpack("<fff", nrm_b))
     assert any((nx * nx + ny * ny + nz * nz) > 0.5 for nx, ny, nz in normals)
+
+
+def test_start_photo_render_async_cancel_and_status_pill_idempotency() -> None:
+    """Verify async BVH start cancels cleanly and status pill caches unchanged state."""
+    from types import SimpleNamespace
+    from EstiSketch.main import EstimatorApp
+
+    class _Counter:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, object]] = []
+
+        def set_text(self, value: str) -> None:
+            self.calls.append(("set_text", value))
+
+        def set_tooltip_text(self, value: str) -> None:
+            self.calls.append(("set_tooltip_text", value))
+
+        def set_visible(self, value: bool) -> None:
+            self.calls.append(("set_visible", value))
+
+        def start(self) -> None:
+            self.calls.append(("start", None))
+
+        def stop(self) -> None:
+            self.calls.append(("stop", None))
+
+    pill = _Counter()
+    lbl = _Counter()
+    spinner = _Counter()
+    cb1 = lambda: None  # noqa: E731
+    cb2 = lambda: None  # noqa: E731
+    fake_app = SimpleNamespace(
+        status_task_pill=pill,
+        _status_task_label=lbl,
+        _status_task_spinner=spinner,
+        _status_task_pill_cb=None,
+    )
+    EstimatorApp.set_status_task_pill(
+        fake_app,  # type: ignore[arg-type]
+        visible=True,
+        label="Rendering 25%",
+        tooltip="View 1",
+        spinning=True,
+        on_click=cb1,
+    )
+    assert fake_app._status_task_pill_cb is cb1
+    initial_spinner_calls = list(spinner.calls)
+    assert ("start", None) in initial_spinner_calls
+
+    # Identical state must skip redundant widget/spinner mutations, while updating callback.
+    EstimatorApp.set_status_task_pill(
+        fake_app,  # type: ignore[arg-type]
+        visible=True,
+        label="Rendering 25%",
+        tooltip="View 1",
+        spinning=True,
+        on_click=cb2,
+    )
+    assert fake_app._status_task_pill_cb is cb2
+    assert spinner.calls == initial_spinner_calls
+
+    if native_3d.is_native_3d_available() and DEMO_HOUSE_XML.is_file():
+        scene = build_scene_ir_from_xml(str(DEMO_HOUSE_XML))
+        session = native_3d.create_native_session()
+        session.load_scene(scene.to_json())
+        session.set_camera_preset("iso")
+        job = session.start_photo_render(128, 96, samples=16, tile_size=16, seed=3)
+        job.cancel()
+        done = native_3d.parse_render_progress(job.wait_json())
+        assert done.is_done is True
+        assert done.cancelled is True

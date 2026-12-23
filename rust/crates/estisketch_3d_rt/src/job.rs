@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use estisketch_3d_core::Camera3D;
+use estisketch_3d_core::{BuiltSceneMesh, Camera3D, PickFilter};
 use glam::Vec3;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ use crate::integrator::{
 };
 use crate::rng::Rng;
 use crate::sky::PreethamSky;
+use crate::textures::TextureLibrary;
 use crate::tonemap::{encode_rgba8, ToneMapper};
 
 /// Thread-safe progress snapshot returned by [`RenderJob::poll`].
@@ -112,10 +113,47 @@ pub struct RenderJob {
     worker: Option<JoinHandle<()>>,
 }
 
+enum RtSceneSource {
+    Compiled(Box<RtScene>),
+    Parts {
+        mesh: BuiltSceneMesh,
+        textures: TextureLibrary,
+        filter: PickFilter,
+    },
+}
+
 impl RenderJob {
     /// Validate `config`/`camera` and launch a progressive tiled render on a background worker
     /// thread using `rayon` across CPU cores.
     pub fn start(scene: RtScene, camera: Camera3D, config: RenderConfig) -> Result<Self, String> {
+        Self::start_internal(RtSceneSource::Compiled(Box::new(scene)), camera, config)
+    }
+
+    /// Validate `config`/`camera` and build the [`RtScene`] (including SAH BVH) inside the
+    /// spawned background worker thread so UI callers never stall on scene compilation.
+    pub fn start_from_parts(
+        mesh: BuiltSceneMesh,
+        textures: TextureLibrary,
+        filter: PickFilter,
+        camera: Camera3D,
+        config: RenderConfig,
+    ) -> Result<Self, String> {
+        Self::start_internal(
+            RtSceneSource::Parts {
+                mesh,
+                textures,
+                filter,
+            },
+            camera,
+            config,
+        )
+    }
+
+    fn start_internal(
+        scene_source: RtSceneSource,
+        camera: Camera3D,
+        config: RenderConfig,
+    ) -> Result<Self, String> {
         if config.width == 0 || config.height == 0 {
             return Err(format!(
                 "Render dimensions must be positive (got {}x{})",
@@ -169,6 +207,32 @@ impl RenderJob {
         let handle = std::thread::Builder::new()
             .name("estisketch-rt-job".to_string())
             .spawn(move || {
+                let scene = match scene_source {
+                    RtSceneSource::Compiled(compiled) => *compiled,
+                    RtSceneSource::Parts {
+                        mesh,
+                        textures,
+                        filter,
+                    } => {
+                        if worker_cancel.load(Ordering::Relaxed) {
+                            let mut st = lock_unpoisoned(&worker_shared);
+                            st.is_done = true;
+                            st.cancelled = true;
+                            st.elapsed_ms = started_at.elapsed().as_secs_f64() * 1000.0;
+                            st.dirty = true;
+                            return;
+                        }
+                        RtScene::new(mesh, textures, filter)
+                    }
+                };
+                if worker_cancel.load(Ordering::Relaxed) {
+                    let mut st = lock_unpoisoned(&worker_shared);
+                    st.is_done = true;
+                    st.cancelled = true;
+                    st.elapsed_ms = started_at.elapsed().as_secs_f64() * 1000.0;
+                    st.dirty = true;
+                    return;
+                }
                 let sky = PreethamSky::new(&config.sky);
                 pool.install(|| {
                     for (start_sample, batch_count) in schedule {
@@ -359,21 +423,26 @@ impl RenderJob {
     /// Snapshot normalized linear HDR RGB, first-hit Albedo AOV, and unit World Normal AOV
     /// buffers packed as little-endian `f32` triplets (`width * height * 12` bytes each).
     pub fn copy_hdr_and_aov_f32_bytes(&self, clear_dirty: bool) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
-        let st = lock_unpoisoned(&self.shared);
+        let mut st = lock_unpoisoned(&self.shared);
+        if clear_dirty {
+            st.dirty = false;
+        }
         let pixel_count = st.sample_counts.len();
-        let mut hdr_bytes = Vec::with_capacity(pixel_count * 12);
-        let mut alb_bytes = Vec::with_capacity(pixel_count * 12);
-        let mut nrm_bytes = Vec::with_capacity(pixel_count * 12);
+        let byte_len = pixel_count * 12;
+        let mut hdr_bytes = vec![0u8; byte_len];
+        let mut alb_bytes = vec![0u8; byte_len];
+        let mut nrm_bytes = vec![0u8; byte_len];
+        let write_triplet = |dst: &mut [u8], vals: [f32; 3]| {
+            dst[0..4].copy_from_slice(&vals[0].to_le_bytes());
+            dst[4..8].copy_from_slice(&vals[1].to_le_bytes());
+            dst[8..12].copy_from_slice(&vals[2].to_le_bytes());
+        };
         for i in 0..pixel_count {
             let cnt = st.sample_counts[i];
             if cnt == 0 {
-                for _ in 0..3 {
-                    hdr_bytes.extend_from_slice(&0.0_f32.to_le_bytes());
-                    alb_bytes.extend_from_slice(&0.0_f32.to_le_bytes());
-                    nrm_bytes.extend_from_slice(&0.0_f32.to_le_bytes());
-                }
                 continue;
             }
+            let off = i * 12;
             let inv = 1.0 / (cnt as f32);
             let h = st.accum_hdr[i];
             let a = st.accum_albedo[i];
@@ -383,29 +452,35 @@ impl RenderJob {
             } else {
                 Vec3::ZERO
             };
-            for v in [h[0] * inv, h[1] * inv, h[2] * inv] {
-                hdr_bytes.extend_from_slice(
-                    &(if v.is_finite() { v.max(0.0) } else { 0.0 }).to_le_bytes(),
-                );
-            }
-            for v in [a[0] * inv, a[1] * inv, a[2] * inv] {
-                alb_bytes.extend_from_slice(
-                    &(if v.is_finite() {
-                        v.clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    })
-                    .to_le_bytes(),
-                );
-            }
-            for v in n.to_array() {
-                nrm_bytes.extend_from_slice(&(if v.is_finite() { v } else { 0.0 }).to_le_bytes());
-            }
-        }
-        drop(st);
-        if clear_dirty {
-            let mut st = lock_unpoisoned(&self.shared);
-            st.dirty = false;
+            let clean_hdr = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+            let clean_alb = |v: f32| {
+                if v.is_finite() {
+                    v.clamp(0.0, 1.0)
+                } else {
+                    0.0
+                }
+            };
+            let clean_nrm = |v: f32| if v.is_finite() { v } else { 0.0 };
+            write_triplet(
+                &mut hdr_bytes[off..off + 12],
+                [
+                    clean_hdr(h[0] * inv),
+                    clean_hdr(h[1] * inv),
+                    clean_hdr(h[2] * inv),
+                ],
+            );
+            write_triplet(
+                &mut alb_bytes[off..off + 12],
+                [
+                    clean_alb(a[0] * inv),
+                    clean_alb(a[1] * inv),
+                    clean_alb(a[2] * inv),
+                ],
+            );
+            write_triplet(
+                &mut nrm_bytes[off..off + 12],
+                [clean_nrm(n.x), clean_nrm(n.y), clean_nrm(n.z)],
+            );
         }
         (hdr_bytes, alb_bytes, nrm_bytes)
     }
