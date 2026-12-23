@@ -191,6 +191,7 @@ class PluginContext:
     help_topics: list[object] = field(default_factory=list)
     branding: list[BrandingSpec] = field(default_factory=list)
     print_handlers: list[tuple[int, Callable[..., object]]] = field(default_factory=list)
+    render_handlers: list[tuple[int, Callable[..., object]]] = field(default_factory=list)
     welcome_templates: list[WelcomeTemplateSpec] = field(default_factory=list)
     framing_providers: list[FramingViewProviderSpec] = field(default_factory=list)
     mcp_providers: list[McpProviderSpec] = field(default_factory=list)
@@ -307,6 +308,21 @@ class PluginContext:
         if not self.print_handlers:
             return None
         _prio, handler = max(self.print_handlers, key=lambda item: item[0])
+        return handler
+
+    def register_render_handler(
+        self,
+        handler: Callable[..., object],
+        priority: int = 0,
+    ) -> None:
+        """Register a custom photo/ray-trace render dialog handler overriding Free preview."""
+        self.render_handlers.append((int(priority), handler))
+
+    def active_render_handler(self) -> Callable[..., object] | None:
+        """Return the highest-priority registered render handler, if any."""
+        if not self.render_handlers:
+            return None
+        _prio, handler = max(self.render_handlers, key=lambda item: item[0])
         return handler
 
     def save_config(self) -> None:

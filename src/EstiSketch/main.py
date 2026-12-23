@@ -651,6 +651,8 @@ class EstimatorApp(Gtk.Application):
 
     def reload_plugins(self) -> list[PluginMetadata]:
         """Unload active plugins and reload enabled add-ons live without restart."""
+        if hasattr(self, "set_status_task_pill"):
+            self.set_status_task_pill(visible=False)
         for action_name in self._plugin_action_names:
             self.remove_action(action_name)
         self._plugin_action_names.clear()
@@ -1067,7 +1069,23 @@ class EstimatorApp(Gtk.Application):
         self.version_label.add_css_class("dim-label")
         self.version_label.set_tooltip_text(f"EstiSketch {__version__}")
 
+        self._status_task_pill_cb: Optional[Callable[[], None]] = None
+        self._status_task_spinner = Gtk.Spinner()
+        self._status_task_spinner.set_visible(False)
+        self._status_task_label = Gtk.Label(label="")
+        self._status_task_label.add_css_class("monospace")
+        task_pill_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        task_pill_box.append(self._status_task_spinner)
+        task_pill_box.append(self._status_task_label)
+        self.status_task_pill = Gtk.Button()
+        self.status_task_pill.set_child(task_pill_box)
+        self.status_task_pill.add_css_class("flat")
+        self.status_task_pill.add_css_class("pill")
+        self.status_task_pill.set_visible(False)
+        self.status_task_pill.connect("clicked", self._on_status_task_pill_clicked)
+
         status_end_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        status_end_box.append(self.status_task_pill)
         status_end_box.append(self.units_dropdown)
         status_end_box.append(self.version_label)
         status_box.set_end_widget(status_end_box)
@@ -2012,32 +2030,6 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("response", lambda d, _r: d.destroy())
         dlg.present()
 
-    def on_render_photo(self, _action: Gio.SimpleAction, _parameter: object) -> None:
-        """Open the modal CPU ray-trace preview dialog for the active 3D view."""
-        self.show_photo_render_dialog()
-
-    def show_photo_render_dialog(self) -> None:
-        """Present the modal :class:`PhotoRenderDialog` for the active 3D camera."""
-        if not native_3d.is_native_3d_available():
-            alert = Gtk.AlertDialog.new("Native 3D Engine Unavailable")
-            alert.set_detail(
-                "The compiled native 3D renderer is required for preview ray tracing."
-            )
-            alert.set_buttons(["OK"])
-            alert.show(self.window)
-            return
-        stem = "estisketch"
-        if self.current_filepath:
-            stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
-        elif self._project_display_name:
-            stem = self._project_display_name
-        dlg = PhotoRenderDialog(
-            self.window,
-            self.viewport_3d,
-            default_stem=f"{stem}_render",
-        )
-        dlg.present()
-
     def on_import_3d_asset(
         self, action: Gio.SimpleAction, parameter: object
     ) -> None:
@@ -2221,12 +2213,40 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("response", lambda d, _r: d.destroy())
         dlg.present()
 
+    def _on_status_task_pill_clicked(self, _btn: Gtk.Button) -> None:
+        cb = self._status_task_pill_cb
+        if callable(cb):
+            cb()
+
+    def set_status_task_pill(
+        self,
+        *,
+        visible: bool,
+        label: str = "",
+        tooltip: str = "",
+        spinning: bool = False,
+        on_click: Optional[Callable[[], None]] = None,
+    ) -> None:
+        """Update the subtle status-bar progress pill used by background tasks."""
+        if not hasattr(self, "status_task_pill"):
+            return
+        self._status_task_pill_cb = on_click if visible else None
+        self._status_task_label.set_text(label)
+        self.status_task_pill.set_tooltip_text(tooltip)
+        if spinning and visible:
+            self._status_task_spinner.set_visible(True)
+            self._status_task_spinner.start()
+        else:
+            self._status_task_spinner.stop()
+            self._status_task_spinner.set_visible(False)
+        self.status_task_pill.set_visible(bool(visible))
+
     def on_render_photo(self, _action: Gio.SimpleAction, _parameter: object) -> None:
-        """Open the modal CPU ray-trace preview dialog for the active 3D view."""
+        """Open the ray-trace render dialog (or active plugin Render Studio)."""
         self.show_photo_render_dialog()
 
     def show_photo_render_dialog(self) -> None:
-        """Present the modal :class:`PhotoRenderDialog` for the active 3D camera."""
+        """Present the active plugin render handler or Free :class:`PhotoRenderDialog`."""
         if not native_3d.is_native_3d_available():
             alert = Gtk.AlertDialog.new("Native 3D Engine Unavailable")
             alert.set_detail(
@@ -2240,10 +2260,20 @@ class EstimatorApp(Gtk.Application):
             stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
         elif self._project_display_name:
             stem = self._project_display_name
+        default_stem = f"{stem}_render"
+        plugin_ctx = getattr(self, "plugin_context", None)
+        handler = (
+            plugin_ctx.active_render_handler()
+            if plugin_ctx is not None and hasattr(plugin_ctx, "active_render_handler")
+            else None
+        )
+        if callable(handler):
+            handler(self.window, self.viewport_3d, default_stem=default_stem)
+            return
         dlg = PhotoRenderDialog(
             self.window,
             self.viewport_3d,
-            default_stem=f"{stem}_render",
+            default_stem=default_stem,
         )
         dlg.present()
 

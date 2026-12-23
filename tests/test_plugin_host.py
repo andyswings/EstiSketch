@@ -413,3 +413,21 @@ def test_toolbar_flyout_group_headers_and_featured_tooltip_hints() -> None:
     assert "Click \u25be for more:" in dim_tip
     assert "Dimension Chain" in dim_tip
     assert "Leader Callout" in dim_tip
+
+
+def test_plugin_context_render_handler_priority() -> None:
+    """``PluginContext.active_render_handler()`` selects the highest-priority handler."""
+    ctx = PluginContext()
+    assert ctx.active_render_handler() is None
+
+    def low_handler(*_args: object, **_kwargs: object) -> str:
+        return "low"
+
+    def high_handler(*_args: object, **_kwargs: object) -> str:
+        return "high"
+
+    ctx.register_render_handler(low_handler, priority=10)
+    assert ctx.active_render_handler() is low_handler
+
+    ctx.register_render_handler(high_handler, priority=100)
+    assert ctx.active_render_handler() is high_handler
