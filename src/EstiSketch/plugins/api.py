@@ -126,6 +126,31 @@ class FramingViewProviderSpec:
 
 
 @dataclass(frozen=True)
+class LightingPresetSpec:
+    """Declarative sun/lighting preset shared between the 3D Display HUD and Render Studio."""
+
+    preset_id: str
+    label: str
+    time_of_day_hour: float
+    sun_azimuth_deg: float | None = None
+    sun_elevation_deg: float | None = None
+    exposure_ev: float = 0.0
+    tone_mapper: str = "aces"
+    sky_turbidity: float = 2.5
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class LightingProviderSpec:
+    """Declarative hook supplying curated sun/lighting presets to the 3D viewport."""
+
+    provider_id: str
+    presets: tuple[LightingPresetSpec, ...]
+    check_access: Callable[[], bool] | None = None
+    priority: int = 0
+
+
+@dataclass(frozen=True)
 class McpProviderSpec:
     """Declarative hook letting a plugin register MCP tools and resources."""
 
@@ -194,6 +219,7 @@ class PluginContext:
     render_handlers: list[tuple[int, Callable[..., object]]] = field(default_factory=list)
     welcome_templates: list[WelcomeTemplateSpec] = field(default_factory=list)
     framing_providers: list[FramingViewProviderSpec] = field(default_factory=list)
+    lighting_providers: list[LightingProviderSpec] = field(default_factory=list)
     mcp_providers: list[McpProviderSpec] = field(default_factory=list)
     commands: list[CommandSpec] = field(default_factory=list)
     command_providers: list[CommandProviderSpec] = field(default_factory=list)
@@ -251,6 +277,16 @@ class PluginContext:
         if not self.framing_providers:
             return None
         return max(self.framing_providers, key=lambda item: item.priority)
+
+    def register_lighting_provider(self, spec: LightingProviderSpec) -> None:
+        """Register a curated sun/lighting preset provider for the 3D Display HUD."""
+        self.lighting_providers.append(spec)
+
+    def active_lighting_provider(self) -> LightingProviderSpec | None:
+        """Return the highest-priority registered :class:`LightingProviderSpec`, if any."""
+        if not self.lighting_providers:
+            return None
+        return max(self.lighting_providers, key=lambda item: item.priority)
 
     def register_mcp_provider(self, spec: McpProviderSpec) -> None:
         """Register an MCP tool/resource provider for the local MCP server."""

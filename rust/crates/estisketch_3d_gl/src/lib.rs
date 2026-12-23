@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 use estisketch_3d_core::{
-    is_part_visible, sun_direction_from_time, BuiltSceneMesh, LevelBounds, MaterialDef,
-    MaterialStyle, PickFilter, SceneSummary, SunIR,
+    is_part_visible, sun_direction_from_compass, sun_direction_from_time, BuiltSceneMesh,
+    LevelBounds, MaterialDef, MaterialStyle, PickFilter, SceneSummary, SunIR,
 };
 use glam::{Mat4, Vec3};
 use glow::HasContext;
@@ -662,6 +662,10 @@ pub struct GlRenderer {
     pub render_style: RenderStyle,
     /// Daylight hour (`6.0..=20.0`) modulating sun position.
     pub time_of_day_hour: f32,
+    /// Optional explicit compass `(azimuth_deg, elevation_deg)` overriding `time_of_day_hour`.
+    pub sun_angles_override: Option<(f64, f64)>,
+    /// Atmospheric turbidity (`1.7..=10.0`) passed to the Preetham ray-trace sky model.
+    pub sky_turbidity: f32,
     /// Optional Dollhouse active level ID hiding stories above that level.
     pub dollhouse_level_id: Option<String>,
     /// Automatically hide roofs & ceilings when viewing from above or slicing levels.
@@ -717,6 +721,8 @@ impl GlRenderer {
             camera: Camera3D::default(),
             render_style: RenderStyle::Textured,
             time_of_day_hour: 13.5,
+            sun_angles_override: None,
+            sky_turbidity: 2.5,
             dollhouse_level_id: None,
             auto_hide_roofs: true,
             bounds_min: [-4.0, -4.0, 0.0],
@@ -842,8 +848,16 @@ impl GlRenderer {
         }
     }
 
-    /// Compute normalized sun direction vector `[x, y, z]` toward sun from north angle + hour.
+    /// Compute normalized sun direction vector `[x, y, z]` toward sun from compass override or
+    /// north angle + local time of day.
     pub fn active_sun_direction(&self) -> Vec3 {
+        if let Some((azimuth_deg, elevation_deg)) = self.sun_angles_override {
+            return sun_direction_from_compass(
+                self.sun.north_angle_deg,
+                azimuth_deg,
+                elevation_deg,
+            );
+        }
         sun_direction_from_time(self.sun.north_angle_deg, self.time_of_day_hour)
     }
 
@@ -1695,5 +1709,21 @@ mod tests {
             shaders::SCENE_FRAG.contains("frag_normal = vec4(normalize(geom_n) * 0.5 + 0.5, 1.0);")
         );
         assert!(!shaders::SCENE_FRAG.contains("frag_normal = vec4(normalize(n) * 0.5 + 0.5, 1.0);"));
+    }
+
+    #[test]
+    fn active_sun_direction_respects_compass_override_and_fallback() {
+        let mut r = GlRenderer::new(800, 600);
+        r.sun.north_angle_deg = 90.0;
+        let fallback = r.active_sun_direction();
+        assert!((fallback - sun_direction_from_time(90.0, r.time_of_day_hour)).length() < 1e-5);
+
+        r.sun_angles_override = Some((0.0, 0.0));
+        let overridden = r.active_sun_direction();
+        assert!((overridden - Vec3::X).length() < 1e-5);
+
+        r.sun_angles_override = None;
+        let restored = r.active_sun_direction();
+        assert!((restored - fallback).length() < 1e-5);
     }
 }

@@ -323,6 +323,22 @@ class NativeSceneSessionProtocol(Protocol):
         """Set sun daylight hour (`6.0` to `20.0`)."""
         ...
 
+    def set_sun_angles(
+        self,
+        azimuth_deg: float | None = None,
+        elevation_deg: float | None = None,
+    ) -> None:
+        """Override sun compass bearing/elevation in **degrees** (or ``None, None`` to clear)."""
+        ...
+
+    def set_sky_turbidity(self, turbidity: float) -> None:
+        """Set Preetham sky turbidity (`1.7..=10.0`)."""
+        ...
+
+    def active_sun_direction(self) -> tuple[float, float, float]:
+        """Return active normalized Z-up direction toward the sun."""
+        ...
+
     def set_dollhouse_level(self, level_id: str | None) -> None:
         """Slice display up to the specified level ID (or ``None`` for all levels)."""
         ...
@@ -361,6 +377,10 @@ class NativeSceneSessionProtocol(Protocol):
         tone_mapper: str = "aces",
         seed: int = 0,
         max_threads: int | None = None,
+        sun_time_of_day: float | None = None,
+        sun_azimuth_deg: float | None = None,
+        sun_elevation_deg: float | None = None,
+        sky_turbidity: float | None = None,
     ) -> bytes:
         """Render the active 3D view via ``estisketch_3d_rt`` CPU path tracing to RGBA8 ``bytes``."""
         ...
@@ -376,6 +396,10 @@ class NativeSceneSessionProtocol(Protocol):
         tone_mapper: str = "aces",
         seed: int = 0,
         max_threads: int | None = None,
+        sun_time_of_day: float | None = None,
+        sun_azimuth_deg: float | None = None,
+        sun_elevation_deg: float | None = None,
+        sky_turbidity: float | None = None,
     ) -> PyRenderJobProtocol:
         """Launch a progressive foreground CPU path-tracing job for the active 3D view."""
         ...

@@ -191,8 +191,63 @@ impl NativeSceneSession {
         tone_mapper: &str,
         seed: u64,
         max_threads: Option<usize>,
+        sun_time_of_day: Option<f32>,
+        sun_azimuth_deg: Option<f64>,
+        sun_elevation_deg: Option<f64>,
+        sky_turbidity: Option<f32>,
     ) -> PyResult<(RtScene, RenderConfig)> {
         let parsed_mapper = ToneMapper::parse(tone_mapper).map_err(to_py_value_error)?;
+        let north_angle_deg = self.state.sun.north_angle_deg;
+        let sun_cfg = match (sun_azimuth_deg, sun_elevation_deg) {
+            (Some(az), Some(el)) => {
+                if !az.is_finite() || !el.is_finite() {
+                    return Err(PyValueError::new_err(
+                        "sun_azimuth_deg and sun_elevation_deg must be finite",
+                    ));
+                }
+                SunConfig::Angles {
+                    north_angle_deg,
+                    azimuth_deg: az.rem_euclid(360.0),
+                    elevation_deg: el.clamp(-89.9, 89.9),
+                }
+            }
+            (Some(_), None) | (None, Some(_)) => {
+                return Err(PyValueError::new_err(
+                    "Both sun_azimuth_deg and sun_elevation_deg must be provided together",
+                ));
+            }
+            (None, None) => {
+                if let Some(hour) = sun_time_of_day {
+                    if !hour.is_finite() {
+                        return Err(PyValueError::new_err("sun_time_of_day must be finite"));
+                    }
+                    SunConfig::TimeOfDay {
+                        north_angle_deg,
+                        hour: hour.clamp(6.0, 20.0),
+                    }
+                } else if let Some((az, el)) = self.renderer.sun_angles_override {
+                    SunConfig::Angles {
+                        north_angle_deg,
+                        azimuth_deg: az,
+                        elevation_deg: el,
+                    }
+                } else {
+                    SunConfig::TimeOfDay {
+                        north_angle_deg,
+                        hour: self.renderer.time_of_day_hour,
+                    }
+                }
+            }
+        };
+        let turbidity = match sky_turbidity {
+            Some(t) => {
+                if !t.is_finite() {
+                    return Err(PyValueError::new_err("sky_turbidity must be finite"));
+                }
+                t.clamp(1.7, 10.0)
+            }
+            None => self.renderer.sky_turbidity.clamp(1.7, 10.0),
+        };
         let built = self.ensure_mesh(!self.has_loaded_once).clone();
         let mut textures = TextureLibrary::new();
         for (tex_id, (tw, th, rgba)) in self.renderer.registered_textures() {
@@ -203,10 +258,8 @@ impl NativeSceneSession {
         let filter = self.renderer.active_pick_filter();
         let rt_scene = RtScene::new(built, textures, filter);
         let sky_cfg = SkyConfig {
-            sun: SunConfig::TimeOfDay {
-                north_angle_deg: self.state.sun.north_angle_deg,
-                hour: self.renderer.time_of_day_hour,
-            },
+            sun: sun_cfg,
+            turbidity,
             ground_albedo: if self.renderer.ground_plane_enabled {
                 [0.09, 0.15, 0.05]
             } else {
@@ -494,7 +547,47 @@ impl NativeSceneSession {
     }
 
     fn set_time_of_day(&mut self, hour: f32) {
+        self.renderer.sun_angles_override = None;
         self.renderer.time_of_day_hour = hour.clamp(6.0, 20.0);
+    }
+
+    #[pyo3(signature = (azimuth_deg = None, elevation_deg = None))]
+    fn set_sun_angles(
+        &mut self,
+        azimuth_deg: Option<f64>,
+        elevation_deg: Option<f64>,
+    ) -> PyResult<()> {
+        match (azimuth_deg, elevation_deg) {
+            (Some(az), Some(el)) => {
+                if !az.is_finite() || !el.is_finite() {
+                    return Err(PyValueError::new_err(
+                        "azimuth_deg and elevation_deg must be finite",
+                    ));
+                }
+                self.renderer.sun_angles_override =
+                    Some((az.rem_euclid(360.0), el.clamp(-89.9, 89.9)));
+                Ok(())
+            }
+            (None, None) => {
+                self.renderer.sun_angles_override = None;
+                Ok(())
+            }
+            _ => Err(PyValueError::new_err(
+                "Both azimuth_deg and elevation_deg must be provided together",
+            )),
+        }
+    }
+
+    fn set_sky_turbidity(&mut self, turbidity: f32) -> PyResult<()> {
+        if !turbidity.is_finite() {
+            return Err(PyValueError::new_err("turbidity must be finite"));
+        }
+        self.renderer.sky_turbidity = turbidity.clamp(1.7, 10.0);
+        Ok(())
+    }
+
+    fn active_sun_direction(&self) -> [f32; 3] {
+        self.renderer.active_sun_direction().to_array()
     }
 
     fn set_dollhouse_level(&mut self, level_id: Option<String>) {
@@ -535,7 +628,7 @@ impl NativeSceneSession {
         Ok(PyBytes::new(py, &img.rgba))
     }
 
-    #[pyo3(signature = (width, height, samples = 8, max_bounces = 4, exposure_ev = 0.0, tone_mapper = "aces", seed = 0, max_threads = None))]
+    #[pyo3(signature = (width, height, samples = 8, max_bounces = 4, exposure_ev = 0.0, tone_mapper = "aces", seed = 0, max_threads = None, sun_time_of_day = None, sun_azimuth_deg = None, sun_elevation_deg = None, sky_turbidity = None))]
     #[allow(clippy::too_many_arguments)]
     fn render_raytrace_rgba<'py>(
         &mut self,
@@ -548,6 +641,10 @@ impl NativeSceneSession {
         tone_mapper: &str,
         seed: u64,
         max_threads: Option<usize>,
+        sun_time_of_day: Option<f32>,
+        sun_azimuth_deg: Option<f64>,
+        sun_elevation_deg: Option<f64>,
+        sky_turbidity: Option<f32>,
     ) -> PyResult<Bound<'py, PyBytes>> {
         let (rt_scene, config) = self.build_rt_scene_and_config(
             width,
@@ -559,13 +656,17 @@ impl NativeSceneSession {
             tone_mapper,
             seed,
             max_threads,
+            sun_time_of_day,
+            sun_azimuth_deg,
+            sun_elevation_deg,
+            sky_turbidity,
         )?;
         let out = rt_render_image(&rt_scene, &self.renderer.camera, &config)
             .map_err(to_py_runtime_error)?;
         Ok(PyBytes::new(py, &out.rgba8))
     }
 
-    #[pyo3(signature = (width, height, samples = 32, max_bounces = 4, tile_size = 32, exposure_ev = 0.0, tone_mapper = "aces", seed = 0, max_threads = None))]
+    #[pyo3(signature = (width, height, samples = 32, max_bounces = 4, tile_size = 32, exposure_ev = 0.0, tone_mapper = "aces", seed = 0, max_threads = None, sun_time_of_day = None, sun_azimuth_deg = None, sun_elevation_deg = None, sky_turbidity = None))]
     #[allow(clippy::too_many_arguments)]
     fn start_photo_render(
         &mut self,
@@ -578,6 +679,10 @@ impl NativeSceneSession {
         tone_mapper: &str,
         seed: u64,
         max_threads: Option<usize>,
+        sun_time_of_day: Option<f32>,
+        sun_azimuth_deg: Option<f64>,
+        sun_elevation_deg: Option<f64>,
+        sky_turbidity: Option<f32>,
     ) -> PyResult<PyRenderJob> {
         let (rt_scene, config) = self.build_rt_scene_and_config(
             width,
@@ -589,6 +694,10 @@ impl NativeSceneSession {
             tone_mapper,
             seed,
             max_threads,
+            sun_time_of_day,
+            sun_azimuth_deg,
+            sun_elevation_deg,
+            sky_turbidity,
         )?;
         let job = RenderJob::start(rt_scene, self.renderer.camera.clone(), config)
             .map_err(to_py_runtime_error)?;

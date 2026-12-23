@@ -596,6 +596,9 @@ class EstimatorApp(Gtk.Application):
             self.viewport_3d.set_framing_provider(
                 self.plugin_context.active_framing_provider()
             )
+            self.viewport_3d.set_lighting_provider(
+                self.plugin_context.active_lighting_provider()
+            )
 
     def _apply_app_branding(self) -> None:
         """Apply active plugin branding (title and icon) or revert to Free defaults."""
@@ -676,6 +679,9 @@ class EstimatorApp(Gtk.Application):
             self.viewport_3d.set_framing_provider(
                 self.plugin_context.active_framing_provider()
             )
+            self.viewport_3d.set_lighting_provider(
+                self.plugin_context.active_lighting_provider()
+            )
         if hasattr(self, "properties_dock") and self.properties_dock is not None and self.plugin_context is not None:
             self.properties_dock.set_overview_cards(
                 self.plugin_context.sorted_overview_cards()
@@ -741,6 +747,11 @@ class EstimatorApp(Gtk.Application):
             on_render_image=self.show_photo_render_dialog,
             framing_provider=(
                 self.plugin_context.active_framing_provider()
+                if getattr(self, "plugin_context", None) is not None
+                else None
+            ),
+            lighting_provider=(
+                self.plugin_context.active_lighting_provider()
                 if getattr(self, "plugin_context", None) is not None
                 else None
             ),

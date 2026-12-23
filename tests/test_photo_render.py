@@ -212,3 +212,68 @@ def test_photo_render_respects_max_threads_cap() -> None:
     assert job_single.effective_threads() == 1
     assert native_3d.parse_render_progress(job_single.wait_json()).effective_threads == 1
     assert native_3d.parse_render_progress(job_auto.wait_json()).effective_threads == gentle_default
+
+
+@pytest.mark.skipif(
+    not native_3d.is_native_3d_available(),
+    reason="EstiSketch._native_3d extension is not compiled",
+)
+def test_sun_angles_and_turbidity_override_for_rt_and_gl() -> None:
+    """Verify compass sun-angle & turbidity overrides propagate cleanly into RT renders."""
+    scene = build_scene_ir_from_xml(str(DEMO_HOUSE_XML))
+    session = native_3d.create_native_session()
+    session.load_scene(scene.to_json())
+    session.set_camera_preset("iso")
+
+    w, h = 64, 48
+    morning_dir_before = session.active_sun_direction()
+    session.set_sun_angles(262.0, 14.0)
+    session.set_sky_turbidity(4.0)
+    golden_dir = session.active_sun_direction()
+    assert golden_dir != morning_dir_before
+
+    with pytest.raises(ValueError):
+        session.set_sun_angles(120.0, None)
+
+    img_golden_session = session.render_raytrace_rgba(w, h, samples=4, seed=11)
+    img_golden_explicit = session.render_raytrace_rgba(
+        w,
+        h,
+        samples=4,
+        seed=11,
+        sun_azimuth_deg=262.0,
+        sun_elevation_deg=14.0,
+        sky_turbidity=4.0,
+    )
+    assert img_golden_session == img_golden_explicit
+
+    img_noon_explicit = session.render_raytrace_rgba(
+        w,
+        h,
+        samples=4,
+        seed=11,
+        sun_azimuth_deg=140.0,
+        sun_elevation_deg=55.0,
+        sky_turbidity=2.0,
+    )
+    assert img_golden_explicit != img_noon_explicit
+
+    # Clearing via set_time_of_day reverts active_sun_direction back to time-of-day math.
+    session.set_time_of_day(13.5)
+    assert tuple(round(v, 4) for v in session.active_sun_direction()) == tuple(
+        round(v, 4) for v in morning_dir_before
+    )
+
+    job = session.start_photo_render(
+        w,
+        h,
+        samples=2,
+        tile_size=16,
+        seed=7,
+        sun_azimuth_deg=285.0,
+        sun_elevation_deg=4.0,
+        sky_turbidity=4.2,
+    )
+    done = native_3d.parse_render_progress(job.wait_json())
+    assert done.is_done is True
+    assert done.error is None

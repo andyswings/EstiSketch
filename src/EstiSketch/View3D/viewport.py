@@ -96,6 +96,7 @@ class Viewport3DWidget(Gtk.Overlay):
         on_export_image: Callable[[], None] | None = None,
         on_render_image: Callable[[], None] | None = None,
         framing_provider: object | None = None,
+        lighting_provider: object | None = None,
     ) -> None:
         """Initialize the 3D overlay widget bound to an EstiSketch 2D ``canvas``.
 
@@ -105,6 +106,7 @@ class Viewport3DWidget(Gtk.Overlay):
             on_export_image: Optional callback invoked when the user clicks ``Snapshot``.
             on_render_image: Optional callback invoked when the user clicks ``Render``.
             framing_provider: Optional ``FramingViewProviderSpec`` enabling 3D framing mode.
+            lighting_provider: Optional ``LightingProviderSpec`` providing sun/lighting presets.
         """
         super().__init__()
         self._canvas = canvas
@@ -112,6 +114,16 @@ class Viewport3DWidget(Gtk.Overlay):
         self._on_export_image = on_export_image
         self._on_render_image = on_render_image
         self._framing_provider: object | None = framing_provider
+        self._lighting_provider: object | None = lighting_provider
+        self._lighting_presets: list[object] = list(
+            getattr(lighting_provider, "presets", ()) or ()
+        )
+        self._active_lighting_preset_id: str = ""
+        self._sun_angles_override: tuple[float, float] | None = None
+        self._sky_turbidity: float = 2.5
+        self._lighting_exposure_ev: float = 0.0
+        self._lighting_tone_mapper: str = "aces"
+        self._on_lighting_changed: Callable[[dict[str, object]], None] | None = None
         self._framing_enabled: bool = False
         self._framing_member_meta: dict[str, dict[str, str]] = {}
         self._framing_scene_needs_reload: bool = False
@@ -1068,7 +1080,35 @@ class Viewport3DWidget(Gtk.Overlay):
         self._sun_time_label = Gtk.Label(label=self._format_sun_time(13.5))
         self._sun_time_label.add_css_class("monospace")
         sun_row.append(self._sun_time_label)
+
+        preset_labels = ["Custom (Sun Slider)"] + [
+            str(getattr(p, "label", "")) for p in self._lighting_presets
+        ]
+        self._lighting_preset_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(preset_labels)
+        )
+        self._lighting_preset_combo.set_selected(0)
+        self._lighting_preset_combo.set_hexpand(True)
+        self._lighting_preset_combo.set_tooltip_text(
+            "Curated sun angle, time-of-day & exposure presets synced with compass north"
+        )
+        self._lighting_preset_combo.connect(
+            "notify::selected", self._on_lighting_preset_changed
+        )
+        self._lighting_preset_row = self._labeled_row(
+            "Lighting:", self._lighting_preset_combo
+        )
+        self._lighting_preset_row.set_visible(bool(self._lighting_presets))
+        box.append(self._lighting_preset_row)
+
         box.append(sun_row)
+
+        self._compass_sun_label = Gtk.Label(label="")
+        self._compass_sun_label.set_xalign(0.0)
+        self._compass_sun_label.add_css_class("caption")
+        self._compass_sun_label.add_css_class("dim-label")
+        box.append(self._compass_sun_label)
+        self._update_compass_sun_label()
         return box
 
     def _build_export_panel(self) -> Gtk.Box:
@@ -1397,6 +1437,7 @@ class Viewport3DWidget(Gtk.Overlay):
         base_ir = build_scene_ir_from_canvas(self._canvas)
         self._dirty = False
         self._refresh_hud_lists(base_ir)
+        self._update_compass_sun_label()
         if self._framing_provider is not None:
             self._sync_framing_type_dropdown()
 
@@ -1950,9 +1991,248 @@ class Viewport3DWidget(Gtk.Overlay):
         val = float(scale.get_value())
         if hasattr(self, "_sun_time_label"):
             self._sun_time_label.set_text(self._format_sun_time(val))
+        if not self._updating_dropdowns:
+            self._active_lighting_preset_id = ""
+            self._sun_angles_override = None
+            if (
+                hasattr(self, "_lighting_preset_combo")
+                and int(self._lighting_preset_combo.get_selected()) != 0
+            ):
+                self._updating_dropdowns = True
+                try:
+                    self._lighting_preset_combo.set_selected(0)
+                finally:
+                    self._updating_dropdowns = False
+        self._update_compass_sun_label()
         if self._session is not None:
             self._session.set_time_of_day(val)
             self._gl_area.queue_render()
+        if not self._updating_dropdowns:
+            self._notify_lighting_changed()
+
+    def _canvas_north_angle_deg(self) -> float:
+        raw = getattr(self._canvas, "north_angle", 0.0)
+        try:
+            return float(raw or 0.0) % 360.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _update_compass_sun_label(self) -> None:
+        if not hasattr(self, "_compass_sun_label"):
+            return
+        north = self._canvas_north_angle_deg()
+        if self._sun_angles_override is not None:
+            az, el = self._sun_angles_override
+            bearing = (az + north) % 360.0
+            self._compass_sun_label.set_text(
+                f"Compass North: {north:.0f}° • Sun {bearing:.0f}° / {el:.0f}° elev"
+            )
+        else:
+            hour = float(self._sun_scale.get_value()) if hasattr(self, "_sun_scale") else 13.5
+            self._compass_sun_label.set_text(
+                f"Compass North: {north:.0f}° • Time {self._format_sun_time(hour)}"
+            )
+
+    def _notify_lighting_changed(self) -> None:
+        cb = self._on_lighting_changed
+        if callable(cb):
+            cb(self.get_lighting_state())
+
+    def _sync_lighting_session(self) -> None:
+        session = self._session
+        if session is None:
+            return
+        set_turb = getattr(session, "set_sky_turbidity", None)
+        if callable(set_turb):
+            set_turb(self._sky_turbidity)
+        set_angles = getattr(session, "set_sun_angles", None)
+        if self._sun_angles_override is not None and callable(set_angles):
+            az, el = self._sun_angles_override
+            set_angles(az, el)
+        else:
+            if callable(set_angles):
+                set_angles(None, None)
+            session.set_time_of_day(float(self._sun_scale.get_value()))
+        if self._gl_error is None:
+            self._gl_area.queue_render()
+
+    def _find_lighting_preset_index(self, preset_id: str) -> int:
+        for idx, preset in enumerate(self._lighting_presets):
+            if str(getattr(preset, "preset_id", "")) == preset_id:
+                return idx + 1
+        return 0
+
+    def set_lighting_provider(self, provider: object | None) -> None:
+        """Attach or detach the plugin-supplied sun/lighting preset provider."""
+        self._lighting_provider = provider
+        self._lighting_presets = list(getattr(provider, "presets", ()) or ())
+        if hasattr(self, "_lighting_preset_combo"):
+            labels = ["Custom (Sun Slider)"] + [
+                str(getattr(p, "label", "")) for p in self._lighting_presets
+            ]
+            self._updating_dropdowns = True
+            try:
+                self._lighting_preset_combo.set_model(Gtk.StringList.new(labels))
+                idx = (
+                    self._find_lighting_preset_index(self._active_lighting_preset_id)
+                    if self._active_lighting_preset_id
+                    else 0
+                )
+                self._lighting_preset_combo.set_selected(idx)
+                if idx == 0:
+                    self._active_lighting_preset_id = ""
+                    self._sun_angles_override = None
+                self._lighting_preset_row.set_visible(bool(self._lighting_presets))
+            finally:
+                self._updating_dropdowns = False
+        self._update_compass_sun_label()
+        self._sync_lighting_session()
+
+    def set_on_lighting_changed(
+        self,
+        callback: Callable[[dict[str, object]], None] | None,
+    ) -> None:
+        """Register a listener invoked whenever Display HUD sun/lighting state changes."""
+        self._on_lighting_changed = callback
+
+    def get_lighting_state(self) -> dict[str, object]:
+        """Return active sun/lighting state synced with project compass north."""
+        az: float | None = None
+        el: float | None = None
+        if self._sun_angles_override is not None:
+            az, el = self._sun_angles_override
+        return {
+            "lighting_preset_id": self._active_lighting_preset_id,
+            "time_of_day": float(self._sun_scale.get_value()),
+            "sun_azimuth_deg": az,
+            "sun_elevation_deg": el,
+            "sky_turbidity": float(self._sky_turbidity),
+            "exposure_ev": float(self._lighting_exposure_ev),
+            "tone_mapper": self._lighting_tone_mapper,
+            "north_angle_deg": self._canvas_north_angle_deg(),
+        }
+
+    def apply_lighting_preset(
+        self,
+        preset_id: str,
+        *,
+        check_access: bool = False,
+    ) -> bool:
+        """Select a lighting preset by ID (or ``""`` for Custom) and sync live 3D."""
+        target = str(preset_id or "")
+        if not target:
+            self._active_lighting_preset_id = ""
+            self._sun_angles_override = None
+            self._sky_turbidity = 2.5
+            self._lighting_exposure_ev = 0.0
+            self._lighting_tone_mapper = "aces"
+            if hasattr(self, "_lighting_preset_combo"):
+                self._updating_dropdowns = True
+                try:
+                    self._lighting_preset_combo.set_selected(0)
+                finally:
+                    self._updating_dropdowns = False
+            self._update_compass_sun_label()
+            self._sync_lighting_session()
+            self._notify_lighting_changed()
+            return True
+
+        idx = self._find_lighting_preset_index(target)
+        if idx <= 0:
+            return False
+        provider = self._lighting_provider
+        if check_access and provider is not None:
+            check_fn = getattr(provider, "check_access", None)
+            if callable(check_fn) and not bool(check_fn()):
+                return False
+
+        preset = self._lighting_presets[idx - 1]
+        hour = max(6.0, min(20.0, float(getattr(preset, "time_of_day_hour", 13.5))))
+        raw_az = getattr(preset, "sun_azimuth_deg", None)
+        raw_el = getattr(preset, "sun_elevation_deg", None)
+        if isinstance(raw_az, (int, float)) and isinstance(raw_el, (int, float)):
+            self._sun_angles_override = (float(raw_az) % 360.0, max(-89.9, min(89.9, float(raw_el))))
+        else:
+            self._sun_angles_override = None
+        self._active_lighting_preset_id = target
+        self._sky_turbidity = max(1.7, min(10.0, float(getattr(preset, "sky_turbidity", 2.5))))
+        self._lighting_exposure_ev = float(getattr(preset, "exposure_ev", 0.0))
+        self._lighting_tone_mapper = str(getattr(preset, "tone_mapper", "aces") or "aces")
+
+        self._updating_dropdowns = True
+        try:
+            self._lighting_preset_combo.set_selected(idx)
+            self._sun_scale.set_value(hour)
+            if hasattr(self, "_sun_time_label"):
+                self._sun_time_label.set_text(self._format_sun_time(hour))
+        finally:
+            self._updating_dropdowns = False
+
+        self._update_compass_sun_label()
+        self._sync_lighting_session()
+        self._notify_lighting_changed()
+        return True
+
+    def set_lighting_custom(
+        self,
+        *,
+        time_of_day: float | None = None,
+        sun_azimuth_deg: float | None = None,
+        sun_elevation_deg: float | None = None,
+        sky_turbidity: float | None = None,
+    ) -> None:
+        """Apply custom sun parameters without matching a named preset."""
+        self._active_lighting_preset_id = ""
+        if sun_azimuth_deg is not None and sun_elevation_deg is not None:
+            self._sun_angles_override = (
+                float(sun_azimuth_deg) % 360.0,
+                max(-89.9, min(89.9, float(sun_elevation_deg))),
+            )
+        elif time_of_day is not None:
+            self._sun_angles_override = None
+        if sky_turbidity is not None:
+            self._sky_turbidity = max(1.7, min(10.0, float(sky_turbidity)))
+        self._updating_dropdowns = True
+        try:
+            if hasattr(self, "_lighting_preset_combo"):
+                self._lighting_preset_combo.set_selected(0)
+            if time_of_day is not None:
+                clamped = max(6.0, min(20.0, float(time_of_day)))
+                self._sun_scale.set_value(clamped)
+                if hasattr(self, "_sun_time_label"):
+                    self._sun_time_label.set_text(self._format_sun_time(clamped))
+        finally:
+            self._updating_dropdowns = False
+        self._update_compass_sun_label()
+        self._sync_lighting_session()
+        self._notify_lighting_changed()
+
+    def _on_lighting_preset_changed(
+        self,
+        combo: Gtk.DropDown,
+        _pspec: object,
+    ) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if idx <= 0:
+            self.apply_lighting_preset("", check_access=False)
+            return
+        if idx - 1 >= len(self._lighting_presets):
+            return
+        preset_id = str(getattr(self._lighting_presets[idx - 1], "preset_id", ""))
+        ok = self.apply_lighting_preset(preset_id, check_access=True)
+        if not ok:
+            self._updating_dropdowns = True
+            try:
+                prev_idx = (
+                    self._find_lighting_preset_index(self._active_lighting_preset_id)
+                    if self._active_lighting_preset_id
+                    else 0
+                )
+                combo.set_selected(prev_idx)
+            finally:
+                self._updating_dropdowns = False
 
     def is_ready_for_camera(self) -> bool:
         """Return True when the native 3D session is initialized without GL errors."""
@@ -2144,6 +2424,14 @@ class Viewport3DWidget(Gtk.Overlay):
             "ssao_enabled": bool(self._ssao_btn.get_active()),
             "ground_plane_enabled": bool(self._ground_plane_btn.get_active()),
             "time_of_day": float(self._sun_scale.get_value()),
+            "lighting_preset_id": self._active_lighting_preset_id,
+            "sun_azimuth_deg": (
+                self._sun_angles_override[0] if self._sun_angles_override is not None else None
+            ),
+            "sun_elevation_deg": (
+                self._sun_angles_override[1] if self._sun_angles_override is not None else None
+            ),
+            "sky_turbidity": float(self._sky_turbidity),
         }
 
     def apply_view_state(self, state: dict[str, object]) -> None:
@@ -2166,6 +2454,20 @@ class Viewport3DWidget(Gtk.Overlay):
             if isinstance(raw_time, (int, float))
             else 13.5
         )
+        raw_preset_id = str(state.get("lighting_preset_id", "") or "")
+        raw_az = state.get("sun_azimuth_deg")
+        raw_el = state.get("sun_elevation_deg")
+        raw_turb = state.get("sky_turbidity", 2.5)
+        if isinstance(raw_az, (int, float)) and isinstance(raw_el, (int, float)):
+            self._sun_angles_override = (float(raw_az) % 360.0, max(-89.9, min(89.9, float(raw_el))))
+        else:
+            self._sun_angles_override = None
+        self._active_lighting_preset_id = raw_preset_id
+        self._sky_turbidity = (
+            max(1.7, min(10.0, float(raw_turb)))
+            if isinstance(raw_turb, (int, float))
+            else 2.5
+        )
 
         self._updating_dropdowns = True
         try:
@@ -2183,8 +2485,16 @@ class Viewport3DWidget(Gtk.Overlay):
             self._ssao_btn.set_active(ssao)
             self._ground_plane_btn.set_active(ground_plane)
             self._sun_scale.set_value(time_of_day)
+            if hasattr(self, "_lighting_preset_combo"):
+                p_idx = (
+                    self._find_lighting_preset_index(raw_preset_id)
+                    if raw_preset_id
+                    else 0
+                )
+                self._lighting_preset_combo.set_selected(p_idx)
         finally:
             self._updating_dropdowns = False
+        self._update_compass_sun_label()
 
         if self._session is not None:
             if view_preset in presets:
@@ -2195,8 +2505,7 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session.set_auto_hide_roofs(auto_hide)
             self._session.set_ssao_enabled(ssao)
             self._session.set_ground_plane_enabled(ground_plane)
-            self._session.set_time_of_day(time_of_day)
-            self._gl_area.queue_render()
+            self._sync_lighting_session()
 
     def _trigger_export_image(self) -> None:
         if self._on_export_image is not None:

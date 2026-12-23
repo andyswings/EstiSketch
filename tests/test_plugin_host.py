@@ -431,3 +431,79 @@ def test_plugin_context_render_handler_priority() -> None:
 
     ctx.register_render_handler(high_handler, priority=100)
     assert ctx.active_render_handler() is high_handler
+
+
+def test_plugin_context_lighting_provider_and_viewport_sync() -> None:
+    """Verify lighting provider priority, Display HUD visibility, access gating, and persistence."""
+    from EstiSketch.plugins.api import LightingPresetSpec, LightingProviderSpec
+
+    ctx = PluginContext()
+    assert ctx.active_lighting_provider() is None
+
+    low = LightingProviderSpec(
+        provider_id="low",
+        presets=(LightingPresetSpec("p1", "Low Preset", 10.0),),
+        priority=10,
+    )
+    high = LightingProviderSpec(
+        provider_id="high",
+        presets=(
+            LightingPresetSpec(
+                "golden_hour",
+                "Golden Hour",
+                17.75,
+                sun_azimuth_deg=262.0,
+                sun_elevation_deg=14.0,
+                exposure_ev=0.2,
+                tone_mapper="agx",
+                sky_turbidity=3.6,
+            ),
+        ),
+        priority=100,
+    )
+    ctx.register_lighting_provider(low)
+    ctx.register_lighting_provider(high)
+    assert ctx.active_lighting_provider() is high
+
+    _require_gtk_display()
+    from EstiSketch.View3D.viewport import Viewport3DWidget
+
+    cfg = SimpleNamespace(**config.DEFAULT_SETTINGS)
+    canvas = CanvasArea(cfg)
+    canvas.north_angle = 30.0
+    vp = Viewport3DWidget(canvas)
+    assert vp._lighting_preset_row.get_visible() is False
+
+    allowed = [True]
+    gated = LightingProviderSpec(
+        provider_id="gated",
+        presets=high.presets,
+        check_access=lambda: allowed[0],
+        priority=100,
+    )
+    vp.set_lighting_provider(gated)
+    assert vp._lighting_preset_row.get_visible() is True
+
+    observed: list[dict[str, object]] = []
+    vp.set_on_lighting_changed(observed.append)
+
+    assert vp.apply_lighting_preset("golden_hour", check_access=True) is True
+    st = vp.get_lighting_state()
+    assert st["lighting_preset_id"] == "golden_hour"
+    assert st["sun_azimuth_deg"] == 262.0
+    assert st["north_angle_deg"] == 30.0
+    assert observed[-1]["lighting_preset_id"] == "golden_hour"
+
+    # Round-trip view state persistence
+    saved = vp.get_view_state()
+    assert saved["lighting_preset_id"] == "golden_hour"
+    assert saved["sun_azimuth_deg"] == 262.0
+    vp.apply_lighting_preset("")
+    assert vp.get_lighting_state()["lighting_preset_id"] == ""
+    vp.apply_view_state(saved)
+    assert vp.get_lighting_state()["lighting_preset_id"] == "golden_hour"
+    assert vp.get_lighting_state()["sun_elevation_deg"] == 14.0
+
+    # Access check blocks selection when denied
+    allowed[0] = False
+    assert vp.apply_lighting_preset("golden_hour", check_access=True) is False
