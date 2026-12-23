@@ -87,7 +87,7 @@ def _load_glb_opaque_structural_meshes(
             verts: list[tuple[float, float, float]] = []
             for i in range(pos_acc["count"]):
                 x, y, z = struct.unpack_from("<fff", bin_data, off + i * 12)
-                verts.append((x, -z, y))
+                verts.append((float(x), -float(z), float(y)))
             idx_acc = gltf["accessors"][prim["indices"]]
             ibv = gltf["bufferViews"][idx_acc["bufferView"]]
             ioff = ibv.get("byteOffset", 0) + idx_acc.get("byteOffset", 0)
@@ -97,7 +97,7 @@ def _load_glb_opaque_structural_meshes(
                 struct.unpack_from(fmt, bin_data, ioff + i * step)[0]
                 for i in range(idx_acc["count"])
             ]
-            tris = [
+            tris: list[tuple[tuple[float, float, float], ...]] = [
                 (verts[inds[i]], verts[inds[i + 1]], verts[inds[i + 2]])
                 for i in range(0, len(inds), 3)
             ]

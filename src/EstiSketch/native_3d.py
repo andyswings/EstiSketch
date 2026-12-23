@@ -14,7 +14,7 @@ import os
 from pathlib import Path
 import struct
 import sys
-from typing import Protocol, cast
+from typing import Any, Protocol, TypedDict, cast
 import warnings
 import zlib
 
@@ -673,7 +673,17 @@ def native_schema_version() -> int | None:
     return _NATIVE_MOD.SCHEMA_VERSION
 
 
-def echo_scene_ir(scene: SceneIR | str) -> dict[str, object]:
+class SceneMeshStats(TypedDict):
+    """Mesh statistics returned by Rust ``scene_mesh_stats``."""
+
+    part_count: int
+    vertex_count: int
+    triangle_count: int
+    bounds_min: list[float]
+    bounds_max: list[float]
+
+
+def echo_scene_ir(scene: SceneIR | str) -> dict[str, Any]:
     """Round-trip a ``SceneIR`` or JSON payload through Rust Serde validation."""
     mod = _require_native()
     payload = scene if isinstance(scene, str) else scene.to_json()
@@ -681,7 +691,7 @@ def echo_scene_ir(scene: SceneIR | str) -> dict[str, object]:
     parsed = json.loads(raw)
     if not isinstance(parsed, dict):
         raise ValueError("Expected JSON object from _native_3d.echo_scene_ir")
-    return cast(dict[str, object], parsed)
+    return cast(dict[str, Any], parsed)
 
 
 def summarize_scene_ir(scene: SceneIR | str) -> dict[str, object]:
@@ -695,7 +705,7 @@ def summarize_scene_ir(scene: SceneIR | str) -> dict[str, object]:
     return cast(dict[str, object], parsed)
 
 
-def scene_mesh_stats(scene: SceneIR | str) -> dict[str, object]:
+def scene_mesh_stats(scene: SceneIR | str) -> SceneMeshStats:
     """Build 3D scene meshes in Rust headlessly and return vertex/triangle/bounds stats."""
     mod = _require_native()
     payload = scene if isinstance(scene, str) else scene.to_json()
@@ -703,7 +713,7 @@ def scene_mesh_stats(scene: SceneIR | str) -> dict[str, object]:
     parsed = json.loads(raw)
     if not isinstance(parsed, dict):
         raise ValueError("Expected JSON object from _native_3d.scene_mesh_stats")
-    return cast(dict[str, object], parsed)
+    return cast(SceneMeshStats, parsed)
 
 
 def _parse_asset_inspection(raw_json: str) -> AssetInspection:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import math
+from pathlib import Path
 from typing import Protocol, TypeVar
 
 from ..components import is_ground_floor_level
@@ -1004,7 +1005,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
     )
 
 
-def build_scene_ir_from_xml(xml_path: str) -> SceneIR:
+def build_scene_ir_from_xml(xml_path: str | Path) -> SceneIR:
     """Parse an EstiSketch ``.xml`` project file and build a :class:`SceneIR`."""
     return build_scene_ir(parse_estisketch_xml(xml_path))
 

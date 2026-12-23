@@ -212,7 +212,7 @@ def test_diff_scene_ir_detects_adds_updates_and_removals() -> None:
             id="room_extra",
             level_id=curr.levels[0].id,
             name="Loft",
-            outer_m=[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]],
+            outer_m=[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)],
         )
     )
     delta = diff_scene_ir(prev, curr)

@@ -37,6 +37,7 @@ def test_offsets_different_width():
 def test_join_polygon_right_angle_outer_corner():
     # a runs +x, b runs +y (left turn in y-up). Outer corner is at +x/-y.
     poly = wall_join_polygon((-100, 0), (0, 0), 8, (0, 0), (0, 100), 4)
+    assert poly is not None
     assert poly[0] == (0, 0)
     assert poly[1] == pytest.approx((0, -4))
     assert poly[2] == pytest.approx((2, -4))
@@ -45,6 +46,7 @@ def test_join_polygon_right_angle_outer_corner():
 
 def test_join_polygon_right_turn_mirrors():
     poly = wall_join_polygon((-100, 0), (0, 0), 8, (0, 0), (0, -100), 4)
+    assert poly is not None
     assert poly[2] == pytest.approx((2, 4))
 
 
@@ -95,6 +97,7 @@ def test_snap_point_reports_guide_and_prefers_face():
                              new_wall_width=4.5)
     assert kind == "face_flush"
     assert pt[1] == pytest.approx(6.25)
+    assert sm.face_flush_guide is not None
     g0, g1, gk = sm.face_flush_guide
     assert gk == "abut"
     assert g0[1] == pytest.approx(4) and g1[1] == pytest.approx(4)

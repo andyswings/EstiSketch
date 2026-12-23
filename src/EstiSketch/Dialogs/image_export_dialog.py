@@ -10,6 +10,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, Gtk  # noqa: E402
 
+from ..Canvas.export_bounds import _ExportCanvas  # noqa: E402
 from ..image_export import (  # noqa: E402
     Snapshot3DSource,
     export_2d_plan_image,
@@ -26,7 +27,7 @@ _PRESETS: tuple[tuple[str, int, int], ...] = (
 
 def show_image_export_dialog(
     parent: Gtk.Window | None,
-    canvas: object,
+    canvas: _ExportCanvas,
     viewport_3d: Snapshot3DSource,
     *,
     default_stem: str = "project",

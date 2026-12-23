@@ -53,7 +53,11 @@ class SupportRailingLike(Protocol):
 class SupportRoomLike(Protocol):
     """Structural protocol for room / slab edge snapping."""
 
-    points: Sequence[Point]
+    @property
+    def points(self) -> Sequence[Point]:
+        """Ordered polygon vertices in inches."""
+        ...
+
     visible: bool
 
 

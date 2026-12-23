@@ -13,6 +13,8 @@ import urllib.request
 
 import pytest
 
+from typing import Any
+
 from EstiSketch import config
 from EstiSketch.mcp import (
     DEFAULT_PROTOCOL_VERSION,
@@ -38,7 +40,7 @@ def _rpc_call(
     method: str,
     params: dict[str, object] | None = None,
     req_id: int = 1,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Send a JSON-RPC request directly through ``McpServer``."""
     payload: dict[str, object] = {
         "jsonrpc": "2.0",
@@ -57,7 +59,7 @@ def _tool_call(
     name: str,
     arguments: dict[str, object] | None = None,
     req_id: int = 1,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Invoke a tool on ``McpServer`` and return its decoded ``structuredContent``."""
     resp = _rpc_call(
         server,
@@ -143,7 +145,8 @@ def test_protocol_handshake_batch_resources_and_read_only_guard() -> None:
         ]
     )
     assert isinstance(batch, list) and len(batch) == 2
-    assert batch[0]["result"] == {}
+    assert isinstance(batch[0], dict) and batch[0]["result"] == {}
+    assert isinstance(batch[1], dict) and isinstance(batch[1]["error"], dict)
     assert batch[1]["error"]["code"] == -32601
 
     # Tools & resources discovery + reading.

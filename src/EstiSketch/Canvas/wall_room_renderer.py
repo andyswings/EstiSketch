@@ -55,22 +55,30 @@ def _trace_wall_segment(cr: cairo.Context, wall: object, *, move_to_start: bool)
     """Append a straight or curved wall path segment onto ``cr``."""
     if move_to_start:
         cr.move_to(wall.start[0], wall.start[1])
-    if getattr(wall, "is_curved", False) and wall.arc_center and wall.arc_radius:
-        cx, cy = wall.arc_center
-        radius = wall.arc_radius
-        start_angle = math.atan2(wall.start[1] - cy, wall.start[0] - cx)
-        end_angle = math.atan2(wall.end[1] - cy, wall.end[0] - cx)
-        angle_diff = end_angle - start_angle
-        while angle_diff > math.pi:
-            angle_diff -= 2 * math.pi
-        while angle_diff < -math.pi:
-            angle_diff += 2 * math.pi
-        if angle_diff < 0:
-            cr.arc_negative(cx, cy, radius, start_angle, end_angle)
-        else:
-            cr.arc(cx, cy, radius, start_angle, end_angle)
-    else:
+    arc_center = getattr(wall, "arc_center", None)
+    arc_radius = getattr(wall, "arc_radius", None)
+    if not getattr(wall, "is_curved", False):
         cr.line_to(wall.end[0], wall.end[1])
+        return
+    if not isinstance(arc_center, (tuple, list)) or len(arc_center) != 2:
+        cr.line_to(wall.end[0], wall.end[1])
+        return
+    if not isinstance(arc_radius, (int, float)) or arc_radius <= 0:
+        cr.line_to(wall.end[0], wall.end[1])
+        return
+    cx, cy = float(arc_center[0]), float(arc_center[1])
+    radius = float(arc_radius)
+    start_angle = math.atan2(wall.start[1] - cy, wall.start[0] - cx)
+    end_angle = math.atan2(wall.end[1] - cy, wall.end[0] - cx)
+    angle_diff = end_angle - start_angle
+    while angle_diff > math.pi:
+        angle_diff -= 2 * math.pi
+    while angle_diff < -math.pi:
+        angle_diff += 2 * math.pi
+    if angle_diff < 0:
+        cr.arc_negative(cx, cy, radius, start_angle, end_angle)
+    else:
+        cr.arc(cx, cy, radius, start_angle, end_angle)
 
 
 def _finish_wall_path(

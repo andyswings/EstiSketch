@@ -1615,7 +1615,11 @@ class CanvasDrawMixin:
                 rot_ny = -math.sin(label_angle) * dnx + math.cos(label_angle) * dny
                 label_y = math.copysign(nudge, rot_ny) if abs(rot_ny) > 1e-6 else -nudge
 
-                cr.select_font_face("Sans", 0, 1)
+                cr.select_font_face(
+                    "Sans",
+                    cairo.FONT_SLANT_NORMAL,
+                    cairo.FONT_WEIGHT_BOLD,
+                )
                 cr.set_font_size(11.0 / scale)
                 ext = cr.text_extents(label)
                 pad_x = 4.5 / scale

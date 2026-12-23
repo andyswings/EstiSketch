@@ -7,6 +7,7 @@ free of GTK/Cairo imports so it can be unit-tested headlessly.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Callable, Iterator, Literal
 
@@ -803,8 +804,8 @@ def coerce_setting_value(
 
 
 def normalize_settings(
-    settings: dict[str, object],
-    defaults: dict[str, object],
+    settings: Mapping[str, object],
+    defaults: Mapping[str, object],
 ) -> dict[str, object]:
     """Return a copy of ``settings`` with all schema fields typed and bounded."""
     normalized = dict(settings)

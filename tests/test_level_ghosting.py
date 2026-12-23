@@ -74,6 +74,7 @@ def test_resolve_ghost_level_id_and_remove_level():
 
 def test_ghost_render_muted_and_excluded_from_printing():
     c, (l1, l2, _), (la1, la2, _) = _make_three_level_canvas()
+    assert la1 is not None and la2 is not None
     w1 = Wall((20.0, 40.0), (180.0, 40.0), width=6.0, height=96.0, layer_id=la1, identifier="w-l1")
     w2 = Wall((20.0, 120.0), (180.0, 120.0), width=6.0, height=96.0, layer_id=la2, identifier="w-l2")
     c.wall_sets = [[w1], [w2]]

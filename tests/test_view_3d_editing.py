@@ -525,6 +525,7 @@ def test_grouped_objects_blocked_from_individual_3d_edit_until_ungrouped() -> No
 
     # Clicking one grouped object selects the whole group in 2D/3D selection sync
     click_res = ctrl.handle_click(canvas, hit_fx)
+    assert click_res.selected_ids is not None
     assert set(click_res.selected_ids) == {fx.identifier, w_top_a.identifier}
     assert "(Grouped)" in click_res.hud_message
 

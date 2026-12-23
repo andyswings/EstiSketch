@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from EstiSketch.Canvas.canvas_state import CanvasStateMixin
 from EstiSketch.Canvas.events_helpers import EventsHelpersMixin
@@ -101,9 +101,9 @@ class HeadlessCanvas(CanvasStateMixin, CanvasRoofEventsMixin, EventsHelpersMixin
         self.Roof = Roof
         self.RoofEdge = RoofEdge
 
-        self.undo_stack: list[object] = []
-        self.redo_stack: list[object] = []
-        self.selected_items: list[object] = []
+        self.undo_stack: list[Any] = []
+        self.redo_stack: list[Any] = []
+        self.selected_items: list[dict[str, Any]] = []
         self.clipboard: list[object] = []
         self.existing_ids: list[str] = []
         self.generate_identifier = generate_identifier

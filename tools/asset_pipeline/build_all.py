@@ -288,6 +288,8 @@ def build_all(skip_blender: bool = False) -> None:
     rendered = 0
     for sym, entry in manifest_assets.items():
         w_m, d_m, h_m = entry["native_size_m"]  # type: ignore[misc]
+        raw_overhang = entry["countertop_overhang"]
+        overhang_in = float(raw_overhang) if isinstance(raw_overhang, (int, float, str)) else 0.0
         fx = FixtureIR(
             id=f"thumb_{sym}",
             level_id="lvl_0",
@@ -299,7 +301,7 @@ def build_all(skip_blender: bool = False) -> None:
             depth_m=float(d_m),
             height_m=float(h_m),
             has_countertop=bool(entry["has_countertop"]),
-            countertop_overhang_m=float(entry["countertop_overhang"]) * INCH_TO_M,
+            countertop_overhang_m=overhang_in * INCH_TO_M,
             countertop_thickness_m=0.0381,
             countertop_material="quartz",
             has_backsplash=False,

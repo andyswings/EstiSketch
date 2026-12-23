@@ -104,7 +104,7 @@ def _create_wall_object(canvas: object, spec: dict[str, object], default_unit: s
     if isinstance(spec.get("wall_type"), str) and spec["wall_type"]:
         wall.wall_type = str(spec["wall_type"])
     if spec.get("stud_spacing") is not None:
-        wall.stud_spacing = to_inches(spec["stud_spacing"], unit=unit)
+        wall.stud_spacing = int(round(to_inches(spec["stud_spacing"], unit=unit)))
     if isinstance(spec.get("stud_size"), str) and spec["stud_size"]:
         wall.stud_size = str(spec["stud_size"])
     if isinstance(spec.get("unit_id"), str):

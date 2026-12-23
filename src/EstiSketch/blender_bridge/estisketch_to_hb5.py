@@ -624,6 +624,9 @@ def _build_roof_mesh(
             n = -n
         up_raw = Vector((0.0, 0.0, 1.0)) - n * n.z
         use_slope_uv = (not is_side) and (up_raw.length_squared > 1e-8)
+        origin = Vector((0.0, 0.0, 0.0))
+        u_axis = Vector((0.0, 0.0, 0.0))
+        v_axis = Vector((0.0, 0.0, 0.0))
         if use_slope_uv:
             up_slope = up_raw.normalized()
             u_axis = n.cross(up_slope).normalized()

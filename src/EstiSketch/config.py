@@ -52,7 +52,7 @@ DEFAULT_ADDON_REGISTRY_URL = (
     "https://raw.githubusercontent.com/andrewr34/EstiSketch-Addons/main/registry.json"
 )
 
-DEFAULT_SETTINGS = {
+DEFAULT_SETTINGS: dict[str, object] = {
     "WINDOW_TITLE": "EstiSketch",
     "WINDOW_WIDTH": 1024,
     "WINDOW_HEIGHT": 900,

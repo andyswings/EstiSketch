@@ -7,6 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 import zipfile
 
+import cairo
+
 from EstiSketch import bug_report, bug_report_capture, esk_archive
 from EstiSketch.components import Door, Layer, Level, Room, Text, Wall, Window
 
@@ -166,7 +168,7 @@ def test_write_bug_report_bundle_with_screenshot_and_esk_roundtrip(tmp_path: Pat
         def __init__(self, wrapped: SimpleNamespace) -> None:
             self._w = wrapped
 
-        def on_draw(self, _widget: object, cr: object, width: int, height: int) -> None:
+        def on_draw(self, widget: object, cr: cairo.Context, width: int, height: int) -> None:
             cr.set_source_rgb(1.0, 1.0, 1.0)
             cr.paint()
             cr.set_source_rgb(0.1, 0.2, 0.3)
@@ -216,7 +218,7 @@ def test_write_bug_report_bundle_with_screenshot_and_esk_roundtrip(tmp_path: Pat
 
 def test_capture_current_view_3d_and_split_fallback() -> None:
     class _Canvas2D:
-        def on_draw(self, _widget: object, cr: object, width: int, height: int) -> None:
+        def on_draw(self, widget: object, cr: cairo.Context, width: int, height: int) -> None:
             cr.set_source_rgb(0.95, 0.95, 0.95)
             cr.paint()
 

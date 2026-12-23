@@ -108,7 +108,9 @@ def test_sync_holes_cuts_rooms_takeoff_and_overlap_with_stairs():
     assert math.isclose(room_floor_area_sqft(r1), 192.0, abs_tol=1e-4)
     assert math.isclose(room_ceiling_area_sqft(r1), 192.0, abs_tol=1e-4)
     assert math.isclose(room_floor_area_sqft(r2), 92.0, abs_tol=1e-4)
-    assert math.isclose(room_slab_volume_cuft(r1), 192.0 * (4.0 / 12.0), abs_tol=1e-4)
+    r1_slab = room_slab_volume_cuft(r1)
+    assert r1_slab is not None
+    assert math.isclose(r1_slab, 192.0 * (4.0 / 12.0), abs_tol=1e-4)
 
     # Overlapping stair partially over the same region must NOT double-count deduction
     stair = Stair(
@@ -133,6 +135,7 @@ def test_concave_opening_and_ceiling_only_and_level_isolation():
     # Level 2 layer & room
     lv2_id = canvas.add_level("Level 2")
     l2_layer_id = canvas.add_layer("Layer L2", level_id=lv2_id)
+    assert l2_layer_id is not None
     r2 = _add_rect_room(canvas, 0.0, 0.0, 120.0, 120.0, layer_id=l2_layer_id)  # 100 sq ft
 
     # Concave L-shaped opening on Level 2: 72x72 - 36x36 = 3888 sq in = 27 sq ft inside r2
@@ -159,7 +162,9 @@ def test_concave_opening_and_ceiling_only_and_level_isolation():
     # Level 1 room: ceiling deducted by 24 sq ft, floor & slab untouched (still 400 sq ft)
     assert math.isclose(room_floor_area_sqft(r1), 400.0, abs_tol=1e-4)
     assert math.isclose(room_ceiling_area_sqft(r1), 376.0, abs_tol=1e-4)
-    assert math.isclose(room_slab_volume_cuft(r1), 400.0 / 3.0, abs_tol=1e-4)
+    r1_slab_vol = room_slab_volume_cuft(r1)
+    assert r1_slab_vol is not None
+    assert math.isclose(r1_slab_vol, 400.0 / 3.0, abs_tol=1e-4)
 
     # Level 2 room cut by Level 2 concave L-shaped atrium only (not affected by Level 1 op)
     assert math.isclose(room_floor_area_sqft(r2), 100.0 - 27.0, abs_tol=1e-4)

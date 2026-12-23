@@ -15,7 +15,7 @@ import math
 import os
 from pathlib import Path
 import sys
-from typing import Literal
+from typing import Any, Literal
 
 VALID_ASSET_SOURCES: tuple[str, ...] = ("estisketch", "auto", "hb5")
 BackendChoice = Literal["estisketch", "hb5"]
@@ -138,11 +138,22 @@ def _clear_scene(scene: object) -> None:
         bpy.data.objects.remove(obj, do_unlink=True)
 
 
+def _as_float(value: object, default: float) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
+
+
 def _setup_sun(target_col: object, sun_info: dict[str, object]) -> None:
     import bpy
 
-    azimuth_deg = float(sun_info.get("azimuth_deg", 145.0) or 145.0)
-    elev_deg = float(sun_info.get("elevation_deg", 48.0) or 48.0)
+    azimuth_deg = _as_float(sun_info.get("azimuth_deg"), 145.0) or 145.0
+    elev_deg = _as_float(sun_info.get("elevation_deg"), 48.0) or 48.0
     light_data = bpy.data.lights.new(name="EstiSketch_Sun", type="SUN")
     light_data.energy = 2.8
     light_obj = bpy.data.objects.new(name="EstiSketch_Sun", object_data=light_data)
@@ -200,7 +211,7 @@ def _recenter_movable_object(
     obj.rotation_euler = (0.0, 0.0, rot_z_rad)  # type: ignore[attr-defined]
 
 
-def _join_mesh_objects(objs: list[object]) -> object:
+def _join_mesh_objects(objs: list[object]) -> Any:
     """Join ``objs`` into a single multi-material mesh object and return it."""
     import bpy
 
@@ -237,8 +248,10 @@ def _configure_ground_grass_material(textures_dir: Path | None) -> object:
     if "Metallic" in bsdf.inputs:
         bsdf.inputs["Metallic"].default_value = 0.0
 
-    albedo_path = textures_dir / "grass" / "albedo.png" if textures_dir is not None else None
-    if albedo_path is None or not albedo_path.is_file():
+    if textures_dir is None:
+        return mat
+    albedo_path = textures_dir / "grass" / "albedo.png"
+    if not albedo_path.is_file():
         return mat
 
     tex_coord = nt.nodes.new("ShaderNodeTexCoord")

@@ -38,6 +38,7 @@ def test_opacity():
     w1.layer_id = l1_id
     
     w2 = Wall((0,10), (10,10), 6, 96, False, "w2")
+    assert l2_id is not None
     w2.layer_id = l2_id
     
     # Test 1: Focus Mode OFF (Default)

@@ -11,7 +11,7 @@ from .wall_joins import WallJoinSegment, collect_wall_corner_points
 Point = tuple[float, float]
 
 
-class BeamLike(Protocol):
+class BeamGeometryLike(Protocol):
     """Structural protocol for headless beam geometry helpers."""
 
     start: Point
@@ -24,6 +24,11 @@ class BeamLike(Protocol):
     profile: str
     cantilever_start: float
     cantilever_end: float
+
+
+class BeamLike(BeamGeometryLike, Protocol):
+    """Structural protocol for beams including display metadata."""
+
     custom_name: str
 
 
@@ -78,7 +83,7 @@ def beam_axis_frame(start: Point, end: Point) -> tuple[float, Point, Point]:
     return (span, (ux, uy), (-uy, ux))
 
 
-def beam_effective_endpoints(beam: BeamLike) -> tuple[Point, Point]:
+def beam_effective_endpoints(beam: BeamGeometryLike) -> tuple[Point, Point]:
     """Return ``(eff_start, eff_end)`` in inches including cantilevers."""
     span, (ux, uy), _ = beam_axis_frame(beam.start, beam.end)
     if span <= 1e-6:
@@ -93,7 +98,7 @@ def beam_effective_endpoints(beam: BeamLike) -> tuple[Point, Point]:
     )
 
 
-def beam_world_corners(beam: BeamLike) -> list[Point]:
+def beam_world_corners(beam: BeamGeometryLike) -> list[Point]:
     """Return the 4 footprint corners ``(x, y)`` of ``beam`` in inches."""
     eff_start, eff_end = beam_effective_endpoints(beam)
     _, _, (nx, ny) = beam_axis_frame(beam.start, beam.end)
@@ -106,7 +111,7 @@ def beam_world_corners(beam: BeamLike) -> list[Point]:
     ]
 
 
-def point_in_beam(beam: BeamLike, px: float, py: float, tolerance: float = 0.0) -> bool:
+def point_in_beam(beam: BeamGeometryLike, px: float, py: float, tolerance: float = 0.0) -> bool:
     """Return True if ``(px, py)`` in inches lies inside ``beam`` within ``tolerance``."""
     span, (ux, uy), (nx, ny) = beam_axis_frame(beam.start, beam.end)
     tol = float(tolerance)

@@ -182,7 +182,8 @@ class CanvasBeamMixin:
         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
         mx, my = self.device_to_model(x, y, pixels_per_inch)
 
-        if not getattr(self, "drawing_beam", False) or getattr(self, "beam_start", None) is None:
+        start_pt = getattr(self, "beam_start", None)
+        if not getattr(self, "drawing_beam", False) or start_pt is None:
             snapped, snap_lbl = self._snap_beam_point(mx, my)
             self.drawing_beam = True
             self.beam_start = snapped
@@ -192,7 +193,6 @@ class CanvasBeamMixin:
             self.queue_draw()
             return
 
-        start_pt = self.beam_start
         end_pt, _ = self._snap_beam_point(mx, my, ref_start=start_pt)
         span = math.hypot(end_pt[0] - start_pt[0], end_pt[1] - start_pt[1])
         if span < 1.0:

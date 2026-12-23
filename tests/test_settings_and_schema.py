@@ -194,7 +194,13 @@ class _DummyDrawCanvas(CanvasDrawMixin):
         self.rulers_drawn = 0
         self.hints_drawn = 0
 
-    def draw_scene(self, cr: object, zoom_transform: float, pixels_per_inch: float) -> None:
+    def draw_scene(
+        self,
+        cr: object,
+        zoom_transform: float,
+        pixels_per_inch: float,
+        printing: bool = False,
+    ) -> None:
         if getattr(self.config, "SHOW_MEASUREMENT_HINTS", True):
             self.draw_live_measurements(cr, pixels_per_inch)
 

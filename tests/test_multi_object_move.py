@@ -189,6 +189,7 @@ def test_click_without_drag_collapses_multiselection_and_respects_locked():
     c = _make_canvas()
     lid = c.active_layer_id
     locked_lid = c.add_layer("Locked")
+    assert locked_lid is not None
     c.get_layer_by_id(locked_lid).locked = True
 
     c1 = Circle((50.0, 50.0), 20.0, identifier="c1", layer_id=lid)

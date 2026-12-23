@@ -1549,7 +1549,9 @@ class CanvasSelectionMixin:
                     extract_fn = getattr(self, "extract_selection_object", None)
                     extra_selected = any(
                         (
-                            id(ext[1]) if (ext := extract_fn(it)) else id(it.get("object"))
+                            id(ext[1])
+                            if extract_fn is not None and (ext := extract_fn(it))
+                            else id(it.get("object"))
                         ) not in group_member_objs
                         for it in self.selected_items
                     )
@@ -5033,10 +5035,10 @@ class CanvasSelectionMixin:
             label = f"Column: {cname}" if cname else f"Column ({shape}, {w_txt})"
         elif itype == "beam":
             from ..geometry.beams import format_beam_callout
-            label = f"Beam: {format_beam_callout(obj)}"
+            label = f"Beam: {format_beam_callout(obj)}" if obj is not None else "Beam"
         elif itype == "railing":
             from ..geometry.railings import format_railing_callout
-            label = f"Railing: {format_railing_callout(obj)}"
+            label = f"Railing: {format_railing_callout(obj)}" if obj is not None else "Railing"
         elif itype == "stair":
             cname = getattr(obj, "custom_name", "") or ""
             stype = getattr(obj, "stair_type", "straight") or "straight"

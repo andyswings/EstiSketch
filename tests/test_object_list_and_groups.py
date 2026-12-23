@@ -63,6 +63,7 @@ def test_get_all_objects_and_lookup_across_layers():
     layer0 = canvas.active_layer_id
     lvl2_id = canvas.add_level("Level 2")
     layer2 = canvas.add_layer("Upper Walls", level_id=lvl2_id)
+    assert layer2 is not None
 
     w1 = Wall((0, 0), (120, 0), 6.0, 96.0, layer_id=layer0, custom_name="North Wall", comment="Load bearing")
     w2 = Wall((0, 0), (0, 100), 4.5, 96.0, layer_id=layer2)
@@ -123,6 +124,7 @@ def test_move_object_between_layers_and_levels():
     layer0 = canvas.active_layer_id
     lvl2_id = canvas.add_level("Second Floor")
     layer_extra = canvas.add_layer("Electrical", level_id=canvas.active_level_id)
+    assert layer_extra is not None
 
     w = Wall((0, 0), (120, 0), 6.0, 96.0, layer_id=layer0)
     stair = Stair(layer_id=layer0, start_point=(10, 10), start_level_id=canvas.active_level_id)

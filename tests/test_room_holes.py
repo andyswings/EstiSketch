@@ -63,7 +63,10 @@ class TestRoomHoles(unittest.TestCase):
         expected = (240 * 240 - 120 * 36) / 144.0
         self.assertAlmostEqual(room_floor_area_sqft(upper), expected)
         self.assertAlmostEqual(room_ceiling_area_sqft(upper), expected)
-        self.assertAlmostEqual(room_slab_volume_cuft(upper), expected * 0.5)
+        slab_vol = room_slab_volume_cuft(upper)
+        self.assertIsNotNone(slab_vol)
+        assert slab_vol is not None
+        self.assertAlmostEqual(slab_vol, expected * 0.5)
 
     def test_regenerates_when_stair_moves_and_changes(self):
         c = make()
@@ -197,7 +200,10 @@ class TestOverlappingHoles(unittest.TestCase):
         upper = c.rooms[1]
         self.assertAlmostEqual(room_floor_area_sqft(upper), expected)
         self.assertAlmostEqual(room_ceiling_area_sqft(upper), expected)
-        self.assertAlmostEqual(room_slab_volume_cuft(upper), expected * 0.5)
+        slab_vol = room_slab_volume_cuft(upper)
+        self.assertIsNotNone(slab_vol)
+        assert slab_vol is not None
+        self.assertAlmostEqual(slab_vol, expected * 0.5)
 
     def test_overlap_not_refilled_when_rendered(self):
         import cairo

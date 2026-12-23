@@ -17,11 +17,35 @@ from pathlib import Path
 import re
 import shutil
 import struct
+from typing import TypedDict
 import zlib
 
 from .config import get_config_dir
 
 RGBColor = tuple[float, float, float]
+
+
+class MaterialOverrideKwargs(TypedDict, total=False):
+    """Keyword arguments compatible with ``MaterialOverrideIR``."""
+
+    color: RGBColor
+    roughness: float
+    metallic: float
+    style: str
+    pattern_scale: float
+    texture_id: str
+
+
+def _as_float(value: object, default: float) -> float:
+    """Coerce a JSON-loaded numeric value to ``float``, falling back to ``default``."""
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
 
 
 @dataclass(frozen=True)
@@ -380,9 +404,9 @@ def _preset_from_dict(data: dict[str, object], base_dir: Path | None = None) -> 
         category=str(data.get("category") or "Imported"),
         style=str(data.get("style") or "solid"),
         color_rgb=col,
-        roughness=max(0.04, min(1.0, float(data.get("roughness", 0.55) or 0.55))),
-        metallic=max(0.0, min(1.0, float(data.get("metallic", 0.0) or 0.0))),
-        pattern_scale=max(0.05, min(25.0, float(data.get("pattern_scale", 1.0) or 1.0))),
+        roughness=max(0.04, min(1.0, _as_float(data.get("roughness"), 0.55) or 0.55)),
+        metallic=max(0.0, min(1.0, _as_float(data.get("metallic"), 0.0))),
+        pattern_scale=max(0.05, min(25.0, _as_float(data.get("pattern_scale"), 1.0) or 1.0)),
         albedo_texture_path=tex_raw,
         source=str(data.get("source") or "User Import"),
         description=str(data.get("description") or ""),
@@ -810,13 +834,13 @@ def decode_texture_rgba(
 def resolve_material_override(
     override_dict: dict[str, object],
     config_dir: str | Path | None = None,
-) -> tuple[dict[str, object], str | None]:
+) -> tuple[MaterialOverrideKwargs, str | None]:
     """Resolve one per-slot material override dict into ``MaterialOverrideIR`` kwargs + texture path.
 
     Supports referencing a built-in or user-imported ``preset`` ID plus optional explicit tweaks
     (``color``, ``roughness``, ``metallic``, ``style``, ``pattern_scale``, ``texture_id``).
     """
-    resolved: dict[str, object] = {}
+    resolved: MaterialOverrideKwargs = {}
     tex_path: str | None = None
 
     preset_id = str(override_dict.get("preset") or "").strip()
@@ -824,7 +848,11 @@ def resolve_material_override(
         all_mats = get_all_materials(config_dir)
         preset = all_mats.get(preset_id)
         if preset is not None:
-            resolved["color"] = tuple(float(c) for c in preset.color_rgb)
+            resolved["color"] = (
+                float(preset.color_rgb[0]),
+                float(preset.color_rgb[1]),
+                float(preset.color_rgb[2]),
+            )
             resolved["roughness"] = float(preset.roughness)
             resolved["metallic"] = float(preset.metallic)
             resolved["style"] = preset.style
@@ -841,13 +869,15 @@ def resolve_material_override(
             max(0.0, min(1.0, float(raw_col[2]))),
         )
     if override_dict.get("roughness") is not None:
-        resolved["roughness"] = max(0.04, min(1.0, float(override_dict["roughness"])))  # type: ignore[arg-type]
+        resolved["roughness"] = max(0.04, min(1.0, _as_float(override_dict["roughness"], 0.55)))
     if override_dict.get("metallic") is not None:
-        resolved["metallic"] = max(0.0, min(1.0, float(override_dict["metallic"])))  # type: ignore[arg-type]
+        resolved["metallic"] = max(0.0, min(1.0, _as_float(override_dict["metallic"], 0.0)))
     if override_dict.get("style"):
         resolved["style"] = str(override_dict["style"])
     if override_dict.get("pattern_scale") is not None:
-        resolved["pattern_scale"] = max(0.05, min(25.0, float(override_dict["pattern_scale"])))  # type: ignore[arg-type]
+        resolved["pattern_scale"] = max(
+            0.05, min(25.0, _as_float(override_dict["pattern_scale"], 1.0))
+        )
     if override_dict.get("texture_path"):
         cand_tex = str(override_dict["texture_path"]).strip()
         if cand_tex:

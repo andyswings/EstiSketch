@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import glob
 import json
 import math
@@ -32,7 +33,7 @@ HOUSE2 /= "house2_two_story_3bed_2bath_garage_1800sqft.xml"
 class _FakeObj:
     """Duck-typed stand-in for ``bpy.types.Object`` (custom props via ``get``)."""
 
-    def __init__(self, name: str, props: dict[str, object] | None = None, **kw: object) -> None:
+    def __init__(self, name: str, props: Mapping[str, object] | None = None, **kw: object) -> None:
         self.name = name
         self.type = kw.get("type", "MESH")
         self.parent = kw.get("parent")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from collections.abc import Mapping
 from typing import Callable, Sequence
 
 import gi
@@ -240,7 +241,7 @@ def _create_group_widget(
     setters: dict[str, _SettingSetter],
     widgets_by_key: dict[str, Gtk.Widget],
     labels_by_key: dict[str, Gtk.Label],
-    defaults: dict[str, object] | None = None,
+    defaults: Mapping[str, object] | None = None,
     unit_system: str = UNITS_FEET_INCHES,
     unit_refreshers: list[Callable[[str], None]] | None = None,
 ) -> Gtk.Box:

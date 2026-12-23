@@ -13,6 +13,7 @@ import math
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 INCH_TO_M: float = 0.0254
 
@@ -581,7 +582,7 @@ def _coerce_lines(raw_lines: object) -> list[Line2D]:
     return out
 
 
-def parse_estisketch_xml(xml_path: str) -> ParsedProject:
+def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
     """Parse an EstiSketch ``.xml`` project file into pure-Python dataclasses.
 
     Args:

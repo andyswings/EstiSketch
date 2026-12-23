@@ -170,6 +170,7 @@ def test_canvas_default_and_added_levels_layers_use_sh3d_ids():
 
     added_level_id = canvas.add_level("Level 2")
     added_layer_id = canvas.add_layer("Layer 1")
+    assert added_layer_id is not None
     assert is_valid_sh3d_id(added_level_id, "level")
     assert is_valid_sh3d_id(added_layer_id, "layer")
     assert added_level_id in canvas.existing_ids

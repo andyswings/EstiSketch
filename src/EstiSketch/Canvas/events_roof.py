@@ -1451,10 +1451,13 @@ class CanvasRoofEventsMixin:
             all_walls = []
             markings: dict[str, str] = {}
             for edge in roof.edges:
-                wall = self.get_wall_by_identifier(edge.wall_identifier)
+                wid = edge.wall_identifier
+                if not wid:
+                    continue
+                wall = self.get_wall_by_identifier(wid)
                 if wall is not None:
                     all_walls.append(wall)
-                    markings[edge.wall_identifier] = edge.edge_type
+                    markings[wid] = edge.edge_type
             ordered = order_walls_into_loop(all_walls, markings)
             if len(ordered) == n:
                 out_normals = polygon_edge_outward_normals([item["start"] for item in ordered])

@@ -351,7 +351,7 @@ def test_viewport_reset_for_new_project_preserves_roofs_across_multilevel_load()
     if not canvas.roofs:
         canvas.roofs.append(
             Roof(
-                [(0.0, 0.0), (240.0, 0.0), (240.0, 180.0), (0.0, 180.0)],
+                outline_points=[(0.0, 0.0), (240.0, 0.0), (240.0, 180.0), (0.0, 180.0)],
                 layer_id=canvas.active_layer_id,
             )
         )

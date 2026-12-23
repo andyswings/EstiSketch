@@ -7,6 +7,7 @@ from CLI or GUI bug-reporting workflows.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -14,6 +15,7 @@ import os
 from pathlib import Path
 import platform
 import tempfile
+from typing import Any, TypedDict
 from urllib.parse import urlencode
 import zipfile
 
@@ -223,6 +225,26 @@ def _sanitize_settings(config_obj: object | None) -> dict[str, object]:
     return out
 
 
+class _BugReportDiagnosticsBase(TypedDict):
+    """Required top-level fields of the structured bug report diagnostics dict."""
+
+    timestamp_utc: str
+    app: dict[str, Any]
+    system: dict[str, Any]
+    canvas_view: dict[str, Any]
+    levels: list[dict[str, Any]]
+    layers: list[dict[str, Any]]
+    object_counts: dict[str, int]
+    selection: list[dict[str, object]]
+    settings: dict[str, object]
+
+
+class BugReportDiagnostics(_BugReportDiagnosticsBase, total=False):
+    """Structured diagnostics dictionary returned by :func:`collect_diagnostics`."""
+
+    extra_notes: str
+
+
 def collect_diagnostics(
     canvas: object,
     *,
@@ -231,7 +253,7 @@ def collect_diagnostics(
     current_filepath: str = "",
     window_size: tuple[int, int] | None = None,
     extra_notes: str = "",
-) -> dict[str, object]:
+) -> BugReportDiagnostics:
     """Collect structured system, viewport, level, layer, and object diagnostics.
 
     All dimensional values reported for levels follow EstiSketch internal units
@@ -249,7 +271,7 @@ def collect_diagnostics(
     clean_path = str(current_filepath or "").strip()
     file_name = Path(clean_path).name if clean_path else ""
 
-    diagnostics: dict[str, object] = {
+    diagnostics: BugReportDiagnostics = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "app": {
             "version": __version__,
@@ -292,7 +314,7 @@ def collect_diagnostics(
 
 def format_bug_report_markdown(
     report_input: BugReportInput,
-    diagnostics: dict[str, object],
+    diagnostics: Mapping[str, object],
 ) -> str:
     """Format a concise GitHub-ready Markdown summary from bug report data."""
     app_info = diagnostics.get("app") if isinstance(diagnostics.get("app"), dict) else {}
@@ -302,16 +324,14 @@ def format_bug_report_markdown(
         if isinstance(diagnostics.get("canvas_view"), dict)
         else {}
     )
-    levels = diagnostics.get("levels") if isinstance(diagnostics.get("levels"), list) else []
-    layers = diagnostics.get("layers") if isinstance(diagnostics.get("layers"), list) else []
-    counts = (
-        diagnostics.get("object_counts")
-        if isinstance(diagnostics.get("object_counts"), dict)
-        else {}
-    )
-    selection = (
-        diagnostics.get("selection") if isinstance(diagnostics.get("selection"), list) else []
-    )
+    raw_levels = diagnostics.get("levels")
+    levels: list[object] = raw_levels if isinstance(raw_levels, list) else []
+    raw_layers = diagnostics.get("layers")
+    layers: list[object] = raw_layers if isinstance(raw_layers, list) else []
+    raw_counts = diagnostics.get("object_counts")
+    counts: Mapping[str, object] = raw_counts if isinstance(raw_counts, dict) else {}
+    raw_selection = diagnostics.get("selection")
+    selection: list[object] = raw_selection if isinstance(raw_selection, list) else []
 
     title = report_input.title.strip() or "(Untitled Bug Report)"
     description = report_input.description.strip() or "(No description provided.)"
@@ -435,7 +455,7 @@ def format_bug_report_markdown(
 
 def build_github_issue_url(
     report_input: BugReportInput,
-    diagnostics: dict[str, object],
+    diagnostics: Mapping[str, object],
     max_body_chars: int = 3800,
 ) -> str:
     """Build a prefilled GitHub New Issue URL within safe query length limits."""
@@ -462,7 +482,7 @@ def write_bug_report_bundle(
     output_zip_path: str | Path,
     *,
     report_input: BugReportInput,
-    diagnostics: dict[str, object],
+    diagnostics: Mapping[str, object],
     screenshot_png: bytes | None = None,
     canvas: object | None = None,
     window_size: tuple[int, int] = (1024, 900),

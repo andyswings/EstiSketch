@@ -40,7 +40,7 @@ class MockCanvas(CanvasSelectionMixin):
         self.circles = []
         self.arcs = []
         self.selected_items = []
-        self._last_mouse_pos = (0, 0)
+        self._last_mouse_pos: tuple[float, float] = (0.0, 0.0)
         
     def model_to_device(self, x, y, ppi):
         return (x * self.zoom * ppi + self.offset_x, 
@@ -75,6 +75,7 @@ class MockCanvas(CanvasSelectionMixin):
             if y > min(p1y, p2y):
                 if y <= max(p1y, p2y):
                     if x <= max(p1x, p2x):
+                        xinters = p1x
                         if p1y != p2y:
                             xinters = (y - p1y) * (p2x - p1x) / (p2y - p1y) + p1x
                         if p1x == p2x or x <= xinters:
