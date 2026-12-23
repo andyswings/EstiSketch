@@ -637,6 +637,13 @@ def test_settings_secret_group_action_and_mcp_ai_setup_hook() -> None:
             isinstance(e, Gtk.Entry) and e.get_text() == "secret123" and not e.get_visibility()
             for e in entries
         )
+        cfg.TEST_AI_API_KEY = "rotated456"
+        assert callable(getattr(dlg, "refresh_from_config", None))
+        dlg.refresh_from_config()  # type: ignore[attr-defined]
+        assert any(
+            isinstance(e, Gtk.Entry) and e.get_text() == "rotated456"
+            for e in _find_widgets(dlg, Gtk.Entry)
+        )
         btns = _find_widgets(dlg, Gtk.Button)
         action_btn = next(
             b for b in btns if isinstance(b, Gtk.Button) and b.get_label() == "Open Wizard"

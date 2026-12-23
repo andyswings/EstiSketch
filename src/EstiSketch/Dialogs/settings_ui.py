@@ -620,6 +620,15 @@ def create_settings_dialog(
         lambda _d, response: _apply_changes() if response == Gtk.ResponseType.OK else None,
     )
 
+    def _refresh_from_config() -> None:
+        for field in all_fields:
+            setter = setters.get(field.key)
+            if setter is not None:
+                setter(getattr(config_constants, field.key, defaults.get(field.key)))
+        _sync_dependencies()
+
+    dialog.refresh_from_config = _refresh_from_config  # type: ignore[attr-defined]
+
     if initial_page_id and initial_page_id in page_containers:
         stack.set_visible_child_name(initial_page_id)
 
