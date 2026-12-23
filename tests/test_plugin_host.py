@@ -572,3 +572,94 @@ def test_plugin_context_camera_bookmark_provider_and_hud() -> None:
 
     allowed[0] = False
     assert vp.save_current_camera_bookmark("Blocked", check_access=True) is None
+
+
+def test_settings_secret_group_action_and_mcp_ai_setup_hook() -> None:
+    """Verify secret SettingField, SettingGroup action button, and McpProviderSpec AI hook."""
+    from EstiSketch.Dialogs.mcp_dialog import show_mcp_dialog
+    from EstiSketch.Dialogs.settings_ui import create_settings_dialog
+    from EstiSketch.plugins.api import McpProviderSpec, PluginContext
+    from EstiSketch.settings_schema import SettingField, SettingGroup
+
+    triggered: list[str] = []
+    group = SettingGroup(
+        title="Local AI",
+        description="Configure local or BYOK OpenAI-compatible models.",
+        fields=(
+            SettingField(
+                key="TEST_AI_API_KEY",
+                label="API Key",
+                kind="string",
+                is_secret=True,
+            ),
+        ),
+        action_label="Open Wizard",
+        action_callback=lambda: triggered.append("settings"),
+    )
+    assert group.fields[0].is_secret is True
+    assert group.action_label == "Open Wizard"
+
+    ctx = PluginContext()
+    ctx.register_mcp_provider(
+        McpProviderSpec(
+            provider_id="test.ai",
+            register_mcp=lambda _s, _sess: None,
+            on_open_ai_setup=lambda: triggered.append("mcp"),
+            priority=50,
+        )
+    )
+    assert callable(ctx.mcp_providers[0].on_open_ai_setup)
+
+    _require_gtk_display()
+    from gi.repository import Gtk
+
+    def _find_widgets(root: Gtk.Widget, cls: type) -> list[Gtk.Widget]:
+        found: list[Gtk.Widget] = []
+        if isinstance(root, cls):
+            found.append(root)
+        child = root.get_first_child()
+        while child is not None:
+            found.extend(_find_widgets(child, cls))
+            child = child.get_next_sibling()
+        return found
+
+    cfg = SimpleNamespace(**config.DEFAULT_SETTINGS, TEST_AI_API_KEY="secret123")
+    canvas = CanvasArea(cfg)
+    dlg = create_settings_dialog(
+        None,
+        cfg,
+        canvas,
+        extra_groups=[("ai_local_models", group)],
+    )
+    try:
+        entries = _find_widgets(dlg, Gtk.Entry)
+        assert any(
+            isinstance(e, Gtk.Entry) and e.get_text() == "secret123" and not e.get_visibility()
+            for e in entries
+        )
+        btns = _find_widgets(dlg, Gtk.Button)
+        action_btn = next(
+            b for b in btns if isinstance(b, Gtk.Button) and b.get_label() == "Open Wizard"
+        )
+        action_btn.emit("clicked")
+        assert "settings" in triggered
+    finally:
+        dlg.destroy()
+
+    fake_app = SimpleNamespace(
+        config=cfg,
+        plugin_context=ctx,
+        _mcp_http_server=None,
+        _mcp_dialog=None,
+        current_filepath=None,
+    )
+    mcp_win = show_mcp_dialog(None, fake_app)
+    try:
+        btns = _find_widgets(mcp_win, Gtk.Button)
+        wizard_btn = next(
+            b for b in btns if isinstance(b, Gtk.Button) and b.get_label() == "Setup Local AI Wizard..."
+        )
+        wizard_btn.emit("clicked")
+        assert "mcp" in triggered
+    finally:
+        mcp_win.close()

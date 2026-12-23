@@ -8,7 +8,7 @@ free of GTK/Cairo imports so it can be unit-tested headlessly.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterator, Literal
+from typing import Callable, Iterator, Literal
 
 from .measurement_utils import (
     UNITS_CENTIMETERS,
@@ -39,6 +39,7 @@ class SettingField:
     depends_on: str | None = None
     placeholder: str = ""
     is_length: bool = False
+    is_secret: bool = False
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,8 @@ class SettingGroup:
     title: str
     description: str = ""
     fields: tuple[SettingField, ...] = ()
+    action_label: str = ""
+    action_callback: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)

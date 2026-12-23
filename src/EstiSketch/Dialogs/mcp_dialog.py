@@ -166,6 +166,26 @@ def show_mcp_dialog(parent: Gtk.Window | None, app: object) -> Gtk.Window:
 
     btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     btn_row.set_halign(Gtk.Align.END)
+
+    plugin_ctx = getattr(app, "plugin_context", None)
+    mcp_providers = sorted(
+        list(getattr(plugin_ctx, "mcp_providers", []) or []),
+        key=lambda spec: getattr(spec, "priority", 0),
+        reverse=True,
+    )
+    ai_setup_cb = next(
+        (
+            cb
+            for spec in mcp_providers
+            if callable(cb := getattr(spec, "on_open_ai_setup", None))
+        ),
+        None,
+    )
+    if callable(ai_setup_cb):
+        ai_setup_btn = Gtk.Button(label="Setup Local AI Wizard...")
+        ai_setup_btn.connect("clicked", lambda *_a, cb=ai_setup_cb: cb())
+        btn_row.append(ai_setup_btn)
+
     copy_btn = Gtk.Button(label="Copy Config")
     copy_btn.connect("clicked", _on_copy)
     apply_btn = Gtk.Button(label="Apply")

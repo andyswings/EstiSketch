@@ -169,6 +169,7 @@ class McpProviderSpec:
 
     provider_id: str
     register_mcp: Callable[[object, object], None]
+    on_open_ai_setup: Callable[[], None] | None = None
     priority: int = 0
 
 
