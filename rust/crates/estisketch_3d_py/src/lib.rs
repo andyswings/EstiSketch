@@ -335,6 +335,24 @@ impl PyRenderJob {
         Ok(PyBytes::new(py, &rgba))
     }
 
+    #[pyo3(signature = (clear_dirty = true))]
+    fn copy_hdr_and_aov_f32_bytes<'py>(
+        &self,
+        py: Python<'py>,
+        clear_dirty: bool,
+    ) -> (
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+    ) {
+        let (hdr, alb, nrm) = self.inner.copy_hdr_and_aov_f32_bytes(clear_dirty);
+        (
+            PyBytes::new(py, &hdr),
+            PyBytes::new(py, &alb),
+            PyBytes::new(py, &nrm),
+        )
+    }
+
     fn cancel(&self) {
         self.inner.cancel();
     }

@@ -180,7 +180,7 @@ pub(crate) fn build_render_thread_pool(thread_count: usize) -> Result<rayon::Thr
         .map_err(|e| format!("Failed to build ray-trace thread pool: {e}"))
 }
 
-/// Completed or cancelled render framebuffer in linear HDR and sRGB RGBA8.
+/// Completed or cancelled render framebuffer in linear HDR, AOVs, and sRGB RGBA8.
 #[derive(Clone, Debug)]
 pub struct RenderOutput {
     /// Image width in **pixels**.
@@ -193,6 +193,10 @@ pub struct RenderOutput {
     pub effective_threads: usize,
     /// Linear-light RGB framebuffer (`width * height` entries, top-to-bottom).
     pub hdr_rgb: Vec<[f32; 3]>,
+    /// Auxiliary first-hit linear diffuse albedo buffer (`[0, 0, 0]` on sky pixels).
+    pub aov_albedo: Vec<[f32; 3]>,
+    /// Auxiliary first-hit unit world-space normal buffer (`[0, 0, 0]` on sky pixels).
+    pub aov_normal: Vec<[f32; 3]>,
     /// Tone-mapped sRGB RGBA8 bytes (`width * height * 4` bytes, top-to-bottom).
     pub rgba8: Vec<u8>,
     /// Wall-clock render duration in **milliseconds**.
@@ -327,6 +331,17 @@ fn power_heuristic(pdf_a: f32, pdf_b: f32) -> f32 {
     }
 }
 
+/// Radiance and first-hit auxiliary AOVs returned by [`trace_path_with_aov`].
+#[derive(Copy, Clone, Debug, Default)]
+pub struct PathSample {
+    /// Linear HDR path radiance contribution.
+    pub radiance: Vec3,
+    /// First non-glass hit diffuse linear albedo (`Vec3::ZERO` on sky miss).
+    pub albedo: Vec3,
+    /// First non-glass hit unit world-space shading normal (`Vec3::ZERO` on sky miss).
+    pub normal: Vec3,
+}
+
 /// Evaluate one full multi-bounce global-illumination path with Cook-Torrance BSDF importance
 /// sampling, Russian roulette, emissive NEE, and MIS-weighted window portal NEE.
 pub fn trace_path(
@@ -336,9 +351,23 @@ pub fn trace_path(
     primary_ray: &Ray,
     rng: &mut Rng,
 ) -> Vec3 {
+    trace_path_with_aov(scene, sky, config, primary_ray, rng).radiance
+}
+
+/// Evaluate one path and record first non-glass hit diffuse Albedo and World Normal AOVs.
+pub fn trace_path_with_aov(
+    scene: &RtScene,
+    sky: &PreethamSky,
+    config: &RenderConfig,
+    primary_ray: &Ray,
+    rng: &mut Rng,
+) -> PathSample {
     let mut ray = *primary_ray;
     let mut throughput = Vec3::ONE;
     let mut accum = Vec3::ZERO;
+    let mut aov_albedo = Vec3::ZERO;
+    let mut aov_normal = Vec3::ZERO;
+    let mut recorded_aov = false;
     let mut bounce = 0u32;
     let mut glass_depth = 0u32;
     let mut last_bsdf_pdf = 0.0f32;
@@ -562,6 +591,11 @@ pub fn trace_path(
         };
 
         // Emissive surface self-contribution (skip diffuse indirect double-counting when NEE is active)
+        if !recorded_aov {
+            aov_albedo = albedo.clamp(Vec3::ZERO, Vec3::ONE);
+            aov_normal = shading_n.normalize_or_zero();
+            recorded_aov = true;
+        }
         if let Some(emit) = self_emission {
             accum += throughput * emit;
         }
@@ -742,7 +776,11 @@ pub fn trace_path(
         bounce += 1;
     }
 
-    clamp_firefly(accum, config.firefly_clamp)
+    PathSample {
+        radiance: clamp_firefly(accum, config.firefly_clamp),
+        albedo: aov_albedo,
+        normal: aov_normal,
+    }
 }
 
 /// Evaluate one camera ray (delegates to [`trace_path`]).
@@ -843,7 +881,15 @@ pub fn render_image_cancellable(
         ty += ts;
     }
 
-    type TileBuffer = (u32, u32, u32, u32, Vec<[f32; 3]>);
+    type TileBuffer = (
+        u32,
+        u32,
+        u32,
+        u32,
+        Vec<[f32; 3]>,
+        Vec<[f32; 3]>,
+        Vec<[f32; 3]>,
+    );
     let inv_samples = 1.0 / (config.samples as f32);
     let effective_threads = resolve_render_thread_count(config.max_threads, detected_cpu_threads());
     let pool = build_render_thread_pool(effective_threads)?;
@@ -854,7 +900,10 @@ pub fn render_image_cancellable(
                 if cancel.load(Ordering::Relaxed) {
                     return None;
                 }
-                let mut tile_buf = vec![[0.0f32; 3]; (tw as usize) * (th as usize)];
+                let tile_len = (tw as usize) * (th as usize);
+                let mut tile_buf = vec![[0.0f32; 3]; tile_len];
+                let mut tile_alb = vec![[0.0f32; 3]; tile_len];
+                let mut tile_nrm = vec![[0.0f32; 3]; tile_len];
                 for dy in 0..th {
                     if cancel.load(Ordering::Relaxed) {
                         return None;
@@ -863,6 +912,8 @@ pub fn render_image_cancellable(
                     for dx in 0..tw {
                         let px = tx + dx;
                         let mut sum = Vec3::ZERO;
+                        let mut sum_alb = Vec3::ZERO;
+                        let mut sum_nrm = Vec3::ZERO;
                         for s in 0..config.samples {
                             let mut rng = Rng::for_pixel(px, py, s, config.seed);
                             let (ju, jv) = if config.samples == 1 {
@@ -871,21 +922,36 @@ pub fn render_image_cancellable(
                                 (rng.next_f32(), rng.next_f32())
                             };
                             let ray = rt_cam.generate_ray(px, py, ju, jv);
-                            sum += shade_primary_ray(scene, &sky, config, &ray, &mut rng);
+                            let sample = trace_path_with_aov(scene, &sky, config, &ray, &mut rng);
+                            sum += sample.radiance;
+                            sum_alb += sample.albedo;
+                            sum_nrm += sample.normal;
                         }
                         let avg = sum * inv_samples;
-                        tile_buf[(dy as usize) * (tw as usize) + (dx as usize)] = avg.to_array();
+                        let avg_alb = (sum_alb * inv_samples).clamp(Vec3::ZERO, Vec3::ONE);
+                        let raw_n = sum_nrm * inv_samples;
+                        let avg_n = if raw_n.length_squared() > 1e-6 {
+                            raw_n.normalize()
+                        } else {
+                            Vec3::ZERO
+                        };
+                        let idx = (dy as usize) * (tw as usize) + (dx as usize);
+                        tile_buf[idx] = avg.to_array();
+                        tile_alb[idx] = avg_alb.to_array();
+                        tile_nrm[idx] = avg_n.to_array();
                     }
                 }
-                Some((tx, ty, tw, th, tile_buf))
+                Some((tx, ty, tw, th, tile_buf, tile_alb, tile_nrm))
             })
             .collect()
     });
 
     let mut hdr_rgb = vec![[0.0f32; 3]; pixel_count];
+    let mut aov_albedo = vec![[0.0f32; 3]; pixel_count];
+    let mut aov_normal = vec![[0.0f32; 3]; pixel_count];
     let mut cancelled = cancel.load(Ordering::Relaxed);
     for entry in tile_outputs {
-        let Some((tx, ty, tw, th, tile_buf)) = entry else {
+        let Some((tx, ty, tw, th, tile_buf, tile_alb, tile_nrm)) = entry else {
             cancelled = true;
             continue;
         };
@@ -894,6 +960,10 @@ pub fn render_image_cancellable(
             let dst_row = ((ty + dy) as usize) * (config.width as usize) + (tx as usize);
             hdr_rgb[dst_row..dst_row + (tw as usize)]
                 .copy_from_slice(&tile_buf[src_row..src_row + (tw as usize)]);
+            aov_albedo[dst_row..dst_row + (tw as usize)]
+                .copy_from_slice(&tile_alb[src_row..src_row + (tw as usize)]);
+            aov_normal[dst_row..dst_row + (tw as usize)]
+                .copy_from_slice(&tile_nrm[src_row..src_row + (tw as usize)]);
         }
     }
 
@@ -906,6 +976,8 @@ pub fn render_image_cancellable(
         samples: config.samples,
         effective_threads,
         hdr_rgb,
+        aov_albedo,
+        aov_normal,
         rgba8,
         elapsed_ms,
         cancelled,
@@ -1685,5 +1757,52 @@ mod tests {
         assert_eq!(resolve_render_thread_count(Some(4), 8), 4);
         assert_eq!(resolve_render_thread_count(Some(64), 8), 8);
         assert!(detected_cpu_threads() >= 1);
+    }
+
+    #[test]
+    fn render_image_emits_finite_albedo_and_normal_aovs() {
+        let scene = make_floor_part(wall_finish_material("Brick", None));
+        let mut mesh = estisketch_3d_core::BuiltSceneMesh {
+            parts: vec![scene],
+            ..estisketch_3d_core::BuiltSceneMesh::default()
+        };
+        mesh.recompute_bounds();
+        let rt_scene = RtScene::new(
+            mesh,
+            TextureLibrary::new(),
+            estisketch_3d_core::PickFilter::default(),
+        );
+        let mut cam = Camera3D::default();
+        cam.set_preset(
+            estisketch_3d_core::CameraPreset::Front,
+            [-2.0, -2.0, 0.0],
+            [2.0, 2.0, 1.0],
+        );
+        let cfg = RenderConfig {
+            width: 32,
+            height: 24,
+            samples: 2,
+            ground_plane: false,
+            ..RenderConfig::default()
+        };
+        let out = render_image(&rt_scene, &cam, &cfg).unwrap();
+        assert_eq!(out.aov_albedo.len(), 32 * 24);
+        assert_eq!(out.aov_normal.len(), 32 * 24);
+        let mut hit_count = 0usize;
+        let mut sky_count = 0usize;
+        for (a, n) in out.aov_albedo.iter().zip(out.aov_normal.iter()) {
+            assert!(a.iter().all(|v| v.is_finite() && *v >= 0.0 && *v <= 1.0));
+            assert!(n.iter().all(|v| v.is_finite()));
+            let nlen = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if nlen > 0.5 {
+                assert!((nlen - 1.0).abs() < 1e-3);
+                hit_count += 1;
+            } else {
+                assert_eq!(*n, [0.0, 0.0, 0.0]);
+                sky_count += 1;
+            }
+        }
+        assert!(hit_count > 0);
+        assert!(sky_count > 0);
     }
 }

@@ -325,3 +325,13 @@ def test_camera_state_serialization_and_per_render_override() -> None:
     done = native_3d.parse_render_progress(job.wait_json())
     assert done.is_done is True
     assert session.get_camera_state_json() == iso_json
+
+    hdr_b, alb_b, nrm_b = job.copy_hdr_and_aov_f32_bytes(clear_dirty=True)
+    expected_len = w * h * 12
+    assert len(hdr_b) == expected_len
+    assert len(alb_b) == expected_len
+    assert len(nrm_b) == expected_len
+    import struct
+
+    normals = list(struct.iter_unpack("<fff", nrm_b))
+    assert any((nx * nx + ny * ny + nz * nz) > 0.5 for nx, ny, nz in normals)

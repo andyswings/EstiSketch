@@ -27,7 +27,8 @@ pub use camera::RtCamera;
 pub use integrator::{
     default_gentle_thread_count, detected_cpu_threads, encode_rgba8_preview, render_image,
     render_image_cancellable, resolve_render_thread_count, shade_primary_ray, trace_path,
-    trace_shadow_transmittance, RenderConfig, RenderOutput, RtScene,
+    trace_path_with_aov, trace_shadow_transmittance, PathSample, RenderConfig, RenderOutput,
+    RtScene,
 };
 pub use job::{RenderJob, RenderProgress};
 pub use lights::{EmissiveLightSet, EmissiveTriangle, LightSample};

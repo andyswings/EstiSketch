@@ -203,6 +203,13 @@ class PyRenderJobProtocol(Protocol):
         """Copy tone-mapped sRGB RGBA8 pixels from the current accumulation buffer."""
         ...
 
+    def copy_hdr_and_aov_f32_bytes(
+        self,
+        clear_dirty: bool = True,
+    ) -> tuple[bytes, bytes, bytes]:
+        """Copy normalized linear HDR, Albedo AOV, and World Normal AOV (`f32` LE bytes)."""
+        ...
+
     def cancel(self) -> None:
         """Request cooperative cancellation across tile workers."""
         ...

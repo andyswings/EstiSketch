@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::camera::RtCamera;
 use crate::integrator::{
-    build_render_thread_pool, detected_cpu_threads, resolve_render_thread_count, trace_path,
-    RenderConfig, RtScene,
+    build_render_thread_pool, detected_cpu_threads, resolve_render_thread_count,
+    trace_path_with_aov, RenderConfig, RtScene,
 };
 use crate::rng::Rng;
 use crate::sky::PreethamSky;
@@ -59,6 +59,8 @@ pub struct RenderProgress {
 
 struct SharedRenderState {
     accum_hdr: Vec<[f32; 3]>,
+    accum_albedo: Vec<[f32; 3]>,
+    accum_normal: Vec<[f32; 3]>,
     sample_counts: Vec<u32>,
     completed_samples: u32,
     completed_tiles: usize,
@@ -143,6 +145,8 @@ impl RenderJob {
         let cancel = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(Mutex::new(SharedRenderState {
             accum_hdr: vec![[0.0f32; 3]; pixel_count],
+            accum_albedo: vec![[0.0f32; 3]; pixel_count],
+            accum_normal: vec![[0.0f32; 3]; pixel_count],
             sample_counts: vec![0u32; pixel_count],
             completed_samples: 0,
             completed_tiles: 0,
@@ -175,7 +179,10 @@ impl RenderJob {
                             if worker_cancel.load(Ordering::Relaxed) {
                                 return;
                             }
-                            let mut tile_sums = vec![[0.0f32; 3]; (tw as usize) * (th as usize)];
+                            let tile_len = (tw as usize) * (th as usize);
+                            let mut tile_sums = vec![[0.0f32; 3]; tile_len];
+                            let mut tile_albedo = vec![[0.0f32; 3]; tile_len];
+                            let mut tile_normal = vec![[0.0f32; 3]; tile_len];
                             for dy in 0..th {
                                 if worker_cancel.load(Ordering::Relaxed) {
                                     return;
@@ -184,6 +191,8 @@ impl RenderJob {
                                 for dx in 0..tw {
                                     let px = tx + dx;
                                     let mut sum = Vec3::ZERO;
+                                    let mut sum_alb = Vec3::ZERO;
+                                    let mut sum_nrm = Vec3::ZERO;
                                     for s in 0..batch_count {
                                         let sample_idx = start_sample + s;
                                         let mut rng =
@@ -194,10 +203,17 @@ impl RenderJob {
                                             (rng.next_f32(), rng.next_f32())
                                         };
                                         let ray = rt_cam.generate_ray(px, py, ju, jv);
-                                        sum += trace_path(&scene, &sky, &config, &ray, &mut rng);
+                                        let sample = trace_path_with_aov(
+                                            &scene, &sky, &config, &ray, &mut rng,
+                                        );
+                                        sum += sample.radiance;
+                                        sum_alb += sample.albedo;
+                                        sum_nrm += sample.normal;
                                     }
-                                    tile_sums[(dy as usize) * (tw as usize) + (dx as usize)] =
-                                        sum.to_array();
+                                    let idx = (dy as usize) * (tw as usize) + (dx as usize);
+                                    tile_sums[idx] = sum.to_array();
+                                    tile_albedo[idx] = sum_alb.to_array();
+                                    tile_normal[idx] = sum_nrm.to_array();
                                 }
                             }
 
@@ -211,10 +227,19 @@ impl RenderJob {
                                     ((ty + dy) as usize) * (width as usize) + (tx as usize);
                                 for dx in 0..(tw as usize) {
                                     let dst = dst_row + dx;
-                                    let src = tile_sums[src_row + dx];
+                                    let src_i = src_row + dx;
+                                    let src = tile_sums[src_i];
+                                    let src_a = tile_albedo[src_i];
+                                    let src_n = tile_normal[src_i];
                                     st.accum_hdr[dst][0] += src[0];
                                     st.accum_hdr[dst][1] += src[1];
                                     st.accum_hdr[dst][2] += src[2];
+                                    st.accum_albedo[dst][0] += src_a[0];
+                                    st.accum_albedo[dst][1] += src_a[1];
+                                    st.accum_albedo[dst][2] += src_a[2];
+                                    st.accum_normal[dst][0] += src_n[0];
+                                    st.accum_normal[dst][1] += src_n[1];
+                                    st.accum_normal[dst][2] += src_n[2];
                                     st.sample_counts[dst] += batch_count;
                                 }
                             }
@@ -329,6 +354,60 @@ impl RenderJob {
                 .collect()
         };
         encode_rgba8(&normalized, tone_mapper, exposure_ev)
+    }
+
+    /// Snapshot normalized linear HDR RGB, first-hit Albedo AOV, and unit World Normal AOV
+    /// buffers packed as little-endian `f32` triplets (`width * height * 12` bytes each).
+    pub fn copy_hdr_and_aov_f32_bytes(&self, clear_dirty: bool) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let st = lock_unpoisoned(&self.shared);
+        let pixel_count = st.sample_counts.len();
+        let mut hdr_bytes = Vec::with_capacity(pixel_count * 12);
+        let mut alb_bytes = Vec::with_capacity(pixel_count * 12);
+        let mut nrm_bytes = Vec::with_capacity(pixel_count * 12);
+        for i in 0..pixel_count {
+            let cnt = st.sample_counts[i];
+            if cnt == 0 {
+                for _ in 0..3 {
+                    hdr_bytes.extend_from_slice(&0.0_f32.to_le_bytes());
+                    alb_bytes.extend_from_slice(&0.0_f32.to_le_bytes());
+                    nrm_bytes.extend_from_slice(&0.0_f32.to_le_bytes());
+                }
+                continue;
+            }
+            let inv = 1.0 / (cnt as f32);
+            let h = st.accum_hdr[i];
+            let a = st.accum_albedo[i];
+            let n_raw = Vec3::from_array(st.accum_normal[i]) * inv;
+            let n = if n_raw.length_squared() > 1e-6 {
+                n_raw.normalize()
+            } else {
+                Vec3::ZERO
+            };
+            for v in [h[0] * inv, h[1] * inv, h[2] * inv] {
+                hdr_bytes.extend_from_slice(
+                    &(if v.is_finite() { v.max(0.0) } else { 0.0 }).to_le_bytes(),
+                );
+            }
+            for v in [a[0] * inv, a[1] * inv, a[2] * inv] {
+                alb_bytes.extend_from_slice(
+                    &(if v.is_finite() {
+                        v.clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    })
+                    .to_le_bytes(),
+                );
+            }
+            for v in n.to_array() {
+                nrm_bytes.extend_from_slice(&(if v.is_finite() { v } else { 0.0 }).to_le_bytes());
+            }
+        }
+        drop(st);
+        if clear_dirty {
+            let mut st = lock_unpoisoned(&self.shared);
+            st.dirty = false;
+        }
+        (hdr_bytes, alb_bytes, nrm_bytes)
     }
 
     /// Request cooperative cancellation between tiles and scanlines.
