@@ -97,6 +97,7 @@ class Viewport3DWidget(Gtk.Overlay):
         on_render_image: Callable[[], None] | None = None,
         framing_provider: object | None = None,
         lighting_provider: object | None = None,
+        camera_bookmark_provider: object | None = None,
     ) -> None:
         """Initialize the 3D overlay widget bound to an EstiSketch 2D ``canvas``.
 
@@ -107,6 +108,7 @@ class Viewport3DWidget(Gtk.Overlay):
             on_render_image: Optional callback invoked when the user clicks ``Render``.
             framing_provider: Optional ``FramingViewProviderSpec`` enabling 3D framing mode.
             lighting_provider: Optional ``LightingProviderSpec`` providing sun/lighting presets.
+            camera_bookmark_provider: Optional ``CameraBookmarkProviderSpec`` for saved views.
         """
         super().__init__()
         self._canvas = canvas
@@ -124,6 +126,9 @@ class Viewport3DWidget(Gtk.Overlay):
         self._lighting_exposure_ev: float = 0.0
         self._lighting_tone_mapper: str = "aces"
         self._on_lighting_changed: Callable[[dict[str, object]], None] | None = None
+        self._camera_bookmark_provider: object | None = camera_bookmark_provider
+        self._camera_bookmarks: list[dict[str, object]] = []
+        self._on_bookmarks_changed: Callable[[], None] | None = None
         self._framing_enabled: bool = False
         self._framing_member_meta: dict[str, dict[str, str]] = {}
         self._framing_scene_needs_reload: bool = False
@@ -633,6 +638,51 @@ class Viewport3DWidget(Gtk.Overlay):
             "clicked", lambda b: (self._close_hud_panel(), self._on_fit_clicked(b))[1]
         )
         box.append(fit_btn)
+
+        self._saved_views_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self._saved_views_box.append(Gtk.Separator.new(Gtk.Orientation.HORIZONTAL))
+
+        self._saved_views_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(["Jump to Saved View..."])
+        )
+        self._saved_views_combo.set_hexpand(True)
+        self._saved_views_combo.set_tooltip_text("Restore a saved project camera bookmark")
+        self._saved_views_combo.connect("notify::selected", self._on_saved_view_selected)
+        self._saved_views_box.append(self._labeled_row("Saved Views:", self._saved_views_combo))
+
+        save_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._save_view_entry = Gtk.Entry()
+        self._save_view_entry.set_placeholder_text("View name...")
+        self._save_view_entry.set_hexpand(True)
+        self._save_view_entry.connect("activate", lambda _e: self._on_save_bookmark_clicked())
+        save_row.append(self._save_view_entry)
+
+        self._save_view_btn = Gtk.Button(label="+ Save")
+        self._save_view_btn.set_tooltip_text("Save current camera view to this project (.esk)")
+        self._save_view_btn.connect("clicked", lambda _b: self._on_save_bookmark_clicked())
+        save_row.append(self._save_view_btn)
+
+        self._delete_view_btn = Gtk.Button(label="Delete")
+        self._delete_view_btn.set_sensitive(False)
+        self._delete_view_btn.set_tooltip_text("Delete the selected saved camera bookmark")
+        self._delete_view_btn.connect("clicked", lambda _b: self._on_delete_bookmark_clicked())
+        save_row.append(self._delete_view_btn)
+        self._saved_views_box.append(save_row)
+
+        self._render_all_views_btn = Gtk.Button(label="Render All Saved Views...")
+        self._render_all_views_btn.add_css_class("flat")
+        self._render_all_views_btn.set_sensitive(False)
+        self._render_all_views_btn.set_tooltip_text(
+            "Batch render all saved proposal camera views in Render Studio"
+        )
+        self._render_all_views_btn.connect(
+            "clicked", lambda _b: self._on_render_all_bookmarks_clicked()
+        )
+        self._saved_views_box.append(self._render_all_views_btn)
+
+        self._saved_views_box.set_visible(self._camera_bookmark_provider is not None)
+        box.append(self._saved_views_box)
+        self.refresh_camera_bookmarks()
         return box
 
     def _build_floors_panel(self) -> Gtk.Box:
@@ -1404,6 +1454,7 @@ class Viewport3DWidget(Gtk.Overlay):
         if self._session is not None:
             self._session.set_dollhouse_level(None)
             self._session.set_auto_hide_roofs(True)
+        self.refresh_camera_bookmarks()
         self.mark_dirty()
 
     def mark_dirty(self) -> None:
@@ -1438,6 +1489,7 @@ class Viewport3DWidget(Gtk.Overlay):
         self._dirty = False
         self._refresh_hud_lists(base_ir)
         self._update_compass_sun_label()
+        self.refresh_camera_bookmarks()
         if self._framing_provider is not None:
             self._sync_framing_type_dropdown()
 
@@ -2233,6 +2285,264 @@ class Viewport3DWidget(Gtk.Overlay):
                 combo.set_selected(prev_idx)
             finally:
                 self._updating_dropdowns = False
+
+    def set_camera_bookmark_provider(self, provider: object | None) -> None:
+        """Attach or detach the plugin-supplied saved camera bookmark provider."""
+        self._camera_bookmark_provider = provider
+        if hasattr(self, "_saved_views_box"):
+            self._saved_views_box.set_visible(provider is not None)
+        self.refresh_camera_bookmarks()
+
+    def set_on_bookmarks_changed(self, callback: Callable[[], None] | None) -> None:
+        """Register a listener invoked when saved camera bookmarks change."""
+        self._on_bookmarks_changed = callback
+
+    def _notify_bookmarks_changed(self) -> None:
+        cb = self._on_bookmarks_changed
+        if callable(cb):
+            cb()
+
+    def refresh_camera_bookmarks(self) -> None:
+        """Reload saved camera bookmarks from the active provider into the Camera HUD."""
+        provider = self._camera_bookmark_provider
+        if provider is None:
+            self._camera_bookmarks = []
+        else:
+            list_fn = getattr(provider, "list_views", None)
+            raw = list_fn(self._canvas) if callable(list_fn) else []
+            self._camera_bookmarks = [
+                dict(item) for item in (raw or ()) if isinstance(item, dict)
+            ]
+
+        if not hasattr(self, "_saved_views_combo"):
+            return
+        labels = ["Jump to Saved View..."] + [
+            str(bm.get("name") or "Saved View") for bm in self._camera_bookmarks
+        ]
+        prev_idx = int(self._saved_views_combo.get_selected())
+        self._updating_dropdowns = True
+        try:
+            self._saved_views_combo.set_model(Gtk.StringList.new(labels))
+            if 1 <= prev_idx <= len(self._camera_bookmarks):
+                self._saved_views_combo.set_selected(prev_idx)
+            else:
+                self._saved_views_combo.set_selected(0)
+        finally:
+            self._updating_dropdowns = False
+        has_views = bool(self._camera_bookmarks)
+        if hasattr(self, "_delete_view_btn"):
+            self._delete_view_btn.set_sensitive(
+                has_views and int(self._saved_views_combo.get_selected()) > 0
+            )
+        if hasattr(self, "_render_all_views_btn"):
+            batch_cb = (
+                getattr(provider, "on_render_all_views", None)
+                if provider is not None
+                else None
+            )
+            self._render_all_views_btn.set_sensitive(has_views and callable(batch_cb))
+
+    def capture_camera_bookmark_payload(self) -> dict[str, object]:
+        """Snapshot the active 3D camera, lighting, and dollhouse state for bookmarking."""
+        import json
+
+        session = self.prepare_native_session()
+        get_cam = getattr(session, "get_camera_state_json", None)
+        if callable(get_cam):
+            cam_json = str(get_cam())
+        else:
+            cam_json = json.dumps({"mode": "orbit"})
+        l_idx = int(self._level_combo.get_selected())
+        level_id = (
+            self._level_ids[l_idx]
+            if 0 <= l_idx < len(self._level_ids)
+            else ""
+        )
+        lighting = self.get_lighting_state()
+        return {
+            "camera_state_json": cam_json,
+            "lighting_preset_id": lighting.get("lighting_preset_id", ""),
+            "time_of_day": lighting.get("time_of_day"),
+            "sun_azimuth_deg": lighting.get("sun_azimuth_deg"),
+            "sun_elevation_deg": lighting.get("sun_elevation_deg"),
+            "sky_turbidity": lighting.get("sky_turbidity"),
+            "dollhouse_level": level_id,
+            "auto_hide_roofs": bool(self._auto_hide_btn.get_active()),
+        }
+
+    def apply_camera_bookmark_payload(self, payload: dict[str, object]) -> bool:
+        """Restore a camera bookmark's pose, lighting, and dollhouse slice onto the 3D view."""
+        import json
+
+        cam_json = str(payload.get("camera_state_json") or "")
+        if not cam_json:
+            return False
+        session = self.prepare_native_session()
+        set_cam = getattr(session, "set_camera_state_json", None)
+        if callable(set_cam):
+            set_cam(cam_json)
+        try:
+            cam_data = json.loads(cam_json)
+            mode = str(cam_data.get("mode", "orbit")).lower()
+            if mode in ("walk", "walkthrough"):
+                self._walk_btn.set_active(True)
+            elif self._walk_btn.get_active():
+                self._select_btn.set_active(True)
+        except (ValueError, TypeError, AttributeError):
+            pass
+
+        preset_id = str(payload.get("lighting_preset_id") or "")
+        if preset_id:
+            self.apply_lighting_preset(preset_id, check_access=False)
+        else:
+            raw_az = payload.get("sun_azimuth_deg")
+            raw_el = payload.get("sun_elevation_deg")
+            raw_time = payload.get("time_of_day")
+            raw_turb = payload.get("sky_turbidity")
+            if (
+                isinstance(raw_az, (int, float))
+                and isinstance(raw_el, (int, float))
+            ) or isinstance(raw_time, (int, float)):
+                self.set_lighting_custom(
+                    time_of_day=float(raw_time) if isinstance(raw_time, (int, float)) else None,
+                    sun_azimuth_deg=float(raw_az) if isinstance(raw_az, (int, float)) else None,
+                    sun_elevation_deg=float(raw_el) if isinstance(raw_el, (int, float)) else None,
+                    sky_turbidity=float(raw_turb) if isinstance(raw_turb, (int, float)) else None,
+                )
+
+        if "auto_hide_roofs" in payload:
+            self._auto_hide_btn.set_active(bool(payload["auto_hide_roofs"]))
+        level_id = str(payload.get("dollhouse_level") or "")
+        if level_id in self._level_ids:
+            self._updating_dropdowns = True
+            try:
+                self._level_combo.set_selected(self._level_ids.index(level_id))
+            finally:
+                self._updating_dropdowns = False
+            session.set_dollhouse_level(level_id or None)
+        if self._gl_error is None:
+            self._gl_area.queue_render()
+        return True
+
+    def save_current_camera_bookmark(
+        self,
+        name: str = "",
+        *,
+        check_access: bool = False,
+    ) -> dict[str, object] | None:
+        """Persist the active 3D camera state through the bookmark provider."""
+        provider = self._camera_bookmark_provider
+        if provider is None:
+            return None
+        if check_access:
+            check_fn = getattr(provider, "check_access", None)
+            if callable(check_fn) and not bool(check_fn()):
+                return None
+        save_fn = getattr(provider, "save_view", None)
+        if not callable(save_fn):
+            return None
+        payload = self.capture_camera_bookmark_payload()
+        saved = save_fn(self._canvas, name, payload)
+        self.refresh_camera_bookmarks()
+        if isinstance(saved, dict):
+            saved_id = str(saved.get("view_id") or "")
+            for idx, bm in enumerate(self._camera_bookmarks):
+                if str(bm.get("view_id") or "") == saved_id:
+                    self._updating_dropdowns = True
+                    try:
+                        self._saved_views_combo.set_selected(idx + 1)
+                    finally:
+                        self._updating_dropdowns = False
+                    self._delete_view_btn.set_sensitive(True)
+                    break
+            self._set_hud_message(f"Saved view: {saved.get('name', 'Saved View')}")
+        self._notify_bookmarks_changed()
+        return saved if isinstance(saved, dict) else None
+
+    def delete_camera_bookmark(
+        self,
+        view_id: str,
+        *,
+        check_access: bool = False,
+    ) -> bool:
+        """Delete a saved camera bookmark by ``view_id`` through the bookmark provider."""
+        provider = self._camera_bookmark_provider
+        if provider is None or not view_id:
+            return False
+        if check_access:
+            check_fn = getattr(provider, "check_access", None)
+            if callable(check_fn) and not bool(check_fn()):
+                return False
+        del_fn = getattr(provider, "delete_view", None)
+        if not callable(del_fn):
+            return False
+        removed = bool(del_fn(self._canvas, view_id))
+        self.refresh_camera_bookmarks()
+        if removed:
+            self._notify_bookmarks_changed()
+        return removed
+
+    def jump_to_camera_bookmark(
+        self,
+        view_id: str,
+        *,
+        check_access: bool = False,
+    ) -> bool:
+        """Restore the saved camera bookmark matching ``view_id``."""
+        if check_access and self._camera_bookmark_provider is not None:
+            check_fn = getattr(self._camera_bookmark_provider, "check_access", None)
+            if callable(check_fn) and not bool(check_fn()):
+                return False
+        for idx, bm in enumerate(self._camera_bookmarks):
+            if str(bm.get("view_id") or "") == view_id:
+                ok = self.apply_camera_bookmark_payload(bm)
+                if ok and hasattr(self, "_saved_views_combo"):
+                    self._updating_dropdowns = True
+                    try:
+                        self._saved_views_combo.set_selected(idx + 1)
+                    finally:
+                        self._updating_dropdowns = False
+                    if hasattr(self, "_delete_view_btn"):
+                        self._delete_view_btn.set_sensitive(True)
+                return ok
+        return False
+
+    def _on_saved_view_selected(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if hasattr(self, "_delete_view_btn"):
+            self._delete_view_btn.set_sensitive(idx > 0)
+        if idx <= 0 or idx - 1 >= len(self._camera_bookmarks):
+            return
+        bm = self._camera_bookmarks[idx - 1]
+        self.apply_camera_bookmark_payload(bm)
+        self._set_hud_message(f"Camera: {bm.get('name', 'Saved View')}")
+
+    def _on_save_bookmark_clicked(self) -> None:
+        raw_name = self._save_view_entry.get_text().strip()
+        try:
+            saved = self.save_current_camera_bookmark(raw_name, check_access=True)
+        except (RuntimeError, ValueError, OSError) as exc:
+            self._set_hud_message(f"Save view failed: {exc}")
+            return
+        if saved is not None:
+            self._save_view_entry.set_text("")
+
+    def _on_delete_bookmark_clicked(self) -> None:
+        idx = int(self._saved_views_combo.get_selected())
+        if idx <= 0 or idx - 1 >= len(self._camera_bookmarks):
+            return
+        view_id = str(self._camera_bookmarks[idx - 1].get("view_id") or "")
+        if self.delete_camera_bookmark(view_id, check_access=True):
+            self._set_hud_message("Deleted saved camera view")
+
+    def _on_render_all_bookmarks_clicked(self) -> None:
+        provider = self._camera_bookmark_provider
+        cb = getattr(provider, "on_render_all_views", None) if provider is not None else None
+        if callable(cb):
+            self._close_hud_panel()
+            cb()
 
     def is_ready_for_camera(self) -> bool:
         """Return True when the native 3D session is initialized without GL errors."""

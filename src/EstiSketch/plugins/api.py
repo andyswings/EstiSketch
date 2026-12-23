@@ -151,6 +151,19 @@ class LightingProviderSpec:
 
 
 @dataclass(frozen=True)
+class CameraBookmarkProviderSpec:
+    """Declarative hook for per-project saved 3D camera views stored via plugin extensions."""
+
+    provider_id: str
+    list_views: Callable[[object], Sequence[dict[str, object]]]
+    save_view: Callable[[object, str, dict[str, object]], dict[str, object]]
+    delete_view: Callable[[object, str], bool]
+    check_access: Callable[[], bool] | None = None
+    on_render_all_views: Callable[[], None] | None = None
+    priority: int = 0
+
+
+@dataclass(frozen=True)
 class McpProviderSpec:
     """Declarative hook letting a plugin register MCP tools and resources."""
 
@@ -220,6 +233,7 @@ class PluginContext:
     welcome_templates: list[WelcomeTemplateSpec] = field(default_factory=list)
     framing_providers: list[FramingViewProviderSpec] = field(default_factory=list)
     lighting_providers: list[LightingProviderSpec] = field(default_factory=list)
+    camera_bookmark_providers: list[CameraBookmarkProviderSpec] = field(default_factory=list)
     mcp_providers: list[McpProviderSpec] = field(default_factory=list)
     commands: list[CommandSpec] = field(default_factory=list)
     command_providers: list[CommandProviderSpec] = field(default_factory=list)
@@ -287,6 +301,16 @@ class PluginContext:
         if not self.lighting_providers:
             return None
         return max(self.lighting_providers, key=lambda item: item.priority)
+
+    def register_camera_bookmark_provider(self, spec: CameraBookmarkProviderSpec) -> None:
+        """Register a saved named camera bookmark provider for the 3D Camera HUD."""
+        self.camera_bookmark_providers.append(spec)
+
+    def active_camera_bookmark_provider(self) -> CameraBookmarkProviderSpec | None:
+        """Return the highest-priority registered :class:`CameraBookmarkProviderSpec`, if any."""
+        if not self.camera_bookmark_providers:
+            return None
+        return max(self.camera_bookmark_providers, key=lambda item: item.priority)
 
     def register_mcp_provider(self, spec: McpProviderSpec) -> None:
         """Register an MCP tool/resource provider for the local MCP server."""

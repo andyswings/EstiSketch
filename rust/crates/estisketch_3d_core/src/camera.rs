@@ -3,6 +3,30 @@
 //! All coordinates and distances are in centered **meters** using right-handed **Z-up** world space.
 
 use glam::{Mat4, Vec3, Vec4};
+use serde::{Deserialize, Serialize};
+
+/// Serializable snapshot of a [`Camera3D`] state (coordinates in **meters**, Z-up).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CameraState {
+    /// Camera mode (`"orbit"` or `"walkthrough"`).
+    pub mode: String,
+    /// Orbit pivot target in **meters**.
+    pub target: [f32; 3],
+    /// Orbit azimuth in **radians**.
+    pub yaw_rad: f32,
+    /// Orbit elevation pitch in **radians**.
+    pub pitch_rad: f32,
+    /// Orbit distance in **meters**.
+    pub distance_m: f32,
+    /// Walkthrough eye world position in **meters**.
+    pub walk_eye: [f32; 3],
+    /// Walkthrough look azimuth in **radians**.
+    pub walk_yaw_rad: f32,
+    /// Walkthrough look pitch in **radians**.
+    pub walk_pitch_rad: f32,
+    /// Vertical field of view in **degrees**.
+    pub fov_deg: f32,
+}
 
 /// Navigation mode for the 3D viewport and ray-tracing camera.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -251,6 +275,58 @@ impl Camera3D {
         self.walk_pitch_rad = 0.0;
     }
 
+    /// Serialize this camera into a validated, JSON-ready [`CameraState`].
+    pub fn to_state(&self) -> CameraState {
+        let mode = match self.mode {
+            CameraMode::Orbit => "orbit",
+            CameraMode::Walkthrough => "walkthrough",
+        };
+        CameraState {
+            mode: mode.to_string(),
+            target: self.target.to_array(),
+            yaw_rad: self.yaw_rad,
+            pitch_rad: self.pitch_rad,
+            distance_m: self.distance_m,
+            walk_eye: self.walk_eye.to_array(),
+            walk_yaw_rad: self.walk_yaw_rad,
+            walk_pitch_rad: self.walk_pitch_rad,
+            fov_deg: self.fov_deg,
+        }
+    }
+
+    /// Reconstruct a [`Camera3D`] from a serialized [`CameraState`], validating finiteness.
+    pub fn from_state(state: &CameraState) -> Result<Self, String> {
+        let mode = match state.mode.trim().to_lowercase().as_str() {
+            "orbit" => CameraMode::Orbit,
+            "walk" | "walkthrough" => CameraMode::Walkthrough,
+            other => return Err(format!("Unknown camera mode '{other}'")),
+        };
+        let target = Vec3::from_array(state.target);
+        let walk_eye = Vec3::from_array(state.walk_eye);
+        if !target.is_finite()
+            || !walk_eye.is_finite()
+            || !state.yaw_rad.is_finite()
+            || !state.pitch_rad.is_finite()
+            || !state.distance_m.is_finite()
+            || !state.walk_yaw_rad.is_finite()
+            || !state.walk_pitch_rad.is_finite()
+            || !state.fov_deg.is_finite()
+        {
+            return Err("CameraState fields must all be finite".to_string());
+        }
+        Ok(Self {
+            mode,
+            target,
+            yaw_rad: state.yaw_rad,
+            pitch_rad: state.pitch_rad.clamp(-1.45, 1.54),
+            distance_m: state.distance_m.clamp(0.6, 220.0),
+            walk_eye,
+            walk_yaw_rad: state.walk_yaw_rad,
+            walk_pitch_rad: state.walk_pitch_rad.clamp(-1.35, 1.35),
+            fov_deg: state.fov_deg.clamp(15.0, 110.0),
+        })
+    }
+
     /// Apply a standard architectural viewing angle preset framed to scene bounds.
     pub fn set_preset(&mut self, preset: CameraPreset, min: [f32; 3], max: [f32; 3]) {
         self.fit_bounds(min, max);
@@ -378,5 +454,34 @@ mod tests {
         let noon = sun_direction_from_time(0.0, 13.0);
         assert!((noon.length() - 1.0).abs() < 1e-5);
         assert!(noon.z > 0.5);
+    }
+
+    #[test]
+    fn camera_state_round_trip_and_validation() {
+        let mut cam = Camera3D::default();
+        cam.set_preset(CameraPreset::Front, [-4.0, -3.0, 0.0], [4.0, 3.0, 3.0]);
+        let st = cam.to_state();
+        let json = serde_json::to_string(&st).unwrap();
+        let parsed: CameraState = serde_json::from_str(&json).unwrap();
+        let restored = Camera3D::from_state(&parsed).unwrap();
+        assert_eq!(restored.mode, CameraMode::Orbit);
+        assert!((restored.yaw_rad - cam.yaw_rad).abs() < 1e-5);
+        assert!((restored.distance_m - cam.distance_m).abs() < 1e-5);
+
+        cam.jump_to_point(1.2, -2.5, 0.0);
+        cam.walk_yaw_rad = 0.75;
+        let walk_st = cam.to_state();
+        let walk_restored = Camera3D::from_state(&walk_st).unwrap();
+        assert_eq!(walk_restored.mode, CameraMode::Walkthrough);
+        assert!((walk_restored.walk_eye - cam.walk_eye).length() < 1e-5);
+        assert!((walk_restored.walk_yaw_rad - 0.75).abs() < 1e-5);
+
+        let mut bad = walk_st.clone();
+        bad.mode = "orthographic_invalid".to_string();
+        assert!(Camera3D::from_state(&bad).is_err());
+
+        let mut nan_st = walk_st;
+        nan_st.distance_m = f32::NAN;
+        assert!(Camera3D::from_state(&nan_st).is_err());
     }
 }

@@ -5,7 +5,8 @@ use estisketch_3d_core::{
     build_scene_mesh_with_assets, convert_3d_asset_to_glb, convert_3d_asset_to_glb_with_options,
     inspect_3d_asset_file, inspect_3d_asset_with_options as inspect_3d_asset_with_options_core,
     write_glb_file, write_glb_file_with_textures, AssetImportOptions, AssetLibrary, BuiltSceneMesh,
-    EncodedImage, SceneDeltaIR, SceneIR, ScenePicker, SceneState, SCENE_IR_SCHEMA_VERSION,
+    Camera3D, CameraState, EncodedImage, SceneDeltaIR, SceneIR, ScenePicker, SceneState,
+    SCENE_IR_SCHEMA_VERSION,
 };
 use estisketch_3d_gl::{CameraMode, CameraPreset, GlRenderer, RenderStyle};
 use estisketch_3d_rt::{
@@ -177,6 +178,16 @@ impl NativeSceneSession {
             .set_scene_mesh(built.clone(), self.state.sun.clone(), fit_camera);
         self.cached_mesh = Some(built);
         self.cached_picker = None;
+    }
+
+    fn resolve_render_camera(&self, camera_state_json: Option<&str>) -> PyResult<Camera3D> {
+        match camera_state_json {
+            Some(raw) if !raw.trim().is_empty() => {
+                let state: CameraState = serde_json::from_str(raw).map_err(to_py_value_error)?;
+                Camera3D::from_state(&state).map_err(to_py_value_error)
+            }
+            _ => Ok(self.renderer.camera.clone()),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -532,6 +543,16 @@ impl NativeSceneSession {
         self.renderer.fit_scene();
     }
 
+    fn get_camera_state_json(&self) -> PyResult<String> {
+        serde_json::to_string(&self.renderer.camera.to_state()).map_err(to_py_runtime_error)
+    }
+
+    fn set_camera_state_json(&mut self, state_json: &str) -> PyResult<()> {
+        let state: CameraState = serde_json::from_str(state_json).map_err(to_py_value_error)?;
+        self.renderer.camera = Camera3D::from_state(&state).map_err(to_py_value_error)?;
+        Ok(())
+    }
+
     fn jump_to_room(&mut self, x_m: f32, y_m: f32, floor_z_m: f32) {
         self.renderer.camera.jump_to_point(x_m, y_m, floor_z_m);
     }
@@ -628,7 +649,7 @@ impl NativeSceneSession {
         Ok(PyBytes::new(py, &img.rgba))
     }
 
-    #[pyo3(signature = (width, height, samples = 8, max_bounces = 4, exposure_ev = 0.0, tone_mapper = "aces", seed = 0, max_threads = None, sun_time_of_day = None, sun_azimuth_deg = None, sun_elevation_deg = None, sky_turbidity = None))]
+    #[pyo3(signature = (width, height, samples = 8, max_bounces = 4, exposure_ev = 0.0, tone_mapper = "aces", seed = 0, max_threads = None, sun_time_of_day = None, sun_azimuth_deg = None, sun_elevation_deg = None, sky_turbidity = None, camera_state_json = None))]
     #[allow(clippy::too_many_arguments)]
     fn render_raytrace_rgba<'py>(
         &mut self,
@@ -645,7 +666,9 @@ impl NativeSceneSession {
         sun_azimuth_deg: Option<f64>,
         sun_elevation_deg: Option<f64>,
         sky_turbidity: Option<f32>,
+        camera_state_json: Option<&str>,
     ) -> PyResult<Bound<'py, PyBytes>> {
+        let camera = self.resolve_render_camera(camera_state_json)?;
         let (rt_scene, config) = self.build_rt_scene_and_config(
             width,
             height,
@@ -661,12 +684,11 @@ impl NativeSceneSession {
             sun_elevation_deg,
             sky_turbidity,
         )?;
-        let out = rt_render_image(&rt_scene, &self.renderer.camera, &config)
-            .map_err(to_py_runtime_error)?;
+        let out = rt_render_image(&rt_scene, &camera, &config).map_err(to_py_runtime_error)?;
         Ok(PyBytes::new(py, &out.rgba8))
     }
 
-    #[pyo3(signature = (width, height, samples = 32, max_bounces = 4, tile_size = 32, exposure_ev = 0.0, tone_mapper = "aces", seed = 0, max_threads = None, sun_time_of_day = None, sun_azimuth_deg = None, sun_elevation_deg = None, sky_turbidity = None))]
+    #[pyo3(signature = (width, height, samples = 32, max_bounces = 4, tile_size = 32, exposure_ev = 0.0, tone_mapper = "aces", seed = 0, max_threads = None, sun_time_of_day = None, sun_azimuth_deg = None, sun_elevation_deg = None, sky_turbidity = None, camera_state_json = None))]
     #[allow(clippy::too_many_arguments)]
     fn start_photo_render(
         &mut self,
@@ -683,7 +705,9 @@ impl NativeSceneSession {
         sun_azimuth_deg: Option<f64>,
         sun_elevation_deg: Option<f64>,
         sky_turbidity: Option<f32>,
+        camera_state_json: Option<&str>,
     ) -> PyResult<PyRenderJob> {
+        let camera = self.resolve_render_camera(camera_state_json)?;
         let (rt_scene, config) = self.build_rt_scene_and_config(
             width,
             height,
@@ -699,8 +723,7 @@ impl NativeSceneSession {
             sun_elevation_deg,
             sky_turbidity,
         )?;
-        let job = RenderJob::start(rt_scene, self.renderer.camera.clone(), config)
-            .map_err(to_py_runtime_error)?;
+        let job = RenderJob::start(rt_scene, camera, config).map_err(to_py_runtime_error)?;
         Ok(PyRenderJob { inner: job })
     }
 

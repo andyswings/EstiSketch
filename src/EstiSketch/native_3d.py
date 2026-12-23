@@ -307,6 +307,14 @@ class NativeSceneSessionProtocol(Protocol):
         """Fit orbit camera smoothly around the current scene bounding box."""
         ...
 
+    def get_camera_state_json(self) -> str:
+        """Serialize the active 3D camera state to JSON."""
+        ...
+
+    def set_camera_state_json(self, state_json: str) -> None:
+        """Restore the active 3D camera state from JSON."""
+        ...
+
     def jump_to_room(self, x_m: float, y_m: float, floor_z_m: float) -> None:
         """Enter walkthrough mode at eye height (`1.676 m`) above `(x_m, y_m, floor_z_m)`."""
         ...
@@ -381,6 +389,7 @@ class NativeSceneSessionProtocol(Protocol):
         sun_azimuth_deg: float | None = None,
         sun_elevation_deg: float | None = None,
         sky_turbidity: float | None = None,
+        camera_state_json: str | None = None,
     ) -> bytes:
         """Render the active 3D view via ``estisketch_3d_rt`` CPU path tracing to RGBA8 ``bytes``."""
         ...
@@ -400,6 +409,7 @@ class NativeSceneSessionProtocol(Protocol):
         sun_azimuth_deg: float | None = None,
         sun_elevation_deg: float | None = None,
         sky_turbidity: float | None = None,
+        camera_state_json: str | None = None,
     ) -> PyRenderJobProtocol:
         """Launch a progressive foreground CPU path-tracing job for the active 3D view."""
         ...

@@ -277,3 +277,51 @@ def test_sun_angles_and_turbidity_override_for_rt_and_gl() -> None:
     done = native_3d.parse_render_progress(job.wait_json())
     assert done.is_done is True
     assert done.error is None
+
+
+@pytest.mark.skipif(
+    not native_3d.is_native_3d_available(),
+    reason="EstiSketch._native_3d extension is not compiled",
+)
+def test_camera_state_serialization_and_per_render_override() -> None:
+    """Verify CameraState JSON round-trip and non-mutating per-render camera override."""
+    scene = build_scene_ir_from_xml(str(DEMO_HOUSE_XML))
+    session = native_3d.create_native_session()
+    session.load_scene(scene.to_json())
+
+    session.set_camera_preset("iso")
+    iso_json = session.get_camera_state_json()
+    session.set_camera_preset("back")
+    back_json = session.get_camera_state_json()
+    assert iso_json != back_json
+
+    w, h = 64, 48
+    img_back = session.render_raytrace_rgba(w, h, samples=2, seed=9)
+    img_iso_override = session.render_raytrace_rgba(
+        w,
+        h,
+        samples=2,
+        seed=9,
+        camera_state_json=iso_json,
+    )
+    assert img_iso_override != img_back
+    # Override must not mutate active viewport camera.
+    assert session.get_camera_state_json() == back_json
+
+    session.set_camera_state_json(iso_json)
+    assert session.get_camera_state_json() == iso_json
+
+    with pytest.raises(ValueError):
+        session.set_camera_state_json("{bad json")
+
+    job = session.start_photo_render(
+        w,
+        h,
+        samples=2,
+        tile_size=16,
+        seed=9,
+        camera_state_json=back_json,
+    )
+    done = native_3d.parse_render_progress(job.wait_json())
+    assert done.is_done is True
+    assert session.get_camera_state_json() == iso_json

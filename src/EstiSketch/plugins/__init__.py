@@ -7,6 +7,7 @@ from .api import (
     PLUGIN_ENTRY_POINT_GROUP,
     VALID_MENU_SECTIONS,
     BrandingSpec,
+    CameraBookmarkProviderSpec,
     CommandProviderSpec,
     CommandSpec,
     EstiSketchPlugin,
@@ -34,6 +35,7 @@ from .manager import (
 
 __all__ = [
     "BrandingSpec",
+    "CameraBookmarkProviderSpec",
     "CommandProviderSpec",
     "CommandSpec",
     "EstiSketchPlugin",

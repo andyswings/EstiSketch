@@ -507,3 +507,68 @@ def test_plugin_context_lighting_provider_and_viewport_sync() -> None:
     # Access check blocks selection when denied
     allowed[0] = False
     assert vp.apply_lighting_preset("golden_hour", check_access=True) is False
+
+
+def test_plugin_context_camera_bookmark_provider_and_hud() -> None:
+    """Verify CameraBookmarkProviderSpec priority, HUD visibility, and save/jump/delete."""
+    from EstiSketch.plugins.api import CameraBookmarkProviderSpec
+
+    ctx = PluginContext()
+    assert ctx.active_camera_bookmark_provider() is None
+
+    store: list[dict[str, object]] = []
+    batch_triggered: list[bool] = []
+    allowed = [True]
+
+    low = CameraBookmarkProviderSpec(
+        provider_id="low",
+        list_views=lambda _c: [],
+        save_view=lambda _c, _n, p: p,
+        delete_view=lambda _c, _i: False,
+        priority=5,
+    )
+    high = CameraBookmarkProviderSpec(
+        provider_id="high",
+        list_views=lambda _c: list(store),
+        save_view=lambda _c, name, payload: (
+            entry := {**payload, "view_id": f"v{len(store) + 1}", "name": name or "View"},
+            store.append(entry),
+            entry,
+        )[2],
+        delete_view=lambda _c, vid: bool(
+            [store.remove(x) for x in list(store) if x.get("view_id") == vid]
+        ),
+        check_access=lambda: allowed[0],
+        on_render_all_views=lambda: batch_triggered.append(True),
+        priority=100,
+    )
+    ctx.register_camera_bookmark_provider(low)
+    ctx.register_camera_bookmark_provider(high)
+    assert ctx.active_camera_bookmark_provider() is high
+
+    _require_gtk_display()
+    from EstiSketch.View3D.viewport import Viewport3DWidget
+
+    cfg = SimpleNamespace(**config.DEFAULT_SETTINGS)
+    canvas = CanvasArea(cfg)
+    vp = Viewport3DWidget(canvas)
+    assert vp._saved_views_box.get_visible() is False
+
+    vp.set_camera_bookmark_provider(high)
+    assert vp._saved_views_box.get_visible() is True
+    assert vp._render_all_views_btn.get_sensitive() is False
+
+    saved = vp.save_current_camera_bookmark("Hero Exterior", check_access=True)
+    assert saved is not None
+    assert saved["name"] == "Hero Exterior"
+    assert vp._render_all_views_btn.get_sensitive() is True
+
+    vp._on_render_all_bookmarks_clicked()
+    assert batch_triggered == [True]
+
+    assert vp.jump_to_camera_bookmark(str(saved["view_id"]), check_access=True) is True
+    assert vp.delete_camera_bookmark(str(saved["view_id"]), check_access=True) is True
+    assert vp._render_all_views_btn.get_sensitive() is False
+
+    allowed[0] = False
+    assert vp.save_current_camera_bookmark("Blocked", check_access=True) is None

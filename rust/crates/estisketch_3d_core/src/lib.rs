@@ -34,6 +34,7 @@ pub use bvh::{
 };
 pub use camera::{
     sun_direction_from_compass, sun_direction_from_time, Camera3D, CameraMode, CameraPreset,
+    CameraState,
 };
 pub use engine::{SceneState, SceneSummary};
 pub use glb_export::{
