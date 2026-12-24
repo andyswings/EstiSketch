@@ -1,49 +1,50 @@
-# EstiSketch ![Version](https://img.shields.io/badge/Version-1.2.0-brightgreen) [![Website](https://img.shields.io/badge/Website-www.estisketch.com-blue)](https://www.estisketch.com)
+# EstiSketch ![Version](https://img.shields.io/badge/Version-1.2.0-brightgreen) [![Website](https://img.shields.io/badge/Website-www.estisketch.com-blue)](https://www.estisketch.com) [![YouTube Tutorials](https://img.shields.io/badge/YouTube-Tutorial%20Series-red)](https://www.youtube.com/playlist?list=PLElp3jjt_wdc)
 
-> **EstiSketch v1.2.0**: Core 2D/3D architectural drafting, real-time native 3D viewport and Blender sync, roof and stair modeling, architectural fixtures, material takeoffs, and fit-to-page PDF printing are ready for production use. Please report any bugs or feedback on our issue tracker.
+> **EstiSketch v1.2.0**: Open-core GTK4 + Rust 2D/3D architectural drafting with an OpenGL 3.3 real-time viewport, opt-in native CPU preview ray tracing, Blender Live Sync, a streamlined UX (`Ctrl+K` Command Palette, Contextual Action Bar, unified toolbar flyouts), 147 fixtures, 29 PBR materials, local MCP automation, and fit-to-page PDF printing. Report bugs or feedback on our issue tracker.
 
-EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation tool designed for contractors, builders, and designers to draft multi-story floor plans, inspect real-time 3D models, generate material takeoffs, and produce scaled PDF/SVG construction prints.
+EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation tool designed for contractors, builders, and designers to draft multi-story floor plans, inspect real-time 3D models, preview ray-traced stills, sync live with Blender, and produce PDF/SVG construction prints.
 
-**Website & Downloads:** Visit [www.estisketch.com](https://www.estisketch.com) for screenshots, feature overviews, documentation, and the latest installers.
+**Website, Downloads & Video Walkthroughs:** Visit [www.estisketch.com](https://www.estisketch.com) for screenshots, documentation, and installers, or watch the 5-part [EstiSketch Core Tutorial Series](https://www.youtube.com/playlist?list=PLElp3jjt_wdc) on the [@estisketch YouTube channel](https://www.youtube.com/@estisketch).
 
 ## Current Features
 
-### Essential Drawing Tools
-- **Pointer (V)**: Select walls, corners, rooms, roofs, stairs, fixtures, or groups. Supports box select, shift-extend, Tab-to-cycle through overlapping objects, and a rich right-click context menu.
-- **Pan (P) & Zoom**: Smooth canvas navigation with Zoom In (`Ctrl+=`), Out (`Ctrl+-`), Reset (`Ctrl+0`), mouse wheel, and pinch gestures.
-- **Undo/Redo**: Undo/redo history (`Ctrl+Z` / `Ctrl+Y`).
-- **Toolset Selector**: Switch between **Main**, **Annotation**, **Roof**, and **Interior Design** tool categories.
+### Workspace, UI Flow & Discoverability
+- **Intent-Based Header Menus**: Left `File` (documents, Import, Export) and `Tools` (Command Palette, Project Summary, Building Units, Layout Checks, Wall Cleanup, Local MCP Server, plus optional Estimating/Pro sections when enabled) paired with the right-side `☰` App Menu (Add-on Manager, Settings, Help, Welcome Panel, Video Tutorials, Updates, About).
+- **Unified Single-Row 2D Toolbar**: Core 1-click tools (`Select (V)`, `Pan (P)`, `Draw Walls (W)`, `Draw Rooms (R)`, `Floor Opening (O)`, `Doors (D)`, `Windows (A)`, `Stairs (S)`) plus 5 labeled `▾` flyout groups (**Structural Elements**, **Interior & Cabinets**, **Roof Tools**, **Annotation Tools**, **2D Drafting & Shapes**) with sibling-tool tooltip hints.
+- **Contextual Action Bar & `Ctrl+K` Command Palette**: Floating top-of-canvas pill bar surfacing active drawing/selection actions, paired with a global fuzzy Command Palette (`Ctrl+K` / `Tools -> Command Palette...`) indexing tools, 3D modes, settings, and plugin commands.
+- **Streamlined Properties Dock**: Inline Name/Layer/Notes identity bar, contextual quick actions, compact pill switcher for mixed-type selections, and smart Building Units visibility.
+- **Global Imperial & Metric Units**: Status-bar quick Measurement Units switcher (`feet_inches`, `m`, `cm`, `mm`) with unit-aware Settings, roof degree (`°`) pitches, room tags, summaries, and near-foot / near-meter snapping.
+- **Welcome Panel, Tutorials & Add-on Manager**: Startup Welcome Panel with 8 showcase sample plans, YouTube video walkthrough links, live hot-reloadable Python Plugin Host API & Add-on Manager (`☰ -> Add-on Manager...`), and smooth Undo/Redo (`Ctrl+Z` / `Ctrl+Y`).
 
-### Wall, Room & Foundation System
-- **Draw Walls (W)**: Mitered corners, live grid/endpoint/face-flush snapping, 0.25" and near-foot length snapping, and sloped-top wall heights.
-- **Curved Walls**: Press **Shift+C** after placing the 2nd wall point to create 3-point arc walls with tangent opening cuts and arc snapping.
-- **Draw Rooms (R) & Floor Openings (O)**: Click points or double-click inside a closed wall loop to generate a room along interior wall faces; add procedural floor texture patterns and manual floor openings.
-- **Foundations**: Toggle wall footers with adjustable width/depth, symbolic footer-only walls, and concrete slabs with hatching and reinforcement settings.
-- **Per-Side Wall Finishes & Baseboards**: Configure left/right wall finish types, colors, and baseboard trim.
+### Wall, Room, Structure & Multi-Family System
+- **Draw Walls (W) & Curved Arc Walls (`Shift+C`)**: Mitered corners (including 3-way T-junctions and mixed-thickness walls), live grid/endpoint/face-flush/tangent snapping, exact length input (`Enter`), sloped-top walls, and per-side wall finishes with mitered baseboards.
+- **Wall Cleanup & Auto-Heal (`Tools -> Clean Up & Heal Walls...`)**: Removes degenerate stubs, heals near-miss corner/T-junction gaps, and merges collinear wall chains while preserving hosted openings.
+- **Draw Rooms (R) & Floor Openings (O)**: Double-click inside closed wall loops to auto-generate rooms, flag foundation slabs and footers (ground-floor only), or cut manual atriums/stairwell voids.
+- **Columns, Beams & Railings**: Column / Post (`Shift+P`), Column Arrays (`Shift+E`), structural Beams (`Shift+B`) with roof-fitting/post trimming, and standalone Railings / Guardrails (`Shift+G`) in 5 styles (`baluster`, `cable`, `glass`, `horizontal_slat`, `solid_half_wall`).
+- **Light Multi-Family Mode (`Tools -> Building Units (Multi-Family)...`)**: 1–4 unit duplex/triplex/quadplex tagging, mirrored/linked duplication, and unit overlays.
 
-### Openings, Stairs & Architectural Fixtures
-- **Doors (D) & Windows (A)**: Placement ghosts along straight and curved walls with configurable default sizes and swing/orientation controls.
-- **Stairs**: Straight, L-shaped, U-shaped, winder, and spiral stairs with 2D/3D railings, automatic floor-to-floor rise updates, and room hole cutouts.
-- **Fixtures, Cabinetry & Appliances**: 30-symbol procedural catalog (kitchen/bath cabinetry, countertops, plumbing fixtures, appliances, HVAC) with searchable browser, 9-preset Kitchen Layout Wizard, and `draw_cabinet_run` tool.
+### Openings, Stairs, Roofs & 3D Asset Ecosystem
+- **Doors (D) & Windows (A)**: Straight and curved wall placement ghosts, swing/orientation controls, double bi-fold doors, pocket-door cavities, and smart label collision avoidance.
+- **5 Stair Geometries (S)**: Straight, L-shaped, U-shaped, winder, and spiral stairs with automatic floor-to-floor rise calculations, guardrails, and synced upper-level cutouts.
+- **Unified Roof Solver**: Gable, hip, half-hip, asymmetric dual-pitch, L/T/U-shaped, multisided, conical, and cathedral roofs; right-click porch floors for single-pitch shed/porch roofs with automatic tie-in detection and open ceilings; manual ridge/hip/valley/eave sketching (`Shift+L`).
+- **147 Fixtures Across 14 Categories**: Sculpted `.glb` & parametric cabinetry, appliances, plumbing, furniture, electrical outlets/switches/panels, lighting, HVAC registers/diffusers/thermostats/mini-splits, decor, and outdoor items with Grid/List browser, 3D/2D previews, Favorites/Recents, 9-preset Kitchen Layout Wizard (`K`), and `Draw Cabinet Run` (`Shift+K`).
+- **29 PBR Materials, 15 Floor Patterns & Custom Imports**: Import editable multi-material `.obj`/`.mtl` and `.glb`/`.gltf` fixtures (`File -> Import -> 3D Fixture / Model...`) and external image textures, PBR folders, or `.mtl` libraries (`File -> Import -> PBR Material / Texture...`).
 
-### Roof Design
-- **Roof Solver & Complex Roofs**: Gable, hip, asymmetric dual-pitch, L/T-shaped, and multisided roof generation with variable eave overhangs, angled/multi-level wall plate support, and manual roof line sketching (`Shift+L`).
+### 3D Rendering & Visualization Tiers
+1. **Default OpenGL 3.3 Real-Time Viewport (`estisketch_3d_gl`)**: Hardware-accelerated interactive drafting & WASD walkthroughs with Cook-Torrance GGX PBR shading, normal/roughness maps, anisotropic filtering, SSAO, compass-synced shadows, interior artificial point lights & emissive fixture diffusers, upper-story ceiling soffits, 3D framing/post footing overlays, Textured/Clay/Sketch/X-Ray modes, direct 3D editing, and Paint Brush (`B`).
+2. **Opt-In Native CPU Preview Ray Tracing (`estisketch_3d_rt`)**: Zero-dependency multi-threaded Rust CPU path tracer (no external C++ denoiser libraries required in Free builds) with shared binned-SAH BVH, multi-bounce GI with window light portals, and Preetham physical sun & sky. Launch via `File -> Export -> Render Image (Ray Trace)...` or the 3D HUD `Export` panel for progressive `32×32` tile previews up to `1280×720` (`Draft 32 spp` / `Standard 128 spp`), instant `ACES Filmic` / `AgX` / `Reinhard` tone mapping, `-3.0..+3.0 EV` exposure slider, cancellation, and PNG/JPEG export.
+3. **Blender 3D Export & Cycles Offline Rendering**: Export sRGB-linear textured `.glb` models (`File -> Export -> 3D Model (.glb)...`) or choose `File -> Export -> Open 3D in Blender...` with live `Ctrl+S` delta sync for advanced offline Cycles/Eevee studio rendering, landscaping, or animation.
+4. **EstiSketch Pro Production Rendering (`Render Studio`)**: With the commercial [EstiSketch Pro](https://www.estisketch.com/pro/) add-on enabled, **Render Image (Ray Trace)...** upgrades to a non-blocking background queue supporting 1080p/2K/4K & `Presentation (512 spp)`, pure-Rust À-Trous AOV denoising (`Off`/`Subtle`/`Balanced`/`Strong`), curated compass-synced lighting presets shared with the 3D `Display` HUD, saved named 3D camera bookmarks with batch **Render All Saved Views**, and **Client Proposal Sheet** PDF/SVG export — alongside automated material/MEP takeoffs, cost bids, schedules, DXF/Excel exports, scaled PDF sets, and Local/BYOK AI floor plans.
 
-### Annotations & Levels
-- **Dimension Tools**: Single dimensions (`M`), continuous aligned dimension chains with exact segment editing, and leader callout arrows.
-- **Shapes & Text**: Polylines (`L`), Circles (`C`), Arcs (`Shift+A`), and rotatable Text labels (`T`).
-- **Multi-Level & Layers**: Multi-story levels, level onion-skinning ghosting, layer visibility/locking, object grouping (`Ctrl+G` / `Ctrl+Shift+G`), and searchable **All Objects** explorer.
-- **Compass Rose**: Interactive north azimuth overlay synced with print title blocks.
-
-### File Operations, Printing & Estimation
-- **Save/Open**: Custom XML project format preserving geometry, layers, levels, groups, blueprints, and print settings.
-- **Import**: Sweet Home 3D (`.sh3d`) layout import and **Blueprint Underlay** (`PNG`/`JPG`) with two-click scale calibration and perspective/curvature straightening.
-- **Print / Export (`Ctrl+P` / `Ctrl+E`)**: Live print preview, architectural/metric scales, multi-level pagination, customizable title block, PDF export, and scaled vector SVG export.
-- **Material Management & Takeoffs**: Manage material pricing (`Ctrl+M`), estimate framing/sheathing/finishes/roof/fixture materials (`Ctrl+Shift+M`), calculate costs (`Ctrl+Shift+C`), and export TXT/CSV/PDF supplier quotes.
+### Annotations, Files, Automation & Diagnostics
+- **Annotations & Checks**: Single dimensions (`M`), continuous chains (`Shift+M`), leader callouts (`Shift+T`), polylines (`L`), circles (`C`), arcs (`Shift+A`), rotatable text (`T`), compass rose, Project Summary (`Tools -> Project Summary...`), and Architectural Layout Checker (`Ctrl+Shift+L`).
+- **Open Formats & Blueprints**: Portable `.esk` archives (bundling geometry, views, PBR overrides, underlays, and embedded `.obj`/`.glb` assets), legacy `.xml`, Sweet Home 3D (`.sh3d`) import/export, and blueprint underlay calibration/straightening.
+- **Printing & Export (`Ctrl+P` / `Ctrl+E`)**: Built-in fit-to-page PDF printing in Free (upgraded to scaled/tiled multi-sheet sets & proposal sheets in Pro), plus PNG/JPG viewport snapshots.
+- **Local MCP Server & Stability**: Zero-dependency local-only Model Context Protocol server (`estisketch --mcp` / `Tools -> Local MCP Server...`), rolling auto-save & crash recovery/reporting, release update checks, and diagnostic zip bug reporting.
 
 ## Installation and Usage
 
-### Prebuilt Packages (`.deb`, `AppImage`, `Flatpak`, Windows `.exe`, macOS `.pkg`)
+### Prebuilt Packages (`.deb`, `AppImage`, `Flatpak`, `Snap`, Windows `.exe`, macOS `.pkg`)
 Download the latest installers for Linux, Windows, and macOS at [www.estisketch.com](https://www.estisketch.com/#download) (or [GitHub Releases](https://github.com/andyswings/EstiSketch/releases/latest)):
 
 - **Debian / Ubuntu (`.deb`):**
@@ -60,6 +61,11 @@ Download the latest installers for Linux, Windows, and macOS at [www.estisketch.
   ```bash
   flatpak install --user dist/EstiSketch-1.2.0-x86_64.flatpak
   flatpak run io.github.andyswings.EstiSketch
+  ```
+- **Linux (`Snap`):**
+  ```bash
+  sudo snap install --dangerous ./dist/estisketch_1.2.0_amd64.snap
+  estisketch
   ```
 - **Windows (`.exe`):** Run the Conda `constructor` installer (`EstiSketch-1.2.0-Windows-x86_64.exe`).
 - **macOS (`.pkg`):** Run the Conda `constructor` installer for Apple Silicon (`EstiSketch-1.2.0-MacOSX-arm64.pkg`) or Intel (`EstiSketch-1.2.0-MacOSX-x86_64.pkg`). (Unsigned builds: Control-click and choose **Open** on first launch if Gatekeeper prompts.)

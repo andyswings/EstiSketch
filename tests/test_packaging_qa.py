@@ -749,6 +749,10 @@ def test_check_bundled_runtime_libs(tmp_path: Path) -> None:
 
     (internal / "libEGL.so.1").write_bytes(b"so")
     assert any("libEGL.so.1" in err for err in qa.check_bundled_runtime_libs(tmp_path))
+    (internal / "libOpenImageDenoise.so.2").write_bytes(b"so")
+    assert any(
+        "libOpenImageDenoise.so.2" in err for err in qa.check_bundled_runtime_libs(tmp_path)
+    )
 
 
 def test_check_glibc_ceiling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1166,3 +1170,40 @@ def test_check_appimage_update_info_and_zsync(
     zsync_errors = qa.check_appimage_zsync(appimage)
     assert any(f"Filename: {appimage.name}" in err for err in zsync_errors)
     assert any(f"URL: {appimage.name}" in err for err in zsync_errors)
+
+
+def test_native_3d_rt_packaging_invariants() -> None:
+    """Verify estisketch_3d_rt is wired cleanly without external denoiser libs."""
+    rust_ws = (REPO_ROOT / "rust" / "Cargo.toml").read_text(encoding="utf-8")
+    assert "crates/estisketch_3d_rt" in rust_ws
+
+    rt_cargo = (REPO_ROOT / "rust" / "crates" / "estisketch_3d_rt" / "Cargo.toml").read_text(
+        encoding="utf-8"
+    )
+    assert "oidn" not in rt_cargo.lower()
+    assert "openimagedenoise" not in rt_cargo.lower()
+
+    py_cargo = (REPO_ROOT / "rust" / "crates" / "estisketch_3d_py" / "Cargo.toml").read_text(
+        encoding="utf-8"
+    )
+    assert "estisketch_3d_rt" in py_cargo
+
+    for script_rel in (
+        "packaging/build_pyinstaller_appimage.sh",
+        "packaging/build_deb.py",
+        "packaging/build_windows_installer.ps1",
+    ):
+        text = (REPO_ROOT / script_rel).read_text(encoding="utf-8").lower()
+        assert "openimagedenoise" not in text, f"{script_rel} references OpenImageDenoise"
+        assert "oidn" not in text, f"{script_rel} references OIDN"
+
+
+def test_native_3d_rt_runtime_smoke() -> None:
+    """Verify compiled estisketch_3d_rt bindings render a tiny headless frame."""
+    from EstiSketch import native_3d
+
+    if not native_3d.is_native_3d_available():
+        pytest.skip("EstiSketch._native_3d extension is not compiled")
+
+    qa = _load_qa_module()
+    assert qa.check_native_3d_rt_runtime(REPO_ROOT) == []

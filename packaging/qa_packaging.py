@@ -195,6 +195,10 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
         "packaging/build_windows_installer.ps1",
         "packaging/build_macos_installer.sh",
         "packaging/make_icns.py",
+        "rust/Cargo.toml",
+        "rust/crates/estisketch_3d_rt/Cargo.toml",
+        "rust/crates/estisketch_3d_py/Cargo.toml",
+        "src/EstiSketch/View3D/photo_render_dialog.py",
         "conda-recipe/meta.yaml",
         "conda-recipe/bld.bat",
         "conda-recipe/build.sh",
@@ -220,10 +224,33 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
     if "bathroom_remodel" in spec_text:
         errors.append("packaging/estisketch.spec must not bundle 'bathroom_remodel'")
 
+    rust_ws = (repo_root / "rust" / "Cargo.toml").read_text(encoding="utf-8")
+    if "crates/estisketch_3d_rt" not in rust_ws:
+        errors.append("rust/Cargo.toml is missing 'crates/estisketch_3d_rt' workspace member")
+
+    rt_cargo = (repo_root / "rust" / "crates" / "estisketch_3d_rt" / "Cargo.toml").read_text(
+        encoding="utf-8"
+    )
+    rt_cargo_low = rt_cargo.lower()
+    for forbidden in ("oidn", "openimagedenoise"):
+        if forbidden in rt_cargo_low:
+            errors.append(
+                f"rust/crates/estisketch_3d_rt/Cargo.toml must not depend on '{forbidden}'"
+            )
+
+    py_cargo = (repo_root / "rust" / "crates" / "estisketch_3d_py" / "Cargo.toml").read_text(
+        encoding="utf-8"
+    )
+    if "estisketch_3d_rt" not in py_cargo:
+        errors.append(
+            "rust/crates/estisketch_3d_py/Cargo.toml is missing 'estisketch_3d_rt' dependency"
+        )
+
     appimage_sh = (
         repo_root / "packaging" / "build_pyinstaller_appimage.sh"
     ).read_text(encoding="utf-8")
     for token in (
+        "build_native_3d.py",
         "XKB_CONFIG_ROOT",
         "xkeyboard-config-2",
         "usr/share/X11/xkb",
@@ -240,6 +267,11 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
             errors.append(
                 f"packaging/build_pyinstaller_appimage.sh is missing '{token}'"
             )
+    for forbidden in ("libopenimagedenoise", "oidn"):
+        if forbidden in appimage_sh.lower():
+            errors.append(
+                f"packaging/build_pyinstaller_appimage.sh must not bundle '{forbidden}'"
+            )
 
     deb_text = (repo_root / "packaging" / "build_deb.py").read_text(encoding="utf-8")
     for token in (
@@ -253,6 +285,9 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
             errors.append(f"packaging/build_deb.py is missing '{token}'")
     if "bathroom_remodel" in deb_text:
         errors.append("packaging/build_deb.py must not bundle 'bathroom_remodel'")
+    for forbidden in ("openimagedenoise", "oidn"):
+        if forbidden in deb_text.lower():
+            errors.append(f"packaging/build_deb.py must not reference '{forbidden}'")
 
     ps1_text = (repo_root / "packaging" / "build_windows_installer.ps1").read_text(
         encoding="utf-8"
@@ -269,6 +304,11 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
             errors.append(f"packaging/build_windows_installer.ps1 is missing '{token}' staging")
     if "bathroom_remodel" in ps1_text:
         errors.append("packaging/build_windows_installer.ps1 must not stage 'bathroom_remodel'")
+    for forbidden in ("openimagedenoise", "oidn"):
+        if forbidden in ps1_text.lower():
+            errors.append(
+                f"packaging/build_windows_installer.ps1 must not bundle '{forbidden}'"
+            )
 
     bld_bat = (repo_root / "conda-recipe" / "bld.bat").read_text(encoding="utf-8")
     for token in ("build_native_3d.py", "RELEASE_NOTES.md", "demo_houses"):
@@ -422,6 +462,50 @@ def _run_cmd(
     )
 
 
+def _native_3d_rt_smoke_code(*, render_frame: bool = False) -> str:
+    """Return a compact Python snippet verifying ``estisketch_3d_rt`` FFI bindings."""
+    parts = [
+        "from EstiSketch import _native_3d, native_3d;",
+        "from EstiSketch.View3D import photo_render_dialog;",
+        "assert native_3d.is_native_3d_available(), native_3d.native_3d_load_error();",
+        "assert hasattr(_native_3d, 'PyRenderJob');",
+        "info = _native_3d.rt_thread_info();",
+        "assert isinstance(info, tuple) and len(info) == 2 and info[0] >= 1, info;",
+        "assert hasattr(_native_3d.NativeSceneSession, 'render_raytrace_rgba');",
+        "assert hasattr(_native_3d.NativeSceneSession, 'start_photo_render');",
+    ]
+    if render_frame:
+        parts.extend(
+            [
+                "from EstiSketch.scene_ir.schema import SceneIR;",
+                "sess = native_3d.create_native_session();",
+                "sess.load_scene(SceneIR().to_json());",
+                "rgba = sess.render_raytrace_rgba(16, 12, samples=1, max_bounces=1);",
+                "assert len(rgba) == 16 * 12 * 4, len(rgba);",
+            ]
+        )
+    parts.append("print('RT_SMOKE_OK')")
+    return " ".join(parts)
+
+
+def check_native_3d_rt_runtime(repo_root: Path = REPO_ROOT) -> list[str]:
+    """Verify compiled ``estisketch_3d_rt`` bindings and execute a tiny headless render."""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(repo_root / "src")
+    env.setdefault("GDK_BACKEND", "x11")
+    env.setdefault("GSK_RENDERER", "cairo")
+    env.setdefault("GTK_A11Y", "none")
+    proc = _run_cmd(
+        [sys.executable, "-c", _native_3d_rt_smoke_code(render_frame=True)],
+        cwd=repo_root,
+        env=env,
+    )
+    if proc.returncode != 0 or "RT_SMOKE_OK" not in proc.stdout:
+        detail = proc.stderr.strip() or proc.stdout.strip()
+        return [f"estisketch_3d_rt runtime smoke check failed: {detail}"]
+    return []
+
+
 def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
     """Inspect a built ``.deb`` archive, extract it cleanly, and smoke-test imports."""
     errors: list[str] = []
@@ -521,6 +605,7 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
             "assert (pkg_dir / 'assets_3d' / 'manifest.json').is_file(); "
             f"samples = sample_projects.discover_sample_projects({str(deb_examples)!r}); "
             "assert samples and all(s.sample_id.startswith('demo_houses/') for s in samples); "
+            f"{_native_3d_rt_smoke_code(render_frame=True)}; "
             "print(f'SMOKE_OK version={EstiSketch.__version__} "
             "native_ver={native_3d.native_3d_version()}')"
         )
@@ -536,7 +621,7 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
 
 REQUIRED_WAYLAND_LIBS = ("libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1")
 FORBIDDEN_BUNDLED_LIB_PREFIXES = (
-    "libGL.so", "libEGL.so", "libGLX.so", "libdrm.so", "libc.so",
+    "libGL.so", "libEGL.so", "libGLX.so", "libdrm.so", "libc.so", "libOpenImageDenoise",
 )
 MAX_GLIBC = (2, 35)  # Ubuntu 22.04 / Linux Mint 21.3 ceiling
 _GLIBC_SYMVER_RE = re.compile(r"GLIBC_(\d+(?:\.\d+)+)")
@@ -984,6 +1069,7 @@ def verify_flatpak_artifact(
                         "samples = sample_projects.discover_sample_projects(); "
                         "assert samples and all("
                         "s.sample_id.startswith('demo_houses/') for s in samples); "
+                        f"{_native_3d_rt_smoke_code(render_frame=False)}; "
                         "print('FLATPAK_SMOKE_OK')"
                     )
                     smoke_cmd = [
@@ -1056,7 +1142,8 @@ def verify_windows_installer(
                         "assert p.is_file(); "
                         "samples = sample_projects.discover_sample_projects(); "
                         "assert samples and all("
-                        "s.sample_id.startswith('demo_houses/') for s in samples)"
+                        "s.sample_id.startswith('demo_houses/') for s in samples); "
+                        f"{_native_3d_rt_smoke_code(render_frame=False)}"
                     ),
                 ]
             )
@@ -1130,7 +1217,8 @@ def verify_macos_installer(
                     "assert p.is_file(); "
                     "samples = sample_projects.discover_sample_projects(); "
                     "assert samples and all("
-                    "s.sample_id.startswith('demo_houses/') for s in samples)"
+                    "s.sample_id.startswith('demo_houses/') for s in samples); "
+                    f"{_native_3d_rt_smoke_code(render_frame=False)}"
                 ),
             ]
         )
@@ -1225,6 +1313,16 @@ def run_preflight(
                     else [native_proc.stderr.strip() or native_proc.stdout],
                 )
             )
+            if native_proc.returncode == 0:
+                rt_errors = check_native_3d_rt_runtime(repo_root)
+                results.append(
+                    CheckResult(
+                        name="native_3d_rt_smoke",
+                        status="PASS" if not rt_errors else "FAIL",
+                        details="estisketch_3d_rt bindings + 16x12 headless render",
+                        errors=rt_errors,
+                    )
+                )
 
     if run_flake8:
         if shutil.which("flake8") is None:
@@ -1310,7 +1408,7 @@ def _print_summary(results: list[CheckResult]) -> None:
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for end-to-end EstiSketch packaging & release QA."""
     parser = argparse.ArgumentParser(
-        description="End-to-end packaging & QA runner for EstiSketch v1.0 Free."
+        description="End-to-end packaging & QA runner for EstiSketch."
     )
     parser.add_argument("--all", action="store_true", help="Run preflight + host OS builds.")
     parser.add_argument(

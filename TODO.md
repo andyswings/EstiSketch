@@ -22,9 +22,7 @@
 
 ## 🏗️ Stage 4 — v1.2 Core Builder Expansion & Native Ray Tracing
 
-- [ ] Packaging & CI Verification: Verify core `estisketch_3d_rt` builds cleanly and passes checks in `packaging/build_pyinstaller_appimage.sh`, `packaging/build_deb.py`, `packaging/build_windows_installer.ps1`, and `packaging/qa_packaging.py` (no bundled denoiser libraries required in Free).
-- [ ] Documentation & Release Notes: Document the OpenGL 3.3 default viewport, opt-in native preview rendering, Blender 3D export / Cycles for advanced offline rendering, and Pro production rendering capabilities in `help_content.py` and `README.md`. *(UI flow: Also document the Contextual Action Bar, `Ctrl+K` Command Palette, and reorganized header menus.)*
-also document anything else that we missed.
+*(No open Stage 4 backlog items — see **Done** below.)*
 
 ## ✨ Stage 5 — v1.3 Asset Ecosystem & Presentation Polish
 
@@ -86,6 +84,10 @@ also document anything else that we missed.
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Completed Stage 4 — `estisketch_3d_rt` Packaging QA & v1.2 Documentation Refresh (2026-12-24)**:
+  - Hardened `packaging/qa_packaging.py` (`check_packaging_manifests`, `FORBIDDEN_BUNDLED_LIB_PREFIXES` adding `libOpenImageDenoise`, `_native_3d_rt_smoke_code`, `check_native_3d_rt_runtime`, `run_preflight` `native_3d_rt_smoke`, and isolated smoke checks inside `.deb`/Flatpak/Windows/macOS verifiers) to enforce that `estisketch_3d_rt` builds and runs cleanly with zero external C++ denoiser libraries; updated argparse description and added tests in `tests/test_packaging_qa.py`.
+  - Updated `src/EstiSketch/help_content.py` (all 8 topics, 4 structural `TOOL_GUIDES` + `KEYBOARD_SHORTCUTS`, unified flyout tutorial wording, and search/rendering-tier documentation covering OpenGL 3.3, opt-in `estisketch_3d_rt` preview ray tracing, Blender Cycles export/live sync, Pro Render Studio, Contextual Action Bar, `Ctrl+K` Command Palette, reorganized header menus, 147 fixtures, 29 PBR materials, multi-family units, Wall Cleanup, and local MCP), `README.md` (YouTube badge/links, refreshed v1.2.0 feature sections, 4 rendering tiers, Snap install command), `RELEASE_NOTES.md`, and `tests/test_help_and_samples.py`.
 
 - [x] **Wired YouTube Tutorial Playlist & Channel into App & Website (2026-12-24)**:
   - Set `VIDEO_TUTORIALS_URL` to `https://www.youtube.com/playlist?list=PLElp3jjt_wdc` (*EstiSketch Core Tutorial Series*) and added `YOUTUBE_CHANNEL_URL = "https://www.youtube.com/@estisketch"` in `src/EstiSketch/version.py`.

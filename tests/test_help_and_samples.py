@@ -80,11 +80,30 @@ def test_help_search_relevance_and_edge_cases() -> None:
     assert search_help("   ") == []
     assert search_help("zzzzqxj_nonexistent_token") == []
 
-    for query in ("curved wall", "blender", "walkthrough", "Ctrl+Z", "kitchen"):
+    for query in (
+        "curved wall",
+        "blender",
+        "walkthrough",
+        "Ctrl+Z",
+        "kitchen",
+        "ray trace",
+        "opengl",
+        "render studio",
+        "command palette",
+        "contextual action bar",
+        "mcp",
+        "railing",
+        "beam",
+        "column",
+    ):
         results = search_help(query)
         assert results, f"Expected search hits for {query!r}"
         scores = [r.score for r in results]
         assert scores == sorted(scores, reverse=True)
+
+    for tool_id in ("add_column", "add_column_array", "add_beam", "add_railing"):
+        assert get_tool_guide(tool_id) is not None
+        assert resolve_topic_for_tool(tool_id) == "stairs_and_roofs"
 
 
 def test_discover_and_group_built_in_samples() -> None:
