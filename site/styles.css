@@ -583,6 +583,153 @@ a:hover {
   color: var(--text-muted);
 }
 
+/* Video Walkthroughs / YouTube Playlist Showcase */
+.tutorial-showcase {
+  display: grid;
+  grid-template-columns: 1.45fr 0.85fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.video-player-card,
+.episode-list-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+
+.video-embed-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #040a15;
+  border-bottom: 1px solid var(--border);
+}
+
+.video-embed-wrap iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.video-player-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 18px;
+}
+
+.video-now-playing {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.video-player-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.episode-list-card {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.episode-list-card h3 {
+  margin: 0;
+  font-size: 1.02rem;
+  color: #ffffff;
+}
+
+.episode-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.episode-item {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  background: rgba(6, 14, 28, 0.58);
+  border: 1px solid var(--border);
+  color: var(--text-main);
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.episode-item:hover,
+.episode-item:focus-visible {
+  border-color: var(--cyan);
+  background: rgba(21, 41, 74, 0.9);
+  outline: none;
+}
+
+.episode-item.active {
+  background: var(--cyan-soft);
+  border-color: var(--cyan);
+}
+
+.episode-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.episode-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.18);
+  color: var(--cyan);
+}
+
+.episode-duration {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.episode-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #ffffff;
+}
+
+.episode-desc {
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.episode-channel-link {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--cyan);
+}
+
 /* Interactive Capability Tabs */
 .tab-bar {
   display: flex;
@@ -1143,6 +1290,7 @@ a:hover {
   .pro-showcase-grid {
     grid-template-columns: repeat(2, 1fr);
   }
+  .tutorial-showcase,
   .pro-split-callout,
   .pro-pricing-banner,
   .editions-grid {

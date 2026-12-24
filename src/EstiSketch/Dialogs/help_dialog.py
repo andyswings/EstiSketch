@@ -21,7 +21,12 @@ from ..help_content import (  # noqa: E402
     search_help,
 )
 from ..sample_projects import find_sample_by_id  # noqa: E402
-from ..version import __version__  # noqa: E402
+from ..version import (  # noqa: E402
+    VIDEO_TUTORIALS_URL,
+    YOUTUBE_CHANNEL_URL,
+    __version__,
+)
+from .url_launcher import open_external_url  # noqa: E402
 
 
 def _escape(text: str) -> str:
@@ -301,6 +306,7 @@ def _build_shortcuts_page() -> Gtk.Widget:
 
 def _build_tutorials_page(
     on_open_sample: Callable[[str], None] | None,
+    parent_window: Gtk.Window | None = None,
 ) -> Gtk.Widget:
     """Build the step-by-step Starter Tutorials page."""
     box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
@@ -323,6 +329,27 @@ def _build_tutorials_page(
     intro.set_xalign(0.0)
     intro.set_wrap(True)
     box.append(intro)
+
+    if VIDEO_TUTORIALS_URL or YOUTUBE_CHANNEL_URL:
+        video_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        if VIDEO_TUTORIALS_URL:
+            playlist_btn = Gtk.Button(label="Watch Video Tutorials (YouTube)")
+            playlist_btn.add_css_class("suggested-action")
+            playlist_btn.set_tooltip_text(VIDEO_TUTORIALS_URL)
+            playlist_btn.connect(
+                "clicked",
+                lambda _b: open_external_url(VIDEO_TUTORIALS_URL, parent_window),
+            )
+            video_row.append(playlist_btn)
+        if YOUTUBE_CHANNEL_URL:
+            channel_btn = Gtk.Button(label="EstiSketch YouTube Channel")
+            channel_btn.set_tooltip_text(YOUTUBE_CHANNEL_URL)
+            channel_btn.connect(
+                "clicked",
+                lambda _b: open_external_url(YOUTUBE_CHANNEL_URL, parent_window),
+            )
+            video_row.append(channel_btn)
+        box.append(video_row)
 
     for tutorial in STARTER_TUTORIALS:
         box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
@@ -512,7 +539,7 @@ def create_help_dialog(
 
     stack.add_named(_build_tool_reference_page(), "tools")
     stack.add_named(_build_shortcuts_page(), "shortcuts")
-    stack.add_named(_build_tutorials_page(on_open_sample), "tutorials")
+    stack.add_named(_build_tutorials_page(on_open_sample, window), "tutorials")
 
     if banner_btn is not None:
         banner_btn.connect("clicked", lambda _b: _select_page("tools"))

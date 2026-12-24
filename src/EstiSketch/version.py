@@ -5,7 +5,8 @@ APP_DESCRIPTION = (
 APP_AUTHORS: tuple[str, ...] = ("Andrew Sharon",)
 APP_COPYRIGHT = "Copyright © 2025–2026 Andrew Sharon"
 WEBSITE_URL = "https://estisketch.com"
-VIDEO_TUTORIALS_URL = ""
+VIDEO_TUTORIALS_URL = "https://www.youtube.com/playlist?list=PLElp3jjt_wdc"
+YOUTUBE_CHANNEL_URL = "https://www.youtube.com/@estisketch"
 GITHUB_REPO = "andyswings/EstiSketch"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE_URL = f"https://github.com/{GITHUB_REPO}/releases/latest"

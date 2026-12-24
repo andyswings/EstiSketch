@@ -37,6 +37,31 @@
   setupTabs("[data-cap-tab]", ".cap-panel", "data-cap-tab");
   setupTabs("[data-os-tab]", ".install-panel", "data-os-tab");
 
+  // Interactive YouTube Tutorial Playlist Switcher
+  const tutorialPlayer = document.getElementById("tutorial-player");
+  const tutorialNowPlaying = document.getElementById("tutorial-now-playing");
+  const episodeButtons = document.querySelectorAll("[data-video-id]");
+  if (tutorialPlayer && episodeButtons.length) {
+    episodeButtons.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const videoId = btn.getAttribute("data-video-id");
+        if (!videoId) return;
+        tutorialPlayer.src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(
+          videoId
+        )}?list=PLElp3jjt_wdc&autoplay=1`;
+        episodeButtons.forEach((b) => {
+          const active = b === btn;
+          b.classList.toggle("active", active);
+          b.setAttribute("aria-pressed", String(active));
+        });
+        if (tutorialNowPlaying) {
+          const label = btn.getAttribute("data-video-title") || "";
+          if (label) tutorialNowPlaying.textContent = label;
+        }
+      });
+    });
+  }
+
   // Toast helper
   const toastEl = document.getElementById("toast");
   let toastTimer = null;

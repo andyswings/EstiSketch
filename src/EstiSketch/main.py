@@ -8,7 +8,6 @@ import sys
 import threading
 from typing import Callable, Optional
 import warnings
-import webbrowser
 import xml.etree.ElementTree as ET
 import zipfile
 gi.require_version('Gtk', '4.0')
@@ -310,6 +309,13 @@ class EstimatorApp(Gtk.Application):
         help_action = Gio.SimpleAction.new("help", None)
         help_action.connect("activate", lambda _a, _p: self.on_help_clicked(None))
         self.add_action(help_action)
+
+        # Online YouTube video tutorials
+        video_tutorials_action = Gio.SimpleAction.new("video_tutorials", None)
+        video_tutorials_action.connect(
+            "activate", lambda _a, _p: self.on_video_tutorials_clicked()
+        )
+        self.add_action(video_tutorials_action)
 
         # Startup Welcome Panel
         welcome_action = Gio.SimpleAction.new("welcome_panel", None)
@@ -2742,18 +2748,13 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("response", _on_resp)
         dlg.present()
 
-    def on_video_tutorials_clicked(self) -> None:
+    def on_video_tutorials_clicked(self, *_args: object) -> None:
         """Open online video tutorials or fall back to in-app Starter Tutorials."""
         url = str(
             getattr(self.config, "VIDEO_TUTORIALS_URL", "") or VIDEO_TUTORIALS_URL
         ).strip()
-        if url:
-            try:
-                Gio.AppInfo.launch_default_for_uri(url, None)
-                return
-            except (GLib.Error, OSError):
-                if webbrowser.open(url):
-                    return
+        if url and open_external_url(url, getattr(self, "window", None)):
+            return
         self.on_help_clicked(None, initial_page="tutorials")
 
     def on_help_clicked(

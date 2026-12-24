@@ -141,6 +141,7 @@ def _stub_app(
         on_settings_clicked=_on_settings,
         on_welcome_panel_clicked=MagicMock(),
         on_help_clicked=MagicMock(),
+        on_video_tutorials_clicked=MagicMock(),
         on_open_website=MagicMock(),
         on_report_bug=MagicMock(),
         on_check_updates=MagicMock(),
@@ -511,3 +512,15 @@ def test_gtk_command_palette_dialog_filtering_navigation_and_execution() -> None
         assert stack.get_visible_child_name() == "snapping"
     finally:
         dlg.destroy()
+
+
+def test_video_tutorials_command_registered() -> None:
+    """Command Palette registers help.video_tutorials and delegates to app handler."""
+    app = _stub_app()
+    catalog = _by_id(build_command_catalog(app))
+    assert "help.video_tutorials" in catalog
+    cmd = catalog["help.video_tutorials"]
+    assert cmd.label == "Video Tutorials"
+    assert cmd.category == "Help"
+    cmd.callback()
+    app.on_video_tutorials_clicked.assert_called_once()

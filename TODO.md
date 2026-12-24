@@ -24,10 +24,7 @@
 
 - [ ] Packaging & CI Verification: Verify core `estisketch_3d_rt` builds cleanly and passes checks in `packaging/build_pyinstaller_appimage.sh`, `packaging/build_deb.py`, `packaging/build_windows_installer.ps1`, and `packaging/qa_packaging.py` (no bundled denoiser libraries required in Free).
 - [ ] Documentation & Release Notes: Document the OpenGL 3.3 default viewport, opt-in native preview rendering, Blender 3D export / Cycles for advanced offline rendering, and Pro production rendering capabilities in `help_content.py` and `README.md`. *(UI flow: Also document the Contextual Action Bar, `Ctrl+K` Command Palette, and reorganized header menus.)*
-
-
-
-- [ ] Trade-focused YouTube walkthroughs and wiring the published channel/playlist URL into `VIDEO_TUTORIALS_URL` (`src/EstiSketch/version.py`).
+also document anything else that we missed.
 
 ## ✨ Stage 5 — v1.3 Asset Ecosystem & Presentation Polish
 
@@ -89,6 +86,12 @@
 *(No open bugs — see **Done** below.)*
 
 ## Done ✅ (latest first)
+
+- [x] **Wired YouTube Tutorial Playlist & Channel into App & Website (2026-12-24)**:
+  - Set `VIDEO_TUTORIALS_URL` to `https://www.youtube.com/playlist?list=PLElp3jjt_wdc` (*EstiSketch Core Tutorial Series*) and added `YOUTUBE_CHANNEL_URL = "https://www.youtube.com/@estisketch"` in `src/EstiSketch/version.py`.
+  - Registered `app.video_tutorials` in `src/EstiSketch/main.py` (switching `on_video_tutorials_clicked` to shared `open_external_url` with in-app Starter Tutorials fallback), added `Video Tutorials` to the Help menu (`src/EstiSketch/file_menu.py`) and Command Palette (`help.video_tutorials` in `src/EstiSketch/ui/command_registry.py`), added a dynamic tooltip on the Welcome Panel button (`src/EstiSketch/Dialogs/welcome_panel.py`), and added YouTube playlist & channel buttons inside `Help Center → Starter Tutorials` (`src/EstiSketch/Dialogs/help_dialog.py`).
+  - Added the interactive 5-episode **Video Walkthroughs** showcase (`#tutorials`) with `youtube-nocookie.com` embed and episode switcher, navigation/mobile menu links, `rel="me"` channel links, and footer links across `site/index.html`, `site/pro/index.html`, `site/styles.css`, and `site/script.js`.
+  - Added regression tests in `tests/test_welcome_panel.py` and `tests/test_command_palette.py`.
 
 - [x] **Bumped EstiSketch Release Version to `1.2.0` (2026-12-23)**:
   - Synchronized `1.2.0` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py` (including updated 29 built-in PBR material counts and v1.2.0 feature highlights on `site/index.html`).

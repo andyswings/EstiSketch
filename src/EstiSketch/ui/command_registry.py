@@ -1047,6 +1047,15 @@ def _append_file_io_and_dialog_commands(app: object, commands: list[CommandSpec]
             lambda: _call_if_present(app, "on_help_clicked", None),
         ),
         (
+            "help.video_tutorials",
+            "Video Tutorials",
+            "Help",
+            "",
+            "Watch EstiSketch video walkthroughs on YouTube",
+            ("youtube", "videos", "walkthroughs", "playlist", "learn"),
+            lambda: _call_if_present(app, "on_video_tutorials_clicked"),
+        ),
+        (
             "help.website",
             "Visit estisketch.com",
             "Help",
