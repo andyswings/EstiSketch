@@ -1253,8 +1253,10 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
 
 fn emit_footer_mesh(footer: &FooterIR, parts: &mut Vec<MeshPart>) {
     let mut mb = MeshBuilder::new();
-    let z_top = footer.z_top_m as f32;
-    let z_bot = z_top - (footer.depth_m as f32).max(0.05);
+    // Tuck footer top 3mm below finished floor plane to prevent Z-fighting with ground-floor slabs
+    // across doorway thresholds and along interior wall edges.
+    let z_top = footer.z_top_m as f32 - 0.003;
+    let z_bot = (footer.z_top_m as f32 - (footer.depth_m as f32).max(0.05)).min(z_top - 0.02);
     mb.push_extruded_polygon(&footer.footprint_m, &[], z_bot, z_top);
     if let Some(p) = mb.into_part(
         &footer.id,
@@ -1273,8 +1275,17 @@ fn emit_footer_mesh(footer: &FooterIR, parts: &mut Vec<MeshPart>) {
 
 fn emit_rim_band_mesh(rim: &RimBandIR, ext_finish: &str, parts: &mut Vec<MeshPart>) {
     let mut mb = MeshBuilder::new();
-    let z_bot = rim.z_bottom_m as f32;
-    let z_top = z_bot + (rim.height_m as f32).max(0.02);
+    let raw_bot = rim.z_bottom_m as f32;
+    let raw_top = raw_bot + (rim.height_m as f32).max(0.02);
+    // Tuck structural rim bands 2mm off upper floor and lower ceiling planes to avoid Z-fighting,
+    // while keeping exterior porch siding extensions flush.
+    let (z_bot, z_top) = if rim.id.starts_with("porch_ext:") {
+        (raw_bot, raw_top)
+    } else {
+        let bt = (raw_bot + 0.002).min(raw_top - 0.01);
+        let tp = (raw_top - 0.002).max(bt + 0.01);
+        (bt, tp)
+    };
     mb.push_extruded_polygon(&rim.footprint_m, &[], z_bot, z_top);
     let fin = if rim.finish.is_empty() {
         ext_finish
@@ -5000,5 +5011,86 @@ mod tests {
         let p_pad = mesh_framing_member(&pad).unwrap();
         assert_eq!(p_pad.material.style, crate::mesh::MaterialStyle::Concrete);
         assert!(p_pad.indices.len() >= 16 * 12);
+    }
+
+    #[test]
+    fn footer_and_rim_band_tucked_below_finished_floor_plane() {
+        let mut scene = rich_scene();
+        let footer_z_top = scene.footers[0].z_top_m;
+        let rim_z_bottom = 2.4384;
+        let rim_height = 0.254;
+        scene.rim_bands = vec![
+            RimBandIR {
+                id: "rim:lvl_2".into(),
+                level_id: "lvl_2".into(),
+                footprint_m: vec![[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]],
+                z_bottom_m: rim_z_bottom,
+                height_m: rim_height,
+                finish: "Hardie Lap Siding".into(),
+                color: None,
+            },
+            RimBandIR {
+                id: "porch_ext:front".into(),
+                level_id: "lvl_1".into(),
+                footprint_m: vec![[-2.0, -4.0], [2.0, -4.0], [2.0, -2.0], [-2.0, -2.0]],
+                z_bottom_m: rim_z_bottom,
+                height_m: rim_height,
+                finish: "Hardie Lap Siding".into(),
+                color: None,
+            },
+        ];
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).unwrap();
+        let built = build_scene_mesh(&state);
+
+        let footer = built
+            .parts
+            .iter()
+            .find(|p| p.sub_part == "Footer")
+            .expect("footer mesh part");
+        assert!(
+            footer.z_max_m <= (footer_z_top as f32) - 0.0025,
+            "footer z_max_m={} expected <= {}",
+            footer.z_max_m,
+            footer_z_top - 0.0025
+        );
+
+        let rim = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "rim:lvl_2" && p.sub_part == "RimBand")
+            .expect("structural rim band part");
+        let expected_rim_top = rim_z_bottom + rim_height;
+        assert!(
+            rim.z_max_m <= (expected_rim_top as f32) - 0.0015,
+            "rim z_max_m={} expected <= {}",
+            rim.z_max_m,
+            expected_rim_top - 0.0015
+        );
+        assert!(
+            rim.z_min_m >= (rim_z_bottom as f32) + 0.0015,
+            "rim z_min_m={} expected >= {}",
+            rim.z_min_m,
+            rim_z_bottom + 0.0015
+        );
+
+        let porch_ext = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "porch_ext:front" && p.sub_part == "RimBand")
+            .expect("porch extension rim band part");
+        assert!(
+            (porch_ext.z_max_m - (expected_rim_top as f32)).abs() < 1e-4,
+            "porch_ext z_max_m={} expected flush with {}",
+            porch_ext.z_max_m,
+            expected_rim_top
+        );
+        assert!(
+            (porch_ext.z_min_m - (rim_z_bottom as f32)).abs() < 1e-4,
+            "porch_ext z_min_m={} expected flush with {}",
+            porch_ext.z_min_m,
+            rim_z_bottom
+        );
     }
 }
