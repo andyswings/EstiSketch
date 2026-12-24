@@ -1,5 +1,26 @@
 # EstiSketch Release Notes
 
+## Version 1.2.0
+**Date:** 2026-12-23
+
+### Highlights
+- **Native CPU Ray Tracing & Photo Render Dialog:** Added the `estisketch_3d_rt` CPU path tracer backed by a shared binned-SAH BVH, Preetham physical sun and sky (with sun angle overrides and sky turbidity controls), GI light portals, Cook-Torrance GGX and procedural material evaluation, albedo/normal AOVs, ACES Filmic/AgX/Reinhard tone mapping, worker-thread scene building, configurable thread allocation, and a progressive GTK4 `PhotoRenderDialog` (`File -> Export -> Render Image (Ray Trace)...` and 3D HUD).
+- **UX & Discoverability Overhaul:** Added a global `Ctrl+K` Command Palette (`Tools -> Command Palette...`), a floating 2D Contextual Action Bar, a streamlined `PropertiesDock` (inline Name/Layer/Notes identity bar, contextual quick actions, smart Building Units visibility, and plugin overview card slot), intent-based header menus with clarified toolbar flyout groups, a quick status-bar measurement unit switcher, and a live status task pill.
+- **3D Rendering, Lighting & Framing Upgrades:** Added artificial interior 3D point lighting with emissive fixture diffusers, upper-story ceiling soffits, 3D framing member and post footing visualization with live 3D HUD controls, PBR normal/roughness texture maps, anisotropic filtering, geometric-normal SSAO/crease ink, Metal Siding and Grass PBR presets (29 built-in materials), slope-aligned roof UVs, embedded textures in `.glb` export, and automatic beam/column roof-fitting and post trimming.
+- **Local Model Context Protocol (MCP) Server:** Added a zero-dependency local-only MCP endpoint (`estisketch --mcp` / `python -m EstiSketch.mcp` stdio plus opt-in localhost Streamable HTTP), configuration dialog (`Tools -> Local MCP Server...`), and plugin MCP provider hooks.
+- **Drafting & Geometry Improvements:** Added smart door/window label collision avoidance, mitered baseboard polylines, wall corner snapping, sloped-bottom gable infills, shed roof blocking-edge and tie-in wall extensions, cabinet material override/part refinements, and refreshed demo house plans.
+
+### Bug Fixes & Stability
+- Added a crash handling and diagnostic reporting system along with native 3D binary compatibility checks and outdated-binary warnings.
+- Fixed the AppImage `xkbcommon` startup crash by bundling `xkeyboard-config` and exporting `XKB_CONFIG_ROOT` in `AppRun`.
+- Added AppImage `.zsync` update metadata (`gh-releases-zsync`) and dynamic `X-AppImage-*` desktop metadata.
+- Fixed flat/dropped ceiling facet clipping, wall segment mesh deduplication, and 3D viewport framing provider startup initialization.
+
+### Packaging & Infrastructure
+- Bumped release version to `1.2.0` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, Flatpak AppStream metainfo, `README.md`, `site/index.html`, and tests.
+
+---
+
 ## Version 1.1.2
 **Date:** 2026-12-18
 

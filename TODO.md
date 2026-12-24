@@ -90,6 +90,9 @@
 
 ## Done ✅ (latest first)
 
+- [x] **Bumped EstiSketch Release Version to `1.2.0` (2026-12-23)**:
+  - Synchronized `1.2.0` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py` (including updated 29 built-in PBR material counts and v1.2.0 feature highlights on `site/index.html`).
+
 - [x] **Contextual Header Menu Routing & Toolbar Flyout Clarity (2026-12-21)**:
   - Extended `VALID_MENU_SECTIONS` (`src/EstiSketch/plugins/api.py`, re-exported in `src/EstiSketch/plugins/__init__.py`) and `src/EstiSketch/file_menu.py` with `file_import` (`File -> Import` submenu), `estimating` (`Tools -> Estimating` section), and `pro` (`Tools -> EstiSketch Pro` section) alongside `file_new`, `export`, `tools`, and `plugins` (plus alias normalization for `file`/`import`/`file_export`), keeping optional sections hidden in Free builds; aligned fallback plugin command categories in `src/EstiSketch/ui/command_registry.py`.
   - Added lightweight `.toolbar-flyout-header` group headers and separators inside all 5 toolbar flyout popovers (`src/EstiSketch/toolbar.py`), updated `▾` dropdown tooltips with group contents, and appended `Click ▾ for more: ...` sibling-tool hints to every featured flyout button tooltip (`Beam`, `Railing`, `Cabinet Run`, `Kitchen & Bath Layout`, `Draw Roof Line`, `Dimension Chain`, `Leader Callout`, `Circle`, `Arc`).
