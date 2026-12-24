@@ -2,6 +2,7 @@ import math
 import os
 import sys
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -13,11 +14,12 @@ from EstiSketch.Canvas.events_helpers import *  # noqa: E402,F401,F403
 import EstiSketch.Canvas.events_helpers as eh  # noqa: E402
 
 
-def _helpers_cls():
+def _helpers_cls() -> type:
     for v in vars(eh).values():
         if isinstance(v, type) and hasattr(v, "distance_point_to_segment"):
             return v
     pytest.skip("helpers mixin not found")
+    raise AssertionError("unreachable")
 
 
 class Harness(CanvasToolsMixin):
@@ -25,7 +27,7 @@ class Harness(CanvasToolsMixin):
 
 
 def _make(walls):
-    H = type("H", (CanvasToolsMixin, _helpers_cls()), {})
+    H: Any = type("H", (CanvasToolsMixin, _helpers_cls()), {})
     h = H.__new__(H)
     h.config = SimpleNamespace(PIXELS_PER_INCH=1.0, DEFAULT_DOOR_TYPE="single",
                                DEFAULT_WINDOW_TYPE="sliding")
@@ -179,6 +181,7 @@ def test_level_layer_visibility_and_deselection():
 
     # Add a Global layer and a wall on it
     global_layer_id = canvas.add_layer("Global Layer", level_id="")
+    assert global_layer_id is not None
     w_global = Wall((0, 50), (120, 50), 5.5, 96.0, identifier="w-global", layer_id=global_layer_id)
     canvas.wall_sets.append([w_global])
     canvas.selected_items.append({"type": "wall", "object": w_global})
@@ -186,6 +189,7 @@ def test_level_layer_visibility_and_deselection():
     # Create Level 2 and switch to it
     level2_id = canvas.add_level("Level 2")
     layer2_id = canvas.add_layer("Level 2 Layer", level_id=level2_id)
+    assert layer2_id is not None
     canvas.set_active_level(level2_id)
 
     # Level 1 wall should be hidden and automatically deselected; Global wall remains visible and selected

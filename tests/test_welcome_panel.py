@@ -23,7 +23,11 @@ from EstiSketch.plugins import (  # noqa: E402
     WelcomeTemplateSpec,
 )
 from EstiSketch.settings_schema import all_exposed_setting_keys  # noqa: E402
-from EstiSketch.version import __version__  # noqa: E402
+from EstiSketch.version import (  # noqa: E402
+    VIDEO_TUTORIALS_URL,
+    YOUTUBE_CHANNEL_URL,
+    __version__,
+)
 from EstiSketch.welcome_content import (  # noqa: E402
     WelcomeTemplateItem,
     collect_welcome_templates,
@@ -202,6 +206,7 @@ def test_app_menu_exposes_welcome_panel_action() -> None:
     actions = _extract_menu_actions(popover.get_menu_model())
     assert "app.welcome_panel" in actions
     assert "app.help" in actions
+    assert "app.video_tutorials" in actions
     assert "app.about" in actions
     assert "app.exit" in actions
 
@@ -425,3 +430,63 @@ def test_welcome_panel_clears_modal_and_transient_on_close_request() -> None:
     finally:
         panel.destroy()
         parent_win.destroy()
+
+
+def test_youtube_tutorial_urls_configured_and_linked() -> None:
+    """Published playlist and channel URLs are configured and linked on the website."""
+    assert VIDEO_TUTORIALS_URL == "https://www.youtube.com/playlist?list=PLElp3jjt_wdc"
+    assert YOUTUBE_CHANNEL_URL == "https://www.youtube.com/@estisketch"
+
+    repo_root = Path(__file__).resolve().parent.parent
+    for rel_path in ("site/index.html", "site/pro/index.html"):
+        html = (repo_root / rel_path).read_text(encoding="utf-8")
+        assert VIDEO_TUTORIALS_URL in html, f"Missing playlist URL in {rel_path}"
+        assert YOUTUBE_CHANNEL_URL in html, f"Missing channel URL in {rel_path}"
+
+    main_html = (repo_root / "site/index.html").read_text(encoding="utf-8")
+    assert 'id="tutorials"' in main_html
+    assert 'id="tutorial-player"' in main_html
+
+
+def test_on_video_tutorials_clicked_opens_url_and_falls_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """on_video_tutorials_clicked opens external URL or falls back to Starter Tutorials."""
+    from types import SimpleNamespace
+
+    from EstiSketch import main as main_mod
+
+    opened: list[str] = []
+    help_calls: list[str | None] = []
+
+    def _make_app(cfg_url: str) -> object:
+        return SimpleNamespace(
+            config=SimpleNamespace(VIDEO_TUTORIALS_URL=cfg_url),
+            window=None,
+            on_help_clicked=lambda _btn, initial_page=None: help_calls.append(initial_page),
+        )
+
+    # Configured default URL succeeds via open_external_url.
+    monkeypatch.setattr(
+        main_mod, "open_external_url", lambda url, _win: opened.append(url) or True
+    )
+    main_mod.EstimatorApp.on_video_tutorials_clicked(_make_app(""))
+    assert opened == [VIDEO_TUTORIALS_URL]
+    assert help_calls == []
+
+    # When external launch fails, fall back to in-app Starter Tutorials.
+    opened.clear()
+    monkeypatch.setattr(
+        main_mod, "open_external_url", lambda url, _win: opened.append(url) or False
+    )
+    main_mod.EstimatorApp.on_video_tutorials_clicked(_make_app(""))
+    assert opened == [VIDEO_TUTORIALS_URL]
+    assert help_calls == ["tutorials"]
+
+    # When VIDEO_TUTORIALS_URL is empty, jump straight to in-app Starter Tutorials.
+    opened.clear()
+    help_calls.clear()
+    monkeypatch.setattr(main_mod, "VIDEO_TUTORIALS_URL", "")
+    main_mod.EstimatorApp.on_video_tutorials_clicked(_make_app(""))
+    assert opened == []
+    assert help_calls == ["tutorials"]

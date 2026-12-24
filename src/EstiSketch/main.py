@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import gi
 import json
 import os
@@ -6,14 +8,14 @@ import sys
 import threading
 from typing import Callable, Optional
 import warnings
-import webbrowser
 import xml.etree.ElementTree as ET
 import zipfile
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gtk, Gdk, Gio, GLib, GdkPixbuf, GObject
 from .version import VIDEO_TUTORIALS_URL, WEBSITE_URL, __version__  # noqa: E402
-from .measurement_utils import set_unit_system  # noqa: E402
+from .measurement_utils import UNIT_SYSTEMS, set_unit_system  # noqa: E402
 from .autosave import AutoSaveManager, RecoveryEntry  # noqa: E402
+from .crash_handler import CrashHandler, CrashReport  # noqa: E402
 from .project_io import save_project, open_project
 from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
 from .sh3d_exporter import export_sh3d  # noqa: E402
@@ -39,11 +41,13 @@ from .Dialogs.update_dialog import (  # noqa: E402
 )
 from .Dialogs.sample_projects_dialog import SampleProjectsDialog  # noqa: E402
 from .Dialogs import bug_report_dialog  # noqa: E402
+from .Dialogs import crash_dialog  # noqa: E402
 from .Dialogs import image_export_dialog  # noqa: E402
 from .Dialogs import summary_panel  # noqa: E402
 from .Dialogs import building_units_dialog  # noqa: E402
 from .Dialogs import layout_checks_dialog
 from .Dialogs import wall_cleanup_dialog  # noqa: E402
+from .Dialogs.mcp_dialog import show_mcp_dialog  # noqa: E402
 from .Dialogs.file_dialogs import open_file_dialog  # noqa: E402
 from . import basic_print  # noqa: E402
 from .Canvas import canvas_area
@@ -51,6 +55,10 @@ from .Canvas.project_reset import reset_canvas_content
 from .components import CustomAsset
 from . import toolbar
 from . import config
+from .ui.command_palette import CommandPaletteDialog  # noqa: E402
+from .ui.command_registry import build_command_catalog  # noqa: E402
+from .ui.context_action_bar import ContextActionBar  # noqa: E402
+from .mcp import LocalMcpHttpServer, McpSession, build_mcp_server  # noqa: E402
 from . import blender_bridge
 from .blender_bridge.live_delta import DeltaWatcher, apply_live_delta
 from . import esk_archive
@@ -63,13 +71,14 @@ from .update_checker import (  # noqa: E402
 )
 from .plugins import (  # noqa: E402
     BrandingSpec,
+    CommandSpec,
     PluginContext,
     PluginManager,
     PluginMetadata,
     discover_startup_branding,
     set_active_plugin_manager,
 )
-from .View3D import Viewport3DWidget
+from .View3D import PhotoRenderDialog, Viewport3DWidget
 from types import SimpleNamespace
 
 DEFAULT_DEMO_REPLAY_PATH = "examples/demo_houses/simple_two_story_colonial.esk"
@@ -169,6 +178,7 @@ class EstimatorApp(Gtk.Application):
         demo_replay_path: Optional[str] = None,
         demo_speed: float = 1.0,
         demo_exit_on_finish: bool = False,
+        pending_crash_report: CrashReport | None = None,
     ) -> None:
         """
         Initialize the application.
@@ -178,6 +188,7 @@ class EstimatorApp(Gtk.Application):
             demo_replay_path: Optional project path for automated promo demo replay mode.
             demo_speed: Playback speed multiplier for demo replay mode.
             demo_exit_on_finish: Whether to exit automatically once demo playback finishes.
+            pending_crash_report: Optional fault report recovered from a previous crash.
         """
         super().__init__(application_id=APP_ID)
         self.config = config_constants
@@ -188,6 +199,8 @@ class EstimatorApp(Gtk.Application):
         self._demo_mode_active: bool = False
         self._demo_controller: object | None = None
         self._suppress_tool_popups: bool = False
+        self._pending_crash_report: CrashReport | None = pending_crash_report
+        self._crash_dialog_open: bool = False
         # Remember where the current project is saved
         self.current_filepath = None
         self._project_display_name: Optional[str] = None
@@ -213,6 +226,11 @@ class EstimatorApp(Gtk.Application):
         self.plugin_manager: Optional[PluginManager] = None
         self.plugin_context: Optional[PluginContext] = None
         self._plugin_action_names: list[str] = []
+        self._mcp_http_server: Optional[LocalMcpHttpServer] = None
+        self._mcp_session: Optional[McpSession] = None
+        self._mcp_dialog: Optional[Gtk.Window] = None
+        self._command_palette: Optional[CommandPaletteDialog] = None
+        self._command_palette_recent: list[str] = []
 
     def do_startup(self) -> None:
         """
@@ -232,6 +250,11 @@ class EstimatorApp(Gtk.Application):
         new_action.connect("activate", self.on_new)
         self.add_action(new_action)
 
+        # Global searchable Command Palette (Ctrl+K)
+        command_palette_action = Gio.SimpleAction.new("command_palette", None)
+        command_palette_action.connect("activate", self.open_command_palette)
+        self.add_action(command_palette_action)
+
         # Print / export PDF
         print_action = Gio.SimpleAction.new("print", None)
         print_action.connect("activate", lambda a, p: self.on_print())
@@ -246,6 +269,11 @@ class EstimatorApp(Gtk.Application):
         open_blender_action = Gio.SimpleAction.new("open_in_blender", None)
         open_blender_action.connect("activate", self.on_open_in_blender)
         self.add_action(open_blender_action)
+
+        # Render preview ray-traced 3D image
+        render_photo_action = Gio.SimpleAction.new("render_photo", None)
+        render_photo_action.connect("activate", self.on_render_photo)
+        self.add_action(render_photo_action)
 
         # Export 3D .glb
         export_glb_action = Gio.SimpleAction.new("export_glb", None)
@@ -282,6 +310,13 @@ class EstimatorApp(Gtk.Application):
         help_action.connect("activate", lambda _a, _p: self.on_help_clicked(None))
         self.add_action(help_action)
 
+        # Online YouTube video tutorials
+        video_tutorials_action = Gio.SimpleAction.new("video_tutorials", None)
+        video_tutorials_action.connect(
+            "activate", lambda _a, _p: self.on_video_tutorials_clicked()
+        )
+        self.add_action(video_tutorials_action)
+
         # Startup Welcome Panel
         welcome_action = Gio.SimpleAction.new("welcome_panel", None)
         welcome_action.connect("activate", self.on_welcome_panel_clicked)
@@ -316,6 +351,11 @@ class EstimatorApp(Gtk.Application):
         wall_cleanup_action = Gio.SimpleAction.new("wall_cleanup", None)
         wall_cleanup_action.connect("activate", self.on_wall_cleanup)
         self.add_action(wall_cleanup_action)
+
+        # Local MCP Server control & snippet dialog
+        mcp_action = Gio.SimpleAction.new("mcp_server", None)
+        mcp_action.connect("activate", self.on_mcp_server)
+        self.add_action(mcp_action)
 
         # Basic Project Summary window
         summary_action = Gio.SimpleAction.new("project_summary", None)
@@ -560,6 +600,16 @@ class EstimatorApp(Gtk.Application):
         set_active_plugin_manager(self.plugin_manager)
         self._sync_plugin_actions()
         self._apply_app_branding()
+        if hasattr(self, "viewport_3d") and self.plugin_context is not None:
+            self.viewport_3d.set_framing_provider(
+                self.plugin_context.active_framing_provider()
+            )
+            self.viewport_3d.set_lighting_provider(
+                self.plugin_context.active_lighting_provider()
+            )
+            self.viewport_3d.set_camera_bookmark_provider(
+                self.plugin_context.active_camera_bookmark_provider()
+            )
 
     def _apply_app_branding(self) -> None:
         """Apply active plugin branding (title and icon) or revert to Free defaults."""
@@ -615,6 +665,8 @@ class EstimatorApp(Gtk.Application):
 
     def reload_plugins(self) -> list[PluginMetadata]:
         """Unload active plugins and reload enabled add-ons live without restart."""
+        if hasattr(self, "set_status_task_pill"):
+            self.set_status_task_pill(visible=False)
         for action_name in self._plugin_action_names:
             self.remove_action(action_name)
         self._plugin_action_names.clear()
@@ -634,6 +686,20 @@ class EstimatorApp(Gtk.Application):
         )
         set_active_plugin_manager(self.plugin_manager)
         self._sync_plugin_actions()
+        if hasattr(self, "viewport_3d") and self.plugin_context is not None:
+            self.viewport_3d.set_framing_provider(
+                self.plugin_context.active_framing_provider()
+            )
+            self.viewport_3d.set_lighting_provider(
+                self.plugin_context.active_lighting_provider()
+            )
+            self.viewport_3d.set_camera_bookmark_provider(
+                self.plugin_context.active_camera_bookmark_provider()
+            )
+        if hasattr(self, "properties_dock") and self.properties_dock is not None and self.plugin_context is not None:
+            self.properties_dock.set_overview_cards(
+                self.plugin_context.sorted_overview_cards()
+            )
 
         if getattr(self, "header_menus", None) is not None:
             refresh_header_menus(
@@ -646,6 +712,11 @@ class EstimatorApp(Gtk.Application):
         ):
             toolset_info["refresh_plugin_buttons"](self.plugin_context.toolbar_buttons)
         self._apply_app_branding()
+        if getattr(self, "canvas", None) is not None and (
+            self._mcp_http_server is not None
+            or bool(getattr(self.config, "MCP_ENABLED", False))
+        ):
+            self.configure_mcp_server()
         return loaded
 
     def _init_menu_and_viewport(self, state: dict[str, object]) -> None:
@@ -687,6 +758,22 @@ class EstimatorApp(Gtk.Application):
             self.canvas,
             on_export_glb=self.show_export_glb_dialog,
             on_export_image=lambda: self.show_image_export_dialog(initial_source="3d"),
+            on_render_image=self.show_photo_render_dialog,
+            framing_provider=(
+                self.plugin_context.active_framing_provider()
+                if getattr(self, "plugin_context", None) is not None
+                else None
+            ),
+            lighting_provider=(
+                self.plugin_context.active_lighting_provider()
+                if getattr(self, "plugin_context", None) is not None
+                else None
+            ),
+            camera_bookmark_provider=(
+                self.plugin_context.active_camera_bookmark_provider()
+                if getattr(self, "plugin_context", None) is not None
+                else None
+            ),
         )
         self.view_mode: str = "2d"
         self.canvas.connect("content-changed", self._on_canvas_content_changed)
@@ -906,7 +993,16 @@ class EstimatorApp(Gtk.Application):
         self.workspace_paned.set_resize_end_child(True)
         self.workspace_paned.set_shrink_start_child(True)
         self.workspace_paned.set_shrink_end_child(True)
-        self.workspace_paned.set_start_child(self.canvas)
+        self.canvas_overlay = Gtk.Overlay()
+        self.canvas_overlay.set_hexpand(True)
+        self.canvas_overlay.set_vexpand(True)
+        self.canvas_overlay.set_child(self.canvas)
+        self.context_action_bar = ContextActionBar(
+            self.canvas,
+            on_activate_tool=self._activate_tool_mode,
+        )
+        self.canvas_overlay.add_overlay(self.context_action_bar)
+        self.workspace_paned.set_start_child(self.canvas_overlay)
         self.viewport_3d.set_visible(False)
 
         main_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
@@ -917,7 +1013,16 @@ class EstimatorApp(Gtk.Application):
             self._demo_replay_path is not None
         )
         if show_props:
-            self.properties_dock = PropertiesDock(self.canvas, self.config)
+            self.properties_dock = PropertiesDock(
+                self.canvas,
+                self.config,
+                overview_cards=(
+                    self.plugin_context.sorted_overview_cards()
+                    if self.plugin_context is not None
+                    else ()
+                ),
+                on_activate_tool=self._activate_tool_mode,
+            )
             self.canvas.properties_dock = self.properties_dock
 
             main_paned.set_end_child(self.properties_dock)
@@ -979,12 +1084,44 @@ class EstimatorApp(Gtk.Application):
         self.status_label = Gtk.Label(label="Ready")
         status_box.set_center_widget(self.status_label)
 
+        self._syncing_units_dropdown = False
+        self.units_dropdown = Gtk.DropDown.new_from_strings(
+            ["Units: ft/in", "Units: m", "Units: cm", "Units: mm"]
+        )
+        self.units_dropdown.add_css_class("flat")
+        self.units_dropdown.set_tooltip_text(
+            "Measurement units (also in Settings -> General & Canvas)"
+        )
+        self.units_dropdown.connect("notify::selected", self._on_quick_units_changed)
+        self._sync_units_dropdown()
+
         self.version_label = Gtk.Label(label=f"v{__version__}")
         self.version_label.add_css_class("dim-label")
         self.version_label.set_tooltip_text(f"EstiSketch {__version__}")
-        status_box.set_end_widget(self.version_label)
+
+        self._status_task_pill_cb: Optional[Callable[[], None]] = None
+        self._status_task_spinner = Gtk.Spinner()
+        self._status_task_spinner.set_visible(False)
+        self._status_task_label = Gtk.Label(label="")
+        self._status_task_label.add_css_class("monospace")
+        task_pill_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        task_pill_box.append(self._status_task_spinner)
+        task_pill_box.append(self._status_task_label)
+        self.status_task_pill = Gtk.Button()
+        self.status_task_pill.set_child(task_pill_box)
+        self.status_task_pill.add_css_class("flat")
+        self.status_task_pill.add_css_class("pill")
+        self.status_task_pill.set_visible(False)
+        self.status_task_pill.connect("clicked", self._on_status_task_pill_clicked)
+
+        status_end_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        status_end_box.append(self.status_task_pill)
+        status_end_box.append(self.units_dropdown)
+        status_end_box.append(self.version_label)
+        status_box.set_end_widget(status_end_box)
 
         self.canvas.connect("status-update", self.on_status_update)
+        self.canvas.connect("config-changed", lambda _c: self._sync_units_dropdown())
 
     def _finalize_workspace(self, _state: dict[str, object]) -> None:
         """Connect shortcuts, dirty state tracking, close handler, and autosave."""
@@ -1008,10 +1145,51 @@ class EstimatorApp(Gtk.Application):
         self.window.connect("close-request", self.on_close_request)
 
         self._configure_autosave_timer()
+        self.configure_mcp_server()
 
     def on_status_update(self, canvas: canvas_area.CanvasArea, message: str) -> None:
         """Update the status bar text."""
         self.status_label.set_label(message)
+
+    def _sync_units_dropdown(self) -> None:
+        """Synchronize the status-bar unit switcher with ``self.config.UNITS``."""
+        dropdown = getattr(self, "units_dropdown", None)
+        if dropdown is None:
+            return
+        current = str(getattr(self.config, "UNITS", "feet_inches"))
+        idx = UNIT_SYSTEMS.index(current) if current in UNIT_SYSTEMS else 0
+        self._syncing_units_dropdown = True
+        try:
+            if int(dropdown.get_selected()) != idx:
+                dropdown.set_selected(idx)
+        finally:
+            self._syncing_units_dropdown = False
+
+    def set_measurement_units(self, new_unit: str) -> None:
+        """Switch the active measurement unit system and sync config, status bar, and canvas."""
+        if new_unit not in UNIT_SYSTEMS:
+            return
+        if new_unit == str(getattr(self.config, "UNITS", "feet_inches")):
+            self._sync_units_dropdown()
+            return
+        self.config.UNITS = new_unit
+        set_unit_system(new_unit)
+        self._sync_units_dropdown()
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+        self.canvas.queue_draw()
+
+    def _on_quick_units_changed(
+        self, dropdown: Gtk.DropDown, _pspec: object
+    ) -> None:
+        """Apply a unit-system change selected from the status-bar switcher."""
+        if self._syncing_units_dropdown:
+            return
+        idx = int(dropdown.get_selected())
+        if not (0 <= idx < len(UNIT_SYSTEMS)):
+            return
+        self.set_measurement_units(UNIT_SYSTEMS[idx])
 
     def on_toolset_changed(self, dropdown: Gtk.DropDown, pspec: GObject.ParamSpec) -> None:
         """
@@ -1154,10 +1332,18 @@ class EstimatorApp(Gtk.Application):
         if self._check_crash_recovery():
             self._schedule_startup_update_check()
             return False
+        self._present_pending_crash_report()
         if bool(getattr(self.config, "SHOW_WELCOME_PANEL", True)):
             self.show_welcome_panel()
         self._schedule_startup_update_check()
         return False
+
+    def _present_pending_crash_report(self) -> None:
+        """Show any recovered native fault report queued before startup."""
+        report = self._pending_crash_report
+        self._pending_crash_report = None
+        if report is not None:
+            self.show_crash_dialog(report)
 
     def _check_crash_recovery(self) -> bool:
         """Check at startup for orphaned auto-save snapshots and prompt recovery."""
@@ -1167,12 +1353,14 @@ class EstimatorApp(Gtk.Application):
         entries = self.autosave_manager.find_recoverable_sessions()
         if not entries or not self.window:
             return False
-        recovery_dialog.show_recovery_dialog(
+        dlg = recovery_dialog.show_recovery_dialog(
             self.window,
             entries,
             on_recover=self._recover_autosave_entry,
             on_discard_all=self.autosave_manager.discard_all_recovery_entries,
         )
+        if self._pending_crash_report is not None:
+            dlg.connect("destroy", lambda *_a: self._present_pending_crash_report())
         return True
 
     def _recover_autosave_entry(self, entry: RecoveryEntry) -> None:
@@ -1308,16 +1496,7 @@ class EstimatorApp(Gtk.Application):
                     self.canvas.cancel_blueprint_tool()
                     return True
                 if self.canvas.tool_mode == "draw_walls" and self.canvas.drawing_wall:
-                    self.canvas.wall_sets.append(self.canvas.walls.copy())
-                    self.canvas.walls = []
-                    self.canvas.current_wall = None
-                    self.canvas.drawing_wall = False
-                    self.canvas.wall_curve_mode = False
-                    self.canvas.wall_curve_point = None
-                    from EstiSketch.Resources.tool_hints import TOOL_HINTS
-                    self.canvas.update_hint(TOOL_HINTS["draw_walls"])
-                    self.canvas.save_state()
-                    self.canvas.queue_draw()
+                    self.canvas.finish_wall_chain()
                     return True
                 if self.canvas.tool_mode == "add_polyline" and self.canvas.drawing_polyline:
                     self.canvas.save_state()
@@ -1549,6 +1728,9 @@ class EstimatorApp(Gtk.Application):
                 if hasattr(self.canvas, "group_selected"):
                     self.canvas.group_selected()
                 return True
+            elif keyname == "k" and not alt_pressed:
+                self.open_command_palette()
+                return True
 
         if ctrl_pressed and shift_pressed:
             if keyname == "g":
@@ -1574,6 +1756,41 @@ class EstimatorApp(Gtk.Application):
                     return True
 
         return False
+
+    def _record_recent_command(self, cmd: CommandSpec) -> None:
+        """Record an executed Command Palette item at the front of recent history."""
+        cid = cmd.command_id
+        if cid in self._command_palette_recent:
+            self._command_palette_recent.remove(cid)
+        self._command_palette_recent.insert(0, cid)
+        del self._command_palette_recent[12:]
+
+    def open_command_palette(self, *_args: object) -> CommandPaletteDialog | None:
+        """Open (or toggle closed) the global ``Ctrl+K`` Command Palette dialog."""
+        existing = self._command_palette
+        if existing is not None:
+            existing.close_palette()
+            self._command_palette = None
+            return None
+
+        commands = build_command_catalog(self)
+        palette = CommandPaletteDialog(
+            getattr(self, "window", None),
+            commands,
+            recent_ids=self._command_palette_recent,
+            on_executed=self._record_recent_command,
+        )
+
+        def _on_palette_closed(*_close_args: object) -> bool:
+            if self._command_palette is palette:
+                self._command_palette = None
+            return False
+
+        palette.connect("close-request", _on_palette_closed)
+        palette.connect("destroy", lambda *_a: _on_palette_closed())
+        self._command_palette = palette
+        palette.present()
+        return palette
 
     def on_zoom_in_clicked(self, button: Gtk.Button) -> None:
         """
@@ -1677,27 +1894,42 @@ class EstimatorApp(Gtk.Application):
         )
         self._building_units_window = win
 
+    def _activate_tool_mode(self, mode: str) -> None:
+        """Activate a drafting tool mode while keeping toolbar toggle buttons synced."""
+        tool_buttons = getattr(self, "tool_buttons", None)
+        if isinstance(tool_buttons, dict) and mode in tool_buttons:
+            btn = tool_buttons[mode]
+            if isinstance(btn, Gtk.ToggleButton):
+                if not btn.get_active():
+                    btn.set_active(True)
+                return
+        self.canvas.set_tool_mode(mode)
+
     def set_view_mode(self, mode: str) -> None:
         """Switch central workspace between ``'2d'``, ``'split'``, and ``'3d'``."""
         norm = mode.lower()
         if norm not in ("2d", "split", "3d"):
             return
         self.view_mode = norm
+        canvas_widget = getattr(self, "canvas_overlay", None) or self.canvas
         self.workspace_paned.set_start_child(None)
         self.workspace_paned.set_end_child(None)
         if norm == "2d":
             self.canvas.set_visible(True)
+            canvas_widget.set_visible(True)
             self.viewport_3d.set_visible(False)
-            self.workspace_paned.set_start_child(self.canvas)
+            self.workspace_paned.set_start_child(canvas_widget)
         elif norm == "3d":
             self.canvas.set_visible(False)
+            canvas_widget.set_visible(False)
             self.viewport_3d.set_visible(True)
             self.workspace_paned.set_end_child(self.viewport_3d)
             self.viewport_3d.mark_dirty()
         else:
             self.canvas.set_visible(True)
+            canvas_widget.set_visible(True)
             self.viewport_3d.set_visible(True)
-            self.workspace_paned.set_start_child(self.canvas)
+            self.workspace_paned.set_start_child(canvas_widget)
             self.workspace_paned.set_end_child(self.viewport_3d)
             alloc_w = self.workspace_paned.get_allocated_width()
             if alloc_w > 100:
@@ -2011,6 +2243,76 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("response", lambda d, _r: d.destroy())
         dlg.present()
 
+    def _on_status_task_pill_clicked(self, _btn: Gtk.Button) -> None:
+        cb = self._status_task_pill_cb
+        if callable(cb):
+            cb()
+
+    def set_status_task_pill(
+        self,
+        *,
+        visible: bool,
+        label: str = "",
+        tooltip: str = "",
+        spinning: bool = False,
+        on_click: Optional[Callable[[], None]] = None,
+    ) -> None:
+        """Update the subtle status-bar progress pill used by background tasks."""
+        if not hasattr(self, "status_task_pill"):
+            return
+        vis = bool(visible)
+        spin = bool(spinning) and vis
+        self._status_task_pill_cb = on_click if vis else None
+        state = (vis, label, tooltip, spin)
+        if getattr(self, "_status_task_pill_state", None) == state:
+            return
+        self._status_task_pill_state = state
+        self._status_task_label.set_text(label)
+        self.status_task_pill.set_tooltip_text(tooltip)
+        if spin:
+            self._status_task_spinner.set_visible(True)
+            self._status_task_spinner.start()
+        else:
+            self._status_task_spinner.stop()
+            self._status_task_spinner.set_visible(False)
+        self.status_task_pill.set_visible(vis)
+
+    def on_render_photo(self, _action: Gio.SimpleAction, _parameter: object) -> None:
+        """Open the ray-trace render dialog (or active plugin Render Studio)."""
+        self.show_photo_render_dialog()
+
+    def show_photo_render_dialog(self) -> None:
+        """Present the active plugin render handler or Free :class:`PhotoRenderDialog`."""
+        if not native_3d.is_native_3d_available():
+            alert = Gtk.AlertDialog.new("Native 3D Engine Unavailable")
+            alert.set_detail(
+                "The compiled native 3D renderer is required for preview ray tracing."
+            )
+            alert.set_buttons(["OK"])
+            alert.show(self.window)
+            return
+        stem = "estisketch"
+        if self.current_filepath:
+            stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
+        elif self._project_display_name:
+            stem = self._project_display_name
+        default_stem = f"{stem}_render"
+        plugin_ctx = getattr(self, "plugin_context", None)
+        handler = (
+            plugin_ctx.active_render_handler()
+            if plugin_ctx is not None and hasattr(plugin_ctx, "active_render_handler")
+            else None
+        )
+        if callable(handler):
+            handler(self.window, self.viewport_3d, default_stem=default_stem)
+            return
+        dlg = PhotoRenderDialog(
+            self.window,
+            self.viewport_3d,
+            default_stem=default_stem,
+        )
+        dlg.present()
+
     def apply_external_plan(
         self,
         populate_fn: Callable[[object], None],
@@ -2085,7 +2387,12 @@ class EstimatorApp(Gtk.Application):
         )
         self._wall_cleanup_window = win
 
-    def on_settings_clicked(self, button: Gtk.Button, *args) -> None:
+    def on_settings_clicked(
+        self,
+        button: Gtk.Button | None,
+        *args: object,
+        initial_page_id: str | None = None,
+    ) -> None:
         """
         Open the application settings dialog.
 
@@ -2109,6 +2416,7 @@ class EstimatorApp(Gtk.Application):
             self.canvas,
             extra_groups=extra_groups,
             extra_defaults=extra_defaults,
+            initial_page_id=initial_page_id,
         )
         dialog.connect("response", self.on_settings_response)
         dialog.present()
@@ -2126,8 +2434,91 @@ class EstimatorApp(Gtk.Application):
                 self.recent_files = self.recent_files[:max_recent]
                 self.config.RECENT_FILES = self.recent_files
             config.save_config(self.config.__dict__)
+            self._sync_units_dropdown()
             self._configure_autosave_timer()
+            self.configure_mcp_server()
         dialog.destroy()
+
+    def on_mcp_server(self, *_args: object) -> None:
+        """Open or focus the Local MCP Server dialog."""
+        show_mcp_dialog(self.window, self)
+
+    def _run_on_main_thread(
+        self,
+        fn: Callable[[], dict[str, object]],
+    ) -> dict[str, object]:
+        """Run ``fn`` synchronously on the GTK main thread for thread-safe MCP calls."""
+        if threading.current_thread() is threading.main_thread():
+            return fn()
+
+        done = threading.Event()
+        result_box: list[dict[str, object]] = []
+        err_box: list[BaseException] = []
+
+        def _idle_callback() -> bool:
+            try:
+                result_box.append(fn())
+            except BaseException as exc:  # noqa: BLE001
+                err_box.append(exc)
+            finally:
+                done.set()
+            return GLib.SOURCE_REMOVE
+
+        GLib.idle_add(_idle_callback)
+        if not done.wait(timeout=30.0):
+            raise TimeoutError("Timed out waiting for GTK main thread to execute MCP call.")
+        if err_box:
+            raise err_box[0]
+        return result_box[0]
+
+    def stop_mcp_server(self) -> None:
+        """Stop the local HTTP MCP server if currently running."""
+        if self._mcp_http_server is not None:
+            self._mcp_http_server.stop()
+            self._mcp_http_server = None
+
+    def configure_mcp_server(self) -> None:
+        """Start or stop the opt-in local HTTP MCP server from settings."""
+        self.stop_mcp_server()
+        if not bool(getattr(self.config, "MCP_ENABLED", False)) or self._is_demo_active():
+            return
+
+        port = int(getattr(self.config, "MCP_PORT", 8765) or 8765)
+        read_only = bool(getattr(self.config, "MCP_READ_ONLY", False))
+        auth_token = str(getattr(self.config, "MCP_AUTH_TOKEN", "") or "")
+        session = McpSession(
+            canvas=self.canvas,
+            app=self,
+            on_mutated=self._refresh_sidebar_layers,
+        )
+        providers = (
+            self.plugin_context.sorted_mcp_providers()
+            if self.plugin_context is not None
+            else ()
+        )
+        server = build_mcp_server(
+            session,
+            read_only=read_only,
+            executor=self._run_on_main_thread,
+            mcp_providers=providers,
+        )
+        http_srv = LocalMcpHttpServer(
+            server,
+            host="127.0.0.1",
+            port=port,
+            auth_token=auth_token,
+        )
+        try:
+            http_srv.start()
+        except OSError as exc:
+            warnings.warn(
+                f"Failed to start local MCP HTTP server on 127.0.0.1:{port}: {exc}",
+                UserWarning,
+                stacklevel=2,
+            )
+            return
+        self._mcp_session = session
+        self._mcp_http_server = http_srv
 
     def on_addon_manager_clicked(self, *_args: object) -> None:
         """Open or focus the non-modal Add-on Manager dialog."""
@@ -2357,18 +2748,13 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("response", _on_resp)
         dlg.present()
 
-    def on_video_tutorials_clicked(self) -> None:
+    def on_video_tutorials_clicked(self, *_args: object) -> None:
         """Open online video tutorials or fall back to in-app Starter Tutorials."""
         url = str(
             getattr(self.config, "VIDEO_TUTORIALS_URL", "") or VIDEO_TUTORIALS_URL
         ).strip()
-        if url:
-            try:
-                Gio.AppInfo.launch_default_for_uri(url, None)
-                return
-            except (GLib.Error, OSError):
-                if webbrowser.open(url):
-                    return
+        if url and open_external_url(url, getattr(self, "window", None)):
+            return
         self.on_help_clicked(None, initial_page="tutorials")
 
     def on_help_clicked(
@@ -2412,6 +2798,59 @@ class EstimatorApp(Gtk.Application):
             window_size=(int(win_w), int(win_h)),
         )
         dlg.present()
+
+    def open_bug_report_for_crash(self, report: CrashReport) -> None:
+        """Open the Bug Reporter dialog pre-filled with details from ``report``."""
+        if not self.window:
+            return
+        win_w = self.window.get_width() or getattr(self.config, "WINDOW_WIDTH", 1024)
+        win_h = self.window.get_height() or getattr(self.config, "WINDOW_HEIGHT", 900)
+        default_desc = (
+            "EstiSketch closed unexpectedly during my previous session.\n\nWhat I was doing:"
+            if report.is_previous_session
+            else "EstiSketch hit an unexpected error.\n\nWhat I was doing:"
+        )
+        dlg = bug_report_dialog.create_bug_report_dialog(
+            self.window,
+            canvas=self.canvas,
+            view_mode=self.view_mode,
+            viewport_3d=self.viewport_3d,
+            config=self.config,
+            current_filepath=str(self.current_filepath or ""),
+            window_size=(int(win_w), int(win_h)),
+            window_title="Report a Crash",
+            initial_title=report.title,
+            initial_description=default_desc,
+            initial_crash_log=report.traceback_text,
+        )
+        dlg.present()
+
+    def show_crash_dialog(self, report: CrashReport) -> None:
+        """Schedule a modal crash prompt dialog on the GTK main thread."""
+        is_demo_fn = getattr(self, "_is_demo_active", None)
+        if callable(is_demo_fn) and is_demo_fn():
+            return
+
+        def _present() -> bool:
+            if self._crash_dialog_open or not self.window:
+                return False
+            self._crash_dialog_open = True
+            dlg = crash_dialog.create_crash_dialog(
+                self.window,
+                report,
+                on_report=self.open_bug_report_for_crash,
+                on_quit=None if report.is_previous_session else self.quit,
+            )
+
+            def _clear_flag(*_args: object) -> bool:
+                self._crash_dialog_open = False
+                return False
+
+            dlg.connect("close-request", _clear_flag)
+            dlg.present()
+            return False
+
+        GLib.idle_add(_present)
 
     def on_browse_examples(self, *_args: object) -> None:
         """Open or focus the searchable Example Projects Gallery dialog."""
@@ -3211,6 +3650,7 @@ class EstimatorApp(Gtk.Application):
             self.plugin_manager.unload_all()
             set_active_plugin_manager(None)
         self._stop_autosave_timer()
+        self.stop_mcp_server()
         self._stop_blender_watcher()
         self.autosave_manager.clear_session_autosave()
         if not self._is_demo_active():
@@ -3227,6 +3667,13 @@ def main(argv: Optional[list[str]] = None) -> None:
     loads configuration, creates the application instance, and runs it.
     """
     args = sys.argv[1:] if argv is None else argv
+    if "--mcp" in args:
+        mcp_idx = args.index("--mcp")
+        mcp_args = [arg for i, arg in enumerate(args) if i != mcp_idx]
+        from .mcp.cli import main as mcp_main
+
+        raise SystemExit(mcp_main(mcp_args))
+
     parsed = parse_cli_args(args)
     if parsed.show_version:
         print(f"EstiSketch {__version__}")
@@ -3234,13 +3681,20 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     config_dict = config.load_config()
     settings = SimpleNamespace(**config_dict)
+    crash_mgr = CrashHandler(enable_faulthandler=True)
+    pending_crash = crash_mgr.install()
     app = EstimatorApp(
         settings,
         demo_replay_path=parsed.demo_replay_path,
         demo_speed=parsed.demo_speed,
         demo_exit_on_finish=parsed.demo_exit_on_finish,
+        pending_crash_report=pending_crash,
     )
-    app.run(None)
+    crash_mgr.set_callback(app.show_crash_dialog)
+    try:
+        app.run(None)
+    finally:
+        crash_mgr.uninstall(clean_exit=True)
 
 
 if __name__ == "__main__":

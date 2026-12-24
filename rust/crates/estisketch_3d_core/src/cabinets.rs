@@ -12,7 +12,9 @@ use crate::materials::{
     stainless_material,
 };
 use crate::mesh::{MeshBuilder, MeshPart, PartFlags};
-use crate::scene_ir::{apply_fixture_material_overrides, FixtureIR};
+use crate::scene_ir::{
+    apply_fixture_material_overrides, apply_fixture_material_overrides_any, FixtureIR,
+};
 use crate::sinks::{cabinet_sink_specs, push_sink_bowl, rect_world, SinkCut};
 
 /// True when `symbol_type` uses the shaker cabinetry / vanity builder.
@@ -169,6 +171,15 @@ pub fn emit_cabinet_meshes(
     }
 }
 
+fn has_countertop_override(fx: &FixtureIR) -> bool {
+    fx.material_overrides.keys().any(|k| {
+        k == "*"
+            || k.eq_ignore_ascii_case("RunCountertop")
+            || k.eq_ignore_ascii_case("CornerCountertop")
+            || k.eq_ignore_ascii_case("Countertop")
+    })
+}
+
 fn emit_merged_run_countertop(
     items: &[RunItem<'_>],
     members: &[usize],
@@ -252,8 +263,29 @@ fn emit_merged_run_countertop(
         );
     }
 
-    let mut ct_mat = countertop_material(&first.fx.countertop_material, first.fx.countertop_color);
-    apply_fixture_material_overrides(first.fx, "RunCountertop", &mut ct_mat);
+    let base_fx = members
+        .iter()
+        .map(|&idx| items[idx].fx)
+        .find(|fx| fx.countertop_color.is_some())
+        .or_else(|| {
+            members.iter().map(|&idx| items[idx].fx).find(|fx| {
+                let mat = fx.countertop_material.trim();
+                !mat.is_empty() && !mat.eq_ignore_ascii_case("quartz")
+            })
+        })
+        .unwrap_or(first.fx);
+
+    let mut ct_mat = countertop_material(&base_fx.countertop_material, base_fx.countertop_color);
+    for &idx in members {
+        let member_fx = items[idx].fx;
+        if has_countertop_override(member_fx) {
+            apply_fixture_material_overrides_any(
+                member_fx,
+                &["Countertop", "CornerCountertop", "RunCountertop"],
+                &mut ct_mat,
+            );
+        }
+    }
     if let Some(p) = ct_mb.into_part(
         &first.fx.id,
         "fixture",
@@ -322,7 +354,11 @@ fn emit_corner_countertop(fx: &FixtureIR, parts: &mut Vec<MeshPart>) {
     }
 
     let mut corner_ct_mat = countertop_material(&fx.countertop_material, fx.countertop_color);
-    apply_fixture_material_overrides(fx, "CornerCountertop", &mut corner_ct_mat);
+    apply_fixture_material_overrides_any(
+        fx,
+        &["Countertop", "RunCountertop", "CornerCountertop"],
+        &mut corner_ct_mat,
+    );
     if let Some(p) = ct_mb.into_part(
         &fx.id,
         "fixture",
@@ -343,6 +379,7 @@ fn emit_single_cabinet(
     parts: &mut Vec<MeshPart>,
 ) {
     let mut body_mb = MeshBuilder::new();
+    let mut doors_mb = MeshBuilder::new();
     let mut hw_mb = MeshBuilder::new();
     let mut basin_mb = MeshBuilder::new();
     let mut chrome_mb = MeshBuilder::new();
@@ -415,7 +452,7 @@ fn emit_single_cabinet(
         let d1_x = -w * 0.5 + arm_d + rem_w * 0.5;
         let d1_y = d * 0.5 - arm_d - 0.010;
         push_shaker_door(
-            &mut body_mb,
+            &mut doors_mb,
             &mut hw_mb,
             origin,
             rot_z,
@@ -433,7 +470,7 @@ fn emit_single_cabinet(
             origin.z,
         );
         push_shaker_door(
-            &mut body_mb,
+            &mut doors_mb,
             &mut hw_mb,
             door2_orig,
             rot_z + std::f32::consts::FRAC_PI_2,
@@ -505,7 +542,7 @@ fn emit_single_cabinet(
             for r in 0..3 {
                 let dz = toe_h + 0.01 + (r as f32 + 0.5) * dh;
                 push_shaker_drawer(
-                    &mut body_mb,
+                    &mut doors_mb,
                     &mut hw_mb,
                     origin,
                     rot_z,
@@ -520,7 +557,7 @@ fn emit_single_cabinet(
             for c in 0..cols {
                 let dx = -w * 0.5 + 0.01 + (c as f32 + 0.5) * dw;
                 push_shaker_door(
-                    &mut body_mb,
+                    &mut doors_mb,
                     &mut hw_mb,
                     origin,
                     rot_z,
@@ -538,7 +575,7 @@ fn emit_single_cabinet(
             for c in 0..cols {
                 let dx = -w * 0.5 + 0.01 + (c as f32 + 0.5) * dw;
                 push_shaker_door(
-                    &mut body_mb,
+                    &mut doors_mb,
                     &mut hw_mb,
                     origin,
                     rot_z,
@@ -548,7 +585,7 @@ fn emit_single_cabinet(
                     c == 0 && cols == 2,
                 );
                 push_shaker_door(
-                    &mut body_mb,
+                    &mut doors_mb,
                     &mut hw_mb,
                     origin,
                     rot_z,
@@ -575,7 +612,7 @@ fn emit_single_cabinet(
             for c in 0..cols {
                 let dx = -w * 0.5 + 0.01 + (c as f32 + 0.5) * dw;
                 push_shaker_drawer(
-                    &mut body_mb,
+                    &mut doors_mb,
                     &mut hw_mb,
                     origin,
                     rot_z,
@@ -584,7 +621,7 @@ fn emit_single_cabinet(
                     top_h - 0.010,
                 );
                 push_shaker_door(
-                    &mut body_mb,
+                    &mut doors_mb,
                     &mut hw_mb,
                     origin,
                     rot_z,
@@ -646,7 +683,7 @@ fn emit_single_cabinet(
 
     let flags = PartFlags::default();
     let mut body_mat = fixture_material(&fx.symbol_type, fx.fill_color);
-    apply_fixture_material_overrides(fx, "CabinetBody", &mut body_mat);
+    apply_fixture_material_overrides_any(fx, &["Body", "Carcass", "CabinetBody"], &mut body_mat);
     if let Some(p) = body_mb.into_part(
         &fx.id,
         "fixture",
@@ -655,6 +692,16 @@ fn emit_single_cabinet(
         flags,
         body_mat,
     ) {
+        parts.push(p);
+    }
+    let mut doors_mat = fixture_material(&fx.symbol_type, fx.fill_color);
+    apply_fixture_material_overrides_any(
+        fx,
+        &["Body", "Carcass", "CabinetBody", "Doors"],
+        &mut doors_mat,
+    );
+    if let Some(p) = doors_mb.into_part(&fx.id, "fixture", &fx.level_id, "Doors", flags, doors_mat)
+    {
         parts.push(p);
     }
     let mut hw_mat = hardware_material();
@@ -754,11 +801,13 @@ fn push_shaker_drawer(
 ) {
     let t = 0.018f32;
     let b = 0.032f32.min(w * 0.15).min(h * 0.25);
+    let inner_w = (w - 2.0 * b).max(0.02);
+    let inner_h = (h - 2.0 * b).max(0.02);
     mb.push_oriented_box(
         origin,
         rot_z,
         center + Vec3::new(0.0, 0.004, 0.0),
-        Vec3::new(w, 0.010, h),
+        Vec3::new(inner_w, 0.010, inner_h),
     );
     mb.push_oriented_box(
         origin,
@@ -776,13 +825,13 @@ fn push_shaker_drawer(
         origin,
         rot_z,
         center + Vec3::new(0.0, 0.0, h * 0.5 - b * 0.5),
-        Vec3::new(w, t, b),
+        Vec3::new(inner_w, t, b),
     );
     mb.push_oriented_box(
         origin,
         rot_z,
         center + Vec3::new(0.0, 0.0, -h * 0.5 + b * 0.5),
-        Vec3::new(w, t, b),
+        Vec3::new(inner_w, t, b),
     );
     hw_mb.push_oriented_box(
         origin,
@@ -790,4 +839,230 @@ fn push_shaker_drawer(
         center + Vec3::new(0.0, -0.020, 0.0),
         Vec3::new((w * 0.36).clamp(0.09, 0.22), 0.022, 0.014),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mesh::PartFlags;
+
+    fn assert_no_coplanar_axis_overlap(mb: MeshBuilder, label: &str) {
+        let part = mb
+            .into_part(
+                "test",
+                "cabinet",
+                "lvl_0",
+                "Front",
+                PartFlags::default(),
+                fixture_material("base_cabinet", None),
+            )
+            .expect("mesh part should have triangles");
+        let tris: Vec<([f32; 3], [f32; 3], [f32; 3])> = part
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|tri| {
+                (
+                    part.vertices[tri[0] as usize].pos,
+                    part.vertices[tri[1] as usize].pos,
+                    part.vertices[tri[2] as usize].pos,
+                )
+            })
+            .collect();
+
+        for i in 0..tris.len() {
+            let (a0, a1, a2) = tris[i];
+            let na = (Vec3::from(a1) - Vec3::from(a0))
+                .cross(Vec3::from(a2) - Vec3::from(a0))
+                .normalize_or_zero();
+            for (j, &(b0, b1, b2)) in tris.iter().enumerate().skip(i + 1) {
+                let nb = (Vec3::from(b1) - Vec3::from(b0))
+                    .cross(Vec3::from(b2) - Vec3::from(b0))
+                    .normalize_or_zero();
+                if na.dot(nb) < 0.99 {
+                    continue;
+                }
+                let plane_a = na.dot(Vec3::from(a0));
+                let plane_b = na.dot(Vec3::from(b0));
+                if (plane_a - plane_b).abs() > 1e-4 {
+                    continue;
+                }
+                // Project axis-aligned face vertices onto their two tangent axes.
+                let (u_idx, v_idx) = if na.x.abs() > 0.9 {
+                    (1, 2)
+                } else if na.y.abs() > 0.9 {
+                    (0, 2)
+                } else {
+                    (0, 1)
+                };
+                let (au0, au1) = (
+                    a0[u_idx].min(a1[u_idx]).min(a2[u_idx]),
+                    a0[u_idx].max(a1[u_idx]).max(a2[u_idx]),
+                );
+                let (av0, av1) = (
+                    a0[v_idx].min(a1[v_idx]).min(a2[v_idx]),
+                    a0[v_idx].max(a1[v_idx]).max(a2[v_idx]),
+                );
+                let (bu0, bu1) = (
+                    b0[u_idx].min(b1[u_idx]).min(b2[u_idx]),
+                    b0[u_idx].max(b1[u_idx]).max(b2[u_idx]),
+                );
+                let (bv0, bv1) = (
+                    b0[v_idx].min(b1[v_idx]).min(b2[v_idx]),
+                    b0[v_idx].max(b1[v_idx]).max(b2[v_idx]),
+                );
+                let overlap_u = au1.min(bu1) - au0.max(bu0);
+                let overlap_v = av1.min(bv1) - av0.max(bv0);
+                if overlap_u > 1e-4 && overlap_v > 1e-4 {
+                    // Two triangles forming the same box face share a diagonal (2+ common vertices).
+                    let shared = [a0, a1, a2]
+                        .iter()
+                        .filter(|va| {
+                            [b0, b1, b2]
+                                .iter()
+                                .any(|vb| Vec3::from(**va).distance(Vec3::from(*vb)) < 1e-4)
+                        })
+                        .count();
+                    assert!(
+                        shared >= 2,
+                        "{label}: coplanar overlap between tri {i} and tri {j} (du={overlap_u}, dv={overlap_v})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shaker_drawer_has_no_coplanar_corner_overlaps() {
+        let mut mb = MeshBuilder::new();
+        let mut hw_mb = MeshBuilder::new();
+        push_shaker_drawer(
+            &mut mb,
+            &mut hw_mb,
+            Vec3::ZERO,
+            0.0,
+            Vec3::new(0.0, 0.0, 0.7),
+            0.60,
+            0.18,
+        );
+        assert_no_coplanar_axis_overlap(mb, "shaker_drawer");
+    }
+
+    #[test]
+    fn cabinet_material_overrides_apply_aliases_doors_and_run_members() {
+        use crate::mesh::MaterialStyle;
+        use crate::scene_ir::{apply_material_override, MaterialOverrideIR};
+        use std::collections::HashMap;
+
+        let make_cab = |id: &str, x: f64, sym: &str| FixtureIR {
+            id: id.to_string(),
+            level_id: "lvl_0".to_string(),
+            symbol_type: sym.to_string(),
+            category: "kitchen_cabinet".to_string(),
+            loc_m: [x, 0.0, 0.0],
+            rot_z_rad: 0.0,
+            width_m: 0.76,
+            depth_m: 0.61,
+            height_m: 0.876,
+            has_countertop: true,
+            countertop_overhang_m: 0.038,
+            countertop_thickness_m: 0.038,
+            countertop_material: "quartz".to_string(),
+            has_backsplash: false,
+            fill_color: None,
+            countertop_color: None,
+            material_overrides: HashMap::new(),
+            custom_glb_path: None,
+        };
+
+        // 1. Legacy "Body" + wildcard "*" shouldn't be clobbered by "*", and "Doors" overrides only Doors.
+        let mut cab1 = make_cab("c1", 0.0, "base_cabinet");
+        cab1.material_overrides.insert(
+            "*".to_string(),
+            MaterialOverrideIR {
+                color: Some([0.1, 0.1, 0.1]),
+                ..Default::default()
+            },
+        );
+        cab1.material_overrides.insert(
+            "Body".to_string(),
+            MaterialOverrideIR {
+                color: Some([0.8, 0.2, 0.1]),
+                ..Default::default()
+            },
+        );
+        cab1.material_overrides.insert(
+            "Doors".to_string(),
+            MaterialOverrideIR {
+                color: Some([0.1, 0.6, 0.2]),
+                ..Default::default()
+            },
+        );
+
+        // 2. Second cabinet in merged run supplies countertop override.
+        let mut cab2 = make_cab("c2", 0.76, "base_cabinet");
+        cab2.countertop_material = "granite".to_string();
+        cab2.material_overrides.insert(
+            "RunCountertop".to_string(),
+            MaterialOverrideIR {
+                color: Some([0.2, 0.3, 0.9]),
+                ..Default::default()
+            },
+        );
+
+        // 3. Corner cabinet accepts RunCountertop alias onto CornerCountertop.
+        let mut corner = make_cab("c3", 3.0, "corner_base_cabinet");
+        corner.width_m = 0.9144;
+        corner.depth_m = 0.9144;
+        corner.material_overrides.insert(
+            "RunCountertop".to_string(),
+            MaterialOverrideIR {
+                color: Some([0.7, 0.7, 0.1]),
+                ..Default::default()
+            },
+        );
+
+        let all = [&cab1, &cab2, &corner];
+        let mut parts = Vec::new();
+        emit_cabinet_meshes(&all, &[], &mut parts);
+
+        let c1_body = parts
+            .iter()
+            .find(|p| p.entity_id == "c1" && p.sub_part == "CabinetBody")
+            .expect("CabinetBody");
+        let c1_doors = parts
+            .iter()
+            .find(|p| p.entity_id == "c1" && p.sub_part == "Doors")
+            .expect("Doors");
+        assert!((c1_body.material.base_color[0] - 0.8).abs() < 1e-4);
+        assert!((c1_doors.material.base_color[1] - 0.6).abs() < 1e-4);
+
+        let run_ct = parts
+            .iter()
+            .find(|p| p.sub_part == "RunCountertop")
+            .expect("RunCountertop");
+        assert!((run_ct.material.base_color[2] - 0.9).abs() < 1e-4);
+
+        let corner_ct = parts
+            .iter()
+            .find(|p| p.entity_id == "c3" && p.sub_part == "CornerCountertop")
+            .expect("CornerCountertop");
+        assert!((corner_ct.material.base_color[0] - 0.7).abs() < 1e-4);
+
+        // 4. Procedural style override clears stale albedo_texture when no new texture_id is provided.
+        let mut mat = fixture_material("base_cabinet", None);
+        mat.albedo_texture = Some("old_tex".to_string());
+        mat.albedo_texture_is_tinted = true;
+        apply_material_override(
+            &mut mat,
+            &MaterialOverrideIR {
+                style: Some("wood_fine".to_string()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(mat.style, MaterialStyle::WoodFine);
+        assert!(mat.albedo_texture.is_none());
+        assert!(!mat.albedo_texture_is_tinted);
+    }
 }

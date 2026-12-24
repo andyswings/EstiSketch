@@ -154,6 +154,7 @@ def export_standalone_blender_bundle(canvas: object, sync_dir: str) -> Tuple[str
 
     glb_path = os.path.join(sync_dir, "project.glb")
     session = native_3d.create_native_session()
+    native_3d.register_canvas_textures(canvas, session)
     session.load_scene(scene.to_json())
     session.export_glb(glb_path)
 

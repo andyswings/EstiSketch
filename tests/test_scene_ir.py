@@ -212,7 +212,7 @@ def test_diff_scene_ir_detects_adds_updates_and_removals() -> None:
             id="room_extra",
             level_id=curr.levels[0].id,
             name="Loft",
-            outer_m=[[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]],
+            outer_m=[(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)],
         )
     )
     delta = diff_scene_ir(prev, curr)
@@ -628,7 +628,7 @@ def test_cathedral_and_clipped_ceiling_facets_and_xml_roundtrip(tmp_path: Path) 
     # 2. Excessive flat room height (168") clips cleanly under the 10/12 roof (no roof poke-through)
     ir_clipped = build_scene_ir(_make_chalet_project(168.0, "flat"))
     rm_clipped = ir_clipped.rooms[0]
-    assert len(rm_clipped.ceiling_facets_m) == 4
+    assert len(rm_clipped.ceiling_facets_m) == 3
     zs_clip = [v[2] for poly in rm_clipped.ceiling_facets_m for v in poly]
     assert min(zs_clip) == pytest.approx(96.0 * INCH_TO_M, abs=0.01)
     assert max(zs_clip) == pytest.approx(168.0 * INCH_TO_M, abs=0.01)
@@ -807,3 +807,27 @@ def test_kitchen_base_cabinet_range_and_sink_heights_align() -> None:
     assert by_sym["range_stove"].height_m == pytest.approx(36.0 * INCH_TO_M)
     assert by_sym["kitchen_sink_single"].loc_m[2] == pytest.approx(36.0 * INCH_TO_M)
     assert callable(build_scene_ir_from_canvas)
+
+
+def test_two_story_kitchen_partial_roof_keeps_full_ceiling(tmp_path: Path) -> None:
+    """Partially roof-overlapped flat rooms keep their remaining flat ceiling area intact."""
+    import zipfile
+    from EstiSketch.geometry.room_holes import polygon_area
+    from EstiSketch.scene_ir import parse_estisketch_xml
+
+    esk_path = (
+        REPO_ROOT / "examples" / "demo_houses" / "2 Story 3 Bed 2 Bath with Garage.esk"
+    )
+    with zipfile.ZipFile(esk_path) as archive:
+        xml_path = tmp_path / "project.xml"
+        xml_path.write_bytes(archive.read("project.xml"))
+
+    proj = parse_estisketch_xml(str(xml_path))
+    ir = build_scene_ir(proj)
+    kitchen = next(rm for rm in ir.rooms if rm.name == "Kitchen")
+    floor_area = abs(polygon_area(kitchen.outer_m))
+    ceil_area = sum(
+        abs(polygon_area([(x, y) for x, y, _ in fc])) for fc in kitchen.ceiling_facets_m
+    )
+    assert len(kitchen.ceiling_facets_m) >= 2
+    assert ceil_area == pytest.approx(floor_area, rel=1e-3, abs=1e-3)

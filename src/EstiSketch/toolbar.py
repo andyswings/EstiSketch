@@ -7,10 +7,62 @@ from typing import Callable, Mapping, Sequence
 
 import gi
 
+gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk  # noqa: E402
+from gi.repository import Gdk, Gtk  # noqa: E402
 
 from .plugins.api import ToolbarButtonSpec  # noqa: E402
+
+_FLYOUT_CSS = """
+.toolbar-flyout-header {
+    font-size: 11px;
+    font-weight: 700;
+    opacity: 0.72;
+    padding: 2px 6px 3px 6px;
+}
+"""
+_INSTALLED_FLYOUT_CSS: set[Gdk.Display] = set()
+
+
+def _ensure_flyout_css(display: Gdk.Display | None) -> None:
+    """Install toolbar flyout header CSS once per GDK display."""
+    if display is None or display in _INSTALLED_FLYOUT_CSS:
+        return
+    provider = Gtk.CssProvider()
+    if hasattr(provider, "load_from_string"):
+        provider.load_from_string(_FLYOUT_CSS)
+    else:
+        provider.load_from_data(_FLYOUT_CSS.encode("utf-8"))
+    Gtk.StyleContext.add_provider_for_display(
+        display,
+        provider,
+        Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+    )
+    _INSTALLED_FLYOUT_CSS.add(display)
+
+
+def _strip_shortcut_suffix(menu_label: str) -> str:
+    """Strip a trailing ``(Shortcut)`` suffix from a flyout menu item label."""
+    idx = menu_label.rfind(" (")
+    if idx > 0 and menu_label.endswith(")"):
+        return menu_label[:idx].strip()
+    return menu_label.strip()
+
+
+def _format_flyout_featured_tooltip(
+    base_tooltip: str,
+    active_key: str,
+    items: Sequence[tuple[str, str, str, str]],
+) -> str:
+    """Append a ``Click ▾ for more...`` discoverability hint listing sibling tools."""
+    others = [
+        _strip_shortcut_suffix(menu_lbl)
+        for key, _icon, _tip, menu_lbl in items
+        if key != active_key
+    ]
+    if not others:
+        return base_tooltip
+    return f"{base_tooltip}\nClick \u25be for more: {', '.join(others)}"
 
 
 def create_toolbar(
@@ -24,6 +76,8 @@ def create_toolbar(
     if callbacks is None:
         callbacks = {}
     tb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    _ensure_flyout_css(tb.get_display() or Gdk.Display.get_default())
+    tb.connect("realize", lambda w: _ensure_flyout_css(w.get_display()))
     tool_buttons: dict[str, Gtk.Widget] = {}
 
     icon_dir = os.path.join(os.path.dirname(__file__), "Icons")
@@ -88,7 +142,7 @@ def create_toolbar(
     )
     tool_buttons["add_stair"] = create_icon_toggle_button("stairs", "Add Stairs (S)")
 
-    # Secondary flyout groups: (key, icon_name, tooltip, menu_label)
+    # Secondary flyout groups: (group_id, group_title, [(key, icon, tooltip, menu_label), ...])
     flyout_specs: list[tuple[str, str, list[tuple[str, str, str, str]]]] = [
         (
             "structural",
@@ -122,7 +176,7 @@ def create_toolbar(
         ),
         (
             "interior",
-            "Interior & Cabinets Tools",
+            "Interior & Cabinets",
             [
                 (
                     "add_fixture",
@@ -200,7 +254,8 @@ def create_toolbar(
 
     for _, _, items in flyout_specs:
         for tool_key, icon_name, tooltip, _ in items:
-            tool_buttons[tool_key] = create_icon_toggle_button(icon_name, tooltip)
+            featured_tip = _format_flyout_featured_tooltip(tooltip, tool_key, items)
+            tool_buttons[tool_key] = create_icon_toggle_button(icon_name, featured_tip)
 
     pointer_btn = tool_buttons["pointer"]
     for key, btn in tool_buttons.items():
@@ -227,7 +282,7 @@ def create_toolbar(
 
     def _build_flyout_group(
         group_id: str,
-        group_tooltip: str,
+        group_title: str,
         items: list[tuple[str, str, str, str]],
     ) -> Gtk.Box:
         split_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
@@ -255,9 +310,10 @@ def create_toolbar(
 
             btn.connect("toggled", _on_group_btn_toggled)
 
+        all_tool_names = ", ".join(_strip_shortcut_suffix(lbl) for _, _, _, lbl in items)
         menu_btn = Gtk.MenuButton()
         menu_btn.set_icon_name("pan-down-symbolic")
-        menu_btn.set_tooltip_text(group_tooltip)
+        menu_btn.set_tooltip_text(f"{group_title}: {all_tool_names}")
 
         popover = Gtk.Popover()
         pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
@@ -265,6 +321,12 @@ def create_toolbar(
         pop_box.set_margin_end(4)
         pop_box.set_margin_top(4)
         pop_box.set_margin_bottom(4)
+
+        header_lbl = Gtk.Label(label=group_title)
+        header_lbl.add_css_class("toolbar-flyout-header")
+        header_lbl.set_xalign(0.0)
+        pop_box.append(header_lbl)
+        pop_box.append(Gtk.Separator.new(Gtk.Orientation.HORIZONTAL))
 
         for tool_key, icon_name, _tip, menu_label in items:
             row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -300,15 +362,18 @@ def create_toolbar(
         split_box.append(slot_box)
         split_box.append(menu_btn)
         flyout_groups[group_id] = {
+            "title": group_title,
             "keys": group_keys,
             "featured": default_key,
             "menu_button": menu_btn,
+            "popover": popover,
+            "header_label": header_lbl,
             "show_featured": _show_featured,
         }
         return split_box
 
-    for grp_id, grp_tip, items in flyout_specs:
-        tb.append(_build_flyout_group(grp_id, grp_tip, items))
+    for grp_id, grp_title, items in flyout_specs:
+        tb.append(_build_flyout_group(grp_id, grp_title, items))
 
     tb.append(Gtk.Separator.new(Gtk.Orientation.VERTICAL))
 

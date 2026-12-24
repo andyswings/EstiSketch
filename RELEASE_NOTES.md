@@ -1,5 +1,28 @@
 # EstiSketch Release Notes
 
+## Version 1.2.0
+**Date:** 2026-12-23
+
+### Highlights
+- **3D Rendering Tiers — OpenGL 3.3, Native Preview Ray Tracing & Blender Cycles:** Keeps the hardware-accelerated **OpenGL 3.3** viewport (`estisketch_3d_gl`) as the default for live drafting and walkthroughs; adds the opt-in, zero-dependency **`estisketch_3d_rt`** CPU path tracer (no external C++ denoiser libraries required) with shared binned-SAH BVH, Preetham physical sun/sky (with sun angle overrides and sky turbidity controls), GI light portals, Cook-Torrance GGX and procedural material evaluation, albedo/normal AOVs, ACES Filmic/AgX/Reinhard tone mapping, worker-thread scene building, configurable thread allocation, and a progressive GTK4 **`PhotoRenderDialog`** (`File -> Export -> Render Image (Ray Trace)...` and 3D HUD); preserves **Blender Live Sync** / `.glb` export for offline Cycles studio rendering; and exposes plugin render/lighting/camera-bookmark hooks powering **EstiSketch Pro Render Studio** (background queue, 2K/4K, 512 spp, pure-Rust AOV denoising, saved views batch render, and Client Proposal Sheets).
+- **UX & Discoverability Overhaul:** Added a global `Ctrl+K` Command Palette (`Tools -> Command Palette...`), a floating 2D Contextual Action Bar, a streamlined `PropertiesDock` (inline Name/Layer/Notes identity bar, contextual quick actions, smart Building Units visibility, and plugin overview card slot), intent-based header menus (`File · Tools · ☰`) with clarified 5-group toolbar flyouts, a quick status-bar measurement unit switcher, and a live status task pill.
+- **Video Walkthroughs & Documentation:** Wired the published 5-episode *EstiSketch Core Tutorial Series* YouTube playlist (`VIDEO_TUTORIALS_URL`) and `@estisketch` channel into `Help Menu`, `Ctrl+K`, `Welcome Panel`, `Help Center -> Starter Tutorials`, and `estisketch.com`, and refreshed `help_content.py` and `README.md` for all v1.2.0 workflows.
+- **3D Rendering, Lighting & Framing Upgrades:** Added artificial interior 3D point lighting with emissive fixture diffusers, upper-story ceiling soffits, 3D framing member and post footing visualization with live 3D HUD controls, PBR normal/roughness texture maps, anisotropic filtering, geometric-normal SSAO/crease ink, Metal Siding and Grass PBR presets (29 built-in materials), slope-aligned roof UVs, embedded textures in `.glb` export, and automatic beam/column roof-fitting and post trimming.
+- **Local Model Context Protocol (MCP) Server:** Added a zero-dependency local-only MCP endpoint (`estisketch --mcp` / `python -m EstiSketch.mcp` stdio plus opt-in localhost Streamable HTTP), configuration dialog (`Tools -> Local MCP Server...`), and plugin MCP provider hooks.
+- **Drafting & Geometry Improvements:** Added smart door/window label collision avoidance, mitered baseboard polylines, wall corner snapping, sloped-bottom gable infills, shed roof blocking-edge and tie-in wall extensions, cabinet material override/part refinements, and refreshed demo house plans.
+
+### Bug Fixes & Stability
+- Added a crash handling and diagnostic reporting system along with native 3D binary compatibility checks and outdated-binary warnings.
+- Fixed the AppImage `xkbcommon` startup crash by bundling `xkeyboard-config` and exporting `XKB_CONFIG_ROOT` in `AppRun`.
+- Added AppImage `.zsync` update metadata (`gh-releases-zsync`) and dynamic `X-AppImage-*` desktop metadata.
+- Fixed flat/dropped ceiling facet clipping, wall segment mesh deduplication, and 3D viewport framing provider startup initialization.
+
+### Packaging & Infrastructure
+- Bumped release version to `1.2.0` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, Flatpak AppStream metainfo, `README.md`, `site/index.html`, and tests.
+- Added `estisketch_3d_rt` workspace, zero-OIDN/no-external-denoiser checks, `libOpenImageDenoise` AppImage exclusion, and headless ray-tracing smoke verification across `packaging/qa_packaging.py` and `tests/test_packaging_qa.py`.
+
+---
+
 ## Version 1.1.2
 **Date:** 2026-12-18
 

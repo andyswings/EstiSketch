@@ -78,13 +78,17 @@ def test_arc_wall_geometry_ccw_cw_and_wrap():
     assert t0[1] == pytest.approx(1.0, abs=1e-6)
 
     # Left normal at ratio 0 points inward (-X) for CCW
-    r_left, r_right = arc_wall_face_radii(w_ccw)
+    face_radii = arc_wall_face_radii(w_ccw)
+    assert face_radii is not None
+    r_left, r_right = face_radii
     assert r_left == pytest.approx(96.0)
     assert r_right == pytest.approx(104.0)
 
     # CW quarter circle crossing 0/2pi seam: +30 deg -> -60 deg
     w_cw = _curved_wall(0, 0, 100.0, 30.0, -60.0, width=6.0)
-    _, _, _, s_ang, span = arc_wall_params(w_cw)
+    params = arc_wall_params(w_cw)
+    assert params is not None
+    _, _, _, s_ang, span = params
     assert span == pytest.approx(-math.pi / 2.0)
     assert angle_in_arc(math.radians(-15.0), s_ang, span) is True
     assert angle_in_arc(math.radians(90.0), s_ang, span) is False
@@ -186,6 +190,7 @@ def test_locate_and_drag_door_on_cw_and_ccw_curved_walls():
 
     # Near start should clamp by opening_width / 2 along arc length (not hang past end)
     start_res = c._locate_on_wall(w_cw.start[0], w_cw.start[1], opening_width=36.0)
+    assert start_res is not None
     expected_min_ratio = (36.0 / 2.0) / arc_wall_length(w_cw)
     assert start_res[1] == pytest.approx(expected_min_ratio, abs=1e-4)
 
@@ -256,6 +261,7 @@ def test_curved_wall_tangent_cutout_and_cairo_render():
     buf = bytes(surf.get_data())
     stride = surf.get_stride()
     cut_d = arc_opening_cutout(w, 0.28, 48.0)
+    assert cut_d is not None
     for ang_sample in (cut_d["theta_lo"] + 0.03, cut_d["theta_hi"] - 0.03):
         px = int(round(200.0 + 118.0 * math.cos(ang_sample)))
         py = int(round(200.0 + 118.0 * math.sin(ang_sample)))

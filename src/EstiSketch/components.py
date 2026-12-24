@@ -114,6 +114,7 @@ WALL_FINISH_OPTIONS = [
     "Wainscoting",
     "Vinyl Siding",
     "Hardie Lap Siding",
+    "Metal Siding",
     "Stucco",
     "Brick",
     "Stone Veneer",
@@ -124,6 +125,7 @@ WALL_FINISH_OPTIONS = [
 EXTERIOR_WALL_FINISHES = {
     "Vinyl Siding",
     "Hardie Lap Siding",
+    "Metal Siding",
     "Stucco",
     "Brick",
     "Stone Veneer",
@@ -217,7 +219,7 @@ class Wall:
         return (self.height + self.height_at_end) / 2.0
 
 
-@dataclass
+@dataclass(eq=False)
 class Polyline:
     def __init__(
             self,
@@ -479,7 +481,7 @@ VAULT_DIRECTIONS: Tuple[Tuple[str, str], ...] = (
 )
 
 
-@dataclass
+@dataclass(eq=False)
 class Room:
     def __init__(self,
                  points: List[Tuple[float,
@@ -529,7 +531,7 @@ class Room:
         self.slab_edge_type = "thickened"  # thickened, monolithic, floating
 
 
-@dataclass
+@dataclass(eq=False)
 class Door:
     def __init__(
             self,
@@ -562,7 +564,7 @@ class Door:
         self.floating_pos = None
 
 
-@dataclass
+@dataclass(eq=False)
 class Window:
     def __init__(
             self,

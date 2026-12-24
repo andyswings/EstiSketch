@@ -363,7 +363,7 @@ class ColumnPropertiesWidget(Gtk.Box):
             self._block_updates = False
         self._commit()
 
-    def _on_dim_changed(self, _spin: Gtk.SpinButton) -> None:
+    def _on_dim_changed(self, spin: Gtk.SpinButton) -> None:
         if self._block_updates or not self.current_columns:
             return
         w = float(self.width_spin.get_value())
@@ -371,12 +371,23 @@ class ColumnPropertiesWidget(Gtk.Box):
         h = float(self.height_spin.get_value())
         be = float(self.base_elev_spin.get_value())
         rot = float(self.rot_spin.get_value()) % 360.0
+        clear_fit = spin is self.height_spin and any(
+            getattr(col, "fit_to_roof", True) for col in self.current_columns
+        )
         for col in self.current_columns:
             col.width = w
             col.depth = w if col.shape in ("square", "round") else d
             col.height = h
             col.base_elevation = be
             col.rotation = rot
+            if clear_fit:
+                col.fit_to_roof = False
+        if clear_fit:
+            self._block_updates = True
+            try:
+                self.fit_to_roof_check.set_active(False)
+            finally:
+                self._block_updates = False
         self._commit()
 
     def _on_rotate_90_clicked(self, _btn: Gtk.Button) -> None:

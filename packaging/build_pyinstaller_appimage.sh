@@ -9,8 +9,29 @@ BUILD_DIR="$PROJECT_ROOT/build_pyinstaller"
 APPDIR="$BUILD_DIR/EstiSketch.AppDir"
 DIST_DIR="$PROJECT_ROOT/dist"
 
-VERSION="$(python3 -c "import ast, pathlib, re; t = (pathlib.Path('$PROJECT_ROOT') / 'src/EstiSketch/version.py').read_text(); m = re.search(r'^__version__\s*=\s*(.+)$', t, re.M); print(ast.literal_eval(m.group(1)))")"
-OUTPUT_APPIMAGE="$DIST_DIR/EstiSketch-${VERSION}-x86_64.AppImage"
+VERSION="$(python3 -c '
+import ast, pathlib, re, sys
+t = (pathlib.Path(sys.argv[1]) / "src/EstiSketch/version.py").read_text(encoding="utf-8")
+m = re.search(r"^__version__\s*=\s*(.+)$", t, re.M)
+if not m:
+    raise SystemExit("ERROR: Could not find __version__ in src/EstiSketch/version.py")
+print(ast.literal_eval(m.group(1)))
+' "$PROJECT_ROOT")"
+GITHUB_REPO="$(python3 -c '
+import ast, pathlib, re, sys
+t = (pathlib.Path(sys.argv[1]) / "src/EstiSketch/version.py").read_text(encoding="utf-8")
+m = re.search(r"^GITHUB_REPO\s*=\s*(.+)$", t, re.M)
+if not m:
+    raise SystemExit("ERROR: Could not find GITHUB_REPO in src/EstiSketch/version.py")
+print(ast.literal_eval(m.group(1)))
+' "$PROJECT_ROOT")"
+APPIMAGE_ARCH="x86_64"
+GITHUB_OWNER="${GITHUB_REPO%%/*}"
+GITHUB_REPO_NAME="${GITHUB_REPO#*/}"
+GITHUB_URL="https://github.com/${GITHUB_REPO}"
+OUTPUT_APPIMAGE="$DIST_DIR/EstiSketch-${VERSION}-${APPIMAGE_ARCH}.AppImage"
+OUTPUT_ZSYNC="${OUTPUT_APPIMAGE}.zsync"
+UPDATE_INFO="gh-releases-zsync|${GITHUB_OWNER}|${GITHUB_REPO_NAME}|latest|EstiSketch-*-${APPIMAGE_ARCH}.AppImage.zsync"
 
 echo "Building EstiSketch ${VERSION} Fat AppImage with PyInstaller..."
 echo "This will bundle Python + GTK4 + all dependencies"
@@ -118,8 +139,17 @@ fi
 mkdir -p "$APPDIR/usr/share/X11/xkb"
 cp -rL "$XKB_SRC/." "$APPDIR/usr/share/X11/xkb/"
 
-# Copy desktop file and icon
-cp "$SCRIPT_DIR/estisketch.desktop" "$APPDIR/usr/share/applications/"
+# Copy desktop file (injecting AppImage update metadata at build time) and icon
+DESKTOP_DEST="$APPDIR/usr/share/applications/estisketch.desktop"
+cp "$SCRIPT_DIR/estisketch.desktop" "$DESKTOP_DEST"
+[ -n "$(tail -c 1 "$DESKTOP_DEST")" ] && printf '\n' >> "$DESKTOP_DEST"
+cat >> "$DESKTOP_DEST" << EOF
+X-AppImage-Homepage=${GITHUB_URL}
+X-AppImage-Name=EstiSketch
+X-AppImage-Version=${VERSION}
+X-AppImage-Arch=${APPIMAGE_ARCH}
+X-AppImage-UpdateURL=${GITHUB_URL}
+EOF
 cp "$SCRIPT_DIR/estisketch_128.png" "$APPDIR/usr/share/icons/hicolor/128x128/apps/estisketch.png"
 
 # Create symlinks for AppImage (required by AppImage spec)
@@ -215,13 +245,24 @@ if [ ! -f "$APPIMAGETOOL" ]; then
     chmod +x "$APPIMAGETOOL"
 fi
 
-# Build AppImage (extract-and-run works in containers/CI without FUSE)
-cd "$BUILD_DIR"
-APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$APPIMAGETOOL" "$APPDIR" "$OUTPUT_APPIMAGE"
+# Build AppImage from DIST_DIR because appimagetool writes the .zsync file to $PWD.
+# Unset VERSION so appimagetool does not replace the root desktop symlink with a duplicate file.
+# extract-and-run works in containers/CI without FUSE.
+cd "$DIST_DIR"
+rm -f "$OUTPUT_APPIMAGE" "$OUTPUT_ZSYNC"
+env -u VERSION APPIMAGE_EXTRACT_AND_RUN=1 ARCH="$APPIMAGE_ARCH" "$APPIMAGETOOL" \
+    -u "$UPDATE_INFO" \
+    "$APPDIR" "$(basename "$OUTPUT_APPIMAGE")"
+
+if [ ! -f "$OUTPUT_ZSYNC" ]; then
+    echo "ERROR: Expected zsync file was not generated: $OUTPUT_ZSYNC" >&2
+    exit 1
+fi
 
 echo ""
 echo "✓ Fat AppImage created successfully!"
 echo "Location: $OUTPUT_APPIMAGE"
+echo "Zsync: $OUTPUT_ZSYNC"
 SIZE=$(du -h "$OUTPUT_APPIMAGE" | cut -f1)
 echo "Size: $SIZE"
 echo ""

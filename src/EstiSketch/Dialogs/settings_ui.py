@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from collections.abc import Mapping
 from typing import Callable, Sequence
 
 import gi
@@ -221,6 +222,9 @@ def _build_field_control(
     entry.set_width_chars(22)
     if field.placeholder:
         entry.set_placeholder_text(field.placeholder)
+    if field.is_secret:
+        entry.set_visibility(False)
+        entry.set_invisible_char("•")
     return (
         entry,
         lambda: entry.get_text().strip(),
@@ -237,7 +241,7 @@ def _create_group_widget(
     setters: dict[str, _SettingSetter],
     widgets_by_key: dict[str, Gtk.Widget],
     labels_by_key: dict[str, Gtk.Label],
-    defaults: dict[str, object] | None = None,
+    defaults: Mapping[str, object] | None = None,
     unit_system: str = UNITS_FEET_INCHES,
     unit_refreshers: list[Callable[[str], None]] | None = None,
 ) -> Gtk.Box:
@@ -307,6 +311,14 @@ def _create_group_widget(
         widgets_by_key[field.key] = sensitive_target
         labels_by_key[field.key] = lbl
 
+    if group.action_label and callable(group.action_callback):
+        action_cb = group.action_callback
+        action_btn = Gtk.Button(label=group.action_label)
+        action_btn.set_halign(Gtk.Align.START)
+        action_btn.set_margin_top(4)
+        action_btn.connect("clicked", lambda _btn, cb=action_cb: cb())
+        section_box.append(action_btn)
+
     return section_box
 
 
@@ -316,6 +328,7 @@ def create_settings_dialog(
     canvas: object,
     extra_groups: Sequence[tuple[str, SettingGroup]] = (),
     extra_defaults: dict[str, object] | None = None,
+    initial_page_id: str | None = None,
 ) -> Gtk.Dialog:
     """Create the categorized GTK4 Settings dialog with ``Gtk.StackSidebar``."""
     title = getattr(config_constants, "SETTINGS_TITLE", "Settings")
@@ -429,11 +442,12 @@ def create_settings_dialog(
     for target_page_id, group in extra_groups:
         target_box = page_containers.get(target_page_id)
         if target_box is None:
-            page_title = (
-                "Plugins"
-                if target_page_id == "plugins"
-                else target_page_id.replace("_", " ").title()
-            )
+            if target_page_id == "plugins":
+                page_title = "Plugins"
+            elif target_page_id == "ai_local_models":
+                page_title = "AI / Local Models"
+            else:
+                page_title = target_page_id.replace("_", " ").title()
             target_box = _add_page(target_page_id, page_title)
         else:
             target_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
@@ -606,5 +620,17 @@ def create_settings_dialog(
         "response",
         lambda _d, response: _apply_changes() if response == Gtk.ResponseType.OK else None,
     )
+
+    def _refresh_from_config() -> None:
+        for field in all_fields:
+            setter = setters.get(field.key)
+            if setter is not None:
+                setter(getattr(config_constants, field.key, defaults.get(field.key)))
+        _sync_dependencies()
+
+    dialog.refresh_from_config = _refresh_from_config  # type: ignore[attr-defined]
+
+    if initial_page_id and initial_page_id in page_containers:
+        stack.set_visible_child_name(initial_page_id)
 
     return dialog

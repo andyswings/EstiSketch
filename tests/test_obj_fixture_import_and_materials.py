@@ -399,3 +399,79 @@ def test_editor_3d_per_slot_fixture_paint_and_eyedropper() -> None:
         fixtures=[],
     )
     assert INCH_TO_M > 0.0 and len(scene.levels) == 1
+
+
+def test_all_catalog_fixture_recolor_slots_match_emitted_parts(tmp_path: Path) -> None:
+    """Every catalog fixture's UI/manifest recolor slots must match an emitted part or material."""
+    import json
+    import struct
+
+    from EstiSketch import native_3d
+    from EstiSketch.fixtures_catalog import FIXTURE_CATALOG
+    from EstiSketch.scene_ir.schema import FixtureIR, LevelIR, SceneIR
+
+    session = native_3d.create_native_session()
+    unmatched: dict[str, list[str]] = {}
+    for sym, spec in sorted(FIXTURE_CATALOG.items()):
+        slots = [str(s).strip() for s in (spec.get("recolor_slots") or []) if str(s).strip()]
+        if spec.get("has_countertop"):
+            ct_slot = (
+                "CornerCountertop"
+                if "corner" in sym.lower() and "cabinet" in sym.lower()
+                else "RunCountertop"
+            )
+            if ct_slot not in slots:
+                slots.append(ct_slot)
+        ir = SceneIR(
+            plan_center_in=(0.0, 0.0),
+            levels=[
+                LevelIR(
+                    id="lvl_0",
+                    name="Level 1",
+                    elevation_m=0.0,
+                    height_m=2.4384,
+                    floor_thickness_m=0.254,
+                )
+            ],
+            fixtures=[
+                FixtureIR(
+                    id="fx_audit",
+                    level_id="lvl_0",
+                    symbol_type=sym,
+                    category=str(spec.get("category") or ""),
+                    loc_m=(0.0, 0.0, 0.0),
+                    rot_z_rad=0.0,
+                    width_m=float(spec.get("width", 24.0)) * INCH_TO_M,
+                    depth_m=float(spec.get("depth", 24.0)) * INCH_TO_M,
+                    height_m=float(spec.get("height", 30.0)) * INCH_TO_M,
+                    has_countertop=bool(spec.get("has_countertop", False)),
+                    countertop_overhang_m=0.038,
+                    countertop_thickness_m=0.038,
+                    countertop_material="quartz",
+                    has_backsplash=False,
+                )
+            ],
+        )
+        session.load_scene(ir.to_json())
+        glb_path = tmp_path / "audit.glb"
+        session.export_glb(str(glb_path))
+        raw = glb_path.read_bytes()
+        chunk_len = struct.unpack_from("<I", raw, 12)[0]
+        gltf = json.loads(raw[20:20 + chunk_len].decode("utf-8"))
+
+        emitted_keys: set[str] = set()
+        for node in gltf.get("nodes", []):
+            if "mesh" not in node:
+                continue
+            name = str(node.get("name") or "")
+            sub = name[len("fx_audit_"):] if name.startswith("fx_audit_") else name
+            emitted_keys.add(sub.lower())
+            mat_idx = gltf["meshes"][node["mesh"]]["primitives"][0].get("material")
+            if mat_idx is not None:
+                emitted_keys.add(str(gltf["materials"][mat_idx].get("name") or "").lower())
+
+        missing = [sl for sl in slots if sl.lower() not in emitted_keys]
+        if missing:
+            unmatched[sym] = missing
+
+    assert not unmatched, f"Catalog fixtures with unmatched recolor_slots: {unmatched}"

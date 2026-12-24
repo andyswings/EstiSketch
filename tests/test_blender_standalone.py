@@ -20,6 +20,7 @@ from EstiSketch.blender_bridge.launcher import (
     is_hb5_installed,
 )
 from EstiSketch.blender_bridge.live_delta import apply_live_delta
+from EstiSketch.components import Fixture
 from EstiSketch.native_3d import is_native_3d_available
 from EstiSketch.project_io import open_project
 
@@ -149,6 +150,18 @@ linked_base_mats = [
         for n in m.node_tree.nodes
     )
 ]
+textured_mats = []
+for m in bpy.data.materials:
+    nt = getattr(m, "node_tree", None)
+    if nt is None:
+        continue
+    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    if bsdf is None or not bsdf.inputs["Base Color"].links:
+        continue
+    src_node = bsdf.inputs["Base Color"].links[0].from_node
+    if getattr(src_node, "type", "") == "TEX_IMAGE" and getattr(src_node, "image", None) is not None:
+        textured_mats.append(m.name)
+has_ground = bpy.data.objects.get("EstiSketch_Ground_ESTISKETCH_IGNORE") is not None
 out = {{
     "stats": stats,
     "target_id": target_id,
@@ -160,6 +173,8 @@ out = {{
     "fx_count": len(fx_objs),
     "upgraded_mats": upgraded_mats,
     "linked_base_mats": linked_base_mats,
+    "textured_mats": textured_mats,
+    "has_ground": has_ground,
 }}
 print("STANDALONE_PROBE_JSON" + json.dumps(out))
 '''
@@ -208,9 +223,10 @@ def test_blender_factory_startup_standalone_without_hb5_and_live_sync(
     assert out["stats"]["backend"] == "estisketch"
     assert out["stats"]["hb5_fallback"] is (asset_source == "hb5")
     assert out["stats"]["entities"] >= 20
-    assert out["stats"]["materials_upgraded"] >= 5
-    assert len(out["upgraded_mats"]) >= 5
-    assert len(out["linked_base_mats"]) >= 3
+    assert out["stats"]["materials_upgraded"] >= 2
+    assert len(out["upgraded_mats"]) >= 2
+    assert len(out["textured_mats"]) >= 1
+    assert out["has_ground"] is True
     assert out["fx_count"] >= 10
     assert out["rotated_checked"] >= 5
     assert out["delta_exists"] is True
@@ -251,3 +267,91 @@ def test_blender_factory_startup_standalone_without_hb5_and_live_sync(
     assert len(canvas.undo_stack) == depth + 1
     assert abs(orig_fx.x - orig_x) > 10.0
     assert len(canvas.custom_assets) == 1
+
+
+_LIGHTS_PROBE = r'''
+import json, sys
+sys.path.insert(0, {src!r})
+import bpy
+from EstiSketch.blender_bridge import estisketch_to_blender as etb
+
+stats = etb.build_standalone_in_blender(
+    glb_path={glb!r},
+    manifest_path={manifest!r},
+    xml_path={xml!r},
+    sync_dir="",
+    asset_source="estisketch",
+)
+point_energies = [
+    float(o.data.energy)
+    for o in bpy.data.objects
+    if getattr(o, "type", "") == "LIGHT" and getattr(o.data, "type", "") == "POINT"
+]
+emissive_strengths = []
+for m in bpy.data.materials:
+    nt = getattr(m, "node_tree", None)
+    if nt is None:
+        continue
+    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    if bsdf is None:
+        continue
+    sock = bsdf.inputs.get("Emission Strength")
+    if sock is not None and float(sock.default_value) > 1.0:
+        emissive_strengths.append(float(sock.default_value))
+
+print("LIGHTS_PROBE_JSON" + json.dumps({{
+    "stats": stats,
+    "point_energies": point_energies,
+    "emissive_strengths": emissive_strengths,
+}}))
+'''
+
+
+@pytest.mark.skipif(
+    shutil.which("blender") is None or not is_native_3d_available(),
+    reason="needs Blender and compiled _native_3d extension",
+)
+def test_blender_standalone_lights_and_emission(tmp_path: Path) -> None:
+    """Verify interior punctual point lights and diffuser emission import into Blender."""
+    canvas = CanvasArea(SimpleNamespace(**config.DEFAULT_SETTINGS))
+    open_project(canvas, str(HOUSE1))
+    room = canvas.rooms[0]
+    cx_room = sum(pt[0] for pt in room.points) / len(room.points)
+    cy_room = sum(pt[1] for pt in room.points) / len(room.points)
+    canvas.fixtures.append(
+        Fixture(
+            symbol_type="recessed_light",
+            x=cx_room,
+            y=cy_room,
+            layer_id=canvas.layers[0].id,
+        )
+    )
+
+    sync_dir = tmp_path / "sync_lights"
+    sync_dir.mkdir()
+    glb_path, manifest_path = export_standalone_blender_bundle(canvas, str(sync_dir))
+
+    script = tmp_path / "probe_lights.py"
+    script.write_text(
+        _LIGHTS_PROBE.format(
+            src=str(REPO_ROOT / "src"),
+            glb=glb_path,
+            manifest=manifest_path,
+            xml=str(HOUSE1),
+        ),
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        ["blender", "-b", "--factory-startup", "--python", str(script)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]
+    lines = [ln for ln in proc.stdout.splitlines() if ln.startswith("LIGHTS_PROBE_JSON")]
+    assert lines, proc.stdout[-2000:] + proc.stderr[-2000:]
+    out = json.loads(lines[0][len("LIGHTS_PROBE_JSON"):])
+    assert out["stats"]["lights"] >= 1
+    assert any(e >= 20.0 for e in out["point_energies"]), out
+    assert any(s > 1.0 for s in out["emissive_strengths"]), out

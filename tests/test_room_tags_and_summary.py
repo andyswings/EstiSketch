@@ -182,7 +182,7 @@ def test_compute_basic_project_summary_multi_level_and_holes() -> None:
     w_sym.symbolic = True
     canvas.wall_sets.append([w_ext, w_int, w_sym])
     canvas.doors.append((w_ext, Door("single", 36.0, 80.0, "left", "in"), 0.5))
-    canvas.windows.append((w_ext, Window("sliding", 48.0, 36.0), 0.25))
+    canvas.windows.append((w_ext, Window(48.0, 36.0, "sliding"), 0.25))
 
     # Level 2: 10' x 10' room (100 sq ft, 40 ft perim) and curved 90-deg arc wall (r=120" -> 15.708 ft)
     rm2 = Room(

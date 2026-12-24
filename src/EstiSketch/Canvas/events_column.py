@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Optional, Tuple
+from typing import Any, Optional, Sequence, Tuple
 
 from ..components import Column
 from ..geometry.columns import (
@@ -59,6 +59,60 @@ class CanvasColumnMixin:
                 if h > 1.0:
                     return h
         return float(getattr(getattr(self, "config", None), "DEFAULT_LEVEL_HEIGHT", 96.0) or 96.0)
+
+    def _solve_column_roof_heights(self, columns: Sequence[Column]) -> list[float | None]:
+        """Compute roof-fit heights in inches for newly placed ``columns``."""
+        if not columns or not getattr(self, "roofs", None):
+            return [None] * len(columns)
+
+        from ..scene_ir.parsed import ParsedColumn, parse_estisketch_canvas
+        from ..scene_ir.solvers import solve_column_roof_top_z, solve_project_roofs_3d
+
+        parsed = parse_estisketch_canvas(self)
+        if not parsed.levels:
+            return [None] * len(columns)
+        solved_roofs = solve_project_roofs_3d(parsed)
+        level_by_id = {lvl.id: lvl for lvl in parsed.levels}
+        default_lvl = parsed.levels[0]
+        parsed_beams = getattr(parsed, "beams", ())
+
+        heights: list[float | None] = []
+        for idx, col in enumerate(columns):
+            resolved_lvl = (
+                self._resolve_level_id_for_obj(col)
+                if hasattr(self, "_resolve_level_id_for_obj")
+                else ""
+            )
+            col_lvl_id = resolved_lvl or getattr(self, "active_level_id", "") or default_lvl.id
+            lvl_elev = float(level_by_id.get(col_lvl_id, default_lvl).elevation)
+            pcol = ParsedColumn(
+                identifier=getattr(col, "identifier", "") or f"__preview_col_{idx}",
+                level_id=col_lvl_id,
+                layer_id=getattr(col, "layer_id", "") or "",
+                x=float(col.x),
+                y=float(col.y),
+                shape=str(getattr(col, "shape", "square") or "square"),
+                width=float(getattr(col, "width", 5.5) or 5.5),
+                depth=float(getattr(col, "depth", 5.5) or 5.5),
+                height=float(getattr(col, "height", 96.0) or 96.0),
+                base_elevation=float(getattr(col, "base_elevation", 0.0) or 0.0),
+                rotation=float(getattr(col, "rotation", 0.0) or 0.0),
+                material=str(getattr(col, "material", "wood") or "wood"),
+                fit_to_roof=True,
+            )
+            top_z = solve_column_roof_top_z(
+                pcol,
+                lvl_elev,
+                solved_roofs,
+                parsed.rooms,
+                parsed_beams,
+            )
+            if top_z is None:
+                heights.append(None)
+            else:
+                eff_h = max(6.0, round(top_z - (lvl_elev + pcol.base_elevation), 2))
+                heights.append(eff_h)
+        return heights
 
     def _snap_column_point(self, model_x: float, model_y: float) -> tuple[float, float]:
         """Snap a column center point using ``snap_manager`` when snapping is enabled."""
@@ -178,6 +232,9 @@ class CanvasColumnMixin:
         col = self._build_column_preview(mx, my)
         col.identifier = self.generate_identifier("column", self.existing_ids)
         self.existing_ids.append(col.identifier)
+        solved_h = self._solve_column_roof_heights([col])[0]
+        if solved_h is not None:
+            col.height = solved_h
         if not hasattr(self, "columns"):
             self.columns = []
         self.columns.append(col)
@@ -223,7 +280,23 @@ class CanvasColumnMixin:
 
         parent = self.get_root() if hasattr(self, "get_root") else None
 
+        mid_x = 0.5 * (edge_hit.start[0] + edge_hit.end[0])
+        mid_y = 0.5 * (edge_hit.start[1] + edge_hit.end[1])
+        probe_col = Column(
+            x=mid_x,
+            y=mid_y,
+            shape=getattr(self, "active_column_shape", "square"),
+            width=float(getattr(self, "active_column_width", 5.5) or 5.5),
+            depth=float(getattr(self, "active_column_depth", 5.5) or 5.5),
+            height=self._default_column_height(),
+            material=getattr(self, "active_column_material", "wood"),
+            layer_id=getattr(self, "active_layer_id", ""),
+        )
+        probed_h = self._solve_column_roof_heights([probe_col])[0]
+        dialog_default_h = probed_h if probed_h is not None else self._default_column_height()
+
         def _on_apply(params: dict[str, Any]) -> None:
+            requested_h = float(params.get("height", dialog_default_h))
             new_cols = generate_columns_along_edge(
                 edge_hit.start,
                 edge_hit.end,
@@ -237,7 +310,7 @@ class CanvasColumnMixin:
                 shape=str(params.get("shape", "square")),
                 width=float(params.get("width", 5.5)),
                 depth=float(params.get("depth", 5.5)),
-                height=float(params.get("height", self._default_column_height())),
+                height=requested_h,
                 material=str(params.get("material", "wood")),
                 has_base_trim=bool(params.get("has_base_trim", False)),
                 has_capital=bool(params.get("has_capital", False)),
@@ -247,6 +320,13 @@ class CanvasColumnMixin:
             )
             if not new_cols:
                 return
+            if abs(requested_h - dialog_default_h) <= 0.05:
+                for col, fitted_h in zip(new_cols, self._solve_column_roof_heights(new_cols)):
+                    if fitted_h is not None:
+                        col.height = fitted_h
+            else:
+                for col in new_cols:
+                    col.fit_to_roof = False
             if not hasattr(self, "columns"):
                 self.columns = []
             self.columns.extend(new_cols)
@@ -266,7 +346,7 @@ class CanvasColumnMixin:
         dlg = ColumnArrayDialog(
             parent,
             edge_length=edge_hit.length,
-            default_height=self._default_column_height(),
+            default_height=dialog_default_h,
             default_shape=getattr(self, "active_column_shape", "square"),
             default_width=float(getattr(self, "active_column_width", 5.5) or 5.5),
             default_depth=float(getattr(self, "active_column_depth", 5.5) or 5.5),

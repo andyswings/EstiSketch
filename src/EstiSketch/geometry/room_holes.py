@@ -7,7 +7,7 @@ changes level or is deleted.  All coordinates and areas are in inches / sq in.
 Pure-Python (no Cairo/GTK) so it can be tested headlessly.
 """
 import math
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from ..components import Hole
 
@@ -38,7 +38,7 @@ def polygon_area(poly: List[Point]) -> float:
     return abs(signed_area(poly))
 
 
-def union_area(polys: List[List[Point]]) -> float:
+def union_area(polys: Sequence[Sequence[Point]]) -> float:
     """Exact area of the union of (possibly overlapping, possibly concave) polygons.
 
     Vertical slab sweep: between consecutive x-coordinates of all vertices and

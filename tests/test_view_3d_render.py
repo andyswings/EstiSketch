@@ -4,11 +4,24 @@ from __future__ import annotations
 
 from pathlib import Path
 import struct
+import zipfile
 
 import pytest
 
 from EstiSketch import native_3d
-from EstiSketch.scene_ir import SceneIR, build_scene_ir_from_xml
+from EstiSketch.scene_ir import (
+    SceneIR,
+    build_scene_ir,
+    build_scene_ir_from_xml,
+    parse_estisketch_xml,
+)
+from EstiSketch.scene_ir.parsed import (
+    ParsedFixture,
+    ParsedLevel,
+    ParsedProject,
+    ParsedRoom,
+    ParsedWall,
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEMO_DIR = REPO_ROOT / "tests" / "fixtures"
@@ -135,3 +148,164 @@ def test_offscreen_styles_ssao_roof_hide_and_selection_highlight() -> None:
     session.set_selected_entities([front_wall_id])
     selected = _render_or_skip(session, width, height)
     assert _pixel_diff_count(unselected, selected) > 150
+
+
+@pytest.mark.skipif(
+    not native_3d.is_native_3d_available(), reason="compiled _native_3d extension unavailable"
+)
+def test_offscreen_ground_plane_toggle_and_grass_appearance() -> None:
+    """Verify ground_plane_enabled toggles GL rendering and shows varied green lawn."""
+    width, height = 240, 180
+    session, _scene = _load_session(DEMO_HOUSES[0])
+    assert session.ground_plane_enabled() is True
+
+    session.set_render_style("textured")
+    with_ground = _render_or_skip(session, width, height)
+
+    # Bottom corner pixels should show green-dominant varied grass lawn
+    corner_greens: list[tuple[int, int, int]] = []
+    for y in range(height - 20, height - 4):
+        for x in range(4, 36):
+            idx = (y * width + x) * 4
+            r, g, b = with_ground[idx], with_ground[idx + 1], with_ground[idx + 2]
+            corner_greens.append((r, g, b))
+    green_dom = sum(1 for r, g, b in corner_greens if g > r and g > b)
+    assert green_dom > len(corner_greens) * 0.8
+    assert len(set(corner_greens)) > 15
+
+    session.set_ground_plane_enabled(False)
+    assert session.ground_plane_enabled() is False
+    without_ground = _render_or_skip(session, width, height)
+    assert _pixel_diff_count(with_ground, without_ground, threshold=10) > 1500
+
+    session.set_render_style("clay")
+    clay_no_ground = _render_or_skip(session, width, height)
+    session.set_ground_plane_enabled(True)
+    clay_with_ground = _render_or_skip(session, width, height)
+    assert _pixel_diff_count(clay_no_ground, clay_with_ground, threshold=4) > 500
+
+
+@pytest.mark.skipif(
+    not native_3d.is_native_3d_available(), reason="compiled _native_3d extension unavailable"
+)
+def test_interior_lights_brighten_enclosed_room_and_walkthrough_ceilings(
+    tmp_path: Path,
+) -> None:
+    """Interior ceiling lights illuminate GL walkthrough views and ceilings cover upper floors."""
+    lvl = ParsedLevel(id="lvl_1", name="Level 1", elevation=0.0, height=96.0)
+    walls = [
+        ParsedWall("w0", 0, 0, (0.0, 0.0), (192.0, 0.0), 6.0, 96.0, 96.0, True, "lvl_1", "lay_1"),
+        ParsedWall("w1", 0, 1, (192.0, 0.0), (192.0, 192.0), 6.0, 96.0, 96.0, True, "lvl_1", "lay_1"),
+        ParsedWall("w2", 0, 2, (192.0, 192.0), (0.0, 192.0), 6.0, 96.0, 96.0, True, "lvl_1", "lay_1"),
+        ParsedWall("w3", 0, 3, (0.0, 192.0), (0.0, 0.0), 6.0, 96.0, 96.0, True, "lvl_1", "lay_1"),
+    ]
+    room = ParsedRoom(
+        identifier="rm_closed",
+        name="Living",
+        points=[(0.0, 0.0), (192.0, 0.0), (192.0, 192.0), (0.0, 192.0)],
+        height=96.0,
+        level_id="lvl_1",
+        ceiling_type="flat",
+    )
+    light_fx = ParsedFixture(
+        identifier="fx_ceil_light",
+        symbol_type="ceiling_light",
+        category="lighting_ventilation",
+        level_id="lvl_1",
+        layer_id="lay_1",
+        x=96.0,
+        y=96.0,
+        width=16.0,
+        depth=16.0,
+        height=5.0,
+        rotation=0.0,
+        elevation=96.0,
+        mount_surface="ceiling",
+        has_countertop=False,
+        countertop_overhang=0.0,
+        countertop_thickness=0.0,
+        countertop_material="quartz",
+        has_backsplash=False,
+        door_swing="",
+    )
+
+    proj_dark = ParsedProject(levels=[lvl], walls=walls, rooms=[room], fixtures=[])
+    proj_lit = ParsedProject(levels=[lvl], walls=walls, rooms=[room], fixtures=[light_fx])
+
+    def _render_walk_inside(proj: ParsedProject) -> bytes:
+        ir = build_scene_ir(proj)
+        sess = native_3d.create_native_session()
+        sess.load_scene(ir.to_json())
+        sess.set_camera_mode("walkthrough")
+        sess.jump_to_room(0.0, 0.0, 0.0)
+        sess.walk_move(-1.4, 0.0, 0.0)
+        sess.orbit_drag(0.0, -35.0)
+        return _render_or_skip(sess, 240, 180)
+
+    rgba_dark = _render_walk_inside(proj_dark)
+    rgba_lit = _render_walk_inside(proj_lit)
+    assert _mean_luma(rgba_lit) > _mean_luma(rgba_dark) + 12.0
+
+    # Also verify 2-story Kitchen walkthrough view shows white/neutral ceiling above (not brown wood).
+    esk_path = (
+        REPO_ROOT / "examples" / "demo_houses" / "2 Story 3 Bed 2 Bath with Garage.esk"
+    )
+    with zipfile.ZipFile(esk_path) as archive:
+        xml_path = tmp_path / "project.xml"
+        xml_path.write_bytes(archive.read("project.xml"))
+    ir_2st = build_scene_ir(parse_estisketch_xml(str(xml_path)))
+    sess_2st = native_3d.create_native_session()
+    sess_2st.load_scene(ir_2st.to_json())
+    sess_2st.set_dollhouse_level("level-445b03f3-47f7-413c-ad39-c8065d37cdc8")
+    sess_2st.set_camera_mode("walkthrough")
+    sess_2st.jump_to_room(-1.2, 1.6, 0.0)
+    sess_2st.orbit_drag(0.0, -140.0)
+    rgba_up = _render_or_skip(sess_2st, 240, 180)
+    # Center ceiling pixels should be neutral drywall grey/white (R~G~B), not brown/tan flooring.
+    cx, cy = 120, 90
+    idx = (cy * 240 + cx) * 4
+    r, g, b = rgba_up[idx], rgba_up[idx + 1], rgba_up[idx + 2]
+    assert abs(int(r) - int(b)) < 25
+
+
+@pytest.mark.skipif(
+    not native_3d.is_native_3d_available(), reason="compiled _native_3d extension unavailable"
+)
+def test_software_render_demo_house_and_styles() -> None:
+    """Pure-Rust CPU software renderer renders demo houses across styles and highlights."""
+    width, height = 320, 240
+    session, scene = _load_session(DEMO_HOUSES[0])
+
+    tex_on = session.render_software_rgba(width, height, shadows=True)
+    tex_off = session.render_software_rgba(width, height, shadows=False)
+    assert len(tex_on) == width * height * 4
+    assert len(tex_off) == width * height * 4
+    sample_colors = {
+        tex_on[idx:idx + 3]  # noqa: E203
+        for idx in range(0, len(tex_on), 64 * 4)
+    }
+    assert len(sample_colors) > 25
+    assert _pixel_diff_count(tex_on, tex_off) > 20
+
+    session.set_render_style("clay")
+    clay = session.render_software_rgba(width, height, shadows=True)
+    session.set_render_style("sketch")
+    sketch = session.render_software_rgba(width, height, shadows=True)
+    session.set_render_style("xray")
+    xray = session.render_software_rgba(width, height, shadows=True)
+    assert _pixel_diff_count(tex_on, clay) > 500
+    assert _pixel_diff_count(clay, sketch) > 1000
+    assert _pixel_diff_count(tex_on, xray) > 200
+
+    session.set_render_style("textured")
+    assert scene.walls
+    # Select all walls so exterior walls visible from the default iso angle are guaranteed covered.
+    session.set_selected_entities([w.id for w in scene.walls])
+    selected = session.render_software_rgba(width, height, shadows=True)
+    assert _pixel_diff_count(tex_on, selected) > 100
+
+    session.set_selected_entities([])
+    session.set_camera_mode("walkthrough")
+    session.jump_to_room(0.0, 0.0, 0.0)
+    walk = session.render_software_rgba(width, height, shadows=False)
+    assert len(walk) == width * height * 4

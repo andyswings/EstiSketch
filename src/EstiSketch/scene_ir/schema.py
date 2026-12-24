@@ -167,6 +167,7 @@ class GableInfillIR:
     right_finish: str = ""
     left_color: RgbColor | None = None
     right_color: RgbColor | None = None
+    z_end_m: float | None = None
 
 
 @dataclass
@@ -338,6 +339,25 @@ class CustomAssetIR:
 
 
 @dataclass
+class FramingMemberIR:
+    """Generic oriented prism or cylinder framing member in meters (Z-up world space)."""
+
+    id: str
+    level_id: str
+    system: str  # "foundation" | "floor" | "wall" | "roof"
+    role: str
+    label: str
+    start_m: Point3D
+    end_m: Point3D
+    width_m: float
+    depth_m: float
+    roll_rad: float = 0.0
+    shape: str = "box"  # "box" | "cylinder"
+    material: str = "spf"
+    color: RgbColor | None = None
+
+
+@dataclass
 class SceneIR:
     """Complete SceneIR v1 snapshot ready for serialization to JSON/Rust."""
 
@@ -357,6 +377,7 @@ class SceneIR:
     beams: list[BeamIR] = field(default_factory=list)
     railings: list[RailingIR] = field(default_factory=list)
     custom_assets: list[CustomAssetIR] = field(default_factory=list)
+    framing_members: list[FramingMemberIR] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:
         """Serialize the SceneIR snapshot into plain JSON-compatible containers."""
@@ -388,6 +409,7 @@ class SceneDeltaIR:
     beams: list[BeamIR] = field(default_factory=list)
     railings: list[RailingIR] = field(default_factory=list)
     custom_assets: list[CustomAssetIR] = field(default_factory=list)
+    framing_members: list[FramingMemberIR] = field(default_factory=list)
     removed_ids: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, object]:

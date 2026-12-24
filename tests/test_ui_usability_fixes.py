@@ -130,6 +130,7 @@ def test_new_stair_defaults_opening_railing_and_add_level_autolinks() -> None:
     lvl1_id = canvas.add_level("Second Floor")
     assert stair.end_level_id == lvl1_id
     layer1 = canvas.add_layer("Second Floor Walls", level_id=lvl1_id)
+    assert layer1 is not None
     room1 = Room([(0.0, 0.0), (300.0, 0.0), (300.0, 300.0), (0.0, 300.0)], layer_id=layer1)
     canvas.rooms.append(room1)
 
@@ -214,6 +215,7 @@ def test_kitchen_layout_dialog_updates_live_preview_immediately() -> None:
     dlg = KitchenLayoutDialog(parent, canvas)
 
     assert canvas.tool_mode == "add_kitchen_layout"
+    assert canvas.pending_layout_config is not None
     assert canvas.pending_layout_config["layout_type"] == "l_shaped"
     assert len(canvas.layout_ghost_fixtures) > 0
 

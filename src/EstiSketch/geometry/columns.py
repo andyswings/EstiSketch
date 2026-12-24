@@ -459,8 +459,11 @@ def create_door_centered_constraint(
     perp_b = _dot(col_b.x - center[0], col_b.y - center[1], n[0], n[1])
     perp = 0.5 * (perp_a + perp_b)
 
-    constraints: list[ColumnConstraint] = getattr(canvas, "column_constraints", None)
-    if constraints is None:
+    raw_constraints = getattr(canvas, "column_constraints", None)
+    constraints: list[ColumnConstraint]
+    if isinstance(raw_constraints, list):
+        constraints = raw_constraints
+    else:
         constraints = []
         setattr(canvas, "column_constraints", constraints)
 

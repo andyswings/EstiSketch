@@ -1549,7 +1549,9 @@ class CanvasSelectionMixin:
                     extract_fn = getattr(self, "extract_selection_object", None)
                     extra_selected = any(
                         (
-                            id(ext[1]) if (ext := extract_fn(it)) else id(it.get("object"))
+                            id(ext[1])
+                            if extract_fn is not None and (ext := extract_fn(it))
+                            else id(it.get("object"))
                         ) not in group_member_objs
                         for it in self.selected_items
                     )
@@ -4511,7 +4513,7 @@ class CanvasSelectionMixin:
     def toggle_door_orientation(
             self,
             selected_doors: list,
-            popover: Gtk.Popover,
+            popover: Gtk.Popover | None = None,
             inswing: bool = False,
             outswing: bool = False) -> None:
         """
@@ -4519,11 +4521,11 @@ class CanvasSelectionMixin:
 
         This method updates the 'orientation' property of each selected door to "inswing" or "outswing"
         based on the provided arguments. If neither argument is True, it toggles the orientation.
-        After updating, it redraws the canvas and closes the popover.
+        After updating, it redraws the canvas and closes the popover if provided.
 
         Args:
             selected_doors (list): List of selected door items to update.
-            popover (Gtk.Popover): The popover to close after the action.
+            popover (Gtk.Popover | None): Optional popover to close after the action.
             inswing (bool, optional): If True, set orientation to "inswing".
             outswing (bool, optional): If True, set orientation to "outswing".
 
@@ -4538,22 +4540,25 @@ class CanvasSelectionMixin:
                 door.orientation = "outswing"
             else:
                 door.orientation = "inswing" if door.orientation == "outswing" else "outswing"
+        self.save_state()
+        self.emit("content-changed")
         self.queue_draw()
-        popover.popdown()
+        if popover is not None:
+            popover.popdown()
 
     def toggle_door_swing(
             self,
             selected_doors: list,
-            popover: Gtk.Popover) -> None:
+            popover: Gtk.Popover | None = None) -> None:
         """
         Toggle the swing direction of selected doors.
 
         This method switches the 'swing' property of each selected door between "left" and "right".
-        After updating, it redraws the canvas and closes the popover.
+        After updating, it redraws the canvas and closes the popover if provided.
 
         Args:
             selected_doors (list): List of selected door items to update.
-            popover (Gtk.Popover): The popover to close after the action.
+            popover (Gtk.Popover | None): Optional popover to close after the action.
 
         Returns:
             None
@@ -4561,13 +4566,16 @@ class CanvasSelectionMixin:
         for door_item in selected_doors:
             wall, door, ratio = door_item["object"]
             door.swing = "left" if door.swing == "right" else "right"
+        self.save_state()
+        self.emit("content-changed")
         self.queue_draw()
-        popover.popdown()
+        if popover is not None:
+            popover.popdown()
 
     def mirror_dimension_offset(
             self,
             selected_dimensions: list,
-            popover: Gtk.Popover) -> None:
+            popover: Gtk.Popover | None = None) -> None:
         """
         Mirror the offset of selected dimensions to the other side of the dimension line.
 
@@ -4668,11 +4676,13 @@ class CanvasSelectionMixin:
                 dim.offset = -dim.offset
 
         self.save_state()
+        self.emit("content-changed")
         self.queue_draw()
-        try:
-            popover.popdown()
-        except BaseException:
-            pass
+        if popover is not None:
+            try:
+                popover.popdown()
+            except BaseException:
+                pass
 
     def get_selectable_items_at_point(
         self,
@@ -5025,10 +5035,10 @@ class CanvasSelectionMixin:
             label = f"Column: {cname}" if cname else f"Column ({shape}, {w_txt})"
         elif itype == "beam":
             from ..geometry.beams import format_beam_callout
-            label = f"Beam: {format_beam_callout(obj)}"
+            label = f"Beam: {format_beam_callout(obj)}" if obj is not None else "Beam"
         elif itype == "railing":
             from ..geometry.railings import format_railing_callout
-            label = f"Railing: {format_railing_callout(obj)}"
+            label = f"Railing: {format_railing_callout(obj)}" if obj is not None else "Railing"
         elif itype == "stair":
             cname = getattr(obj, "custom_name", "") or ""
             stype = getattr(obj, "stair_type", "straight") or "straight"
@@ -5166,7 +5176,7 @@ class CanvasSelectionMixin:
     def convert_walls_to_curved(
             self,
             selected_walls: list,
-            popover: Gtk.Popover) -> None:
+            popover: Gtk.Popover | None = None) -> None:
         """
         Convert straight walls to curved using a bulge at the midpoint.
         
@@ -5175,7 +5185,7 @@ class CanvasSelectionMixin:
         
         Args:
             selected_walls: List of selected wall items
-            popover: The popover to close after the action
+            popover: Optional popover to close after the action
         """
         for item in selected_walls:
             wall = item["object"]
@@ -5204,13 +5214,16 @@ class CanvasSelectionMixin:
                         wall.arc_radius = radius
         
         self.save_state()
+        self.emit("selection-changed", self.selected_items)
+        self.emit("content-changed")
         self.queue_draw()
-        popover.popdown()
+        if popover is not None:
+            popover.popdown()
 
     def convert_walls_to_straight(
             self,
             selected_walls: list,
-            popover: Gtk.Popover) -> None:
+            popover: Gtk.Popover | None = None) -> None:
         """
         Convert curved walls to straight walls.
         
@@ -5218,7 +5231,7 @@ class CanvasSelectionMixin:
         
         Args:
             selected_walls: List of selected wall items
-            popover: The popover to close after the action
+            popover: Optional popover to close after the action
         """
         for item in selected_walls:
             wall = item["object"]
@@ -5228,5 +5241,8 @@ class CanvasSelectionMixin:
                 wall.arc_radius = None
         
         self.save_state()
+        self.emit("selection-changed", self.selected_items)
+        self.emit("content-changed")
         self.queue_draw()
-        popover.popdown()
+        if popover is not None:
+            popover.popdown()

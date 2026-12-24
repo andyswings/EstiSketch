@@ -137,6 +137,7 @@ _WALL_FINISH_PRESETS: Dict[str, Tuple[str, Tuple[float, float, float], Optional[
     "wainscoting": ("WOOD", (0.88, 0.87, 0.84), (0.76, 0.75, 0.72), 0.42, {"tile_h": 4 * INCH_TO_M}),
     "vinyl siding": ("TILE", (0.76, 0.79, 0.81), (0.58, 0.61, 0.64), 0.52, {"tile_w": 2.4, "tile_h": 7 * INCH_TO_M, "running_bond": False, "grout_size": 0.006}),
     "hardie lap siding": ("TILE", (0.62, 0.66, 0.64), (0.44, 0.48, 0.46), 0.62, {"tile_w": 2.4, "tile_h": 7 * INCH_TO_M, "running_bond": False, "grout_size": 0.007}),
+    "metal siding": ("TILE", (0.58, 0.62, 0.66), (0.42, 0.46, 0.50), 0.40, {"tile_w": 9 * INCH_TO_M, "tile_h": 3.0, "running_bond": False, "grout_size": 0.008}),
     "stucco": ("SOLID", (0.84, 0.79, 0.70), None, 0.88, {}),
     "brick": ("TILE", (0.55, 0.24, 0.17), (0.72, 0.70, 0.66), 0.82, {"tile_w": 8 * INCH_TO_M, "tile_h": 2.67 * INCH_TO_M, "running_bond": True, "grout_size": 0.010}),
     "stone veneer": ("STONE", (0.54, 0.52, 0.48), (0.36, 0.34, 0.32), 0.82, {}),
@@ -170,7 +171,9 @@ def _get_or_create_wall_finish_material(
     key = (finish_name or "drywall").strip().lower()
     preset = _WALL_FINISH_PRESETS.get(key)
     if preset is None:
-        if "siding" in key:
+        if "metal" in key:
+            preset = _WALL_FINISH_PRESETS["metal siding"]
+        elif "siding" in key:
             preset = _WALL_FINISH_PRESETS["hardie lap siding"]
         elif "stucco" in key:
             preset = _WALL_FINISH_PRESETS["stucco"]
@@ -307,6 +310,7 @@ def _build_floor_mesh(
     mat=None,
     pattern_rotation_deg: float = 0.0,
     pattern_scale: float = 1.0,
+    soffit_mat=None,
 ):
     import bmesh
     import bpy
@@ -358,6 +362,11 @@ def _build_floor_mesh(
 
     if mat is not None:
         mesh.materials.append(mat)
+    if soffit_mat is not None and not is_slab and mat is not None:
+        mesh.materials.append(soffit_mat)
+        for poly in mesh.polygons:
+            if poly.normal.z < -0.5:
+                poly.material_index = 1
 
     obj = bpy.data.objects.new(name, mesh)
     obj["IS_FLOOR_BP"] = True
@@ -610,9 +619,28 @@ def _build_roof_mesh(
     uv_layer = bm.loops.layers.uv.new("UVMap")
     for face in bm.faces:
         is_side = abs(face.normal.z) < 0.25
+        n = face.normal.normalized()
+        if n.z < 0.0:
+            n = -n
+        up_raw = Vector((0.0, 0.0, 1.0)) - n * n.z
+        use_slope_uv = (not is_side) and (up_raw.length_squared > 1e-8)
+        origin = Vector((0.0, 0.0, 0.0))
+        u_axis = Vector((0.0, 0.0, 0.0))
+        v_axis = Vector((0.0, 0.0, 0.0))
+        if use_slope_uv:
+            up_slope = up_raw.normalized()
+            u_axis = n.cross(up_slope).normalized()
+            v_axis = -up_slope
+            origin = min((lp.vert.co for lp in face.loops), key=lambda c: c.z)
         for loop in face.loops:
             co = loop.vert.co
-            loop[uv_layer].uv = (co.x + co.y, co.z) if is_side else (co.x, co.y)
+            if is_side:
+                loop[uv_layer].uv = (co.x + co.y, co.z)
+            elif use_slope_uv:
+                delta = co - origin
+                loop[uv_layer].uv = (delta.dot(u_axis), delta.dot(v_axis))
+            else:
+                loop[uv_layer].uv = (co.x, co.y)
 
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
@@ -652,15 +680,16 @@ def _build_gable_infill_mesh(
         return None
     nx, ny = -dy / seg_len, dx / seg_len
     half_t = max(0.01, (infill.thickness * INCH_TO_M) / 2.0)
-    zb = infill.z_base * INCH_TO_M
+    zb0 = infill.z_base * INCH_TO_M
+    zb1 = (infill.z_end if infill.z_end is not None else infill.z_base) * INCH_TO_M
     zp = infill.z_peak * INCH_TO_M
 
     bm = bmesh.new()
-    f0 = bm.verts.new((ax - half_t * nx, ay - half_t * ny, zb))
-    f1 = bm.verts.new((bx - half_t * nx, by - half_t * ny, zb))
+    f0 = bm.verts.new((ax - half_t * nx, ay - half_t * ny, zb0))
+    f1 = bm.verts.new((bx - half_t * nx, by - half_t * ny, zb1))
     f2 = bm.verts.new((px - half_t * nx, py - half_t * ny, zp))
-    b0 = bm.verts.new((ax + half_t * nx, ay + half_t * ny, zb))
-    b1 = bm.verts.new((bx + half_t * nx, by + half_t * ny, zb))
+    b0 = bm.verts.new((ax + half_t * nx, ay + half_t * ny, zb0))
+    b1 = bm.verts.new((bx + half_t * nx, by + half_t * ny, zb1))
     b2 = bm.verts.new((px + half_t * nx, py + half_t * ny, zp))
 
     bm.faces.new((f0, f1, f2))
@@ -1600,6 +1629,7 @@ def _get_or_create_simple_material(
     metallic: float = 0.0,
     roughness: float = 0.5,
     alpha: float = 1.0,
+    emission_strength: float = 0.0,
 ):
     import bpy
 
@@ -1616,6 +1646,11 @@ def _get_or_create_simple_material(
         bsdf.inputs["Roughness"].default_value = roughness
         if alpha < 0.999 and "Alpha" in bsdf.inputs:
             bsdf.inputs["Alpha"].default_value = alpha
+        if emission_strength > 0.0:
+            if "Emission Color" in bsdf.inputs:
+                bsdf.inputs["Emission Color"].default_value = base_col
+            if "Emission Strength" in bsdf.inputs:
+                bsdf.inputs["Emission Strength"].default_value = emission_strength
     mat.diffuse_color = (base_col[0], base_col[1], base_col[2], alpha)
     return mat
 
@@ -2105,7 +2140,11 @@ def _build_plumbing_mechanical_mesh(
         _bm_add_cylinder(bm, 0.0, 0.0, h_m, h_m + 0.15, r * 0.25, segments=14, mat_index=1)
     elif sym in ("recessed_light", "recessed_light_wet", "ceiling_light"):
         diffuser = _get_or_create_simple_material(
-            "EstiSketch_LightDiffuser", (1.0, 0.97, 0.88, 1.0), metallic=0.0, roughness=0.22
+            "EstiSketch_LightDiffuser",
+            (1.0, 0.97, 0.88, 1.0),
+            metallic=0.0,
+            roughness=0.22,
+            emission_strength=15.0,
         )
         mats = [porcelain, chrome, diffuser]
         outer_r = min(hw, hd)
@@ -2124,7 +2163,11 @@ def _build_plumbing_mechanical_mesh(
                 _bm_add_cylinder(bm, 0.0, 0.0, h_m * 0.15, h_m * 0.42, outer_r * 0.72, segments=18, mat_index=2)
     elif sym == "wall_sconce":
         diffuser = _get_or_create_simple_material(
-            "EstiSketch_LightDiffuser", (1.0, 0.97, 0.88, 1.0), metallic=0.0, roughness=0.22
+            "EstiSketch_LightDiffuser",
+            (1.0, 0.97, 0.88, 1.0),
+            metallic=0.0,
+            roughness=0.22,
+            emission_strength=15.0,
         )
         mats = [chrome, diffuser]
         plate_d = max(0.012, d_m * 0.16)
@@ -2150,7 +2193,11 @@ def _build_plumbing_mechanical_mesh(
             _bm_add_box(bm, -hw + frame_w, sy - 0.005, h_m * 0.10, hw - frame_w, sy + 0.005, h_m * 0.42, mat_index=0)
     elif sym == "ceiling_fan":
         diffuser = _get_or_create_simple_material(
-            "EstiSketch_LightDiffuser", (1.0, 0.97, 0.88, 1.0), metallic=0.0, roughness=0.22
+            "EstiSketch_LightDiffuser",
+            (1.0, 0.97, 0.88, 1.0),
+            metallic=0.0,
+            roughness=0.22,
+            emission_strength=15.0,
         )
         blade_mat = _get_or_create_simple_material(
             "EstiSketch_FanBladeWood", (0.42, 0.28, 0.18, 1.0), metallic=0.0, roughness=0.45
@@ -2183,7 +2230,11 @@ def _build_plumbing_mechanical_mesh(
             _extrude_prism_z(bm, pts, h_m * 0.37, h_m * 0.41)
     elif sym == "pendant_light":
         diffuser = _get_or_create_simple_material(
-            "EstiSketch_LightDiffuser", (1.0, 0.97, 0.88, 1.0), metallic=0.0, roughness=0.22
+            "EstiSketch_LightDiffuser",
+            (1.0, 0.97, 0.88, 1.0),
+            metallic=0.0,
+            roughness=0.22,
+            emission_strength=15.0,
         )
         mats = [chrome, diffuser]
         outer_r = min(hw, hd)
@@ -2194,7 +2245,11 @@ def _build_plumbing_mechanical_mesh(
         _bm_add_cylinder(bm, 0.0, 0.0, 0.0, h_m * 0.16, outer_r * 0.45, segments=16, mat_index=1)
     elif sym == "chandelier":
         diffuser = _get_or_create_simple_material(
-            "EstiSketch_LightDiffuser", (1.0, 0.97, 0.88, 1.0), metallic=0.0, roughness=0.22
+            "EstiSketch_LightDiffuser",
+            (1.0, 0.97, 0.88, 1.0),
+            metallic=0.0,
+            roughness=0.22,
+            emission_strength=15.0,
         )
         mats = [chrome, diffuser]
         outer_r = min(hw, hd)
@@ -2217,7 +2272,11 @@ def _build_plumbing_mechanical_mesh(
             _bm_add_cylinder(bm, bx, by, h_m * 0.25, h_m * 0.48, 0.035, segments=14, mat_index=1)
     elif sym == "exterior_wall_light":
         diffuser = _get_or_create_simple_material(
-            "EstiSketch_LightDiffuser", (1.0, 0.97, 0.88, 1.0), metallic=0.0, roughness=0.22
+            "EstiSketch_LightDiffuser",
+            (1.0, 0.97, 0.88, 1.0),
+            metallic=0.0,
+            roughness=0.22,
+            emission_strength=15.0,
         )
         mats = [mech, diffuser]
         plate_d = max(0.014, d_m * 0.16)
@@ -2787,6 +2846,26 @@ def _load_live_sync_module():
     return module
 
 
+def _setup_hb5_ground_plane(root_col, scene) -> None:
+    """Create the shared grass ground plane beneath HB5 scene meshes."""
+    import importlib.util
+    from pathlib import Path
+
+    helper_path = Path(__file__).resolve().with_name("estisketch_to_blender.py")
+    spec = importlib.util.spec_from_file_location(
+        "estisketch_blender_standalone_ground", str(helper_path)
+    )
+    if spec is None or spec.loader is None:
+        return
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    fn = getattr(mod, "setup_ground_plane", None)
+    if callable(fn):
+        mesh_objs = [o for o in scene.objects if getattr(o, "type", "") == "MESH"]
+        tex_dir = Path(__file__).resolve().parent.parent / "textures"
+        fn(root_col, mesh_objs, textures_dir=tex_dir)
+
+
 def _schedule_viewport_frame() -> None:
     import bpy
 
@@ -3303,6 +3382,14 @@ def build_in_blender(
             thick_m = 0.01
         z_top_m = lvl.elevation * INCH_TO_M
         floor_mat = _get_or_create_floor_material(pr, surface_materials)
+        soffit_mat = None
+        if lvl.elevation > 0.1 and not pr.is_slab:
+            hb_props = getattr(scene, "home_builder", None)
+            soffit_mat = getattr(hb_props, "ceiling_material", None)
+            if soffit_mat is None:
+                soffit_mat = _get_or_create_simple_material(
+                    "EstiSketch_Ceiling", (0.94, 0.94, 0.92, 1.0), roughness=0.9
+                )
         floor_obj = _build_floor_mesh(
             f"Floor_{pr.name}_{idx}",
             pts_m,
@@ -3313,6 +3400,7 @@ def build_in_blender(
             mat=floor_mat,
             pattern_rotation_deg=pr.pattern_rotation,
             pattern_scale=pr.pattern_scale,
+            soffit_mat=soffit_mat,
         )
         holes_for_room = room_cutouts.get(pr.identifier, [])
         if floor_obj is not None:
@@ -3550,6 +3638,7 @@ def build_in_blender(
         )
         bpy.context.view_layer.update()
     placeholder_count = _ensure_solid_fixtures(project.fixtures)
+    _setup_hb5_ground_plane(root_col, scene)
 
     if save_blend_path:
         bpy.ops.wm.save_as_mainfile(filepath=save_blend_path)

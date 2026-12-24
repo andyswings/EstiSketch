@@ -946,7 +946,7 @@ class CanvasToolsMixin:
     # alignment...) almost always fire, so they must not turn an offset click
     # into an added chain point.
     CHAIN_FEATURE_SNAPS = frozenset(
-        {"endpoint", "midpoint", "wall_centerline", "face_flush", "wall_edge"})
+        {"endpoint", "wall_corner", "midpoint", "wall_centerline", "face_flush", "wall_edge"})
 
     def _handle_dimension_chain_click(self, n_press: int, x: float, y: float) -> None:
         """Handle multi-click continuous dimension chain creation."""

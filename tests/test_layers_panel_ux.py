@@ -57,6 +57,7 @@ def test_clicking_count_badge_and_layer_filter_in_objects_tab():
     c = _make_canvas()
     l1_id = c.layers[0].id
     l2_id = c.add_layer("Layer 2", level_id=c.active_level_id)
+    assert l2_id is not None
 
     w1 = Wall((0, 0), (100, 0), width=5.5, height=96.0, identifier="w1", custom_name="Wall L1", layer_id=l1_id)
     w2 = Wall((0, 50), (100, 50), width=5.5, height=96.0, identifier="w2", custom_name="Wall L2", layer_id=l2_id)

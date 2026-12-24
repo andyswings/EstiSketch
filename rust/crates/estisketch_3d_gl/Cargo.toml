@@ -10,3 +10,4 @@ estisketch_3d_core = { path = "../estisketch_3d_core" }
 glam = "0.29"
 glow = "0.14"
 libloading = "0.8"
+rayon = "1.10"

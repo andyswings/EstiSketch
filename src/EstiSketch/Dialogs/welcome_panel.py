@@ -12,7 +12,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 from ..plugins.api import BrandingSpec, WelcomeTemplateSpec  # noqa: E402
-from ..version import WEBSITE_URL, __version__  # noqa: E402
+from ..version import VIDEO_TUTORIALS_URL, WEBSITE_URL, __version__  # noqa: E402
 from .url_launcher import open_external_url  # noqa: E402
 from ..welcome_content import (  # noqa: E402
     RecentProjectItem,
@@ -758,6 +758,11 @@ class WelcomePanel(Gtk.Window):
             "media-playback-start-symbolic",
             "Video Tutorials",
             lambda: self._trigger_action(on_video_tutorials),
+        )
+        self._video_tutorials_btn.set_tooltip_text(
+            "Watch the EstiSketch Core Tutorial Series on YouTube"
+            if VIDEO_TUTORIALS_URL
+            else "Open in-app Starter Tutorials"
         )
         self._help_center_btn = self._make_icon_compact_btn(
             "help-browser-symbolic",

@@ -60,6 +60,20 @@
   </requires>
 
   <releases>
+    <release version="1.2.0" date="2026-12-23">
+      <description>
+        <p>
+          EstiSketch 1.2.0 introduces native CPU path tracing
+          (estisketch_3d_rt) and a progressive Photo Render dialog, artificial
+          interior 3D lighting and framing/post footing visualization, a global
+          Ctrl+K Command Palette, a floating Contextual Action Bar and
+          streamlined Properties Dock, a local-only Model Context Protocol
+          (MCP) server, smart door/window label placement, crash handling and
+          diagnostic reporting, and AppImage xkbcommon and zsync update
+          improvements.
+        </p>
+      </description>
+    </release>
     <release version="1.1.2" date="2026-12-18">
       <description>
         <p>

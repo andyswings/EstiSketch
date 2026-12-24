@@ -10,9 +10,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 import importlib
 import json
+import os
 from pathlib import Path
 import struct
-from typing import Protocol, cast
+import sys
+from typing import Any, Protocol, TypedDict, cast
+import warnings
 import zlib
 
 from .scene_ir import SceneDeltaIR, SceneIR
@@ -111,6 +114,111 @@ def parse_pick_hit(raw_json: str | None) -> PickHit | None:
     )
 
 
+@dataclass(frozen=True)
+class RenderProgress:
+    """Progress snapshot returned by :class:`PyRenderJobProtocol`."""
+
+    width: int
+    height: int
+    completed_samples: int
+    target_samples: int
+    completed_tiles: int
+    total_tiles: int
+    pass_index: int
+    total_passes: int
+    elapsed_ms: float
+    is_done: bool
+    cancelled: bool
+    dirty: bool
+    error: str | None = None
+    effective_threads: int = 1
+
+
+def parse_render_progress(raw_json: str) -> RenderProgress:
+    """Parse a JSON ``RenderProgress`` string from ``PyRenderJob``."""
+    parsed = json.loads(raw_json)
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected JSON object for RenderProgress")
+    err_raw = parsed.get("error")
+    return RenderProgress(
+        width=int(parsed.get("width", 0)),
+        height=int(parsed.get("height", 0)),
+        completed_samples=int(parsed.get("completed_samples", 0)),
+        target_samples=int(parsed.get("target_samples", 0)),
+        completed_tiles=int(parsed.get("completed_tiles", 0)),
+        total_tiles=int(parsed.get("total_tiles", 0)),
+        pass_index=int(parsed.get("pass_index", 0)),
+        total_passes=int(parsed.get("total_passes", 0)),
+        elapsed_ms=float(parsed.get("elapsed_ms", 0.0)),
+        is_done=bool(parsed.get("is_done", False)),
+        cancelled=bool(parsed.get("cancelled", False)),
+        dirty=bool(parsed.get("dirty", False)),
+        error=str(err_raw) if isinstance(err_raw, str) and err_raw else None,
+        effective_threads=int(parsed.get("effective_threads", 1)),
+    )
+
+
+def get_rt_thread_defaults() -> tuple[int, int]:
+    """Return ``(gentle_default_threads, total_logical_cores)`` for CPU ray tracing."""
+    if is_native_3d_available():
+        mod = _require_native()
+        fn = getattr(mod, "rt_thread_info", None)
+        if callable(fn):
+            default_t, total_t = fn()
+            return int(default_t), int(total_t)
+    avail = max(1, int(os.cpu_count() or 1))
+    if avail <= 2:
+        gentle = 1
+    elif avail <= 4:
+        gentle = avail - 1
+    else:
+        gentle = avail - 2
+    return gentle, avail
+
+
+class PyRenderJobProtocol(Protocol):
+    """Typed interface exposed by ``_native_3d.PyRenderJob``."""
+
+    def width(self) -> int:
+        """Return render width in pixels."""
+        ...
+
+    def height(self) -> int:
+        """Return render height in pixels."""
+        ...
+
+    def effective_threads(self) -> int:
+        """Return effective worker thread count allocated for this job."""
+        ...
+
+    def poll_json(self) -> str:
+        """Return serialized ``RenderProgress`` JSON snapshot."""
+        ...
+
+    def copy_tonemapped_rgba(
+        self,
+        exposure_ev: float | None = None,
+        tone_mapper: str | None = None,
+    ) -> bytes:
+        """Copy tone-mapped sRGB RGBA8 pixels from the current accumulation buffer."""
+        ...
+
+    def copy_hdr_and_aov_f32_bytes(
+        self,
+        clear_dirty: bool = True,
+    ) -> tuple[bytes, bytes, bytes]:
+        """Copy normalized linear HDR, Albedo AOV, and World Normal AOV (`f32` LE bytes)."""
+        ...
+
+    def cancel(self) -> None:
+        """Request cooperative cancellation across tile workers."""
+        ...
+
+    def wait_json(self) -> str:
+        """Block without holding the GIL until workers finish and return final JSON status."""
+        ...
+
+
 class NativeSceneSessionProtocol(Protocol):
     """Typed interface exposed by ``_native_3d.NativeSceneSession``."""
 
@@ -146,6 +254,12 @@ class NativeSceneSessionProtocol(Protocol):
         self, tex_id: str, width: int, height: int, rgba: bytes
     ) -> None:
         """Upload/register an RGBA8 surface texture referenced by material overrides."""
+        ...
+
+    def register_encoded_texture(
+        self, tex_id: str, mime_type: str, data: bytes
+    ) -> None:
+        """Register pre-encoded PNG/JPEG bytes for `.glb` buffer embedding."""
         ...
 
     def mesh_stats_json(self) -> str:
@@ -200,6 +314,14 @@ class NativeSceneSessionProtocol(Protocol):
         """Fit orbit camera smoothly around the current scene bounding box."""
         ...
 
+    def get_camera_state_json(self) -> str:
+        """Serialize the active 3D camera state to JSON."""
+        ...
+
+    def set_camera_state_json(self, state_json: str) -> None:
+        """Restore the active 3D camera state from JSON."""
+        ...
+
     def jump_to_room(self, x_m: float, y_m: float, floor_z_m: float) -> None:
         """Enter walkthrough mode at eye height (`1.676 m`) above `(x_m, y_m, floor_z_m)`."""
         ...
@@ -208,8 +330,28 @@ class NativeSceneSessionProtocol(Protocol):
         """Set visual style (``textured``, ``clay``, ``sketch``, ``xray``)."""
         ...
 
+    def set_ghost_shell(self, enabled: bool) -> None:
+        """Render architectural walls and roofs semi-transparently around opaque framing."""
+        ...
+
     def set_time_of_day(self, hour: float) -> None:
         """Set sun daylight hour (`6.0` to `20.0`)."""
+        ...
+
+    def set_sun_angles(
+        self,
+        azimuth_deg: float | None = None,
+        elevation_deg: float | None = None,
+    ) -> None:
+        """Override sun compass bearing/elevation in **degrees** (or ``None, None`` to clear)."""
+        ...
+
+    def set_sky_turbidity(self, turbidity: float) -> None:
+        """Set Preetham sky turbidity (`1.7..=10.0`)."""
+        ...
+
+    def active_sun_direction(self) -> tuple[float, float, float]:
+        """Return active normalized Z-up direction toward the sun."""
         ...
 
     def set_dollhouse_level(self, level_id: str | None) -> None:
@@ -228,8 +370,64 @@ class NativeSceneSessionProtocol(Protocol):
         """Return whether SSAO post-processing is enabled."""
         ...
 
+    def set_ground_plane_enabled(self, enabled: bool) -> None:
+        """Toggle rendering the shadow-receiving ground plane."""
+        ...
+
+    def ground_plane_enabled(self) -> bool:
+        """Return whether the shadow-receiving ground plane is enabled."""
+        ...
+
     def render_offscreen_rgba(self, width: int, height: int) -> bytes:
         """Render the loaded 3D scene headlessly via EGL to tightly packed RGBA8 ``bytes``."""
+        ...
+
+    def render_software_rgba(
+        self,
+        width: int,
+        height: int,
+        shadows: bool = True,
+    ) -> bytes:
+        """Render the loaded 3D scene on CPU to tightly packed RGBA8 ``bytes``."""
+        ...
+
+    def render_raytrace_rgba(
+        self,
+        width: int,
+        height: int,
+        samples: int = 8,
+        max_bounces: int = 4,
+        exposure_ev: float = 0.0,
+        tone_mapper: str = "aces",
+        seed: int = 0,
+        max_threads: int | None = None,
+        sun_time_of_day: float | None = None,
+        sun_azimuth_deg: float | None = None,
+        sun_elevation_deg: float | None = None,
+        sky_turbidity: float | None = None,
+        camera_state_json: str | None = None,
+    ) -> bytes:
+        """Render the active 3D view via ``estisketch_3d_rt`` CPU path tracing to RGBA8 ``bytes``."""
+        ...
+
+    def start_photo_render(
+        self,
+        width: int,
+        height: int,
+        samples: int = 32,
+        max_bounces: int = 4,
+        tile_size: int = 32,
+        exposure_ev: float = 0.0,
+        tone_mapper: str = "aces",
+        seed: int = 0,
+        max_threads: int | None = None,
+        sun_time_of_day: float | None = None,
+        sun_azimuth_deg: float | None = None,
+        sun_elevation_deg: float | None = None,
+        sky_turbidity: float | None = None,
+        camera_state_json: str | None = None,
+    ) -> PyRenderJobProtocol:
+        """Launch a progressive foreground CPU path-tracing job for the active 3D view."""
         ...
 
     def screen_ray(
@@ -294,6 +492,15 @@ class _NativeModuleProtocol(Protocol):
     def export_scene_glb(self, scene_json: str, output_path: str) -> int:
         ...
 
+    def benchmark_scene_bvh(
+        self,
+        scene_json: str,
+        asset_root: str | None = None,
+        ray_count: int = 4096,
+        verify_rays: int = 64,
+    ) -> str:
+        ...
+
     def inspect_3d_asset(self, path: str) -> str:
         ...
 
@@ -312,12 +519,57 @@ class _NativeModuleProtocol(Protocol):
         ...
 
 
+_REQUIRED_SESSION_METHODS: tuple[str, ...] = (
+    "load_scene",
+    "init_gl",
+    "destroy_gl",
+    "resize_gl",
+    "render_gl",
+    "set_camera_preset",
+    "set_render_style",
+    "set_time_of_day",
+    "set_dollhouse_level",
+    "set_auto_hide_roofs",
+    "set_ssao_enabled",
+    "ssao_enabled",
+    "set_ground_plane_enabled",
+    "ground_plane_enabled",
+    "register_encoded_texture",
+    "render_offscreen_rgba",
+    "render_software_rgba",
+    "render_raytrace_rgba",
+    "start_photo_render",
+)
+
+
+def _validate_native_module(mod: object) -> str | None:
+    """Verify the loaded ``_native_3d`` module exposes required session methods."""
+    session_cls = getattr(mod, "NativeSceneSession", None)
+    if session_cls is None:
+        return (
+            "Outdated _native_3d binary: module does not expose NativeSceneSession. "
+            "Rebuild the native 3D extension."
+        )
+    missing = [name for name in _REQUIRED_SESSION_METHODS if not hasattr(session_cls, name)]
+    if missing:
+        joined = ", ".join(missing)
+        return (
+            "Outdated _native_3d binary: NativeSceneSession is missing required methods "
+            f"({joined}). Rebuild the native 3D extension."
+        )
+    return None
+
+
 _NATIVE_MOD: _NativeModuleProtocol | None = None
 _LOAD_ERROR: str | None = None
 
 try:
     _imported = importlib.import_module("._native_3d", package=__package__ or "EstiSketch")
-    _NATIVE_MOD = cast(_NativeModuleProtocol, _imported)
+    _compat_err = _validate_native_module(_imported)
+    if _compat_err is not None:
+        _LOAD_ERROR = _compat_err
+    else:
+        _NATIVE_MOD = cast(_NativeModuleProtocol, _imported)
 except (ImportError, OSError) as exc:
     _LOAD_ERROR = str(exc)
 
@@ -339,6 +591,84 @@ def native_3d_load_error() -> str | None:
     return _LOAD_ERROR
 
 
+def is_source_checkout() -> bool:
+    """Return ``True`` when running directly from a source checkout with packaging scripts."""
+    if getattr(sys, "frozen", False):
+        return False
+    try:
+        repo_root = Path(__file__).resolve().parents[2]
+    except IndexError:
+        return False
+    return (repo_root / "packaging" / "build_native_3d.py").is_file()
+
+
+def format_native_3d_unavailable_message(
+    detail: str | None = None,
+    *,
+    source_checkout: bool | None = None,
+) -> tuple[str, str | None]:
+    """Return ``(message, copyable_command)`` explaining why ``_native_3d`` could not load.
+
+    Args:
+        detail: Optional import/load error text from :func:`native_3d_load_error`.
+        source_checkout: Optional override for :func:`is_source_checkout`.
+
+    Returns:
+        Tuple of user-facing explanatory text and an optional shell command to copy.
+    """
+    err = (detail or "").strip()
+    in_checkout = is_source_checkout() if source_checkout is None else bool(source_checkout)
+
+    shared_lib_tokens = (
+        "GLIBC_",
+        "GLIBCXX_",
+        "CXXABI_",
+        "cannot open shared object file",
+        "libpython",
+    )
+    if any(tok in err for tok in shared_lib_tokens):
+        msg = (
+            "The 3D viewport's native engine could not load because a required system "
+            "library is missing or older than the version it was built against (such as "
+            "an older GLIBC on this Linux distribution).\n\n"
+            "2D drafting continues to work normally. On Linux, try the AppImage, Flatpak, "
+            "or Snap package (which bundle compatible runtime libraries), or share the "
+            "error details below when reporting this issue."
+        )
+        cmd: str | None = None
+    elif in_checkout and "Outdated _native_3d" in err:
+        msg = (
+            "The live 3D viewport uses a compiled Rust engine (_native_3d) that is out of "
+            "date in this source checkout. 2D drafting continues to work normally.\n\n"
+            "Run the command below from the repository root to rebuild the Rust 3D "
+            "extension locally using cargo (requires a Rust toolchain and Python "
+            "development headers) and install it into src/EstiSketch/:"
+        )
+        cmd = "python3 packaging/build_native_3d.py"
+    elif in_checkout:
+        msg = (
+            "The live 3D viewport uses a compiled Rust engine (_native_3d) that has not "
+            "been built in this source checkout yet. 2D drafting continues to work normally.\n\n"
+            "Run the command below from the repository root to compile the Rust 3D "
+            "extension locally using cargo (requires a Rust toolchain and Python "
+            "development headers) and install it into src/EstiSketch/:"
+        )
+        cmd = "python3 packaging/build_native_3d.py"
+    else:
+        msg = (
+            "The bundled 3D viewport engine (_native_3d) failed to load in this "
+            "installation. 2D drafting continues to work normally.\n\n"
+            "Try reinstalling the latest official package (or the AppImage, Flatpak, or "
+            "Snap build on Linux). If the problem persists, copy the error details below "
+            "when filing a bug report."
+        )
+        cmd = None
+
+    if err:
+        msg = f"{msg}\n\nDetails: {err}"
+    return msg, cmd
+
+
 def native_3d_version() -> str | None:
     """Return compiled native module version string, or ``None`` if unavailable."""
     if _NATIVE_MOD is None:
@@ -353,7 +683,17 @@ def native_schema_version() -> int | None:
     return _NATIVE_MOD.SCHEMA_VERSION
 
 
-def echo_scene_ir(scene: SceneIR | str) -> dict[str, object]:
+class SceneMeshStats(TypedDict):
+    """Mesh statistics returned by Rust ``scene_mesh_stats``."""
+
+    part_count: int
+    vertex_count: int
+    triangle_count: int
+    bounds_min: list[float]
+    bounds_max: list[float]
+
+
+def echo_scene_ir(scene: SceneIR | str) -> dict[str, Any]:
     """Round-trip a ``SceneIR`` or JSON payload through Rust Serde validation."""
     mod = _require_native()
     payload = scene if isinstance(scene, str) else scene.to_json()
@@ -361,7 +701,7 @@ def echo_scene_ir(scene: SceneIR | str) -> dict[str, object]:
     parsed = json.loads(raw)
     if not isinstance(parsed, dict):
         raise ValueError("Expected JSON object from _native_3d.echo_scene_ir")
-    return cast(dict[str, object], parsed)
+    return cast(dict[str, Any], parsed)
 
 
 def summarize_scene_ir(scene: SceneIR | str) -> dict[str, object]:
@@ -375,7 +715,7 @@ def summarize_scene_ir(scene: SceneIR | str) -> dict[str, object]:
     return cast(dict[str, object], parsed)
 
 
-def scene_mesh_stats(scene: SceneIR | str) -> dict[str, object]:
+def scene_mesh_stats(scene: SceneIR | str) -> SceneMeshStats:
     """Build 3D scene meshes in Rust headlessly and return vertex/triangle/bounds stats."""
     mod = _require_native()
     payload = scene if isinstance(scene, str) else scene.to_json()
@@ -383,7 +723,7 @@ def scene_mesh_stats(scene: SceneIR | str) -> dict[str, object]:
     parsed = json.loads(raw)
     if not isinstance(parsed, dict):
         raise ValueError("Expected JSON object from _native_3d.scene_mesh_stats")
-    return cast(dict[str, object], parsed)
+    return cast(SceneMeshStats, parsed)
 
 
 def _parse_asset_inspection(raw_json: str) -> AssetInspection:
@@ -527,7 +867,160 @@ def export_scene_glb(scene: SceneIR | str, output_path: str | Path) -> int:
     return mod.export_scene_glb(payload, str(output_path))
 
 
+def benchmark_scene_bvh(
+    scene: SceneIR | str,
+    *,
+    asset_root: str | Path | None = None,
+    ray_count: int = 4096,
+    verify_rays: int = 64,
+) -> dict[str, int | float]:
+    """Build a SAH ``SceneBvh`` for ``scene``, trace ``ray_count`` rays, and verify parity.
+
+    Args:
+        scene: Compiled :class:`SceneIR` or pre-serialized SceneIR JSON string.
+        asset_root: Optional directory containing ``manifest.json`` and ``.glb`` assets.
+        ray_count: Number of deterministic rays to trace for throughput measurement.
+        verify_rays: Number of leading rays cross-checked against brute-force intersection.
+
+    Returns:
+        Dictionary matching Rust ``BvhBenchmarkReport`` (timings in **ms**, throughput in
+        ``Mrays/s``, node/triangle counts, and ``brute_force_mismatches``).
+    """
+    mod = _require_native()
+    payload = scene if isinstance(scene, str) else scene.to_json()
+    root_str = str(asset_root) if asset_root is not None else None
+    raw = mod.benchmark_scene_bvh(
+        payload,
+        asset_root=root_str,
+        ray_count=int(ray_count),
+        verify_rays=int(verify_rays),
+    )
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("Expected JSON object from benchmark_scene_bvh")
+    out: dict[str, int | float] = {}
+    for k, v in parsed.items():
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            out[str(k)] = v
+    return out
+
+
 ASSETS_3D_DIR: Path = Path(__file__).resolve().parent / "assets_3d"
+TEXTURES_DIR: Path = Path(__file__).resolve().parent / "textures"
+_BUILTIN_TEXTURE_CACHE: dict[str, tuple[int, int, bytes]] = {}
+_BUILTIN_ENCODED_CACHE: dict[str, tuple[str, bytes]] = {}
+
+
+def _try_register_encoded(
+    session: NativeSceneSessionProtocol,
+    tex_id: str,
+    mime_type: str,
+    data: bytes,
+) -> None:
+    fn = getattr(session, "register_encoded_texture", None)
+    if callable(fn):
+        fn(tex_id, mime_type, data)
+
+
+def register_builtin_textures(session: NativeSceneSessionProtocol) -> int:
+    """Register bundled MaterialCraft structural PBR maps onto ``session``.
+
+    Reads ``TEXTURES_DIR / "manifest.json"`` and uploads each material's
+    ``albedo``, ``normal``, and ``roughness`` channels under
+    ``builtin/<id>/<channel>``. Decoded RGBA8 and glTF-encoded payloads are
+    cached in-process.
+    """
+    manifest_path = TEXTURES_DIR / "manifest.json"
+    if not manifest_path.is_file():
+        return 0
+
+    from .material_library import decode_texture_rgba
+
+    raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    entries = raw.get("materials") if isinstance(raw, dict) else None
+    if not isinstance(entries, list):
+        return 0
+
+    registered = 0
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        mat_id = str(entry.get("id") or "").strip()
+        if not mat_id:
+            continue
+        for channel in ("albedo", "normal", "roughness"):
+            rel_path = str(entry.get(channel) or "").strip()
+            if not rel_path:
+                continue
+            tex_id = f"builtin/{mat_id}/{channel}"
+            cached = _BUILTIN_TEXTURE_CACHE.get(tex_id)
+            encoded = _BUILTIN_ENCODED_CACHE.get(tex_id)
+            img_path = TEXTURES_DIR / rel_path
+            if cached is None:
+                if not img_path.is_file():
+                    continue
+                cached = decode_texture_rgba(img_path, max_dim=1024)
+                _BUILTIN_TEXTURE_CACHE[tex_id] = cached
+            w, h, rgba = cached
+            if encoded is None:
+                if channel == "roughness":
+                    encoded = ("image/png", pack_roughness_to_orm_png(w, h, rgba))
+                elif img_path.is_file():
+                    encoded = ("image/png", img_path.read_bytes())
+                if encoded is not None:
+                    _BUILTIN_ENCODED_CACHE[tex_id] = encoded
+            session.register_texture_rgba(tex_id, w, h, rgba)
+            if encoded is not None:
+                _try_register_encoded(session, tex_id, encoded[0], encoded[1])
+            registered += 1
+    return registered
+
+
+def register_canvas_textures(
+    canvas: object,
+    session: NativeSceneSessionProtocol,
+    already_registered: set[str] | None = None,
+) -> int:
+    """Register RGBA8 and glTF-encoded textures referenced by fixture material overrides."""
+    from .material_library import decode_texture_rgba, resolve_material_override
+
+    seen = already_registered if already_registered is not None else set()
+    registered = 0
+    for fx in getattr(canvas, "fixtures", []) or []:
+        overrides = getattr(fx, "material_overrides", None)
+        if not isinstance(overrides, dict):
+            continue
+        for raw_ov in overrides.values():
+            if not isinstance(raw_ov, dict):
+                continue
+            resolved, tex_path = resolve_material_override(raw_ov)
+            tex_id = str(resolved.get("texture_id") or "").strip()
+            if not tex_id or not tex_path or tex_id in seen:
+                continue
+            p = Path(tex_path)
+            if not p.is_file():
+                continue
+            try:
+                w, h, rgba = decode_texture_rgba(tex_path)
+                session.register_texture_rgba(tex_id, w, h, rgba)
+                ext = p.suffix.lower()
+                if ext == ".png":
+                    _try_register_encoded(session, tex_id, "image/png", p.read_bytes())
+                elif ext in (".jpg", ".jpeg"):
+                    _try_register_encoded(session, tex_id, "image/jpeg", p.read_bytes())
+                else:
+                    _try_register_encoded(
+                        session, tex_id, "image/png", encode_rgba_png(w, h, rgba)
+                    )
+                seen.add(tex_id)
+                registered += 1
+            except (OSError, ValueError, RuntimeError) as exc:
+                warnings.warn(
+                    f"Failed to register 3D texture '{tex_path}': {exc}",
+                    UserWarning,
+                    stacklevel=2,
+                )
+    return registered
 
 
 def create_native_session() -> NativeSceneSessionProtocol:
@@ -540,6 +1033,7 @@ def create_native_session() -> NativeSceneSessionProtocol:
     user_assets_dir = Path(get_config_dir()) / "assets_3d" / "user"
     if user_assets_dir.is_dir():
         session.add_asset_root(str(user_assets_dir))
+    register_builtin_textures(session)
     return session
 
 
@@ -553,20 +1047,11 @@ def _png_chunk(tag: bytes, data: bytes) -> bytes:
     return struct.pack("!I", len(data)) + tag + data + struct.pack("!I", crc)
 
 
-def write_rgba_png(path: str | Path, width: int, height: int, rgba: bytes) -> int:
-    """Encode tightly packed RGBA8 pixels (`width * height * 4` bytes) to a PNG file.
+def encode_rgba_png(width: int, height: int, rgba: bytes) -> bytes:
+    """Encode tightly packed RGBA8 pixels (`width * height * 4` bytes) into PNG bytes.
 
     Uses pure Python standard library (`zlib` + `struct`) with zero external imaging
     dependencies.
-
-    Args:
-        path: Output `.png` path.
-        width: Image width in pixels (`> 0`).
-        height: Image height in pixels (`> 0`).
-        rgba: Tightly packed top-to-bottom RGBA8 pixel bytes.
-
-    Returns:
-        Number of PNG bytes written to ``path``.
     """
     if width <= 0 or height <= 0:
         raise ValueError(f"PNG dimensions must be positive (got {width}x{height})")
@@ -584,7 +1069,7 @@ def write_rgba_png(path: str | Path, width: int, height: int, rgba: bytes) -> in
 
     ihdr = struct.pack("!IIBBBBB", width, height, 8, 6, 0, 0, 0)
     idat = zlib.compress(bytes(raw_rows), level=6)
-    payload = b"".join(
+    return b"".join(
         [
             b"\x89PNG\r\n\x1a\n",
             _png_chunk(b"IHDR", ihdr),
@@ -592,6 +1077,31 @@ def write_rgba_png(path: str | Path, width: int, height: int, rgba: bytes) -> in
             _png_chunk(b"IEND", b""),
         ]
     )
+
+
+def pack_roughness_to_orm_png(width: int, height: int, rgba: bytes) -> bytes:
+    """Pack grayscale/RGB roughness (`rgba[0::4]`) into glTF ORM (R=255, G=roughness, B=255)."""
+    expected = width * height * 4
+    if len(rgba) != expected:
+        raise ValueError(f"Expected {expected} RGBA bytes, got {len(rgba)}")
+    orm = bytearray(b"\xff" * expected)
+    orm[1::4] = rgba[0::4]
+    return encode_rgba_png(width, height, bytes(orm))
+
+
+def write_rgba_png(path: str | Path, width: int, height: int, rgba: bytes) -> int:
+    """Encode tightly packed RGBA8 pixels (`width * height * 4` bytes) to a PNG file.
+
+    Args:
+        path: Output `.png` path.
+        width: Image width in pixels (`> 0`).
+        height: Image height in pixels (`> 0`).
+        rgba: Tightly packed top-to-bottom RGBA8 pixel bytes.
+
+    Returns:
+        Number of PNG bytes written to ``path``.
+    """
+    payload = encode_rgba_png(width, height, rgba)
     out = Path(path)
     out.write_bytes(payload)
     return len(payload)

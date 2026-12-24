@@ -39,7 +39,8 @@ class CanvasWallMixin:
         if not self.drawing_wall or not self.current_wall or getattr(self, "wall_curve_mode", False):
             candidate = None
             if self.snap_manager.snap_enabled and snap_type not in (
-                "endpoint", "midpoint", "wall_centerline", "face_flush", "wall_edge", "tangent"
+                "endpoint", "wall_corner", "midpoint", "wall_centerline",
+                "face_flush", "wall_edge", "tangent"
             ):
                 aligned_x, aligned_y, candidate = self._apply_alignment_snapping(
                     snapped_x, snapped_y
@@ -51,8 +52,8 @@ class CanvasWallMixin:
             return (snapped_x, snapped_y), snap_type, candidate, None
 
         # Active wall segment from (base_x, base_y) -> (canvas_x, canvas_y):
-        # 1. Exact endpoint snaps always win.
-        if snap_type == "endpoint":
+        # 1. Exact endpoint and mitered corner snaps always win.
+        if snap_type in ("endpoint", "wall_corner"):
             return (snapped_x, snapped_y), snap_type, None, None
 
         if snap_type == "tangent":
@@ -300,6 +301,7 @@ class CanvasWallMixin:
                 # Continue from the END of the curved wall, not the bulge point
                 if last_wall is not None and self.current_wall is not None:
                     self.current_wall.start = last_wall.end
+                self._emit_tool_state_changed()
                 self.queue_draw()
                 
             elif not self.drawing_wall:
@@ -312,6 +314,7 @@ class CanvasWallMixin:
                     identifier=self.generate_identifier("wall", self.existing_ids),
                     layer_id=self.active_layer_id
                 )
+                self._emit_tool_state_changed()
             else:
                 # Second (or subsequent) click: create wall segment
                 wall_instance = self.Wall(
@@ -340,6 +343,7 @@ class CanvasWallMixin:
                         auto_snapped_msg = f"Auto-snapped wall length to {target_str} — {TOOL_HINTS['draw_walls_active']}"
                     elif getattr(self.config, "WALL_NEAR_FOOT_BEHAVIOR", "auto") == "prompt":
                         self._prompt_near_foot_wall_fix(wall_instance, target_ft)
+                self._emit_tool_state_changed()
                 self.queue_draw()
 
         elif n_press == 2:
@@ -373,6 +377,7 @@ class CanvasWallMixin:
                     self.raw_current_end = None
                     self.save_state()  # Save after cleanup to avoid state duplication
                     self.emit('content-changed')
+                    self._emit_tool_state_changed()
             else:
                 # Double-click when NOT drawing walls: create walls from room
                 test_point = (snapped_x, snapped_y)
@@ -408,6 +413,7 @@ class CanvasWallMixin:
                     self.raw_current_end = None
                     self.save_state()
                     self.emit('content-changed')
+                    self._emit_tool_state_changed()
                     
                     self.update_hint(TOOL_HINTS["draw_walls"])
                 else:
@@ -514,6 +520,39 @@ class CanvasWallMixin:
                 pass
         return count
 
+    def _emit_tool_state_changed(self) -> None:
+        """Emit ``tool-state-changed`` when the host canvas exposes GObject signals."""
+        emit_fn = getattr(self, "emit", None)
+        if callable(emit_fn):
+            emit_fn("tool-state-changed")
+
+    def finish_wall_chain(self) -> bool:
+        """Finalize the active wall-drawing chain and reset transient drawing state.
+
+        Returns:
+            True if an active wall-drawing session was finalized, False otherwise.
+        """
+        if self.tool_mode != "draw_walls" or not getattr(self, "drawing_wall", False):
+            return False
+        if self.walls:
+            self.wall_sets.append(self.walls.copy())
+        self.walls = []
+        self.current_wall = None
+        self.drawing_wall = False
+        self.wall_curve_mode = False
+        self.wall_curve_point = None
+        self.snap_type = "none"
+        self.alignment_candidate = None
+        self.raw_current_end = None
+        self.update_hint(TOOL_HINTS["draw_walls"])
+        self.save_state()
+        emit_fn = getattr(self, "emit", None)
+        if callable(emit_fn):
+            emit_fn("content-changed")
+            emit_fn("tool-state-changed")
+        self.queue_draw()
+        return True
+
     def toggle_wall_curve_mode(self):
         """Toggle curved wall mode on/off. Call after placing second wall point."""
         if self.tool_mode != "draw_walls" or not self.drawing_wall:
@@ -532,6 +571,7 @@ class CanvasWallMixin:
             self.wall_curve_mode = False
             self.wall_curve_point = None
             self.update_hint(TOOL_HINTS["draw_walls_active"])
+        self._emit_tool_state_changed()
         self.queue_draw()
 
     def enter_wall_length(self):

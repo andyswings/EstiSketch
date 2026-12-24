@@ -55,6 +55,10 @@ def create_bug_report_dialog(
     config: object | None = None,
     current_filepath: str = "",
     window_size: tuple[int, int] | None = None,
+    initial_title: str = "",
+    initial_description: str = "",
+    initial_crash_log: str = "",
+    window_title: str = "Report a Bug",
 ) -> Gtk.Window:
     """Create the EstiSketch Bug Reporter window with captured view & diagnostics.
 
@@ -64,7 +68,7 @@ def create_bug_report_dialog(
     GitHub Issues directly in their browser.
     """
     window = Gtk.Window(
-        title="Report a Bug",
+        title=window_title,
         transient_for=parent,
         modal=True,
     )
@@ -158,6 +162,8 @@ def create_bug_report_dialog(
 
     title_entry = Gtk.Entry()
     title_entry.set_placeholder_text("e.g., Moving interior wall disconnects corner room tag")
+    if initial_title:
+        title_entry.set_text(initial_title)
     body.append(title_entry)
 
     # Description
@@ -171,6 +177,8 @@ def create_bug_report_dialog(
     desc_scroll.set_min_content_height(90)
     desc_scroll.add_css_class("frame")
     desc_tv = _make_text_view("Describe what happened and what you expected to see.")
+    if initial_description:
+        desc_tv.get_buffer().set_text(initial_description)
     desc_scroll.set_child(desc_tv)
     body.append(desc_scroll)
 
@@ -199,7 +207,12 @@ def create_bug_report_dialog(
     body.append(include_proj_chk)
 
     # Expandable diagnostics preview
-    diag_expander = Gtk.Expander(label="Included Diagnostics (System, View, Levels & Layers)")
+    diag_label = (
+        "Included Diagnostics & Crash Log"
+        if initial_crash_log.strip()
+        else "Included Diagnostics (System, View, Levels & Layers)"
+    )
+    diag_expander = Gtk.Expander(label=diag_label)
     diag_scroll = Gtk.ScrolledWindow()
     diag_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
     diag_scroll.set_min_content_height(180)
@@ -227,6 +240,7 @@ def create_bug_report_dialog(
             steps_to_reproduce=_read_text_view(steps_tv),
             include_screenshot=include_shot_chk.get_active(),
             include_project=include_proj_chk.get_active(),
+            crash_log=initial_crash_log,
         )
 
     def _refresh_diag_preview(*_args: object) -> None:

@@ -27,6 +27,8 @@ class CanvasEventsMixin:
     wall_curve_point: Optional[Tuple[float, float]]
     dimension_offset_preview: Optional[Tuple[float, float]]
     circle_radius_preview: Optional[float]
+    mouse_x: Optional[float]
+    mouse_y: Optional[float]
 
     def on_click(
             self,

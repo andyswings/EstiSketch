@@ -45,6 +45,25 @@ def read_version_py(repo_root: Path = REPO_ROOT) -> str:
     return str(ast.literal_eval(match.group(1).strip()))
 
 
+def read_github_repo_py(repo_root: Path = REPO_ROOT) -> str:
+    """Read ``GITHUB_REPO`` from ``src/EstiSketch/version.py``."""
+    version_file = repo_root / "src" / "EstiSketch" / "version.py"
+    text = version_file.read_text(encoding="utf-8")
+    match = re.search(r"^GITHUB_REPO\s*=\s*(.+)$", text, re.MULTILINE)
+    if not match:
+        raise RuntimeError(f"Could not locate GITHUB_REPO in {version_file}")
+    return str(ast.literal_eval(match.group(1).strip()))
+
+
+def expected_appimage_update_info(
+    github_repo: str = "andyswings/EstiSketch",
+    arch: str = "x86_64",
+) -> str:
+    """Return the expected ``gh-releases-zsync`` AppImage update info string."""
+    owner, repo = github_repo.split("/", 1)
+    return f"gh-releases-zsync|{owner}|{repo}|latest|EstiSketch-*-{arch}.AppImage.zsync"
+
+
 def version_to_pep440(raw_version: str) -> str:
     """Convert SemVer-style tags (e.g. ``0.4.0-beta``) to PEP 440 (``0.4.0b0``)."""
     m = re.fullmatch(
@@ -176,6 +195,10 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
         "packaging/build_windows_installer.ps1",
         "packaging/build_macos_installer.sh",
         "packaging/make_icns.py",
+        "rust/Cargo.toml",
+        "rust/crates/estisketch_3d_rt/Cargo.toml",
+        "rust/crates/estisketch_3d_py/Cargo.toml",
+        "src/EstiSketch/View3D/photo_render_dialog.py",
         "conda-recipe/meta.yaml",
         "conda-recipe/bld.bat",
         "conda-recipe/build.sh",
@@ -201,13 +224,53 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
     if "bathroom_remodel" in spec_text:
         errors.append("packaging/estisketch.spec must not bundle 'bathroom_remodel'")
 
+    rust_ws = (repo_root / "rust" / "Cargo.toml").read_text(encoding="utf-8")
+    if "crates/estisketch_3d_rt" not in rust_ws:
+        errors.append("rust/Cargo.toml is missing 'crates/estisketch_3d_rt' workspace member")
+
+    rt_cargo = (repo_root / "rust" / "crates" / "estisketch_3d_rt" / "Cargo.toml").read_text(
+        encoding="utf-8"
+    )
+    rt_cargo_low = rt_cargo.lower()
+    for forbidden in ("oidn", "openimagedenoise"):
+        if forbidden in rt_cargo_low:
+            errors.append(
+                f"rust/crates/estisketch_3d_rt/Cargo.toml must not depend on '{forbidden}'"
+            )
+
+    py_cargo = (repo_root / "rust" / "crates" / "estisketch_3d_py" / "Cargo.toml").read_text(
+        encoding="utf-8"
+    )
+    if "estisketch_3d_rt" not in py_cargo:
+        errors.append(
+            "rust/crates/estisketch_3d_py/Cargo.toml is missing 'estisketch_3d_rt' dependency"
+        )
+
     appimage_sh = (
         repo_root / "packaging" / "build_pyinstaller_appimage.sh"
     ).read_text(encoding="utf-8")
-    for token in ("XKB_CONFIG_ROOT", "xkeyboard-config-2", "usr/share/X11/xkb"):
+    for token in (
+        "build_native_3d.py",
+        "XKB_CONFIG_ROOT",
+        "xkeyboard-config-2",
+        "usr/share/X11/xkb",
+        "X-AppImage-Homepage=",
+        "X-AppImage-Name=",
+        "X-AppImage-Version=",
+        "X-AppImage-Arch=",
+        "X-AppImage-UpdateURL=",
+        "gh-releases-zsync|",
+        '-u "$UPDATE_INFO"',
+        "OUTPUT_ZSYNC",
+    ):
         if token not in appimage_sh:
             errors.append(
                 f"packaging/build_pyinstaller_appimage.sh is missing '{token}'"
+            )
+    for forbidden in ("libopenimagedenoise", "oidn"):
+        if forbidden in appimage_sh.lower():
+            errors.append(
+                f"packaging/build_pyinstaller_appimage.sh must not bundle '{forbidden}'"
             )
 
     deb_text = (repo_root / "packaging" / "build_deb.py").read_text(encoding="utf-8")
@@ -222,6 +285,9 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
             errors.append(f"packaging/build_deb.py is missing '{token}'")
     if "bathroom_remodel" in deb_text:
         errors.append("packaging/build_deb.py must not bundle 'bathroom_remodel'")
+    for forbidden in ("openimagedenoise", "oidn"):
+        if forbidden in deb_text.lower():
+            errors.append(f"packaging/build_deb.py must not reference '{forbidden}'")
 
     ps1_text = (repo_root / "packaging" / "build_windows_installer.ps1").read_text(
         encoding="utf-8"
@@ -238,6 +304,11 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
             errors.append(f"packaging/build_windows_installer.ps1 is missing '{token}' staging")
     if "bathroom_remodel" in ps1_text:
         errors.append("packaging/build_windows_installer.ps1 must not stage 'bathroom_remodel'")
+    for forbidden in ("openimagedenoise", "oidn"):
+        if forbidden in ps1_text.lower():
+            errors.append(
+                f"packaging/build_windows_installer.ps1 must not bundle '{forbidden}'"
+            )
 
     bld_bat = (repo_root / "conda-recipe" / "bld.bat").read_text(encoding="utf-8")
     for token in ("build_native_3d.py", "RELEASE_NOTES.md", "demo_houses"):
@@ -297,6 +368,10 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
     desktop_text = (repo_root / "packaging" / "estisketch.desktop").read_text(encoding="utf-8")
     if "Exec=estisketch" not in desktop_text:
         errors.append("packaging/estisketch.desktop is missing 'Exec=estisketch'")
+    if "X-AppImage-Version=" in desktop_text:
+        errors.append(
+            "packaging/estisketch.desktop must not hardcode 'X-AppImage-Version='"
+        )
 
     flatpak_dir = repo_root / "packaging" / "flatpak"
     flatpak_manifest = flatpak_dir / "io.github.andyswings.EstiSketch.yml"
@@ -385,6 +460,50 @@ def _run_cmd(
         text=True,
         check=False,
     )
+
+
+def _native_3d_rt_smoke_code(*, render_frame: bool = False) -> str:
+    """Return a compact Python snippet verifying ``estisketch_3d_rt`` FFI bindings."""
+    parts = [
+        "from EstiSketch import _native_3d, native_3d;",
+        "from EstiSketch.View3D import photo_render_dialog;",
+        "assert native_3d.is_native_3d_available(), native_3d.native_3d_load_error();",
+        "assert hasattr(_native_3d, 'PyRenderJob');",
+        "info = _native_3d.rt_thread_info();",
+        "assert isinstance(info, tuple) and len(info) == 2 and info[0] >= 1, info;",
+        "assert hasattr(_native_3d.NativeSceneSession, 'render_raytrace_rgba');",
+        "assert hasattr(_native_3d.NativeSceneSession, 'start_photo_render');",
+    ]
+    if render_frame:
+        parts.extend(
+            [
+                "from EstiSketch.scene_ir.schema import SceneIR;",
+                "sess = native_3d.create_native_session();",
+                "sess.load_scene(SceneIR().to_json());",
+                "rgba = sess.render_raytrace_rgba(16, 12, samples=1, max_bounces=1);",
+                "assert len(rgba) == 16 * 12 * 4, len(rgba);",
+            ]
+        )
+    parts.append("print('RT_SMOKE_OK')")
+    return " ".join(parts)
+
+
+def check_native_3d_rt_runtime(repo_root: Path = REPO_ROOT) -> list[str]:
+    """Verify compiled ``estisketch_3d_rt`` bindings and execute a tiny headless render."""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(repo_root / "src")
+    env.setdefault("GDK_BACKEND", "x11")
+    env.setdefault("GSK_RENDERER", "cairo")
+    env.setdefault("GTK_A11Y", "none")
+    proc = _run_cmd(
+        [sys.executable, "-c", _native_3d_rt_smoke_code(render_frame=True)],
+        cwd=repo_root,
+        env=env,
+    )
+    if proc.returncode != 0 or "RT_SMOKE_OK" not in proc.stdout:
+        detail = proc.stderr.strip() or proc.stdout.strip()
+        return [f"estisketch_3d_rt runtime smoke check failed: {detail}"]
+    return []
 
 
 def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
@@ -486,6 +605,7 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
             "assert (pkg_dir / 'assets_3d' / 'manifest.json').is_file(); "
             f"samples = sample_projects.discover_sample_projects({str(deb_examples)!r}); "
             "assert samples and all(s.sample_id.startswith('demo_houses/') for s in samples); "
+            f"{_native_3d_rt_smoke_code(render_frame=True)}; "
             "print(f'SMOKE_OK version={EstiSketch.__version__} "
             "native_ver={native_3d.native_3d_version()}')"
         )
@@ -501,7 +621,7 @@ def verify_deb_artifact(deb_path: Path, expected_version: str) -> list[str]:
 
 REQUIRED_WAYLAND_LIBS = ("libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1")
 FORBIDDEN_BUNDLED_LIB_PREFIXES = (
-    "libGL.so", "libEGL.so", "libGLX.so", "libdrm.so", "libc.so",
+    "libGL.so", "libEGL.so", "libGLX.so", "libdrm.so", "libc.so", "libOpenImageDenoise",
 )
 MAX_GLIBC = (2, 35)  # Ubuntu 22.04 / Linux Mint 21.3 ceiling
 _GLIBC_SYMVER_RE = re.compile(r"GLIBC_(\d+(?:\.\d+)+)")
@@ -590,12 +710,115 @@ def check_apprun_xkb(sq_root: Path) -> list[str]:
     return errors
 
 
+def check_appimage_desktop_metadata(
+    sq_root: Path,
+    expected_version: str,
+    *,
+    github_repo: str = "andyswings/EstiSketch",
+    arch: str = "x86_64",
+) -> list[str]:
+    """Verify bundled AppImage desktop files include dynamic ``X-AppImage-*`` metadata."""
+    github_url = f"https://github.com/{github_repo}"
+    expected_lines = (
+        f"X-AppImage-Homepage={github_url}",
+        "X-AppImage-Name=EstiSketch",
+        f"X-AppImage-Version={expected_version}",
+        f"X-AppImage-Arch={arch}",
+        f"X-AppImage-UpdateURL={github_url}",
+    )
+    errors: list[str] = []
+    for rel in (
+        Path("estisketch.desktop"),
+        Path("usr") / "share" / "applications" / "estisketch.desktop",
+    ):
+        desktop_path = sq_root / rel
+        if not desktop_path.is_file():
+            errors.append(f"Extracted AppImage is missing {rel.as_posix()}")
+            continue
+        lines = {
+            line.strip()
+            for line in desktop_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        }
+        for entry in expected_lines:
+            if entry not in lines:
+                errors.append(
+                    f"Extracted AppImage {rel.as_posix()} is missing '{entry}'"
+                )
+    return errors
+
+
+def check_appimage_update_info(
+    appimage_path: Path,
+    *,
+    github_repo: str = "andyswings/EstiSketch",
+    arch: str = "x86_64",
+) -> list[str]:
+    """Verify the embedded AppImage ``.upd_info`` section matches the expected zsync string."""
+    expected = expected_appimage_update_info(github_repo=github_repo, arch=arch)
+    readelf = shutil.which("readelf")
+    if readelf is not None:
+        proc = subprocess.run(
+            [readelf, "-p", ".upd_info", str(appimage_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            detail = proc.stderr.strip() or proc.stdout.strip()
+            return [f"readelf -p .upd_info failed for {appimage_path.name}: {detail}"]
+        if expected not in proc.stdout:
+            return [
+                f"AppImage .upd_info missing expected '{expected}' "
+                f"(got: {proc.stdout.strip()!r})"
+            ]
+        return []
+
+    try:
+        with appimage_path.open("rb") as fh:
+            header = fh.read(1024 * 1024)
+    except OSError as exc:
+        return [f"Could not read AppImage {appimage_path.name}: {exc}"]
+    if expected.encode("utf-8") not in header:
+        return [f"AppImage is missing embedded update info '{expected}'"]
+    return []
+
+
+def check_appimage_zsync(appimage_path: Path) -> list[str]:
+    """Verify the companion ``.AppImage.zsync`` file exists with valid header fields."""
+    zsync_path = appimage_path.parent / f"{appimage_path.name}.zsync"
+    if not zsync_path.is_file():
+        return [f"Missing companion zsync file: {zsync_path}"]
+    try:
+        data = zsync_path.read_bytes()
+    except OSError as exc:
+        return [f"Could not read companion zsync file {zsync_path.name}: {exc}"]
+    if not data:
+        return [f"Companion zsync file is empty: {zsync_path.name}"]
+
+    header_bytes = data.split(b"\n\n", 1)[0]
+    header_lines = header_bytes.decode("ascii", errors="replace").splitlines()
+    errors: list[str] = []
+    if not any(line.startswith("zsync: ") for line in header_lines):
+        errors.append(f"Companion zsync {zsync_path.name} is missing 'zsync: ' header")
+    expected_filename = f"Filename: {appimage_path.name}"
+    if expected_filename not in header_lines:
+        errors.append(
+            f"Companion zsync {zsync_path.name} is missing '{expected_filename}'"
+        )
+    expected_url = f"URL: {appimage_path.name}"
+    if expected_url not in header_lines:
+        errors.append(f"Companion zsync {zsync_path.name} is missing '{expected_url}'")
+    return errors
+
+
 def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list[str]:
     """Validate a built Linux AppImage bundle (`--version` and internal payload)."""
     errors: list[str] = []
     appimage_path = appimage_path.resolve()
     if not appimage_path.is_file():
         return [f"AppImage not found: {appimage_path}"]
+
+    github_repo = read_github_repo_py(REPO_ROOT)
 
     env = os.environ.copy()
     env["APPIMAGE_EXTRACT_AND_RUN"] = "1"
@@ -624,6 +847,9 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
     if "xkbcommon: ERROR" in (ver_proc.stderr or ""):
         errors.append(f"AppImage emitted xkbcommon error on stderr: {ver_proc.stderr.strip()}")
 
+    errors.extend(check_appimage_update_info(appimage_path, github_repo=github_repo))
+    errors.extend(check_appimage_zsync(appimage_path))
+
     with tempfile.TemporaryDirectory(prefix="estisketch_appimage_qa_") as tmp:
         tmp_path = Path(tmp)
         ext = _run_cmd([str(appimage_path), "--appimage-extract"], cwd=tmp_path, env=env)
@@ -648,6 +874,13 @@ def verify_appimage_artifact(appimage_path: Path, expected_version: str) -> list
             errors.extend(check_glibc_ceiling(sq))
             errors.extend(check_apprun_fontconfig(sq))
             errors.extend(check_apprun_xkb(sq))
+            errors.extend(
+                check_appimage_desktop_metadata(
+                    sq,
+                    expected_version,
+                    github_repo=github_repo,
+                )
+            )
         else:
             errors.append(f"AppImage --appimage-extract failed: {ext.stderr.strip()}")
 
@@ -836,6 +1069,7 @@ def verify_flatpak_artifact(
                         "samples = sample_projects.discover_sample_projects(); "
                         "assert samples and all("
                         "s.sample_id.startswith('demo_houses/') for s in samples); "
+                        f"{_native_3d_rt_smoke_code(render_frame=False)}; "
                         "print('FLATPAK_SMOKE_OK')"
                     )
                     smoke_cmd = [
@@ -908,7 +1142,8 @@ def verify_windows_installer(
                         "assert p.is_file(); "
                         "samples = sample_projects.discover_sample_projects(); "
                         "assert samples and all("
-                        "s.sample_id.startswith('demo_houses/') for s in samples)"
+                        "s.sample_id.startswith('demo_houses/') for s in samples); "
+                        f"{_native_3d_rt_smoke_code(render_frame=False)}"
                     ),
                 ]
             )
@@ -982,7 +1217,8 @@ def verify_macos_installer(
                     "assert p.is_file(); "
                     "samples = sample_projects.discover_sample_projects(); "
                     "assert samples and all("
-                    "s.sample_id.startswith('demo_houses/') for s in samples)"
+                    "s.sample_id.startswith('demo_houses/') for s in samples); "
+                    f"{_native_3d_rt_smoke_code(render_frame=False)}"
                 ),
             ]
         )
@@ -1077,6 +1313,16 @@ def run_preflight(
                     else [native_proc.stderr.strip() or native_proc.stdout],
                 )
             )
+            if native_proc.returncode == 0:
+                rt_errors = check_native_3d_rt_runtime(repo_root)
+                results.append(
+                    CheckResult(
+                        name="native_3d_rt_smoke",
+                        status="PASS" if not rt_errors else "FAIL",
+                        details="estisketch_3d_rt bindings + 16x12 headless render",
+                        errors=rt_errors,
+                    )
+                )
 
     if run_flake8:
         if shutil.which("flake8") is None:
@@ -1162,7 +1408,7 @@ def _print_summary(results: list[CheckResult]) -> None:
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for end-to-end EstiSketch packaging & release QA."""
     parser = argparse.ArgumentParser(
-        description="End-to-end packaging & QA runner for EstiSketch v1.0 Free."
+        description="End-to-end packaging & QA runner for EstiSketch."
     )
     parser.add_argument("--all", action="store_true", help="Run preflight + host OS builds.")
     parser.add_argument(

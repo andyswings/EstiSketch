@@ -3,7 +3,7 @@
 use glam::{Vec2, Vec3};
 
 use crate::materials::{door_leaf_material, glass_material, hardware_material, trim_material};
-use crate::mesh::{MeshBuilder, MeshPart, PartFlags};
+use crate::mesh::{LightPortal, MeshBuilder, MeshPart, PartFlags};
 use crate::scene_ir::{OpeningIR, WallIR, WallSegmentIR};
 
 struct OpeningDims {
@@ -21,20 +21,17 @@ struct OpeningBuilders<'a> {
     hw: &'a mut MeshBuilder,
 }
 
-/// Emit frame, casing, sill nose, door leaf / window sashes, hardware, and glazing.
-pub fn emit_opening_meshes(
+fn compute_opening_dims(
     opening: &OpeningIR,
-    wall: &WallIR,
     seg: &WallSegmentIR,
     z_base: f32,
-    parts: &mut Vec<MeshPart>,
-) {
+) -> Option<OpeningDims> {
     let p0 = Vec2::new(seg.start_m[0] as f32, seg.start_m[1] as f32);
     let p1 = Vec2::new(seg.end_m[0] as f32, seg.end_m[1] as f32);
     let delta = p1 - p0;
     let seg_len = delta.length();
     if seg_len <= 1e-4 {
-        return;
+        return None;
     }
     let d = delta / seg_len;
     let n = Vec2::new(-d.y, d.x);
@@ -46,12 +43,75 @@ pub fn emit_opening_meshes(
     let x_start = opening.x_local_m as f32;
     let z0 = z_base + opening.z_local_m as f32;
     let origin_xy = p0 + d * (x_start + w * 0.5) + n * (depth * 0.5);
-    let dims = OpeningDims {
+    Some(OpeningDims {
         origin: Vec3::new(origin_xy.x, origin_xy.y, z0),
         rot_z,
         w,
         h,
         depth,
+    })
+}
+
+/// Extract an exterior [`LightPortal`] quad for windows and open/glazed exterior doors.
+///
+/// Returns `None` for interior openings or solid opaque doors. Dimensions and coordinates are
+/// returned in centered **meters** (Z-up).
+pub fn extract_opening_portal(
+    opening: &OpeningIR,
+    wall: &WallIR,
+    seg: &WallSegmentIR,
+    z_base: f32,
+) -> Option<LightPortal> {
+    if !seg.exterior {
+        return None;
+    }
+    if opening.kind == "door" {
+        let style = opening.style.to_lowercase();
+        let is_open_or_glazed = [
+            "frame",
+            "open",
+            "arch",
+            "sliding",
+            "french",
+            "glass",
+            "patio",
+            "storefront",
+            "sidelight",
+        ]
+        .iter()
+        .any(|tok| style.contains(tok));
+        if !is_open_or_glazed {
+            return None;
+        }
+    }
+    let dims = compute_opening_dims(opening, seg, z_base)?;
+    let jamb = 0.05f32;
+    let width_m = (dims.w - 2.0 * jamb).max(0.10);
+    let height_m = (dims.h - 2.0 * jamb).max(0.12);
+    let (sr, cr) = dims.rot_z.sin_cos();
+    Some(LightPortal {
+        opening_id: opening.id.clone(),
+        level_id: wall.level_id.clone(),
+        center_m: [dims.origin.x, dims.origin.y, dims.origin.z + dims.h * 0.5],
+        tangent_u: [cr, sr, 0.0],
+        tangent_v: [0.0, 0.0, 1.0],
+        normal: [-sr, cr, 0.0],
+        width_m,
+        height_m,
+        area_m2: width_m * height_m,
+    })
+}
+
+/// Emit frame, casing, sill nose, door leaf / window sashes, hardware, and glazing.
+pub fn emit_opening_meshes(
+    opening: &OpeningIR,
+    wall: &WallIR,
+    seg: &WallSegmentIR,
+    z_base: f32,
+    parts: &mut Vec<MeshPart>,
+) {
+    let Some(dims) = compute_opening_dims(opening, seg, z_base) else {
+        return;
     };
 
     let mut frame_mb = MeshBuilder::new();
@@ -122,7 +182,7 @@ fn emit_door_casing_and_jambs(frame_mb: &mut MeshBuilder, dims: &OpeningDims, ja
         h,
         depth,
     } = *dims;
-    let frame_d = depth + 0.016;
+    let frame_d = depth;
     frame_mb.push_oriented_box(
         origin,
         rot_z,
@@ -139,11 +199,12 @@ fn emit_door_casing_and_jambs(frame_mb: &mut MeshBuilder, dims: &OpeningDims, ja
         origin,
         rot_z,
         Vec3::new(0.0, 0.0, h - jamb_w * 0.5),
-        Vec3::new(w, frame_d, jamb_w),
+        Vec3::new((w - 2.0 * jamb_w).max(0.02), frame_d, jamb_w),
     );
 
     let casing_w = 0.064f32;
     let casing_t = 0.016f32;
+    let head_bot = (h - casing_w * 0.15).max(0.02);
     for side_y in [
         -(depth * 0.5 + casing_t * 0.5),
         depth * 0.5 + casing_t * 0.5,
@@ -151,14 +212,14 @@ fn emit_door_casing_and_jambs(frame_mb: &mut MeshBuilder, dims: &OpeningDims, ja
         frame_mb.push_oriented_box(
             origin,
             rot_z,
-            Vec3::new(-w * 0.5 - casing_w * 0.2, side_y, h * 0.5),
-            Vec3::new(casing_w, casing_t, h + casing_w),
+            Vec3::new(-w * 0.5 - casing_w * 0.2, side_y, head_bot * 0.5),
+            Vec3::new(casing_w, casing_t, head_bot),
         );
         frame_mb.push_oriented_box(
             origin,
             rot_z,
-            Vec3::new(w * 0.5 + casing_w * 0.2, side_y, h * 0.5),
-            Vec3::new(casing_w, casing_t, h + casing_w),
+            Vec3::new(w * 0.5 + casing_w * 0.2, side_y, head_bot * 0.5),
+            Vec3::new(casing_w, casing_t, head_bot),
         );
         frame_mb.push_oriented_box(
             origin,
@@ -567,18 +628,23 @@ fn build_window(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilder
         depth,
     } = *dims;
     let jamb_w = 0.042f32;
-    let frame_d = depth + 0.022;
+    let frame_d = depth;
+    let sill_d = depth + 0.072;
+    let sill_top = jamb_w * 1.075;
+    let head_jamb_bot = h - jamb_w;
+    let side_jamb_h = (head_jamb_bot - sill_top).max(0.02);
+    let side_jamb_z = 0.5 * (sill_top + head_jamb_bot);
     mb.frame.push_oriented_box(
         origin,
         rot_z,
-        Vec3::new(-w * 0.5 + jamb_w * 0.5, 0.0, h * 0.5),
-        Vec3::new(jamb_w, frame_d, h),
+        Vec3::new(-w * 0.5 + jamb_w * 0.5, 0.0, side_jamb_z),
+        Vec3::new(jamb_w, frame_d, side_jamb_h),
     );
     mb.frame.push_oriented_box(
         origin,
         rot_z,
-        Vec3::new(w * 0.5 - jamb_w * 0.5, 0.0, h * 0.5),
-        Vec3::new(jamb_w, frame_d, h),
+        Vec3::new(w * 0.5 - jamb_w * 0.5, 0.0, side_jamb_z),
+        Vec3::new(jamb_w, frame_d, side_jamb_h),
     );
     mb.frame.push_oriented_box(
         origin,
@@ -590,11 +656,14 @@ fn build_window(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilder
         origin,
         rot_z,
         Vec3::new(0.0, 0.0, jamb_w * 0.5),
-        Vec3::new(w + 0.08, frame_d + 0.05, jamb_w * 1.15),
+        Vec3::new(w + 0.08, sill_d, jamb_w * 1.15),
     );
 
     let casing_w = 0.056f32;
     let casing_t = 0.015f32;
+    let head_casing_bot = h - casing_w * 0.25;
+    let side_casing_h = (head_casing_bot - sill_top).max(0.02);
+    let side_casing_z = 0.5 * (sill_top + head_casing_bot);
     for side_y in [
         -(depth * 0.5 + casing_t * 0.5),
         depth * 0.5 + casing_t * 0.5,
@@ -602,14 +671,14 @@ fn build_window(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilder
         mb.frame.push_oriented_box(
             origin,
             rot_z,
-            Vec3::new(-w * 0.5 - casing_w * 0.2, side_y, h * 0.5),
-            Vec3::new(casing_w, casing_t, h + casing_w * 0.8),
+            Vec3::new(-w * 0.5 - casing_w * 0.2, side_y, side_casing_z),
+            Vec3::new(casing_w, casing_t, side_casing_h),
         );
         mb.frame.push_oriented_box(
             origin,
             rot_z,
-            Vec3::new(w * 0.5 + casing_w * 0.2, side_y, h * 0.5),
-            Vec3::new(casing_w, casing_t, h + casing_w * 0.8),
+            Vec3::new(w * 0.5 + casing_w * 0.2, side_y, side_casing_z),
+            Vec3::new(casing_w, casing_t, side_casing_h),
         );
         mb.frame.push_oriented_box(
             origin,
@@ -625,7 +694,7 @@ fn build_window(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilder
 
     if style.contains("sliding") {
         let sw = inner_w * 0.52;
-        for (px, py) in [(-inner_w * 0.24, -0.016), (inner_w * 0.24, 0.016)] {
+        for (px, py) in [(-inner_w * 0.24, -0.018), (inner_w * 0.24, 0.018)] {
             emit_sash_perimeter(mb.frame, dims, Vec3::new(px, py, h * 0.5), sw, inner_h);
             mb.glass.push_oriented_box(
                 origin,
@@ -642,7 +711,7 @@ fn build_window(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilder
         );
     } else if style.contains("double") {
         let sh = inner_h * 0.52;
-        for (pz, py) in [(jamb_w + sh * 0.5, -0.016), (h - jamb_w - sh * 0.5, 0.016)] {
+        for (pz, py) in [(jamb_w + sh * 0.5, -0.018), (h - jamb_w - sh * 0.5, 0.018)] {
             emit_sash_perimeter(mb.frame, dims, Vec3::new(0.0, py, pz), inner_w, sh);
             mb.glass.push_oriented_box(
                 origin,
@@ -670,7 +739,7 @@ fn build_window(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilder
                 origin,
                 rot_z,
                 Vec3::new(0.0, 0.0, h * 0.5),
-                Vec3::new(0.034, 0.042, inner_h),
+                Vec3::new(0.034, 0.042, (inner_h - 0.064).max(0.05)),
             );
         }
         mb.glass.push_oriented_box(
@@ -701,7 +770,7 @@ fn build_window(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilder
             origin,
             rot_z,
             Vec3::new(0.0, 0.0, h * 0.5),
-            Vec3::new(inner_w, 0.036, 0.028),
+            Vec3::new((inner_w - 0.064).max(0.05), 0.036, 0.028),
         );
         mb.glass.push_oriented_box(
             origin,
@@ -749,6 +818,7 @@ fn emit_sash_perimeter(
 ) {
     let b = 0.032f32;
     let t = 0.034f32;
+    let rail_w = (sw - 2.0 * b).max(0.02);
     frame_mb.push_oriented_box(
         dims.origin,
         dims.rot_z,
@@ -765,12 +835,206 @@ fn emit_sash_perimeter(
         dims.origin,
         dims.rot_z,
         Vec3::new(center.x, center.y, center.z - sh * 0.5 + b * 0.5),
-        Vec3::new(sw, t, b),
+        Vec3::new(rail_w, t, b),
     );
     frame_mb.push_oriented_box(
         dims.origin,
         dims.rot_z,
         Vec3::new(center.x, center.y, center.z + sh * 0.5 - b * 0.5),
-        Vec3::new(sw, t, b),
+        Vec3::new(rail_w, t, b),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_wall(exterior: bool) -> (WallIR, WallSegmentIR) {
+        let seg = WallSegmentIR {
+            seg_index: 0,
+            start_m: [-2.0, 0.0],
+            end_m: [2.0, 0.0],
+            thickness_m: 0.15,
+            height_start_m: 2.7,
+            height_end_m: 2.7,
+            left_angle_rad: 0.0,
+            right_angle_rad: 0.0,
+            exterior,
+            left_finish: "Drywall".to_string(),
+            right_finish: "Siding".to_string(),
+            left_color: None,
+            right_color: None,
+            left_baseboard: false,
+            right_baseboard: false,
+            opening_cuts: Vec::new(),
+        };
+        let wall = WallIR {
+            id: "w1".to_string(),
+            level_id: "lvl_0".to_string(),
+            layer_id: "layer_0".to_string(),
+            visible: true,
+            locked: false,
+            segments: vec![seg.clone()],
+            custom_3d_override: None,
+        };
+        (wall, seg)
+    }
+
+    fn sample_opening(kind: &str, style: &str) -> OpeningIR {
+        OpeningIR {
+            id: format!("{kind}_{style}"),
+            kind: kind.to_string(),
+            host_wall_id: "w1".to_string(),
+            host_seg_index: 0,
+            x_local_m: 1.0,
+            z_local_m: 0.9,
+            width_m: 1.2,
+            depth_m: 0.15,
+            height_m: 1.4,
+            style: style.to_string(),
+            swing: String::new(),
+            orientation: String::new(),
+        }
+    }
+
+    #[test]
+    fn extract_opening_portal_filters_exterior_windows_and_glazed_doors() {
+        let (ext_wall, ext_seg) = sample_wall(true);
+        let (int_wall, int_seg) = sample_wall(false);
+
+        let win = sample_opening("window", "double_hung");
+        let portal = extract_opening_portal(&win, &ext_wall, &ext_seg, 0.0)
+            .expect("exterior window emits portal");
+        assert!((portal.width_m - 1.1).abs() < 1e-4);
+        assert!((portal.height_m - 1.3).abs() < 1e-4);
+        assert!((portal.center_m[2] - 1.6).abs() < 1e-4);
+
+        let french = sample_opening("door", "french");
+        assert!(extract_opening_portal(&french, &ext_wall, &ext_seg, 0.0).is_some());
+
+        let solid_door = sample_opening("door", "single");
+        assert!(extract_opening_portal(&solid_door, &ext_wall, &ext_seg, 0.0).is_none());
+
+        assert!(extract_opening_portal(&win, &int_wall, &int_seg, 0.0).is_none());
+    }
+
+    fn assert_no_coplanar_axis_overlap(mb: MeshBuilder, label: &str) {
+        let part = mb
+            .into_part(
+                "test",
+                "opening",
+                "lvl_0",
+                "Frame",
+                PartFlags::default(),
+                trim_material(),
+            )
+            .expect("mesh part should have triangles");
+        let tris: Vec<([f32; 3], [f32; 3], [f32; 3])> = part
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|tri| {
+                (
+                    part.vertices[tri[0] as usize].pos,
+                    part.vertices[tri[1] as usize].pos,
+                    part.vertices[tri[2] as usize].pos,
+                )
+            })
+            .collect();
+
+        for i in 0..tris.len() {
+            let (a0, a1, a2) = tris[i];
+            let na = (Vec3::from(a1) - Vec3::from(a0))
+                .cross(Vec3::from(a2) - Vec3::from(a0))
+                .normalize_or_zero();
+            for (j, &(b0, b1, b2)) in tris.iter().enumerate().skip(i + 1) {
+                let nb = (Vec3::from(b1) - Vec3::from(b0))
+                    .cross(Vec3::from(b2) - Vec3::from(b0))
+                    .normalize_or_zero();
+                if na.dot(nb) < 0.99 {
+                    continue;
+                }
+                let plane_a = na.dot(Vec3::from(a0));
+                let plane_b = na.dot(Vec3::from(b0));
+                if (plane_a - plane_b).abs() > 1e-4 {
+                    continue;
+                }
+                let (u_idx, v_idx) = if na.x.abs() > 0.9 {
+                    (1, 2)
+                } else if na.y.abs() > 0.9 {
+                    (0, 2)
+                } else {
+                    (0, 1)
+                };
+                let (au0, au1) = (
+                    a0[u_idx].min(a1[u_idx]).min(a2[u_idx]),
+                    a0[u_idx].max(a1[u_idx]).max(a2[u_idx]),
+                );
+                let (av0, av1) = (
+                    a0[v_idx].min(a1[v_idx]).min(a2[v_idx]),
+                    a0[v_idx].max(a1[v_idx]).max(a2[v_idx]),
+                );
+                let (bu0, bu1) = (
+                    b0[u_idx].min(b1[u_idx]).min(b2[u_idx]),
+                    b0[u_idx].max(b1[u_idx]).max(b2[u_idx]),
+                );
+                let (bv0, bv1) = (
+                    b0[v_idx].min(b1[v_idx]).min(b2[v_idx]),
+                    b0[v_idx].max(b1[v_idx]).max(b2[v_idx]),
+                );
+                let overlap_u = au1.min(bu1) - au0.max(bu0);
+                let overlap_v = av1.min(bv1) - av0.max(bv0);
+                if overlap_u > 1e-4 && overlap_v > 1e-4 {
+                    let shared = [a0, a1, a2]
+                        .iter()
+                        .filter(|va| {
+                            [b0, b1, b2]
+                                .iter()
+                                .any(|vb| Vec3::from(**va).distance(Vec3::from(*vb)) < 1e-4)
+                        })
+                        .count();
+                    assert!(
+                        shared >= 2,
+                        "{label}: coplanar overlap between tri {i} and tri {j} (du={overlap_u}, dv={overlap_v})"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn door_window_and_sash_frames_have_no_coplanar_corner_overlaps() {
+        let dims = OpeningDims {
+            origin: Vec3::ZERO,
+            rot_z: 0.0,
+            w: 1.2,
+            h: 1.4,
+            depth: 0.15,
+        };
+
+        let mut door_frame = MeshBuilder::new();
+        emit_door_casing_and_jambs(&mut door_frame, &dims, 0.036);
+        assert_no_coplanar_axis_overlap(door_frame, "door_casing_and_jambs");
+
+        let mut sash = MeshBuilder::new();
+        emit_sash_perimeter(&mut sash, &dims, Vec3::new(0.0, 0.0, 0.7), 1.1, 1.3);
+        assert_no_coplanar_axis_overlap(sash, "sash_perimeter");
+
+        for style in ["double_hung", "sliding", "casement", "awning", "fixed"] {
+            let win = sample_opening("window", style);
+            let mut frame = MeshBuilder::new();
+            let mut leaf = MeshBuilder::new();
+            let mut glass = MeshBuilder::new();
+            let mut hw = MeshBuilder::new();
+            let mut builders = OpeningBuilders {
+                frame: &mut frame,
+                leaf: &mut leaf,
+                glass: &mut glass,
+                hw: &mut hw,
+            };
+            build_window(&win, &dims, &mut builders);
+            assert_no_coplanar_axis_overlap(frame, &format!("window_{style}"));
+        }
+    }
 }

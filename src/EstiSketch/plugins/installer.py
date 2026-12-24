@@ -456,7 +456,7 @@ def _unwrap_extracted_root(extract_dir: Path) -> Path:
 
 
 def _write_manifest(dest_dir: Path, manifest: InstalledAddonManifest) -> None:
-    payload = asdict(manifest)
+    payload: dict[str, object] = dict(asdict(manifest))
     payload["install_path"] = str(dest_dir)
     (dest_dir / ADDON_MANIFEST_NAME).write_text(
         json.dumps(payload, indent=2),

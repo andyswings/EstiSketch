@@ -2090,10 +2090,7 @@ fn build_wall_tv_flat(
         roughness: 0.42,
         metallic: 0.25,
         style: MaterialStyle::BrushedMetal,
-        pattern_scale: 1.0,
-        pattern_rotation_deg: 0.0,
-        transparent: false,
-        albedo_texture: None,
+        ..MaterialDef::default()
     };
     let mount_d = (d * 0.40).clamp(0.02, 0.05);
     let panel_d = (d * 0.55).clamp(0.025, 0.06);

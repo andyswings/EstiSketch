@@ -69,15 +69,24 @@ BRICK_LIKE_SPECS: dict[str, PatternSpec] = {
     "vinyl_plank": PatternSpec(1.2192, 0.1778, 0.25, 0.0020, None, 0.10, 0.08),
     "herringbone": PatternSpec(0.4064, 0.1016, 0.5, 0.0020, None, 0.14, 0.08),
     "chevron": PatternSpec(0.4064, 0.1016, 0.5, 0.0020, None, 0.14, 0.08),
+    "wood_fine": PatternSpec(1.20, 0.08, 0.40, 0.0010, None, 0.08, 0.04),
+    "fabric_woven": PatternSpec(0.015, 0.015, 0.50, 0.0020, None, 0.08, 0.06),
     "shingle": PatternSpec(0.305, 0.14, 0.5, 0.0040, None, 0.22, 0.30),
     "carpet_weave": PatternSpec(0.11, 0.075, 0.5, 0.0100, None, 0.06, 0.05),
 }
 
-WOOD_GRAIN_STYLES: frozenset[str] = frozenset({"wood", "vinyl_plank", "herringbone", "chevron"})
+WOOD_GRAIN_STYLES: frozenset[str] = frozenset(
+    {"wood", "vinyl_plank", "herringbone", "chevron", "wood_fine"}
+)
 NOISE_STYLES: dict[str, tuple[float, float, float]] = {
     # style: (noise scale per meter, brightness spread, bump strength)
     "concrete": (2.5, 0.10, 0.04),
     "carpet_plush": (90.0, 0.12, 0.08),
+    "grass": (35.0, 0.16, 0.08),
+    "leather": (28.0, 0.08, 0.08),
+    "granite": (45.0, 0.18, 0.05),
+    "porcelain": (8.0, 0.015, 0.01),
+    "foliage": (22.0, 0.22, 0.12),
     "solid": (12.0, 0.02, 0.0),
 }
 SIDING_COURSE_M = 0.16
@@ -101,13 +110,14 @@ def srgb_to_linear_rgb(rgb: RGB) -> RGB:
 def classify_style(style: str) -> str:
     """Return the shader-builder family for an ``estisketch_style`` value.
 
-    Returns one of ``"brick_like"``, ``"siding"``, ``"stone"``, ``"noise"``, ``"glass"``,
-    or ``"solid"`` (unknown styles fall back to ``"solid"``).
+    Returns one of ``"brick_like"``, ``"siding"``, ``"stone"``, ``"noise"``,
+    ``"glass"``, ``"marble"``, ``"brushed_metal"``, or ``"solid"`` (unknown styles
+    fall back to ``"solid"``).
     """
     key = (style or "").strip().lower()
     if key in BRICK_LIKE_SPECS:
         return "brick_like"
-    if key in ("siding", "stone", "glass"):
+    if key in ("siding", "stone", "glass", "marble", "brushed_metal"):
         return key
     if key in NOISE_STYLES and key != "solid":
         return "noise"
@@ -317,6 +327,34 @@ def _build_noise(g: _Graph, bsdf: object, base: RGB, style: str, vector: object)
     _connect_bump(g, bsdf, fac, bump)
 
 
+def _build_marble(g: _Graph, bsdf: object, base: RGB, vector: object) -> None:
+    wave = g.node("ShaderNodeTexWave", wave_type="BANDS")
+    _set_input(wave, 2.5, "Scale")
+    _set_input(wave, 8.0, "Distortion")
+    _set_input(wave, 5.0, "Detail")
+    g.link(vector, wave.inputs["Vector"])
+    vein = g.node("ShaderNodeMapRange")
+    _set_input(vein, 0.78, "To Min")
+    _set_input(vein, 1.06, "To Max")
+    g.link(wave.outputs["Fac"], vein.inputs["Value"])
+    g.link(_scale_color(g, _rgb_node(g, base), vein.outputs["Result"]), _input(bsdf, "Base Color"))
+    _connect_bump(g, bsdf, vein.outputs["Result"], 0.02)
+
+
+def _build_brushed_metal(g: _Graph, bsdf: object, base: RGB, vector: object) -> None:
+    wave = g.node("ShaderNodeTexWave", wave_type="BANDS", bands_direction="X")
+    _set_input(wave, 120.0, "Scale")
+    _set_input(wave, 1.2, "Distortion")
+    _set_input(wave, 2.0, "Detail")
+    g.link(vector, wave.inputs["Vector"])
+    streak = g.node("ShaderNodeMapRange")
+    _set_input(streak, 0.94, "To Min")
+    _set_input(streak, 1.04, "To Max")
+    g.link(wave.outputs["Fac"], streak.inputs["Value"])
+    g.link(_scale_color(g, _rgb_node(g, base), streak.outputs["Result"]), _input(bsdf, "Base Color"))
+    _connect_bump(g, bsdf, streak.outputs["Result"], 0.04)
+
+
 def _build_glass(bsdf: object, mat: object) -> None:
     _set_input(bsdf, 1.0, "Transmission Weight", "Transmission")
     _set_input(bsdf, 0.03, "Roughness")
@@ -370,6 +408,10 @@ def upgrade_material(mat: object) -> bool:
             _build_brick_like(g, bsdf, base, style, vector)
         elif family == "stone":
             _build_stone(g, bsdf, base, vector)
+        elif family == "marble":
+            _build_marble(g, bsdf, base, vector)
+        elif family == "brushed_metal":
+            _build_brushed_metal(g, bsdf, base, vector)
         elif family == "noise":
             _build_noise(g, bsdf, base, style, vector)
         else:

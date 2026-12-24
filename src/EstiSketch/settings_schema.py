@@ -7,8 +7,9 @@ free of GTK/Cairo imports so it can be unit-tested headlessly.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Iterator, Literal
+from typing import Callable, Iterator, Literal
 
 from .measurement_utils import (
     UNITS_CENTIMETERS,
@@ -39,6 +40,7 @@ class SettingField:
     depends_on: str | None = None
     placeholder: str = ""
     is_length: bool = False
+    is_secret: bool = False
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,8 @@ class SettingGroup:
     title: str
     description: str = ""
     fields: tuple[SettingField, ...] = ()
+    action_label: str = ""
+    action_callback: Callable[[], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -591,6 +595,48 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                 ),
             ),
             SettingGroup(
+                title="Local MCP Server",
+                description=(
+                    "Local-only Model Context Protocol endpoint (127.0.0.1) for AI "
+                    "assistants to inspect or draft in this project."
+                ),
+                fields=(
+                    SettingField(
+                        key="MCP_ENABLED",
+                        label="Enable Local MCP Server",
+                        kind="bool",
+                        tooltip=(
+                            "Opt-in local HTTP MCP listener on 127.0.0.1 while "
+                            "EstiSketch is running."
+                        ),
+                    ),
+                    SettingField(
+                        key="MCP_PORT",
+                        label="MCP Port",
+                        kind="int",
+                        min_value=1024,
+                        max_value=65535,
+                        step=1,
+                        tooltip="Localhost TCP port for the Streamable HTTP MCP endpoint.",
+                    ),
+                    SettingField(
+                        key="MCP_READ_ONLY",
+                        label="Read-Only Mode",
+                        kind="bool",
+                        tooltip="Block mutating MCP tools and expose inspection tools only.",
+                    ),
+                    SettingField(
+                        key="MCP_AUTH_TOKEN",
+                        label="Bearer Auth Token (optional)",
+                        kind="string",
+                        tooltip=(
+                            "Require Authorization: Bearer <token> on POST /mcp "
+                            "(recommended if untrusted local processes exist)."
+                        ),
+                    ),
+                ),
+            ),
+            SettingGroup(
                 title="Diagnostics",
                 fields=(
                     SettingField(
@@ -758,8 +804,8 @@ def coerce_setting_value(
 
 
 def normalize_settings(
-    settings: dict[str, object],
-    defaults: dict[str, object],
+    settings: Mapping[str, object],
+    defaults: Mapping[str, object],
 ) -> dict[str, object]:
     """Return a copy of ``settings`` with all schema fields typed and bounded."""
     normalized = dict(settings)

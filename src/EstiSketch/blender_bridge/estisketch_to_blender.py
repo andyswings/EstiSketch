@@ -15,7 +15,7 @@ import math
 import os
 from pathlib import Path
 import sys
-from typing import Literal
+from typing import Any, Literal
 
 VALID_ASSET_SOURCES: tuple[str, ...] = ("estisketch", "auto", "hb5")
 BackendChoice = Literal["estisketch", "hb5"]
@@ -32,6 +32,7 @@ _KIND_TO_BUCKET: dict[str, str] = {
     "stair": "Stairs",
     "fixture": "Fixtures",
     "custom_asset": "Custom Assets",
+    "light": "Lights",
 }
 
 
@@ -137,11 +138,22 @@ def _clear_scene(scene: object) -> None:
         bpy.data.objects.remove(obj, do_unlink=True)
 
 
+def _as_float(value: object, default: float) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
+
+
 def _setup_sun(target_col: object, sun_info: dict[str, object]) -> None:
     import bpy
 
-    azimuth_deg = float(sun_info.get("azimuth_deg", 145.0) or 145.0)
-    elev_deg = float(sun_info.get("elevation_deg", 48.0) or 48.0)
+    azimuth_deg = _as_float(sun_info.get("azimuth_deg"), 145.0) or 145.0
+    elev_deg = _as_float(sun_info.get("elevation_deg"), 48.0) or 48.0
     light_data = bpy.data.lights.new(name="EstiSketch_Sun", type="SUN")
     light_data.energy = 2.8
     light_obj = bpy.data.objects.new(name="EstiSketch_Sun", object_data=light_data)
@@ -199,7 +211,7 @@ def _recenter_movable_object(
     obj.rotation_euler = (0.0, 0.0, rot_z_rad)  # type: ignore[attr-defined]
 
 
-def _join_mesh_objects(objs: list[object]) -> object:
+def _join_mesh_objects(objs: list[object]) -> Any:
     """Join ``objs`` into a single multi-material mesh object and return it."""
     import bpy
 
@@ -213,6 +225,134 @@ def _join_mesh_objects(objs: list[object]) -> object:
     bpy.context.view_layer.objects.active = primary
     bpy.ops.object.join()
     return primary
+
+
+def _configure_ground_grass_material(textures_dir: Path | None) -> object:
+    """Create or configure the grass ground-plane Principled material."""
+    import bpy
+
+    mat_name = "EstiSketch_Ground_Grass"
+    mat = bpy.data.materials.get(mat_name) or bpy.data.materials.new(name=mat_name)
+    mat.use_nodes = True
+    mat["estisketch_style"] = "grass"
+    mat["estisketch_pattern_scale"] = 2.0
+    base_rgba = (0.078, 0.156, 0.040, 1.0)
+    mat.diffuse_color = base_rgba
+
+    nt = mat.node_tree
+    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    if bsdf is None:
+        return mat
+    bsdf.inputs["Base Color"].default_value = base_rgba
+    bsdf.inputs["Roughness"].default_value = 0.88
+    if "Metallic" in bsdf.inputs:
+        bsdf.inputs["Metallic"].default_value = 0.0
+
+    if textures_dir is None:
+        return mat
+    albedo_path = textures_dir / "grass" / "albedo.png"
+    if not albedo_path.is_file():
+        return mat
+
+    tex_coord = nt.nodes.new("ShaderNodeTexCoord")
+    tex_coord.location = (-900.0, 0.0)
+    mapping = nt.nodes.new("ShaderNodeMapping")
+    mapping.location = (-700.0, 0.0)
+    mapping.inputs["Scale"].default_value = (0.5, 0.5, 0.5)
+    nt.links.new(tex_coord.outputs["UV"], mapping.inputs["Vector"])
+
+    albedo_node = nt.nodes.new("ShaderNodeTexImage")
+    albedo_node.location = (-420.0, 180.0)
+    albedo_node.image = bpy.data.images.load(str(albedo_path), check_existing=True)
+    nt.links.new(mapping.outputs["Vector"], albedo_node.inputs["Vector"])
+    nt.links.new(albedo_node.outputs["Color"], bsdf.inputs["Base Color"])
+
+    norm_path = textures_dir / "grass" / "normal.png"
+    if norm_path.is_file() and "Normal" in bsdf.inputs:
+        norm_img = bpy.data.images.load(str(norm_path), check_existing=True)
+        norm_img.colorspace_settings.name = "Non-Color"
+        norm_tex = nt.nodes.new("ShaderNodeTexImage")
+        norm_tex.location = (-420.0, -360.0)
+        norm_tex.image = norm_img
+        norm_map = nt.nodes.new("ShaderNodeNormalMap")
+        norm_map.location = (-160.0, -360.0)
+        norm_map.inputs["Strength"].default_value = 0.55
+        nt.links.new(mapping.outputs["Vector"], norm_tex.inputs["Vector"])
+        nt.links.new(norm_tex.outputs["Color"], norm_map.inputs["Color"])
+        nt.links.new(norm_map.outputs["Normal"], bsdf.inputs["Normal"])
+
+    rough_path = textures_dir / "grass" / "roughness.png"
+    if rough_path.is_file() and "Roughness" in bsdf.inputs:
+        rough_img = bpy.data.images.load(str(rough_path), check_existing=True)
+        rough_img.colorspace_settings.name = "Non-Color"
+        rough_tex = nt.nodes.new("ShaderNodeTexImage")
+        rough_tex.location = (-420.0, -90.0)
+        rough_tex.image = rough_img
+        nt.links.new(mapping.outputs["Vector"], rough_tex.inputs["Vector"])
+        nt.links.new(rough_tex.outputs["Color"], bsdf.inputs["Roughness"])
+
+    return mat
+
+
+def setup_ground_plane(
+    root_col: object,
+    mesh_objs: list[object],
+    textures_dir: Path | None = None,
+) -> object | None:
+    """Create a large grass ground plane beneath ``mesh_objs`` tagged ``ESTISKETCH_IGNORE``."""
+    import bmesh
+    import bpy
+    from mathutils import Vector
+
+    xs: list[float] = []
+    ys: list[float] = []
+    zs: list[float] = []
+    for obj in mesh_objs:
+        if getattr(obj, "type", "") != "MESH":
+            continue
+        bbox = getattr(obj, "bound_box", None)
+        if not bbox:
+            continue
+        mw = obj.matrix_world  # type: ignore[attr-defined]
+        for corner in bbox:
+            wp = mw @ Vector(corner)
+            xs.append(float(wp.x))
+            ys.append(float(wp.y))
+            zs.append(float(wp.z))
+
+    if xs and ys and zs:
+        min_x, max_x = min(xs), max(xs)
+        min_y, max_y = min(ys), max(ys)
+        cx = 0.5 * (min_x + max_x)
+        cy = 0.5 * (min_y + max_y)
+        span = max(max_x - min_x, max_y - min_y, 20.0)
+        z_ground = min(zs) - 0.002
+    else:
+        cx, cy, span, z_ground = 0.0, 0.0, 20.0, -0.002
+
+    half = max(60.0, span * 3.0)
+    bm = bmesh.new()
+    v0 = bm.verts.new((cx - half, cy - half, z_ground))
+    v1 = bm.verts.new((cx + half, cy - half, z_ground))
+    v2 = bm.verts.new((cx + half, cy + half, z_ground))
+    v3 = bm.verts.new((cx - half, cy + half, z_ground))
+    bm.faces.new((v0, v1, v2, v3))
+    uv_layer = bm.loops.layers.uv.new("UVMap")
+    for face in bm.faces:
+        for loop in face.loops:
+            loop[uv_layer].uv = (loop.vert.co.x, loop.vert.co.y)
+
+    mesh = bpy.data.meshes.new("EstiSketch_Ground_ESTISKETCH_IGNORE")
+    bm.to_mesh(mesh)
+    bm.free()
+
+    mat = _configure_ground_grass_material(textures_dir)
+    mesh.materials.append(mat)
+
+    ground_obj = bpy.data.objects.new("EstiSketch_Ground_ESTISKETCH_IGNORE", mesh)
+    ground_obj["ESTISKETCH_IGNORE"] = True
+    root_col.objects.link(ground_obj)  # type: ignore[attr-defined]
+    return ground_obj
 
 
 def _schedule_viewport_frame() -> None:
@@ -309,7 +449,7 @@ def build_standalone_in_blender(
         lvl_col = _ensure_collection(f"EstiSketch - {lname}", root_col)
         level_cols[lid] = lvl_col
         for bucket in ("Walls", "Openings", "Rooms", "Roofs", "Stairs", "Fixtures",
-                       "Custom Assets", "Foundations"):
+                       "Custom Assets", "Foundations", "Lights"):
             bucket_cols[(lid, bucket)] = _ensure_collection(f"{lname} - {bucket}", lvl_col)
 
     fallback_col = _ensure_collection("EstiSketch - Scene", root_col)
@@ -321,10 +461,15 @@ def build_standalone_in_blender(
     known_ids = set(str(k) for k in entities_meta.keys())
     grouped_meshes: dict[str, list[object]] = {}
     ungrouped_meshes: list[object] = []
+    imported_lights: list[object] = []
     empties_to_delete: list[object] = []
 
     for obj in imported_objs:
-        if str(getattr(obj, "type", "")).upper() != "MESH":
+        obj_type = str(getattr(obj, "type", "")).upper()
+        if obj_type == "LIGHT":
+            imported_lights.append(obj)
+            continue
+        if obj_type != "MESH":
             empties_to_delete.append(obj)
             continue
         _bake_world_transform_into_mesh(obj)
@@ -334,11 +479,31 @@ def build_standalone_in_blender(
         else:
             ungrouped_meshes.append(obj)
 
+    lights_imported = 0
+    for light_obj in imported_lights:
+        mw = light_obj.matrix_world.copy()
+        light_obj.parent = None
+        light_obj.matrix_world = mw
+        ldata = getattr(light_obj, "data", None)
+        if ldata is not None:
+            if hasattr(ldata, "shadow_soft_size"):
+                ldata.shadow_soft_size = 0.08
+            raw_cd = light_obj.get("estisketch_intensity_cd")
+            if raw_cd is not None and float(getattr(ldata, "energy", 0.0)) < 10.0:
+                ldata.energy = max(25.0, min(120.0, float(raw_cd) * 0.45))
+        lvl_id = str(light_obj.get("level_id") or "")
+        target_col = bucket_cols.get(
+            (lvl_id, "Lights"), level_cols.get(lvl_id, fallback_col)
+        )
+        _move_to_collection(light_obj, target_col)
+        lights_imported += 1
+
     for emp in empties_to_delete:
         if emp.name in bpy.data.objects:
             bpy.data.objects.remove(emp, do_unlink=True)
 
     built_count = 0
+    scene_mesh_objs: list[object] = []
     for eid, mesh_objs in grouped_meshes.items():
         obj = _join_mesh_objects(mesh_objs)
         meta = entities_meta.get(eid, {})
@@ -365,11 +530,17 @@ def build_standalone_in_blender(
         bucket_name = _KIND_TO_BUCKET.get(kind, "Fixtures")
         target_col = bucket_cols.get((lvl_id, bucket_name), level_cols.get(lvl_id, fallback_col))
         _move_to_collection(obj, target_col)
+        scene_mesh_objs.append(obj)
         built_count += 1
 
     for obj in ungrouped_meshes:
         _move_to_collection(obj, fallback_col)
+        scene_mesh_objs.append(obj)
         built_count += 1
+
+    if bool(manifest.get("ground_plane_enabled", True)):
+        textures_dir = Path(__file__).resolve().parent.parent / "textures"
+        setup_ground_plane(root_col, scene_mesh_objs, textures_dir=textures_dir)
 
     materials_upgraded = 0
     mat_mod = _load_sibling_module("estisketch_blender_materials", "blender_materials.py")
@@ -401,6 +572,7 @@ def build_standalone_in_blender(
         "objects": built_count,
         "entities": len(grouped_meshes),
         "levels": len(levels_meta),
+        "lights": lights_imported,
         "materials_upgraded": materials_upgraded,
     }
 

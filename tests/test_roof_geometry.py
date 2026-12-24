@@ -183,11 +183,13 @@ def test_variable_overhang():
     # Check offset lines:
     # Plane 1 offset line passes through y = -12.0
     pl1 = planes[0]
+    assert pl1.eave_start is not None and pl1.eave_end is not None
     assert abs(pl1.eave_start[1] - (-12.0)) < 1e-4
     assert abs(pl1.eave_end[1] - (-12.0)) < 1e-4
 
     # Plane 2 offset line passes through x = -24.0
     pl2 = planes[1]
+    assert pl2.eave_start is not None and pl2.eave_end is not None
     assert abs(pl2.eave_start[0] - (-24.0)) < 1e-4
     assert abs(pl2.eave_end[0] - (-24.0)) < 1e-4
 

@@ -99,23 +99,49 @@ HELP_TOPICS: tuple[HelpTopic, ...] = (
         title="Getting Started & Workspace",
         category="Overview",
         summary=(
-            "Learn the EstiSketch window layout, 2D | Split | 3D switcher, "
-            "toolsets, Layers & Properties dock, and safe file management."
+            "Learn the EstiSketch window layout, reorganized header menus, unified 2D toolbar, "
+            "Contextual Action Bar, Command Palette, Properties Dock, and safe file management."
         ),
-        keywords=("start", "workspace", "layout", "layers", "properties", "save", "esk", "autosave"),
+        keywords=(
+            "start", "workspace", "layout", "menu", "toolbar", "flyout", "contextual",
+            "action bar", "command palette", "ctrl+k", "layers", "properties", "units",
+            "metric", "imperial", "welcome", "tutorial", "addon", "plugin", "save", "esk",
+            "autosave",
+        ),
         related_tools=("pointer", "panning"),
         sections=(
             HelpSection(
-                title="Main Workspace",
+                title="Header Menus, View Switcher & Unified Toolbar",
                 body=(
-                    "The top bar provides the File menu on the left and the 2D | Split | 3D "
-                    "view switcher in the center. Directly below sits the drawing toolbar "
-                    "with a Toolset selector (Main, Annotation, Roof, Interior Design) so only "
-                    "relevant tools clutter the bar."
+                    "The top header bar uses intent-based menus: File (documents, Import, and "
+                    "Export), Tools (Command Palette, Project Summary, Building Units, Layout "
+                    "Checks, Wall Cleanup, Local MCP Server, plus Estimating/Pro plugin sections "
+                    "when enabled), and the hamburger App Menu (Add-on Manager, Settings, Help, "
+                    "Welcome Panel, Video Tutorials, Updates, and About). The center switcher toggles "
+                    "2D | Split | 3D views. Below sits a single-row 2D toolbar with direct core "
+                    "tools and 5 labeled ▾ flyouts: Structural Elements, Interior & Cabinets, "
+                    "Roof Tools, Annotation Tools, and 2D Drafting & Shapes."
                 ),
                 tips=(
-                    "Use the right-hand Layers & Properties dock to inspect or edit any selected object.",
+                    "Hover any flyout button to see its sibling tools, or click ▾ to switch.",
                     "Press F1 at any time to open Help focused on the tool you are currently using.",
+                ),
+            ),
+            HelpSection(
+                title="Contextual Action Bar, Command Palette & Properties Dock",
+                body=(
+                    "A floating Contextual Action Bar appears at the top of the 2D canvas whenever "
+                    "you draw walls, select objects, or use roof/blueprint tools, surfacing the "
+                    "most common actions without cluttering the toolbar. Press Ctrl+K (or open "
+                    "Tools > Command Palette...) to search tools, 3D modes, settings, and plugin "
+                    "commands. The streamlined Properties Dock includes an inline Name/Layer/Notes "
+                    "identity bar, contextual quick actions, a compact pill switcher for mixed "
+                    "selections, and smart Building Units visibility."
+                ),
+                tips=(
+                    "Use the status-bar Measurement Units button to switch quickly between "
+                    "Imperial (feet & inches) and Metric (m, cm, mm); a live task pill appears "
+                    "during background operations.",
                 ),
             ),
             HelpSection(
@@ -131,15 +157,17 @@ HELP_TOPICS: tuple[HelpTopic, ...] = (
                 ),
             ),
             HelpSection(
-                title="Project Formats, Auto-Save & Backups",
+                title="Project Formats, Auto-Save, Add-ons & Tutorials",
                 body=(
                     "EstiSketch saves portable .esk project bundles (recommended) as well as "
-                    "legacy .xml files. Periodic auto-save snapshots protect unsaved edits against "
-                    "unexpected crashes, and rolling backups preserve prior versions whenever you "
-                    "overwrite an existing file."
+                    "legacy .xml files. Periodic auto-save snapshots and crash recovery protect "
+                    "unsaved work, and rolling backups preserve prior versions on save. Open "
+                    "App Menu > Add-on Manager... to install or hot-reload plugins (including "
+                    "EstiSketch Pro) with zero restart. Reopen the Welcome Panel or watch the "
+                    "YouTube Core Tutorial Series anytime from the App Menu or Starter Tutorials."
                 ),
                 tips=(
-                    "Explore built-in example homes under File > Example Projects Gallery...",
+                    "Explore 8 showcase homes under File > Example Projects Gallery...",
                     "Configure auto-save intervals and backup retention in Settings (Ctrl+,).",
                 ),
             ),
@@ -150,10 +178,13 @@ HELP_TOPICS: tuple[HelpTopic, ...] = (
         title="Walls, Curves & Precision Snapping",
         category="Core Drafting",
         summary=(
-            "Draw straight or curved walls with quarter-inch precision, near-foot snapping, "
-            "face-flush alignment, and tangent snapping."
+            "Draw straight or curved walls with quarter-inch or metric precision, near-foot/"
+            "near-meter snapping, 3-way T-junction miters, and Wall Cleanup & Auto-Heal."
         ),
-        keywords=("wall", "curved", "arc", "snap", "flush", "tangent", "miter", "length", "split", "merge"),
+        keywords=(
+            "wall", "curved", "arc", "snap", "flush", "tangent", "miter", "length",
+            "split", "merge", "cleanup", "heal", "t-junction", "meter",
+        ),
         related_tools=("draw_walls", "add_arc", "add_circle"),
         sections=(
             HelpSection(
@@ -171,15 +202,19 @@ HELP_TOPICS: tuple[HelpTopic, ...] = (
                 ),
             ),
             HelpSection(
-                title="Snapping & Wall Joins",
+                title="Snapping, Wall Joins & Auto-Heal Cleanup",
                 body=(
                     "EstiSketch prioritizes endpoints, midpoints, arc tangents, wall centerlines, "
                     "face-flush alignment, and wall edges before falling back to angle and grid snaps. "
-                    "Cyan guides indicate face-flush or tangent alignment."
+                    "Both 2D and 3D miters handle 3-way T-junctions and mixed-thickness walls. "
+                    "Run Tools > Clean Up & Heal Walls... to remove degenerate stubs, heal near-miss "
+                    "corner/T-junction gaps, and merge collinear wall chains while preserving doors "
+                    "and windows."
                 ),
                 tips=(
                     "Use Ctrl+J with two walls selected to join corners cleanly.",
-                    "Right-click a wall for split/merge actions or set independent Left/Right finishes and baseboards.",
+                    "Right-click a wall (or use the Contextual Action Bar) to split/merge walls or "
+                    "set independent Left/Right finishes and mitered baseboards.",
                 ),
             ),
         ),
@@ -224,62 +259,99 @@ HELP_TOPICS: tuple[HelpTopic, ...] = (
     ),
     HelpTopic(
         topic_id="stairs_and_roofs",
-        title="Stairs, Multi-Level & Roof Design",
+        title="Stairs, Structure, Multi-Level & Roof Design",
         category="Architecture",
         summary=(
-            "Place straight, L-shaped, U-shaped, or spiral stairs with automatic floor cutouts "
-            "and solve gable, hip, or custom-pitch roofs."
+            "Place 5 stair styles, structural columns/beams/railings, and solve gable, hip, "
+            "shed/porch, conical, or custom-pitch roofs."
         ),
-        keywords=("stair", "stairs", "level", "story", "roof", "gable", "hip", "eave", "pitch", "ridge"),
-        related_tools=("add_stair", "design_roof", "add_roof_line"),
+        keywords=(
+            "stair", "stairs", "winder", "spiral", "column", "post", "beam", "railing",
+            "guardrail", "level", "story", "roof", "gable", "hip", "shed", "porch",
+            "conical", "cathedral", "eave", "pitch", "ridge",
+        ),
+        related_tools=(
+            "add_stair", "add_column", "add_column_array", "add_beam",
+            "add_railing", "design_roof", "add_roof_line",
+        ),
         sections=(
             HelpSection(
                 title="Stairs & Automatic Floor Cutouts",
                 body=(
                     "Select Add Stairs (S), click the stair start point, and move the cursor to set "
                     "direction before clicking to place. In Properties, switch between Straight, "
-                    "L-Shaped, U-Shaped, and Spiral styles and adjust tread count, width, and railings. "
-                    "Rooms above automatically receive matching floor openings."
+                    "L-Shaped, U-Shaped, Winder, and Spiral styles and adjust tread count, width, "
+                    "and guardrails. Rooms above automatically receive matching floor openings."
                 ),
             ),
             HelpSection(
-                title="Roofs & Asymmetric Pitches",
+                title="Columns, Beams & Railings",
                 body=(
-                    "Switch to the Roof toolset (or press Shift+R for Design Roof), select perimeter "
-                    "walls, right-click edges to mark Gable vs. Eave, and generate the roof. You can "
-                    "adjust per-edge pitches to shift ridges asymmetrically or draw manual ridge, "
-                    "hip, valley, and eave lines with Add Roof Line (Shift+L)."
+                    "Open the Structural Elements ▾ flyout on the toolbar to place Columns / Posts "
+                    "(Shift+P), evenly spaced Column Arrays along room edges (Shift+E), structural "
+                    "Beams (Shift+B) with automatic roof-fitting/post trimming, and standalone "
+                    "Railings / Guardrails (Shift+G) in 5 styles: baluster, cable, glass, "
+                    "horizontal slat, and solid half-wall."
+                ),
+            ),
+            HelpSection(
+                title="Roofs, Shed/Porch Tie-Ins & Metric Pitches",
+                body=(
+                    "Open the Roof Tools ▾ flyout (or press Shift+R for Design Roof), select "
+                    "perimeter walls, right-click edges to mark Gable, Eave, or Tie-In, and "
+                    "generate gable, hip, half-hip, asymmetric dual-pitch, or L/T/U-shaped roofs. "
+                    "Right-click a porch floor (or use the Contextual Action Bar / Properties) to "
+                    "generate a single-pitch Shed / Porch roof with automatic house-wall tie-in and "
+                    "open porch ceiling. Conical roofs and cathedral pitched ceilings are also "
+                    "supported, and pitches display in degrees (°) when metric units are active. "
+                    "Draw manual ridge, hip, valley, and eave lines with Add Roof Line (Shift+L)."
                 ),
             ),
         ),
     ),
     HelpTopic(
         topic_id="fixtures_and_kitchens",
-        title="Cabinets, Kitchens & Fixtures",
+        title="Fixtures, PBR Materials, Kitchens & 3D Import",
         category="Interior Design",
         summary=(
-            "Browse 46+ cabinets, appliances, bath, and living fixtures, generate full kitchen "
-            "layouts, or draw custom cabinet runs."
+            "Browse 147 fixtures across 14 categories, apply 29 PBR materials & 15 floor "
+            "patterns, generate kitchens, and import .obj/.glb models or PBR textures."
         ),
-        keywords=("fixture", "cabinet", "kitchen", "vanity", "island", "appliance", "furniture", "bath"),
+        keywords=(
+            "fixture", "cabinet", "kitchen", "vanity", "island", "appliance", "furniture",
+            "bath", "electrical", "outlet", "switch", "panel", "hvac", "diffuser",
+            "thermostat", "mini-split", "pbr", "material", "texture", "obj", "glb", "mtl",
+        ),
         related_tools=("add_fixture", "add_kitchen_layout", "draw_cabinet_run"),
         sections=(
             HelpSection(
-                title="Placing Fixtures & Furniture",
+                title="Fixture Browser (147 Assets Across 14 Categories)",
                 body=(
-                    "Press F to open the Fixture Browser and place individual cabinets, vanities, "
-                    "plumbing fixtures, appliances, HVAC units, or furniture. Placed items auto-snap "
-                    "flush to walls and corners; press R while placing to rotate in 90-degree steps "
-                    "or drag the rotation handle on selected fixtures."
+                    "Press F to open the Fixture Browser with Grid/List views, 3D/2D previews, "
+                    "Favorites, and Recents. Browse cabinetry, appliances, bath, furniture, "
+                    "electrical symbols (outlets, switches, panels, lighting), HVAC registers/"
+                    "diffusers/thermostats/mini-splits, decor, and outdoor items. Items auto-snap "
+                    "to walls and corners (ceiling/floor registers float freely); press R to "
+                    "rotate 90° or drag the rotation handle."
                 ),
             ),
             HelpSection(
                 title="Kitchen Layouts & Cabinet Runs",
                 body=(
-                    "Press K for the Kitchen & Bath Vanity Layout Generator (L-shape, U-shape, Galley, "
-                    "Peninsula, Island, and vanity presets). Use Draw Cabinet Run (Shift+K) to click "
-                    "start and end points along a wall and generate merged base/upper runs with "
-                    "continuous countertops and backsplashes."
+                    "From the Interior & Cabinets ▾ flyout, press K for the Kitchen & Bath Vanity "
+                    "Layout Generator (9 presets with live preview) or Shift+K (Draw Cabinet Run) "
+                    "to drag continuous base/upper cabinet runs with merged countertops and "
+                    "backsplashes along any wall."
+                ),
+            ),
+            HelpSection(
+                title="29 PBR Materials, 15 Floor Patterns & Custom Imports",
+                body=(
+                    "EstiSketch ships with 29 built-in PBR presets and 15 procedural 2D/3D floor "
+                    "patterns. Import editable multi-material .obj/.mtl or .glb/.gltf models via "
+                    "File > Import > 3D Fixture / Model..., or import custom textures, PBR folders, "
+                    "and .mtl libraries via File > Import > PBR Material / Texture... Imported "
+                    "assets embed cleanly inside portable .esk archives."
                 ),
             ),
         ),
@@ -325,61 +397,121 @@ HELP_TOPICS: tuple[HelpTopic, ...] = (
     ),
     HelpTopic(
         topic_id="viewport_3d_and_blender",
-        title="3D Viewport, Editing & Blender Live Sync",
+        title="3D Viewport, Ray Tracing & Blender Sync",
         category="3D & Export",
         summary=(
-            "Navigate in Orbit or Walkthrough mode, paint materials directly in 3D, export .glb, "
-            "and sync live edits with Blender."
+            "Compare the default OpenGL 3.3 viewport, opt-in native CPU preview ray tracing, "
+            "Blender Cycles offline rendering, and EstiSketch Pro Render Studio."
         ),
-        keywords=("3d", "orbit", "walkthrough", "wasd", "paint", "ssao", "dollhouse", "glb", "blender"),
+        keywords=(
+            "3d", "opengl", "orbit", "walkthrough", "wasd", "paint", "ssao", "dollhouse",
+            "framing", "glb", "blender", "cycles", "ray trace", "path tracer", "photo render",
+            "render studio", "denoise", "aces", "agx", "reinhard", "estisketch_3d_rt",
+        ),
         related_tools=("pointer",),
         sections=(
             HelpSection(
-                title="3D Navigation & Visual Styles",
+                title="Default Real-Time OpenGL 3.3 Viewport (estisketch_3d_gl)",
                 body=(
-                    "Switch to Split or 3D in the top header bar. Orbit mode (O) lets you drag to "
-                    "tumble, scroll to zoom, and use Dollhouse level slicing or Auto-Hide Roofs. "
-                    "Walkthrough mode lets you move inside rooms using W/A/S/D (plus Q/E vertical) "
-                    "and drag to look around. Switch between Textured, Clay, Sketch, and X-Ray styles."
+                    "Switch to Split or 3D in the top header bar for hardware-accelerated live "
+                    "drafting and walkthroughs. Orbit mode (O) tumbles and zooms with Dollhouse "
+                    "level slicing and Auto-Hide Roofs; Walkthrough mode explores interiors with "
+                    "W/A/S/D (plus Q/E vertical). Features Cook-Torrance GGX PBR shading, normal/"
+                    "roughness maps, anisotropic filtering, SSAO, compass-synced shadows, interior "
+                    "artificial point lights & emissive fixture diffusers, upper-story ceiling "
+                    "soffits, 3D framing/post footing overlays, and Textured / Clay / Sketch / "
+                    "X-Ray styles inside non-modal HUD popovers (Brush, Camera, Floors, Display, "
+                    "Export)."
                 ),
             ),
             HelpSection(
-                title="Interactive 3D Editing & Blender Live Sync",
+                title="Interactive 3D Editing & Paint Brush",
                 body=(
-                    "In 3D Select mode (V), click to select walls, openings, fixtures, or roofs and "
-                    "drag them directly. Use the Paint Brush (B) to apply wall/floor materials "
-                    "(Shift+Click paints an entire room; Alt+Click samples). Use File > Open 3D in "
-                    "Blender... to launch Blender; every Ctrl+S save in Blender syncs changes back "
-                    "into EstiSketch automatically."
+                    "In 3D Select mode (V), click to select walls, openings, fixtures, railings, "
+                    "or roofs and drag them directly. Use the Paint Brush (B) to apply wall, floor, "
+                    "or per-slot fixture materials (Shift+Click paints an entire room; Alt+Click "
+                    "samples any surface)."
+                ),
+            ),
+            HelpSection(
+                title="Opt-In Native CPU Preview Ray Tracing (estisketch_3d_rt)",
+                body=(
+                    "Launch File > Export > Render Image (Ray Trace)... (or 3D HUD Export > "
+                    "Render Image (Ray Trace)...) to run a zero-dependency, multi-threaded Rust "
+                    "CPU path tracer with shared SAH BVH acceleration, multi-bounce GI with window "
+                    "light portals, and a Preetham physical sun & sky. Streams progressive 32×32 "
+                    "tiles up to 1280×720 (Draft 32 spp / Standard 128 spp) with instant ACES "
+                    "Filmic, AgX, or Reinhard tone mapping, a -3.0 to +3.0 EV exposure slider "
+                    "(no re-render needed), Cancel support, and PNG/JPEG export."
+                ),
+            ),
+            HelpSection(
+                title="Blender 3D Export & Cycles Offline Rendering",
+                body=(
+                    "For advanced offline rendering (Blender Cycles/Eevee), custom landscaping, "
+                    "animation, or studio post-processing, export textured .glb models via File > "
+                    "Export > 3D Model (.glb)... or choose File > Export > Open 3D in Blender... "
+                    "to launch Blender directly with live Ctrl+S delta sync back into EstiSketch."
+                ),
+            ),
+            HelpSection(
+                title="EstiSketch Pro Production Rendering (Render Studio)",
+                body=(
+                    "When EstiSketch Pro is enabled via the Add-on Manager, Render Image (Ray "
+                    "Trace)... upgrades to the non-blocking Render Studio background queue with "
+                    "1080p/2K/4K output, Presentation (512 spp) presets, pure-Rust À-Trous AOV "
+                    "denoising (Off / Subtle / Balanced / Strong), curated lighting presets synced "
+                    "with the 3D Display HUD, saved named 3D camera bookmarks with batch Render All "
+                    "Saved Views, and Client Proposal Sheet PDF/SVG export."
                 ),
             ),
         ),
     ),
     HelpTopic(
         topic_id="printing_and_checks",
-        title="Printing, PDF/SVG Export & Layout Checks",
+        title="Printing, Multi-Family, MCP & Layout Checks",
         category="3D & Export",
         summary=(
-            "Print scaled or tiled plan sets to physical printers, PDF, or SVG, review project "
-            "area summaries, and run architectural layout checks."
+            "Print PDFs, manage 1–4 unit multi-family plans, run architectural layout checks, "
+            "export .sh3d, and connect local MCP automation."
         ),
-        keywords=("print", "pdf", "svg", "tiling", "line weight", "summary", "layout check"),
+        keywords=(
+            "print", "pdf", "svg", "tiling", "line weight", "summary", "layout check",
+            "multi-family", "duplex", "building units", "sh3d", "mcp", "automation",
+            "estisketch pro", "proposal",
+        ),
         related_tools=("pointer",),
         sections=(
             HelpSection(
-                title="Printing, Tiling & Vector Export",
+                title="Printing, PDF/SVG Export & Pro Plan Sets",
                 body=(
-                    "Open File > Print / Export (PDF / SVG)... (Ctrl+P or Ctrl+E) to choose paper "
-                    "size (Letter through Arch E), architectural or metric scale, multi-page tiling "
-                    "with registration marks, AIA line-weight presets, and an editable title block."
+                    "EstiSketch Free includes fit-to-page PDF/print output via File > Print / "
+                    "Export PDF... (Ctrl+P or Ctrl+E) honoring your active Imperial or Metric "
+                    "unit system. With EstiSketch Pro installed, printing upgrades to scaled and "
+                    "tiled multi-sheet architectural PDF sets, AIA line-weight presets, custom "
+                    "title blocks, and Client Proposal Sheets combining ray-traced renders with "
+                    "scaled floor plans."
                 ),
             ),
             HelpSection(
-                title="Project Summary & Layout Checks",
+                title="Tools: Summary, Multi-Family, Cleanup & Layout Checks",
                 body=(
-                    "Open File > Project Summary... for room area and linear wall totals, and run "
-                    "File > Check Architectural Layout... (Ctrl+Shift+L) to inspect door swing, "
-                    "fixture, bathroom, kitchen walkway, stair landing, and primary-suite access rules."
+                    "Use Tools > Project Summary... for room area and linear wall totals, "
+                    "Tools > Building Units (Multi-Family)... for 1–4 unit duplex/triplex/"
+                    "quadplex tagging with mirrored/linked duplication, Tools > Clean Up & Heal "
+                    "Walls... to fix drafting gaps, and Tools > Check Architectural Layout... "
+                    "(Ctrl+Shift+L) to inspect door swings, clearances, bathroom enclosure, stair "
+                    "landings, egress, and drainage. Sweet Home 3D (.sh3d) import/export is under "
+                    "File > Import and File > Export."
+                ),
+            ),
+            HelpSection(
+                title="Local Model Context Protocol (MCP) Server",
+                body=(
+                    "Open Tools > Local MCP Server... to configure EstiSketch's zero-dependency, "
+                    "local-only MCP server (stdio via `estisketch --mcp` / `python -m "
+                    "EstiSketch.mcp`, or opt-in 127.0.0.1 Streamable HTTP) for safe automated "
+                    "floor-plan queries and editing."
                 ),
             ),
         ),
@@ -458,7 +590,43 @@ TOOL_GUIDES: tuple[ToolGuideEntry, ...] = (
         shortcut="S",
         idle_hint=TOOL_HINTS["add_stair"],
         active_hint=TOOL_HINTS["add_stair_active"],
-        notes="Configure Straight, L-Shaped, U-Shaped, or Spiral geometry in Properties after placement.",
+        notes="Configure Straight, L-Shaped, U-Shaped, Winder, or Spiral geometry in Properties.",
+    ),
+    ToolGuideEntry(
+        tool_id="add_column",
+        name="Column / Post",
+        toolset="Structural Elements",
+        shortcut="Shift+P",
+        idle_hint=TOOL_HINTS["add_column"],
+        active_hint=TOOL_HINTS["select_column"],
+        notes="Select 2 columns and a door to center symmetrically via right-click or Action Bar.",
+    ),
+    ToolGuideEntry(
+        tool_id="add_column_array",
+        name="Columns Along Edge",
+        toolset="Structural Elements",
+        shortcut="Shift+E",
+        idle_hint=TOOL_HINTS["add_column_array"],
+        active_hint=TOOL_HINTS["add_column_array"],
+        notes="Click a room or porch edge to distribute evenly spaced structural columns.",
+    ),
+    ToolGuideEntry(
+        tool_id="add_beam",
+        name="Draw Beam",
+        toolset="Structural Elements",
+        shortcut="Shift+B",
+        idle_hint=TOOL_HINTS["add_beam"],
+        active_hint=TOOL_HINTS["select_beam"],
+        notes="Snaps to columns and walls with automatic roof-fitting and post trimming.",
+    ),
+    ToolGuideEntry(
+        tool_id="add_railing",
+        name="Draw Railing / Guardrail",
+        toolset="Structural Elements",
+        shortcut="Shift+G",
+        idle_hint=TOOL_HINTS["add_railing"],
+        active_hint=TOOL_HINTS["select_railing"],
+        notes="Supports baluster, cable, glass, horizontal slat, and solid half-wall styles.",
     ),
     ToolGuideEntry(
         tool_id="add_fixture",
@@ -610,6 +778,10 @@ KEYBOARD_SHORTCUTS: tuple[ShortcutEntry, ...] = (
     ShortcutEntry("D", "Add Doors tool", "Drawing Tools", "2D"),
     ShortcutEntry("A", "Add Windows tool", "Drawing Tools", "2D"),
     ShortcutEntry("S", "Add Stairs tool", "Drawing Tools", "2D"),
+    ShortcutEntry("Shift+P", "Place Column / Post tool", "Drawing Tools", "2D"),
+    ShortcutEntry("Shift+E", "Place Columns Along Room Edge tool", "Drawing Tools", "2D"),
+    ShortcutEntry("Shift+B", "Draw Beam tool", "Drawing Tools", "2D"),
+    ShortcutEntry("Shift+G", "Draw Railing / Guardrail tool", "Drawing Tools", "2D"),
     ShortcutEntry("F", "Place Fixture / open Fixture Browser", "Drawing Tools", "2D"),
     ShortcutEntry("K", "Kitchen & Bath Layout Generator", "Drawing Tools", "2D"),
     ShortcutEntry("Shift+K", "Draw Cabinet Run tool", "Drawing Tools", "2D"),
@@ -634,6 +806,7 @@ KEYBOARD_SHORTCUTS: tuple[ShortcutEntry, ...] = (
     ShortcutEntry("Delete / Backspace", "Delete selected objects", "Editing & Selection", "2D"),
     # View & Navigation
     ShortcutEntry("Ctrl+= / Ctrl+- / Ctrl+0", "Zoom In / Zoom Out / Reset Zoom", "View & Navigation", "2D"),
+    ShortcutEntry("Ctrl+K", "Open Command Palette", "View & Navigation", "2D & 3D"),
     ShortcutEntry("F1", "Open EstiSketch Help Center", "View & Navigation", "2D & 3D"),
     ShortcutEntry("Ctrl+,", "Open Settings", "View & Navigation", "2D"),
     # File & Project
@@ -709,7 +882,7 @@ STARTER_TUTORIALS: tuple[StarterTutorial, ...] = (
                 step_number=1,
                 title="Insert a kitchen preset",
                 instruction=(
-                    "Switch the toolbar dropdown to Interior Design (or press K). Choose an "
+                    "Open the Interior & Cabinets ▾ flyout on the toolbar (or press K). Choose an "
                     "L-Shaped or U-Shaped preset, press R to rotate if needed, and click near a "
                     "kitchen corner to snap it flush against the walls."
                 ),
@@ -762,9 +935,9 @@ STARTER_TUTORIALS: tuple[StarterTutorial, ...] = (
                 step_number=3,
                 title="Design & customize the roof",
                 instruction=(
-                    "Switch to the Roof toolset (Shift+R), select the exterior perimeter walls, "
-                    "right-click gable walls to mark them as Gable, and click Generate. Adjust "
-                    "individual edge pitches in Properties to shift the ridge."
+                    "Open the Roof Tools ▾ flyout (or press Shift+R), select the exterior "
+                    "perimeter walls, right-click gable walls to mark them as Gable, and click "
+                    "Generate. Adjust individual edge pitches in Properties to shift the ridge."
                 ),
             ),
         ),
@@ -783,6 +956,10 @@ _TOOL_TO_TOPIC: dict[str, str] = {
     "add_doors": "rooms_and_openings",
     "add_windows": "rooms_and_openings",
     "add_stair": "stairs_and_roofs",
+    "add_column": "stairs_and_roofs",
+    "add_column_array": "stairs_and_roofs",
+    "add_beam": "stairs_and_roofs",
+    "add_railing": "stairs_and_roofs",
     "design_roof": "stairs_and_roofs",
     "add_roof_line": "stairs_and_roofs",
     "add_fixture": "fixtures_and_kitchens",

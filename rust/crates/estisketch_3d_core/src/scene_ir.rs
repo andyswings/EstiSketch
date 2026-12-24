@@ -164,6 +164,8 @@ pub struct GableInfillIR {
     pub p_end_m: Point2D,
     pub p_peak_m: Point2D,
     pub z_base_m: f64,
+    #[serde(default)]
+    pub z_end_m: Option<f64>,
     pub z_peak_m: f64,
     pub thickness_m: f64,
     pub finish: String,
@@ -304,6 +306,16 @@ pub fn apply_material_override(mat: &mut MaterialDef, ovr: &MaterialOverrideIR) 
         if let Some(parsed) = MaterialStyle::from_str_lossy(style_str) {
             mat.style = parsed;
             mat.transparent = parsed == MaterialStyle::Glass || mat.base_color[3] < 0.99;
+            if parsed == MaterialStyle::Glass {
+                mat.transmission = mat.transmission.max(0.85);
+            } else if !mat.transparent {
+                mat.transmission = 0.0;
+            }
+            // Clear prior baked image texture when switching to a procedural style without one.
+            if ovr.texture_id.is_none() {
+                mat.albedo_texture = None;
+                mat.albedo_texture_is_tinted = false;
+            }
         }
     }
     if let Some(scale) = ovr.pattern_scale {
@@ -319,22 +331,40 @@ pub fn apply_material_override(mat: &mut MaterialDef, ovr: &MaterialOverrideIR) 
     }
 }
 
-/// Apply any matching entry from `fx.material_overrides` onto `mat` (by `sub_part`, `mat.name`, or `"*"`).
-pub fn apply_fixture_material_overrides(fx: &FixtureIR, sub_part: &str, mat: &mut MaterialDef) {
+/// Apply entries from `fx.material_overrides` matching `aliases` (in increasing priority order),
+/// `mat.name`, or `"*"` onto `mat`.
+pub fn apply_fixture_material_overrides_any(
+    fx: &FixtureIR,
+    aliases: &[&str],
+    mat: &mut MaterialDef,
+) {
     if fx.material_overrides.is_empty() {
         return;
     }
+    let mat_name = mat.name.clone();
     if let Some(wild) = fx.material_overrides.get("*") {
         apply_material_override(mat, wild);
     }
+    for alias in aliases {
+        for (key, ovr) in &fx.material_overrides {
+            if key != "*" && key.eq_ignore_ascii_case(alias) {
+                apply_material_override(mat, ovr);
+            }
+        }
+    }
     for (key, ovr) in &fx.material_overrides {
-        if key == "*" {
+        if key == "*" || aliases.iter().any(|alias| key.eq_ignore_ascii_case(alias)) {
             continue;
         }
-        if key.eq_ignore_ascii_case(sub_part) || key.eq_ignore_ascii_case(&mat.name) {
+        if key.eq_ignore_ascii_case(&mat_name) {
             apply_material_override(mat, ovr);
         }
     }
+}
+
+/// Apply any matching entry from `fx.material_overrides` onto `mat` (by `sub_part`, `mat.name`, or `"*"`).
+pub fn apply_fixture_material_overrides(fx: &FixtureIR, sub_part: &str, mat: &mut MaterialDef) {
+    apply_fixture_material_overrides_any(fx, &[sub_part], mat);
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -409,6 +439,49 @@ pub struct CustomAssetIR {
     pub scale: Point3D,
 }
 
+fn default_box_shape() -> String {
+    "box".to_string()
+}
+
+fn default_spf_material() -> String {
+    "spf".to_string()
+}
+
+/// Generic oriented prism or cylinder framing member in meters (Z-up world space).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FramingMemberIR {
+    pub id: String,
+    #[serde(default)]
+    pub level_id: String,
+    /// Structural system: `"foundation"`, `"floor"`, `"wall"`, or `"roof"`.
+    #[serde(default)]
+    pub system: String,
+    /// Structural role identifier (e.g. `"stud"`, `"top_plate"`, `"post"`, `"purlin"`).
+    #[serde(default)]
+    pub role: String,
+    /// Human-readable inspection readout shown when selected in 3D.
+    #[serde(default)]
+    pub label: String,
+    pub start_m: Point3D,
+    pub end_m: Point3D,
+    /// Cross-section width in **meters** (or diameter when `shape == "cylinder"`).
+    pub width_m: f64,
+    /// Cross-section depth in **meters** (unused when `shape == "cylinder"`).
+    pub depth_m: f64,
+    /// Roll rotation around member axis in **radians**.
+    #[serde(default)]
+    pub roll_rad: f64,
+    /// Primitive shape: `"box"` (default) or `"cylinder"`.
+    #[serde(default = "default_box_shape")]
+    pub shape: String,
+    /// Material key: `"spf"`, `"pt_wood"`, `"lvl"`, `"concrete"`, or `"steel"`.
+    #[serde(default = "default_spf_material")]
+    pub material: String,
+    /// Optional sRGB `[r, g, b]` color override in `0.0..=1.0`.
+    #[serde(default)]
+    pub color: Option<RgbColor>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SceneIR {
     pub schema_version: u32,
@@ -442,6 +515,8 @@ pub struct SceneIR {
     pub railings: Vec<RailingIR>,
     #[serde(default)]
     pub custom_assets: Vec<CustomAssetIR>,
+    #[serde(default)]
+    pub framing_members: Vec<FramingMemberIR>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -477,6 +552,8 @@ pub struct SceneDeltaIR {
     pub railings: Vec<RailingIR>,
     #[serde(default)]
     pub custom_assets: Vec<CustomAssetIR>,
+    #[serde(default)]
+    pub framing_members: Vec<FramingMemberIR>,
     #[serde(default)]
     pub removed_ids: Vec<String>,
 }

@@ -4,23 +4,26 @@ pub mod camera;
 pub mod loader;
 pub mod offscreen;
 pub mod shaders;
+pub mod software;
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
 
 use estisketch_3d_core::{
-    is_part_visible, BuiltSceneMesh, LevelBounds, MaterialDef, MaterialStyle, PickFilter,
-    SceneSummary, SunIR,
+    is_part_visible, sun_direction_from_compass, sun_direction_from_time, BuiltSceneMesh,
+    LevelBounds, MaterialDef, MaterialStyle, PickFilter, SceneSummary, SunIR,
 };
 use glam::{Mat4, Vec3};
 use glow::HasContext;
 
 pub use camera::{Camera3D, CameraMode, CameraPreset};
 pub use offscreen::{render_offscreen, OffscreenImage};
+pub use software::render_software;
 
 type TexturePayload = (u32, u32, Vec<u8>);
 
 const SHADOW_MAP_SIZE: i32 = 2048;
+const MAX_POINT_LIGHTS: usize = 32;
 
 /// Visual presentation style selectable from the 3D viewport overlay bar.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -89,6 +92,17 @@ struct GpuPart {
     z_min_m: f32,
     z_max_m: f32,
     material: MaterialDef,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct GpuPointLight {
+    level_id: String,
+    is_roof_or_ceiling: bool,
+    z_min_m: f32,
+    z_max_m: f32,
+    pos: Vec3,
+    color: Vec3,
+    range_m: f32,
 }
 
 struct PostTargets {
@@ -301,6 +315,7 @@ struct GlGpuState {
     gl: glow::Context,
     shadow_prog: glow::Program,
     sky_prog: glow::Program,
+    ground_prog: glow::Program,
     scene_prog: glow::Program,
     ssao_prog: glow::Program,
     ssao_blur_prog: glow::Program,
@@ -308,9 +323,14 @@ struct GlGpuState {
     shadow_fbo: glow::Framebuffer,
     shadow_tex: glow::Texture,
     sky_vao: glow::VertexArray,
+    ground_vao: glow::VertexArray,
+    ground_vbo: glow::Buffer,
+    ground_ebo: glow::Buffer,
     post: Option<PostTargets>,
     parts: Vec<GpuPart>,
+    point_lights: Vec<GpuPointLight>,
     textures: HashMap<String, glow::Texture>,
+    max_anisotropy: f32,
 }
 
 impl GlGpuState {
@@ -318,6 +338,7 @@ impl GlGpuState {
         let gl = loader::load_gl_context()?;
         let shadow_prog = compile_program(&gl, shaders::SHADOW_VERT, shaders::SHADOW_FRAG)?;
         let sky_prog = compile_program(&gl, shaders::SKY_VERT, shaders::SKY_FRAG)?;
+        let ground_prog = compile_program(&gl, shaders::GROUND_VERT, shaders::GROUND_FRAG)?;
         let scene_prog = compile_program(&gl, shaders::SCENE_VERT, shaders::SCENE_FRAG)?;
         let ssao_prog = compile_program(&gl, shaders::POST_VERT, shaders::SSAO_FRAG)?;
         let ssao_blur_prog = compile_program(&gl, shaders::POST_VERT, shaders::SSAO_BLUR_FRAG)?;
@@ -390,10 +411,52 @@ impl GlGpuState {
                 .create_vertex_array()
                 .map_err(|e| format!("create sky vao: {e}"))?;
 
+            let ground_vao = gl
+                .create_vertex_array()
+                .map_err(|e| format!("create ground vao: {e}"))?;
+            let ground_vbo = gl
+                .create_buffer()
+                .map_err(|e| format!("create ground vbo: {e}"))?;
+            let ground_ebo = gl
+                .create_buffer()
+                .map_err(|e| format!("create ground ebo: {e}"))?;
+            let ground_verts: [f32; 8] = [-1.0, -1.0, 1.0, -1.0, 1.0, 1.0, -1.0, 1.0];
+            let ground_indices: [u32; 6] = [0, 1, 2, 0, 2, 3];
+            gl.bind_vertex_array(Some(ground_vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(ground_vbo));
+            gl.buffer_data_u8_slice(
+                glow::ARRAY_BUFFER,
+                bytemuck::cast_slice(&ground_verts),
+                glow::STATIC_DRAW,
+            );
+            gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ground_ebo));
+            gl.buffer_data_u8_slice(
+                glow::ELEMENT_ARRAY_BUFFER,
+                bytemuck::cast_slice(&ground_indices),
+                glow::STATIC_DRAW,
+            );
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 2, glow::FLOAT, false, 8, 0);
+            gl.bind_vertex_array(None);
+
+            let exts = gl.supported_extensions();
+            let ver = gl.version();
+            let has_aniso = exts.contains("GL_EXT_texture_filter_anisotropic")
+                || exts.contains("GL_ARB_texture_filter_anisotropic")
+                || ver.major > 4
+                || (ver.major == 4 && ver.minor >= 6);
+            let max_anisotropy = if has_aniso {
+                gl.get_parameter_f32(glow::MAX_TEXTURE_MAX_ANISOTROPY_EXT)
+                    .clamp(1.0, 16.0)
+            } else {
+                1.0
+            };
+
             Ok(Self {
                 gl,
                 shadow_prog,
                 sky_prog,
+                ground_prog,
                 scene_prog,
                 ssao_prog,
                 ssao_blur_prog,
@@ -401,15 +464,21 @@ impl GlGpuState {
                 shadow_fbo,
                 shadow_tex,
                 sky_vao,
+                ground_vao,
+                ground_vbo,
+                ground_ebo,
                 post: None,
                 parts: Vec::new(),
+                point_lights: Vec::new(),
                 textures: HashMap::new(),
+                max_anisotropy,
             })
         }
     }
 
     fn upload_mesh(&mut self, mesh: &BuiltSceneMesh) -> Result<(), String> {
         self.clear_parts();
+        self.point_lights = extract_point_lights(mesh);
         let stride = std::mem::size_of::<estisketch_3d_core::Vertex>() as i32;
         for part in &mesh.parts {
             if part.vertices.is_empty() || part.indices.is_empty() {
@@ -528,6 +597,13 @@ impl GlGpuState {
                 .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
             self.gl
                 .tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
+            if self.max_anisotropy > 1.0 {
+                self.gl.tex_parameter_f32(
+                    glow::TEXTURE_2D,
+                    glow::TEXTURE_MAX_ANISOTROPY_EXT,
+                    self.max_anisotropy,
+                );
+            }
             self.gl.bind_texture(glow::TEXTURE_2D, None);
             self.textures.insert(tex_id.to_string(), tex);
         }
@@ -535,6 +611,7 @@ impl GlGpuState {
     }
 
     fn clear_parts(&mut self) {
+        self.point_lights.clear();
         // SAFETY: Current GL context owns all VAOs/VBOs/EBOs stored in `self.parts`.
         unsafe {
             self.gl.bind_vertex_array(None);
@@ -557,10 +634,14 @@ impl GlGpuState {
                 self.gl.delete_texture(tex);
             }
             self.gl.delete_vertex_array(self.sky_vao);
+            self.gl.delete_vertex_array(self.ground_vao);
+            self.gl.delete_buffer(self.ground_vbo);
+            self.gl.delete_buffer(self.ground_ebo);
             self.gl.delete_framebuffer(self.shadow_fbo);
             self.gl.delete_texture(self.shadow_tex);
             self.gl.delete_program(self.shadow_prog);
             self.gl.delete_program(self.sky_prog);
+            self.gl.delete_program(self.ground_prog);
             self.gl.delete_program(self.scene_prog);
             self.gl.delete_program(self.ssao_prog);
             self.gl.delete_program(self.ssao_blur_prog);
@@ -583,6 +664,10 @@ pub struct GlRenderer {
     pub render_style: RenderStyle,
     /// Daylight hour (`6.0..=20.0`) modulating sun position.
     pub time_of_day_hour: f32,
+    /// Optional explicit compass `(azimuth_deg, elevation_deg)` overriding `time_of_day_hour`.
+    pub sun_angles_override: Option<(f64, f64)>,
+    /// Atmospheric turbidity (`1.7..=10.0`) passed to the Preetham ray-trace sky model.
+    pub sky_turbidity: f32,
     /// Optional Dollhouse active level ID hiding stories above that level.
     pub dollhouse_level_id: Option<String>,
     /// Automatically hide roofs & ceilings when viewing from above or slicing levels.
@@ -607,6 +692,12 @@ pub struct GlRenderer {
     pub transform_preview: Option<TransformPreview>,
     /// Enable multi-pass Screen-Space Ambient Occlusion & bilateral blur post-processing.
     pub ssao_enabled: bool,
+    /// Render the shadow-receiving ground plane under the building (`default true`).
+    pub ground_plane_enabled: bool,
+    /// Enable GPU point lights extracted from emissive interior fixtures (`default true`).
+    pub interior_lights_enabled: bool,
+    /// Render architectural walls and roofs semi-transparently around opaque framing (`default false`).
+    pub ghost_shell: bool,
     /// Queued RGBA8 image textures pending GPU upload keyed by logical `texture_id`.
     pending_textures: HashMap<String, TexturePayload>,
     /// Retained texture registry for re-upload if GL context re-realizes.
@@ -632,6 +723,8 @@ impl GlRenderer {
             camera: Camera3D::default(),
             render_style: RenderStyle::Textured,
             time_of_day_hour: 13.5,
+            sun_angles_override: None,
+            sky_turbidity: 2.5,
             dollhouse_level_id: None,
             auto_hide_roofs: true,
             bounds_min: [-4.0, -4.0, 0.0],
@@ -644,6 +737,9 @@ impl GlRenderer {
             hover_sub_part_only: false,
             transform_preview: None,
             ssao_enabled: true,
+            ground_plane_enabled: true,
+            interior_lights_enabled: true,
+            ghost_shell: false,
             pending_textures: HashMap::new(),
             registered_textures: HashMap::new(),
         }
@@ -673,6 +769,11 @@ impl GlRenderer {
         Ok(())
     }
 
+    /// Read-only access to registered RGBA8 textures `(width, height, rgba_bytes)`.
+    pub fn registered_textures(&self) -> &HashMap<String, (u32, u32, Vec<u8>)> {
+        &self.registered_textures
+    }
+
     /// Render the current scene headlessly via EGL to tightly packed RGBA8 pixels.
     pub fn render_offscreen_rgba(
         &mut self,
@@ -680,6 +781,16 @@ impl GlRenderer {
         height: u32,
     ) -> Result<OffscreenImage, String> {
         render_offscreen(self, width, height)
+    }
+
+    /// Render the current scene on CPU without an OpenGL context to straight RGBA8 pixels.
+    pub fn render_software_rgba(
+        &self,
+        width: u32,
+        height: u32,
+        shadows: bool,
+    ) -> Result<OffscreenImage, String> {
+        render_software(self, width, height, shadows)
     }
 
     /// Update viewport framebuffer dimensions in physical pixels.
@@ -749,13 +860,17 @@ impl GlRenderer {
         }
     }
 
-    /// Compute normalized sun direction vector `[x, y, z]` toward sun from north angle + hour.
+    /// Compute normalized sun direction vector `[x, y, z]` toward sun from compass override or
+    /// north angle + local time of day.
     pub fn active_sun_direction(&self) -> Vec3 {
-        let h = self.time_of_day_hour.clamp(6.0, 20.0);
-        let t = (h - 6.0) / 14.0; // 0 morning -> 1 evening
-        let elev = (std::f32::consts::PI * t).sin() * 0.92 + 0.22; // 12 deg .. 65 deg
-        let az = (-self.sun.north_angle_deg as f32).to_radians() + (-2.2 + t * 4.4);
-        Vec3::new(elev.cos() * az.cos(), elev.cos() * az.sin(), elev.sin()).normalize_or_zero()
+        if let Some((azimuth_deg, elevation_deg)) = self.sun_angles_override {
+            return sun_direction_from_compass(
+                self.sun.north_angle_deg,
+                azimuth_deg,
+                elevation_deg,
+            );
+        }
+        sun_direction_from_time(self.sun.north_angle_deg, self.time_of_day_hour)
     }
 
     /// Compute active viewport aspect ratio (`width / height`).
@@ -786,7 +901,8 @@ impl GlRenderer {
 
     /// Build the active visibility filter matching Dollhouse & Auto-Hide Roofs state.
     pub fn active_pick_filter(&self) -> PickFilter {
-        let hide_roofs = self.auto_hide_roofs
+        let hide_roofs = self.camera.mode != CameraMode::Walkthrough
+            && self.auto_hide_roofs
             && (self.camera.is_looking_down() || self.dollhouse_level_id.is_some());
         let level_cutoff_z_m = self.dollhouse_level_id.as_ref().and_then(|id| {
             self.levels
@@ -811,7 +927,7 @@ impl GlRenderer {
         )
     }
 
-    fn part_model_matrix(&self, entity_id: &str) -> Mat4 {
+    pub(crate) fn part_model_matrix(&self, entity_id: &str) -> Mat4 {
         if let Some(ref preview) = self.transform_preview {
             if preview.entity_id == entity_id {
                 return preview.model_matrix();
@@ -820,21 +936,20 @@ impl GlRenderer {
         Mat4::IDENTITY
     }
 
-    fn part_highlight_mode(&self, part: &GpuPart) -> i32 {
-        if self
-            .selected_entity_ids
-            .iter()
-            .any(|id| id == &part.entity_id)
-        {
+    pub(crate) fn part_highlight_mode_ids(&self, entity_id: &str, sub_part: &str) -> i32 {
+        if self.selected_entity_ids.iter().any(|id| id == entity_id) {
             return 2;
         }
-        if self.hovered_entity_id.as_deref() == Some(part.entity_id.as_str())
-            && (!self.hover_sub_part_only
-                || self.hovered_sub_part.as_deref() == Some(part.sub_part.as_str()))
+        if self.hovered_entity_id.as_deref() == Some(entity_id)
+            && (!self.hover_sub_part_only || self.hovered_sub_part.as_deref() == Some(sub_part))
         {
             return 1;
         }
         0
+    }
+
+    fn part_highlight_mode(&self, part: &GpuPart) -> i32 {
+        self.part_highlight_mode_ids(&part.entity_id, &part.sub_part)
     }
 
     /// Render shadow pass, backdrop, opaque geometry, and transparent glass into `Gtk.GLArea` FBO.
@@ -921,7 +1036,12 @@ impl GlRenderer {
             gl.use_program(Some(gpu.shadow_prog));
             set_uniform_mat4(gl, gpu.shadow_prog, "u_light_vp", &light_vp);
             for part in &gpu.parts {
-                if part.material.transparent || !self.part_visible(part, &filter) {
+                let is_ghost_shadow_skip =
+                    self.ghost_shell && (part.is_wall || part.is_roof_or_ceiling);
+                if part.material.transparent
+                    || is_ghost_shadow_skip
+                    || !self.part_visible(part, &filter)
+                {
                     continue;
                 }
                 let model_mat = self.part_model_matrix(&part.entity_id);
@@ -955,9 +1075,69 @@ impl GlRenderer {
             gl.bind_vertex_array(Some(gpu.sky_vao));
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
 
-            // 4. Opaque stylized PBR pass
+            // 4. Opaque ground plane + stylized PBR pass
             gl.enable(glow::DEPTH_TEST);
             gl.depth_mask(true);
+            let ground_z_m = self.bounds_min[2] - 0.002;
+            if self.ground_plane_enabled && cam_pos.z >= ground_z_m {
+                gl.enable(glow::POLYGON_OFFSET_FILL);
+                gl.polygon_offset(1.0, 1.0);
+                gl.use_program(Some(gpu.ground_prog));
+                set_uniform_mat4(gl, gpu.ground_prog, "u_vp", &vp);
+                set_uniform_mat4(gl, gpu.ground_prog, "u_light_vp", &light_vp);
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_ground_origin") {
+                    gl.uniform_3_f32(Some(&loc), cam_pos.x, cam_pos.y, ground_z_m);
+                }
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_ground_half_extent")
+                {
+                    gl.uniform_1_f32(Some(&loc), 220.0);
+                }
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_cam_pos") {
+                    gl.uniform_3_f32(Some(&loc), cam_pos.x, cam_pos.y, cam_pos.z);
+                }
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_sun_dir") {
+                    gl.uniform_3_f32(Some(&loc), sun_dir.x, sun_dir.y, sun_dir.z);
+                }
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_render_style") {
+                    gl.uniform_1_i32(Some(&loc), style_int);
+                }
+                gl.active_texture(glow::TEXTURE0);
+                gl.bind_texture(glow::TEXTURE_2D, Some(gpu.shadow_tex));
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_shadow_map") {
+                    gl.uniform_1_i32(Some(&loc), 0);
+                }
+                bind_optional_tex(
+                    gl,
+                    gpu.ground_prog,
+                    glow::TEXTURE1,
+                    1,
+                    "u_albedo_tex",
+                    "u_has_albedo_tex",
+                    gpu.textures.get("builtin/grass/albedo").copied(),
+                );
+                bind_optional_tex(
+                    gl,
+                    gpu.ground_prog,
+                    glow::TEXTURE2,
+                    2,
+                    "u_normal_tex",
+                    "u_has_normal_tex",
+                    gpu.textures.get("builtin/grass/normal").copied(),
+                );
+                bind_optional_tex(
+                    gl,
+                    gpu.ground_prog,
+                    glow::TEXTURE3,
+                    3,
+                    "u_roughness_tex",
+                    "u_has_roughness_tex",
+                    gpu.textures.get("builtin/grass/roughness").copied(),
+                );
+                gl.bind_vertex_array(Some(gpu.ground_vao));
+                gl.draw_elements(glow::TRIANGLES, 6, glow::UNSIGNED_INT, 0);
+                gl.disable(glow::POLYGON_OFFSET_FILL);
+            }
+
             gl.use_program(Some(gpu.scene_prog));
             set_uniform_mat4(gl, gpu.scene_prog, "u_vp", &vp);
             set_uniform_mat4(gl, gpu.scene_prog, "u_light_vp", &light_vp);
@@ -970,6 +1150,14 @@ impl GlRenderer {
             if let Some(loc) = gl.get_uniform_location(gpu.scene_prog, "u_render_style") {
                 gl.uniform_1_i32(Some(&loc), style_int);
             }
+            upload_point_lights(
+                gl,
+                gpu.scene_prog,
+                &gpu.point_lights,
+                &filter,
+                cam_pos,
+                self.interior_lights_enabled,
+            );
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(gpu.shadow_tex));
             if let Some(loc) = gl.get_uniform_location(gpu.scene_prog, "u_shadow_map") {
@@ -977,13 +1165,16 @@ impl GlRenderer {
             }
 
             let is_xray = self.render_style == RenderStyle::XRay;
+            let is_ghost_shell = self.ghost_shell;
             for part in &gpu.parts {
                 if !self.part_visible(part, &filter) {
                     continue;
                 }
+                let is_ghost = (is_xray && part.is_wall)
+                    || (is_ghost_shell && (part.is_wall || part.is_roof_or_ceiling));
                 let is_trans = part.material.transparent
                     || part.material.style == MaterialStyle::Glass
-                    || (is_xray && part.is_wall);
+                    || is_ghost;
                 if is_trans {
                     continue;
                 }
@@ -1009,13 +1200,20 @@ impl GlRenderer {
                 if !self.part_visible(part, &filter) {
                     continue;
                 }
-                let is_xray_wall = is_xray && part.is_wall;
+                let is_ghost = (is_xray && part.is_wall)
+                    || (is_ghost_shell && (part.is_wall || part.is_roof_or_ceiling));
                 let is_glass =
                     part.material.transparent || part.material.style == MaterialStyle::Glass;
-                if !is_xray_wall && !is_glass {
+                if !is_ghost && !is_glass {
                     continue;
                 }
-                let alpha_ovr = if is_xray_wall { 0.25 } else { 1.0 };
+                let alpha_ovr = if is_ghost_shell && (part.is_wall || part.is_roof_or_ceiling) {
+                    0.22
+                } else if is_xray && part.is_wall {
+                    0.25
+                } else {
+                    1.0
+                };
                 let model_mat = self.part_model_matrix(&part.entity_id);
                 let hl_mode = self.part_highlight_mode(part);
                 draw_gpu_part(
@@ -1048,6 +1246,9 @@ impl GlRenderer {
                 }
                 set_uniform_mat4(gl, gpu.ssao_prog, "u_vp", &vp);
                 set_uniform_mat4(gl, gpu.ssao_prog, "u_inv_vp", &inv_vp);
+                if let Some(loc) = gl.get_uniform_location(gpu.ssao_prog, "u_cam_pos") {
+                    gl.uniform_3_f32(Some(&loc), cam_pos.x, cam_pos.y, cam_pos.z);
+                }
                 if let Some(loc) = gl.get_uniform_location(gpu.ssao_prog, "u_radius_m") {
                     gl.uniform_1_f32(Some(&loc), 0.55);
                 }
@@ -1124,6 +1325,29 @@ impl GlRenderer {
     }
 }
 
+unsafe fn bind_optional_tex(
+    gl: &glow::Context,
+    prog: glow::Program,
+    unit: u32,
+    unit_idx: i32,
+    sampler_name: &str,
+    flag_name: &str,
+    handle: Option<glow::Texture>,
+) {
+    if let Some(tex) = handle {
+        gl.active_texture(unit);
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        if let Some(loc) = gl.get_uniform_location(prog, sampler_name) {
+            gl.uniform_1_i32(Some(&loc), unit_idx);
+        }
+        if let Some(loc) = gl.get_uniform_location(prog, flag_name) {
+            gl.uniform_1_i32(Some(&loc), 1);
+        }
+    } else if let Some(loc) = gl.get_uniform_location(prog, flag_name) {
+        gl.uniform_1_i32(Some(&loc), 0);
+    }
+}
+
 unsafe fn draw_gpu_part(
     gl: &glow::Context,
     prog: glow::Program,
@@ -1140,6 +1364,10 @@ unsafe fn draw_gpu_part(
     if let Some(loc) = gl.get_uniform_location(prog, "u_base_color") {
         let c = part.material.base_color;
         gl.uniform_4_f32(Some(&loc), c[0], c[1], c[2], c[3]);
+    }
+    if let Some(loc) = gl.get_uniform_location(prog, "u_emission") {
+        let em = part.material.emission;
+        gl.uniform_3_f32(Some(&loc), em[0], em[1], em[2]);
     }
     if let Some(loc) = gl.get_uniform_location(prog, "u_roughness") {
         gl.uniform_1_f32(Some(&loc), part.material.roughness);
@@ -1159,6 +1387,12 @@ unsafe fn draw_gpu_part(
     if let Some(loc) = gl.get_uniform_location(prog, "u_alpha_override") {
         gl.uniform_1_f32(Some(&loc), alpha_ovr);
     }
+    if let Some(loc) = gl.get_uniform_location(prog, "u_tint_albedo_tex") {
+        gl.uniform_1_i32(
+            Some(&loc),
+            i32::from(part.material.albedo_texture_is_tinted),
+        );
+    }
     let tex_handle = part
         .material
         .albedo_texture
@@ -1176,6 +1410,40 @@ unsafe fn draw_gpu_part(
     } else if let Some(loc) = gl.get_uniform_location(prog, "u_has_albedo_tex") {
         gl.uniform_1_i32(Some(&loc), 0);
     }
+    let norm_handle = part
+        .material
+        .normal_texture
+        .as_deref()
+        .and_then(|id| textures.get(id).copied());
+    if let Some(tex) = norm_handle {
+        gl.active_texture(glow::TEXTURE2);
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        if let Some(loc) = gl.get_uniform_location(prog, "u_normal_tex") {
+            gl.uniform_1_i32(Some(&loc), 2);
+        }
+        if let Some(loc) = gl.get_uniform_location(prog, "u_has_normal_tex") {
+            gl.uniform_1_i32(Some(&loc), 1);
+        }
+    } else if let Some(loc) = gl.get_uniform_location(prog, "u_has_normal_tex") {
+        gl.uniform_1_i32(Some(&loc), 0);
+    }
+    let rough_handle = part
+        .material
+        .roughness_texture
+        .as_deref()
+        .and_then(|id| textures.get(id).copied());
+    if let Some(tex) = rough_handle {
+        gl.active_texture(glow::TEXTURE3);
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        if let Some(loc) = gl.get_uniform_location(prog, "u_roughness_tex") {
+            gl.uniform_1_i32(Some(&loc), 3);
+        }
+        if let Some(loc) = gl.get_uniform_location(prog, "u_has_roughness_tex") {
+            gl.uniform_1_i32(Some(&loc), 1);
+        }
+    } else if let Some(loc) = gl.get_uniform_location(prog, "u_has_roughness_tex") {
+        gl.uniform_1_i32(Some(&loc), 0);
+    }
     gl.bind_vertex_array(Some(part.vao));
     gl.draw_elements(glow::TRIANGLES, part.index_count, glow::UNSIGNED_INT, 0);
 }
@@ -1186,7 +1454,77 @@ unsafe fn set_uniform_mat4(gl: &glow::Context, prog: glow::Program, name: &str, 
     }
 }
 
-fn compute_light_vp(min: [f32; 3], max: [f32; 3], sun_dir: Vec3) -> Mat4 {
+pub(crate) fn extract_point_lights(mesh: &BuiltSceneMesh) -> Vec<GpuPointLight> {
+    estisketch_3d_core::extract_point_lights(mesh)
+        .into_iter()
+        .map(|l| GpuPointLight {
+            level_id: l.level_id,
+            is_roof_or_ceiling: l.is_roof_or_ceiling,
+            z_min_m: l.z_min_m,
+            z_max_m: l.z_max_m,
+            pos: Vec3::from_array(l.pos),
+            color: Vec3::from_array(l.tint) * l.gl_intensity,
+            range_m: l.range_m,
+        })
+        .collect()
+}
+
+unsafe fn upload_point_lights(
+    gl: &glow::Context,
+    prog: glow::Program,
+    lights: &[GpuPointLight],
+    filter: &PickFilter,
+    cam_pos: Vec3,
+    enabled: bool,
+) {
+    if !enabled || lights.is_empty() {
+        if let Some(loc) = gl.get_uniform_location(prog, "u_num_point_lights") {
+            gl.uniform_1_i32(Some(&loc), 0);
+        }
+        return;
+    }
+
+    let mut visible: Vec<&GpuPointLight> = lights
+        .iter()
+        .filter(|l| {
+            is_part_visible(
+                &l.level_id,
+                l.is_roof_or_ceiling,
+                l.z_min_m,
+                l.z_max_m,
+                filter,
+            )
+        })
+        .collect();
+    visible.sort_by(|a, b| {
+        a.pos
+            .distance_squared(cam_pos)
+            .total_cmp(&b.pos.distance_squared(cam_pos))
+    });
+    visible.truncate(MAX_POINT_LIGHTS);
+
+    let count = visible.len() as i32;
+    if let Some(loc) = gl.get_uniform_location(prog, "u_num_point_lights") {
+        gl.uniform_1_i32(Some(&loc), count);
+    }
+    if visible.is_empty() {
+        return;
+    }
+    let mut pos_data: Vec<f32> = Vec::with_capacity(visible.len() * 4);
+    let mut col_data: Vec<f32> = Vec::with_capacity(visible.len() * 4);
+    for l in visible {
+        pos_data.extend_from_slice(&[l.pos.x, l.pos.y, l.pos.z, l.range_m]);
+        col_data.extend_from_slice(&[l.color.x, l.color.y, l.color.z, 1.0]);
+    }
+    if let Some(loc) = gl.get_uniform_location(prog, "u_point_light_pos") {
+        gl.uniform_4_f32_slice(Some(&loc), &pos_data);
+    }
+    if let Some(loc) = gl.get_uniform_location(prog, "u_point_light_col") {
+        gl.uniform_4_f32_slice(Some(&loc), &col_data);
+    }
+}
+
+pub(crate) fn compute_light_vp(min: [f32; 3], max: [f32; 3], sun_dir: Vec3) -> Mat4 {
     let vmin = Vec3::from_array(min);
     let vmax = Vec3::from_array(max);
     let center = 0.5 * (vmin + vmax);
@@ -1198,7 +1536,7 @@ fn compute_light_vp(min: [f32; 3], max: [f32; 3], sun_dir: Vec3) -> Mat4 {
         Vec3::Z
     };
     let light_view = Mat4::look_at_rh(eye, center, up);
-    let r = radius * 1.15;
+    let r = radius * 1.45;
     let light_proj = Mat4::orthographic_rh_gl(-r, r, -r, r, 0.2, radius * 5.5);
     light_proj * light_view
 }
@@ -1277,5 +1615,126 @@ mod tests {
         assert_eq!(RenderStyle::parse("Clay").unwrap(), RenderStyle::Clay);
         assert_eq!(RenderStyle::parse("X-Ray").unwrap(), RenderStyle::XRay);
         assert!(RenderStyle::parse("unknown_mode").is_err());
+    }
+
+    #[test]
+    fn extract_point_lights_groups_emissive_fixtures_and_nudges_ceiling_lights() {
+        use estisketch_3d_core::mesh::{MeshBuilder, PartFlags};
+        use estisketch_3d_core::BuiltSceneMesh;
+
+        let mut bulb1 = MeshBuilder::new();
+        bulb1.push_oriented_box(
+            Vec3::new(0.0, 0.0, 2.40),
+            0.0,
+            Vec3::ZERO,
+            Vec3::splat(0.10),
+        );
+        let mut bulb2 = MeshBuilder::new();
+        bulb2.push_oriented_box(
+            Vec3::new(0.4, 0.0, 2.40),
+            0.0,
+            Vec3::ZERO,
+            Vec3::splat(0.10),
+        );
+        let mut wall_part = MeshBuilder::new();
+        wall_part.push_oriented_box(
+            Vec3::new(0.0, 0.0, 1.0),
+            0.0,
+            Vec3::ZERO,
+            Vec3::new(2.0, 0.15, 2.4),
+        );
+
+        let mesh = BuiltSceneMesh {
+            parts: vec![
+                bulb1
+                    .into_part(
+                        "fx_chan",
+                        "fixture",
+                        "lvl_1",
+                        "Diffuser",
+                        PartFlags {
+                            is_roof_or_ceiling: true,
+                            is_wall: false,
+                        },
+                        estisketch_3d_core::materials::light_diffuser_material(),
+                    )
+                    .unwrap(),
+                bulb2
+                    .into_part(
+                        "fx_chan",
+                        "fixture",
+                        "lvl_1",
+                        "Diffuser",
+                        PartFlags {
+                            is_roof_or_ceiling: true,
+                            is_wall: false,
+                        },
+                        estisketch_3d_core::materials::light_diffuser_material(),
+                    )
+                    .unwrap(),
+                wall_part
+                    .into_part(
+                        "w_1",
+                        "wall",
+                        "lvl_1",
+                        "RightFace",
+                        PartFlags {
+                            is_roof_or_ceiling: false,
+                            is_wall: true,
+                        },
+                        estisketch_3d_core::materials::wall_finish_material("Drywall", None),
+                    )
+                    .unwrap(),
+            ],
+            ..BuiltSceneMesh::default()
+        };
+
+        let lights = extract_point_lights(&mesh);
+        assert_eq!(lights.len(), 1);
+        let light = &lights[0];
+        assert_eq!(light.level_id, "lvl_1");
+        assert!(light.is_roof_or_ceiling);
+        assert!((light.pos.x - 0.2).abs() < 1e-4);
+        assert!((light.pos.z - (2.40 - 0.06)).abs() < 1e-4);
+        assert!(light.range_m >= 4.5);
+        assert!(light.color.min_element() > 0.5);
+    }
+
+    #[test]
+    fn walkthrough_mode_keeps_ceilings_visible_even_with_dollhouse_level() {
+        let mut r = GlRenderer::new(800, 600);
+        r.auto_hide_roofs = true;
+        r.dollhouse_level_id = Some("lvl_1".into());
+        r.camera.set_mode(CameraMode::Orbit);
+        assert!(r.active_pick_filter().hide_roofs);
+
+        r.camera.set_mode(CameraMode::Walkthrough);
+        let filter = r.active_pick_filter();
+        assert!(!filter.hide_roofs);
+        assert_eq!(filter.dollhouse_level_id.as_deref(), Some("lvl_1"));
+    }
+
+    #[test]
+    fn scene_frag_writes_geometric_normal_for_ssao_and_crease_ink() {
+        assert!(
+            shaders::SCENE_FRAG.contains("frag_normal = vec4(normalize(geom_n) * 0.5 + 0.5, 1.0);")
+        );
+        assert!(!shaders::SCENE_FRAG.contains("frag_normal = vec4(normalize(n) * 0.5 + 0.5, 1.0);"));
+    }
+
+    #[test]
+    fn active_sun_direction_respects_compass_override_and_fallback() {
+        let mut r = GlRenderer::new(800, 600);
+        r.sun.north_angle_deg = 90.0;
+        let fallback = r.active_sun_direction();
+        assert!((fallback - sun_direction_from_time(90.0, r.time_of_day_hour)).length() < 1e-5);
+
+        r.sun_angles_override = Some((0.0, 0.0));
+        let overridden = r.active_sun_direction();
+        assert!((overridden - Vec3::X).length() < 1e-5);
+
+        r.sun_angles_override = None;
+        let restored = r.active_sun_direction();
+        assert!((restored - fallback).length() < 1e-5);
     }
 }

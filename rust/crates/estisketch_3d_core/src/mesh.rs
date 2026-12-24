@@ -2,6 +2,8 @@
 //!
 //! Coordinates are in **meters** using Z-up right-handed space.
 
+use std::collections::HashMap;
+
 use bytemuck::{Pod, Zeroable};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -48,6 +50,7 @@ pub enum MaterialStyle {
     BrushedMetal = 23,
     Porcelain = 24,
     Foliage = 25,
+    Grass = 26,
 }
 
 impl MaterialStyle {
@@ -83,6 +86,7 @@ impl MaterialStyle {
             MaterialStyle::BrushedMetal => "brushed_metal",
             MaterialStyle::Porcelain => "porcelain",
             MaterialStyle::Foliage => "foliage",
+            MaterialStyle::Grass => "grass",
         }
     }
 
@@ -115,6 +119,7 @@ impl MaterialStyle {
             "brushed_metal" | "metal" | "stainless" | "chrome" => Some(Self::BrushedMetal),
             "porcelain" | "ceramic" => Some(Self::Porcelain),
             "foliage" | "leaf" | "plant" => Some(Self::Foliage),
+            "grass" | "lawn" | "turf" => Some(Self::Grass),
             _ => None,
         }
     }
@@ -163,8 +168,43 @@ pub struct MaterialDef {
     pub pattern_rotation_deg: f32,
     /// True when rendered in the alpha-blended transparent pass.
     pub transparent: bool,
-    /// Optional registered albedo texture key (`TEXTURE1`) for imported raster/PBR materials.
+    /// Optional registered albedo texture key (`TEXTURE1`) for imported or built-in PBR materials.
     pub albedo_texture: Option<String>,
+    /// Optional registered OpenGL (+Y) tangent-space normal map key (`TEXTURE2`).
+    pub normal_texture: Option<String>,
+    /// Optional registered linear roughness map key (`TEXTURE3`, sampled from `.r`).
+    pub roughness_texture: Option<String>,
+    /// When `true`, shaders multiply `albedo_texture * base_color`; when `false`, `albedo_texture`
+    /// is used directly (with `base_color` preserved as the procedural fallback).
+    pub albedo_texture_is_tinted: bool,
+    /// Linear-light RGB emissive radiance (`[0.0, 0.0, 0.0]` for non-emissive surfaces).
+    pub emission: [f32; 3],
+    /// Optical transmission factor in `0.0..=1.0` (`0.0` opaque, `> 0.5` architectural glass).
+    pub transmission: f32,
+    /// Dielectric index of refraction (`1.5` default architectural glass).
+    pub ior: f32,
+}
+
+impl Default for MaterialDef {
+    fn default() -> Self {
+        Self {
+            name: "Default".to_string(),
+            base_color: [0.85, 0.85, 0.85, 1.0],
+            roughness: 0.7,
+            metallic: 0.0,
+            style: MaterialStyle::Solid,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+            albedo_texture: None,
+            normal_texture: None,
+            roughness_texture: None,
+            albedo_texture_is_tinted: true,
+            emission: [0.0, 0.0, 0.0],
+            transmission: 0.0,
+            ior: 1.5,
+        }
+    }
 }
 
 /// Quantized key used when deduplicating materials for `.glb` export.
@@ -174,10 +214,54 @@ pub type MaterialKey = (
     u16,
     u16,
     u32,
-    bool,
+    [bool; 2],
     [i32; 2],
-    Option<String>,
+    [Option<String>; 3],
+    [u32; 3],
+    u16,
+    u16,
 );
+
+/// Read-only linear-light PBR parameter view extracted from [`MaterialDef`] for ray tracing.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct PbrMaterialParams<'a> {
+    /// Human-readable material identifier.
+    pub name: &'a str,
+    /// Linear-light RGB base albedo in `0.0..=1.0`.
+    pub base_color_linear: [f32; 3],
+    /// Opacity alpha in `0.0..=1.0`.
+    pub alpha: f32,
+    /// PBR roughness in `0.0..=1.0`.
+    pub roughness: f32,
+    /// PBR metallic factor in `0.0..=1.0`.
+    pub metallic: f32,
+    /// Linear-light RGB emissive radiance (`>= 0.0`).
+    pub emission: [f32; 3],
+    /// Optical transmission factor in `0.0..=1.0`.
+    pub transmission: f32,
+    /// Dielectric index of refraction (`1.0..=4.0`).
+    pub ior: f32,
+    /// True when rendered in the alpha-blended transparent pass.
+    pub transparent: bool,
+    /// True when treated as thin-walled architectural glass for shadow attenuation.
+    pub is_glass: bool,
+    /// True when any emission channel is strictly positive (`> 1e-6`).
+    pub is_emissive: bool,
+    /// Procedural surface pattern family.
+    pub style: MaterialStyle,
+    /// Pattern scale multiplier.
+    pub pattern_scale: f32,
+    /// Pattern rotation in **degrees**.
+    pub pattern_rotation_deg: f32,
+    /// Optional registered albedo texture key.
+    pub albedo_texture: Option<&'a str>,
+    /// Optional registered OpenGL (+Y) tangent-space normal map key.
+    pub normal_texture: Option<&'a str>,
+    /// Optional registered linear roughness map key.
+    pub roughness_texture: Option<&'a str>,
+    /// Whether `albedo_texture` is multiplied by `base_color_linear`.
+    pub albedo_texture_is_tinted: bool,
+}
 
 /// Flags classifying mesh part visibility in Dollhouse and X-Ray modes.
 #[derive(Copy, Clone, Debug, Default)]
@@ -189,9 +273,57 @@ pub struct PartFlags {
 }
 
 impl MaterialDef {
+    /// Convert display-referred sRGB `base_color` RGB channels into linear-light RGB.
+    pub fn base_color_linear(&self) -> [f32; 3] {
+        [
+            srgb_to_linear(self.base_color[0]),
+            srgb_to_linear(self.base_color[1]),
+            srgb_to_linear(self.base_color[2]),
+        ]
+    }
+
+    /// Return true when any emissive channel exceeds `1e-6`.
+    pub fn is_emissive(&self) -> bool {
+        self.emission.iter().any(|&c| c > 1e-6)
+    }
+
+    /// Return true when the surface represents architectural glass (`Glass` style or `transmission > 0.5`).
+    pub fn is_architectural_glass(&self) -> bool {
+        self.style == MaterialStyle::Glass || self.transmission > 0.5
+    }
+
+    /// Return a clamped linear-space PBR parameter view for ray-tracing evaluators.
+    pub fn pbr_params(&self) -> PbrMaterialParams<'_> {
+        PbrMaterialParams {
+            name: &self.name,
+            base_color_linear: self.base_color_linear(),
+            alpha: self.base_color[3].clamp(0.0, 1.0),
+            roughness: self.roughness.clamp(0.0, 1.0),
+            metallic: self.metallic.clamp(0.0, 1.0),
+            emission: [
+                self.emission[0].max(0.0),
+                self.emission[1].max(0.0),
+                self.emission[2].max(0.0),
+            ],
+            transmission: self.transmission.clamp(0.0, 1.0),
+            ior: self.ior.clamp(1.0, 4.0),
+            transparent: self.transparent,
+            is_glass: self.is_architectural_glass(),
+            is_emissive: self.is_emissive(),
+            style: self.style,
+            pattern_scale: self.pattern_scale,
+            pattern_rotation_deg: self.pattern_rotation_deg,
+            albedo_texture: self.albedo_texture.as_deref(),
+            normal_texture: self.normal_texture.as_deref(),
+            roughness_texture: self.roughness_texture.as_deref(),
+            albedo_texture_is_tinted: self.albedo_texture_is_tinted,
+        }
+    }
+
     /// Quantized key used when deduplicating materials for `.glb` export.
     pub fn quant_key(&self) -> MaterialKey {
         let q = |v: f32| (v.clamp(0.0, 1.0) * 1000.0).round() as u16;
+        let qe = |v: f32| (v.clamp(0.0, 1000.0) * 100.0).round() as u32;
         (
             self.name.clone(),
             [
@@ -203,12 +335,23 @@ impl MaterialDef {
             q(self.roughness),
             q(self.metallic),
             self.style as u32,
-            self.transparent,
+            [self.transparent, self.albedo_texture_is_tinted],
             [
                 (self.pattern_scale * 1000.0).round() as i32,
                 (self.pattern_rotation_deg * 10.0).round() as i32,
             ],
-            self.albedo_texture.clone(),
+            [
+                self.albedo_texture.clone(),
+                self.normal_texture.clone(),
+                self.roughness_texture.clone(),
+            ],
+            [
+                qe(self.emission[0]),
+                qe(self.emission[1]),
+                qe(self.emission[2]),
+            ],
+            q(self.transmission),
+            (self.ior.clamp(1.0, 4.0) * 1000.0).round() as u16,
         )
     }
 }
@@ -240,6 +383,47 @@ pub struct MeshPart {
     pub indices: Vec<u32>,
 }
 
+impl MeshPart {
+    /// Read-only slice of interleaved mesh vertices in world **meters** (Z-up).
+    pub fn vertices(&self) -> &[Vertex] {
+        &self.vertices
+    }
+
+    /// Read-only slice of raw triangle vertex indices (`len % 3 == 0`).
+    pub fn indices(&self) -> &[u32] {
+        &self.indices
+    }
+
+    /// Read-only slice of triangle index triples `[i0, i1, i2]`.
+    pub fn triangles(&self) -> &[[u32; 3]] {
+        self.indices.as_chunks::<3>().0
+    }
+
+    /// Number of complete triangles in this part.
+    pub fn triangle_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+
+    /// Read-only reference to this part's [`MaterialDef`].
+    pub fn material(&self) -> &MaterialDef {
+        &self.material
+    }
+
+    /// Zero-copy byte slice over [`Vertex`] elements for GPU upload or hashing.
+    pub fn vertex_bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.vertices)
+    }
+
+    /// Return the three [`Vertex`] corners for `tri_index`, or `None` if out of bounds.
+    pub fn triangle_vertices(&self, tri_index: usize) -> Option<[Vertex; 3]> {
+        let &[i0, i1, i2] = self.triangles().get(tri_index)?;
+        let v0 = *self.vertices.get(i0 as usize)?;
+        let v1 = *self.vertices.get(i1 as usize)?;
+        let v2 = *self.vertices.get(i2 as usize)?;
+        Some([v0, v1, v2])
+    }
+}
+
 /// Vertical elevation bounds for a single floor level in meters.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LevelBounds {
@@ -268,6 +452,31 @@ pub struct MeshStats {
     pub bounds_max: [f32; 3],
 }
 
+/// Oriented exterior opening quad used as a light portal for interior GI importance sampling.
+///
+/// All coordinates and dimensions are in centered **meters** (right-handed **Z-up**).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LightPortal {
+    /// Source `OpeningIR` identifier.
+    pub opening_id: String,
+    /// Owning floor level identifier.
+    pub level_id: String,
+    /// Portal center `[x, y, z]` in world **meters**.
+    pub center_m: [f32; 3],
+    /// Unit tangent vector along the portal's horizontal width axis.
+    pub tangent_u: [f32; 3],
+    /// Unit tangent vector along the portal's vertical height axis.
+    pub tangent_v: [f32; 3],
+    /// Unit portal plane normal `[nx, ny, nz]`.
+    pub normal: [f32; 3],
+    /// Clear portal aperture width in **meters**.
+    pub width_m: f32,
+    /// Clear portal aperture height in **meters**.
+    pub height_m: f32,
+    /// Portal surface area (`width_m * height_m`) in **square meters**.
+    pub area_m2: f32,
+}
+
 /// Complete triangulated scene output from [`crate::build_scene_mesh`].
 #[derive(Clone, Debug, Default)]
 pub struct BuiltSceneMesh {
@@ -279,9 +488,26 @@ pub struct BuiltSceneMesh {
     pub bounds_max: [f32; 3],
     /// Level elevation spans sorted by ascending `elevation_m`.
     pub levels: Vec<LevelBounds>,
+    /// Exterior window and glazed door light portals extracted for CPU path tracing.
+    pub portals: Vec<LightPortal>,
 }
 
 impl BuiltSceneMesh {
+    /// Read-only slice of all compiled [`MeshPart`] entries.
+    pub fn parts(&self) -> &[MeshPart] {
+        &self.parts
+    }
+
+    /// Read-only slice of vertical [`LevelBounds`] sorted by ascending `elevation_m`.
+    pub fn levels(&self) -> &[LevelBounds] {
+        &self.levels
+    }
+
+    /// Read-only slice of extracted exterior [`LightPortal`] quads.
+    pub fn portals(&self) -> &[LightPortal] {
+        &self.portals
+    }
+
     /// Compute aggregate vertex, triangle, and bounding-box statistics.
     pub fn stats(&self) -> MeshStats {
         let vertex_count: usize = self.parts.iter().map(|p| p.vertices.len()).sum();
@@ -546,6 +772,18 @@ impl MeshBuilder {
         z_bot: f32,
         z_top: f32,
     ) {
+        self.push_extruded_polygon_with_bottom(None, outer_in, holes_in, z_bot, z_top);
+    }
+
+    /// Extrude a 2D polygon (`outer`), optionally routing the `-Z` bottom cap into `bottom_mb`.
+    pub fn push_extruded_polygon_with_bottom(
+        &mut self,
+        mut bottom_mb: Option<&mut MeshBuilder>,
+        outer_in: &[[f64; 2]],
+        holes_in: &[Vec<[f64; 2]>],
+        z_bot: f32,
+        z_top: f32,
+    ) {
         if (z_top - z_bot).abs() <= 1e-5 {
             return;
         }
@@ -612,7 +850,11 @@ impl MeshBuilder {
                 Vec3::new(p2.x, p2.y, z1),
                 [[p0.x, p0.y], [p1.x, p1.y], [p2.x, p2.y]],
             );
-            self.push_tri(
+            let target_bot = match bottom_mb.as_deref_mut() {
+                Some(bm) => bm,
+                None => self,
+            };
+            target_bot.push_tri(
                 Vec3::new(p0.x, p0.y, z0),
                 Vec3::new(p2.x, p2.y, z0),
                 Vec3::new(p1.x, p1.y, z0),
@@ -834,4 +1076,184 @@ pub(crate) fn pt_in_ring_2d(p: Vec2, ring: &[Vec2]) -> bool {
         }
     }
     inside
+}
+
+/// Aggregated point-light descriptor derived from emissive fixture geometry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtractedPointLight {
+    /// Source entity identifier owning the emissive parts.
+    pub entity_id: String,
+    /// Floor level identifier containing the fixture.
+    pub level_id: String,
+    /// True when any contributing part belongs to roof/ceiling geometry.
+    pub is_roof_or_ceiling: bool,
+    /// Minimum Z coordinate across contributing parts in **meters**.
+    pub z_min_m: f32,
+    /// Maximum Z coordinate across contributing parts in **meters**.
+    pub z_max_m: f32,
+    /// Area-weighted centroid in **meters** (Z-up world coordinates).
+    pub pos: [f32; 3],
+    /// Normalized linear-light RGB color tint (peak channel `<= 1.0`).
+    pub tint: [f32; 3],
+    /// Dimensionless OpenGL point-light intensity scalar in `1.1..=3.4`.
+    pub gl_intensity: f32,
+    /// Effective attenuation radius in **meters** in `4.5..=8.5`.
+    pub range_m: f32,
+}
+
+/// Group emissive [`MeshPart`] triangles by `entity_id` into scene point lights.
+pub fn extract_point_lights(mesh: &BuiltSceneMesh) -> Vec<ExtractedPointLight> {
+    struct Accum {
+        entity_id: String,
+        level_id: String,
+        is_roof_or_ceiling: bool,
+        z_min_m: f32,
+        z_max_m: f32,
+        pos_sum: Vec3,
+        area_sum: f32,
+        emission_power_sum: Vec3,
+    }
+
+    let mut groups: HashMap<String, Accum> = HashMap::new();
+    for part in &mesh.parts {
+        if !part.material.is_emissive() {
+            continue;
+        }
+        let em = Vec3::from_array(part.material.emission);
+        if em.max_element() <= 1e-6 {
+            continue;
+        }
+        let mut part_area = 0.0f32;
+        let mut part_centroid_sum = Vec3::ZERO;
+        for &[i0, i1, i2] in part.triangles() {
+            let (Some(v0), Some(v1), Some(v2)) = (
+                part.vertices.get(i0 as usize),
+                part.vertices.get(i1 as usize),
+                part.vertices.get(i2 as usize),
+            ) else {
+                continue;
+            };
+            let p0 = Vec3::from_array(v0.pos);
+            let p1 = Vec3::from_array(v1.pos);
+            let p2 = Vec3::from_array(v2.pos);
+            let area = 0.5 * (p1 - p0).cross(p2 - p0).length();
+            if area <= 1e-8 || !area.is_finite() {
+                continue;
+            }
+            part_area += area;
+            part_centroid_sum += ((p0 + p1 + p2) / 3.0) * area;
+        }
+        if part_area <= 1e-8 {
+            continue;
+        }
+        let entry = groups
+            .entry(part.entity_id.clone())
+            .or_insert_with(|| Accum {
+                entity_id: part.entity_id.clone(),
+                level_id: part.level_id.clone(),
+                is_roof_or_ceiling: part.is_roof_or_ceiling,
+                z_min_m: part.z_min_m,
+                z_max_m: part.z_max_m,
+                pos_sum: Vec3::ZERO,
+                area_sum: 0.0,
+                emission_power_sum: Vec3::ZERO,
+            });
+        entry.is_roof_or_ceiling |= part.is_roof_or_ceiling;
+        entry.z_min_m = entry.z_min_m.min(part.z_min_m);
+        entry.z_max_m = entry.z_max_m.max(part.z_max_m);
+        entry.pos_sum += part_centroid_sum;
+        entry.area_sum += part_area;
+        entry.emission_power_sum += em * part_area;
+    }
+
+    let mut lights: Vec<ExtractedPointLight> = Vec::with_capacity(groups.len());
+    for acc in groups.into_values() {
+        if acc.area_sum <= 1e-8 {
+            continue;
+        }
+        let mut pos = acc.pos_sum / acc.area_sum;
+        if acc.is_roof_or_ceiling {
+            // Drop ceiling-flush diffusers slightly below ceiling plane to avoid self-occlusion.
+            pos.z -= 0.06;
+        }
+        let mean_rgb = acc.emission_power_sum / acc.area_sum;
+        let mean_emit = (mean_rgb.x + mean_rgb.y + mean_rgb.z) / 3.0;
+        let tint = mean_rgb / mean_rgb.max_element().max(1e-4);
+        let power = (acc.area_sum * mean_emit * std::f32::consts::PI).sqrt();
+        let gl_intensity = (power * 1.25).clamp(1.1, 3.4);
+        let range_m = (4.5 + power * 1.4).clamp(4.5, 8.5);
+        lights.push(ExtractedPointLight {
+            entity_id: acc.entity_id,
+            level_id: acc.level_id,
+            is_roof_or_ceiling: acc.is_roof_or_ceiling,
+            z_min_m: acc.z_min_m,
+            z_max_m: acc.z_max_m,
+            pos: pos.to_array(),
+            tint: tint.to_array(),
+            gl_intensity,
+            range_m,
+        });
+    }
+    lights.sort_by(|a, b| {
+        a.level_id
+            .cmp(&b.level_id)
+            .then_with(|| a.entity_id.cmp(&b.entity_id))
+    });
+    lights
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mesh_part_accessors_and_pbr_params_work() {
+        let mut mb = MeshBuilder::new();
+        mb.push_oriented_box(
+            Vec3::new(0.0, 0.0, 0.5),
+            0.0,
+            Vec3::ZERO,
+            Vec3::new(2.0, 1.0, 1.0),
+        );
+        let mat = MaterialDef {
+            name: "WarmLamp".to_string(),
+            base_color: [0.5, 0.5, 0.5, 0.8],
+            roughness: 0.3,
+            metallic: 0.1,
+            emission: [2.0, 1.5, 1.0],
+            transmission: 0.75,
+            ior: 1.52,
+            ..MaterialDef::default()
+        };
+        let part = mb
+            .into_part("e1", "fixture", "lvl_0", "Shade", PartFlags::default(), mat)
+            .expect("part");
+        assert_eq!(part.triangle_count(), 12);
+        assert_eq!(part.triangles().len(), 12);
+        assert_eq!(part.indices().len(), 36);
+        assert_eq!(
+            part.vertex_bytes().len(),
+            std::mem::size_of_val(part.vertices())
+        );
+        assert!(part.triangle_vertices(0).is_some());
+        assert!(part.triangle_vertices(12).is_none());
+
+        let pbr = part.material().pbr_params();
+        assert_eq!(pbr.name, "WarmLamp");
+        assert!(pbr.is_emissive);
+        assert!(pbr.is_glass);
+        assert!((pbr.base_color_linear[0] - srgb_to_linear(0.5)).abs() < 1e-6);
+        assert!((pbr.alpha - 0.8).abs() < 1e-6);
+        assert!((pbr.ior - 1.52).abs() < 1e-6);
+
+        let mut other = part.material().clone();
+        other.emission = [0.0, 0.0, 0.0];
+        assert_ne!(part.material().quant_key(), other.quant_key());
+        other = part.material().clone();
+        other.transmission = 0.0;
+        assert_ne!(part.material().quant_key(), other.quant_key());
+        other = part.material().clone();
+        other.ior = 1.33;
+        assert_ne!(part.material().quant_key(), other.quant_key());
+    }
 }

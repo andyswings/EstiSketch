@@ -9,6 +9,7 @@
     content="Open-core GTK4 and Rust/OpenGL 2D/3D architectural floor-plan drafting, live Blender sync, scaled PDF/SVG construction prints, and automated residential material takeoffs." />
   <link rel="canonical" href="https://estisketch.com/" />
   <link rel="me" href="https://mastodon.social/@estisketch" />
+  <link rel="me" href="https://www.youtube.com/@estisketch" />
 
   <!-- OpenGraph & Social Preview -->
   <meta property="og:type" content="website" />
@@ -43,6 +44,7 @@
       <nav class="nav-links" aria-label="Primary">
         <a href="#features">Features</a>
         <a href="#screenshots">Screenshots</a>
+        <a href="#tutorials">Tutorials</a>
         <a href="#capabilities">Capabilities</a>
         <a href="pro/">EstiSketch Pro</a>
         <a href="#editions">Free vs. Pro</a>
@@ -63,10 +65,12 @@
     <div id="mobile-menu" class="mobile-menu">
       <a href="#features">Features</a>
       <a href="#screenshots">Screenshots</a>
+      <a href="#tutorials">Tutorials</a>
       <a href="#capabilities">Capabilities</a>
       <a href="pro/">EstiSketch Pro</a>
       <a href="#editions">Free vs. Pro</a>
       <a href="#download">Download</a>
+      <a href="https://www.youtube.com/@estisketch" target="_blank" rel="me noopener">YouTube Channel</a>
       <a href="https://github.com/andyswings/EstiSketch" target="_blank" rel="noopener">GitHub Repository</a>
     </div>
   </header>
@@ -82,7 +86,7 @@
           <div class="hero-content">
             <div class="hero-badge">
               <span class="badge-dot" aria-hidden="true"></span>
-              <span>v1.1.2 · Open-Core · Linux, Windows &amp; macOS</span>
+              <span>v1.2.0 · Open-Core · Linux, Windows &amp; macOS</span>
             </div>
             <h1>2D/3D Floor Plan Drafting, Live Visuals &amp; Material Takeoffs</h1>
             <p class="hero-sub">
@@ -114,7 +118,7 @@
           <span>PyCairo 2D precision paired with an embedded Rust/OpenGL 3.3 viewport.</span>
         </div>
         <div class="highlight-item">
-          <strong>147 Fixtures &amp; 28 PBR Materials</strong>
+          <strong>147 Fixtures &amp; 29 PBR Materials</strong>
           <span>14 categories of 2D/3D fixtures, furniture, electrical &amp; HVAC, 15 floor patterns, plus OBJ/GLB &amp;
             PBR import.</span>
         </div>
@@ -155,11 +159,11 @@
               <p>Switch seamlessly between 2D, Split, and 3D views with bidirectional selection sync, mitered corners,
                 curved arc walls, and GPU-accelerated 3D rendering.</p>
               <ul class="check-list">
-                <li>Unified 2D toolbar with 0.25&quot;, face-flush, and endpoint snapping</li>
+                <li>Unified 2D toolbar with 0.25&quot;, face-flush, and endpoint snapping, plus a floating Contextual Action Bar &amp; <code>Ctrl+K</code> Command Palette</li>
                 <li>Multi-level drafting with onion-skinning ghosting and dollhouse slicing</li>
                 <li>Rust/OpenGL 3.3 viewport with Cook-Torrance GGX PBR shading, SSAO, shadows, Orbit &amp; WASD
                   Walkthrough</li>
-                <li>Textured, Clay, Sketch, and X-Ray 3D display modes</li>
+                <li>Textured, Clay, Sketch, and X-Ray 3D display modes, plus opt-in native CPU path-traced Photo Render</li>
               </ul>
             </div>
           </article>
@@ -319,8 +323,109 @@
       </div>
     </section>
 
+    <!-- Video Walkthroughs -->
+    <section id="tutorials" class="section">
+      <div class="container">
+        <div class="section-header">
+          <span class="section-eyebrow">Video Walkthroughs</span>
+          <h2>Learn EstiSketch in Under 15 Minutes</h2>
+          <p>Watch the 5-part EstiSketch Core Tutorial Series covering 2D drafting, multi-story stairs and roofs,
+            kitchen &amp; MEP layouts, blueprint tracing, 3D walkthroughs, and live Blender sync.</p>
+        </div>
+
+        <div class="tutorial-showcase">
+          <div class="video-player-card">
+            <div class="video-embed-wrap">
+              <iframe id="tutorial-player"
+                src="https://www.youtube-nocookie.com/embed/deBbJ6w2V_s?list=PLElp3jjt_wdc"
+                title="EstiSketch Core Tutorial Series — Video Walkthroughs" loading="lazy"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+            </div>
+            <div class="video-player-bar">
+              <span id="tutorial-now-playing" class="video-now-playing">Ep. 1 · 2D Floor Plan &amp; Live 3D Preview</span>
+              <div class="video-player-actions">
+                <a class="btn btn-primary btn-sm"
+                  href="https://www.youtube.com/playlist?list=PLElp3jjt_wdc" target="_blank" rel="noopener">
+                  Full Playlist on YouTube
+                </a>
+                <a class="btn btn-secondary btn-sm"
+                  href="https://www.youtube.com/@estisketch" target="_blank" rel="me noopener">
+                  YouTube Channel (@estisketch)
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <aside class="episode-list-card" aria-label="Core Tutorial Series episodes">
+            <h3>Core Tutorial Series (5 Episodes)</h3>
+            <div class="episode-list">
+              <button class="episode-item active" type="button" aria-pressed="true"
+                data-video-id="deBbJ6w2V_s"
+                data-video-title="Ep. 1 · 2D Floor Plan &amp; Live 3D Preview">
+                <span class="episode-meta">
+                  <span class="episode-badge">Ep. 1</span>
+                  <span class="episode-duration">4:03</span>
+                </span>
+                <span class="episode-title">2D Floor Plan &amp; Live 3D Preview</span>
+                <span class="episode-desc">Draw walls, rooms, and inspect your real-time 3D model.</span>
+              </button>
+
+              <button class="episode-item" type="button" aria-pressed="false"
+                data-video-id="M7KjTekuCLI"
+                data-video-title="Ep. 2 · 2-Story House: Stairs, Beams &amp; Metal Roofs">
+                <span class="episode-meta">
+                  <span class="episode-badge">Ep. 2</span>
+                  <span class="episode-duration">3:59</span>
+                </span>
+                <span class="episode-title">2-Story House: Stairs, Beams &amp; Metal Roofs</span>
+                <span class="episode-desc">Multi-level layouts, stairwells, structural beams, and roofs.</span>
+              </button>
+
+              <button class="episode-item" type="button" aria-pressed="false"
+                data-video-id="jMDVitt72Qk"
+                data-video-title="Ep. 3 · 3D Kitchen Design, Electrical &amp; HVAC">
+                <span class="episode-meta">
+                  <span class="episode-badge">Ep. 3</span>
+                  <span class="episode-duration">2:40</span>
+                </span>
+                <span class="episode-title">3D Kitchen Design, Electrical &amp; HVAC</span>
+                <span class="episode-desc">Kitchen wizard, cabinetry, electrical symbols, and HVAC layouts.</span>
+              </button>
+
+              <button class="episode-item" type="button" aria-pressed="false"
+                data-video-id="cYxc3N1e8uY"
+                data-video-title="Ep. 4 · Blueprint Tracing to 3D Walkthrough &amp; Render">
+                <span class="episode-meta">
+                  <span class="episode-badge">Ep. 4</span>
+                  <span class="episode-duration">2:05</span>
+                </span>
+                <span class="episode-title">Blueprint Tracing to 3D Walkthrough &amp; Render</span>
+                <span class="episode-desc">Calibrate a blueprint underlay, walk through in 3D, and render.</span>
+              </button>
+
+              <button class="episode-item" type="button" aria-pressed="false"
+                data-video-id="33yjCTL4OYM"
+                data-video-title="Ep. 5 · Blender Live Sync &amp; MCP Automation">
+                <span class="episode-meta">
+                  <span class="episode-badge">Ep. 5</span>
+                  <span class="episode-duration">1:40</span>
+                </span>
+                <span class="episode-title">Blender Live Sync &amp; MCP Automation</span>
+                <span class="episode-desc">Send models to Blender with Ctrl+S sync and live MCP control.</span>
+              </button>
+            </div>
+            <a class="episode-channel-link" href="https://www.youtube.com/@estisketch" target="_blank"
+              rel="me noopener">
+              More walkthroughs &amp; updates on the EstiSketch YouTube Channel &rarr;
+            </a>
+          </aside>
+        </div>
+      </div>
+    </section>
+
     <!-- Interactive Capability Explorer -->
-    <section id="capabilities" class="section">
+    <section id="capabilities" class="section section-alt">
       <div class="container">
         <div class="section-header">
           <span class="section-eyebrow">Full Feature Breakdown</span>
@@ -492,10 +597,10 @@
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
-                <h4>28 PBR Materials &amp; 15 Floor Patterns</h4>
+                <h4>29 PBR Materials &amp; 15 Floor Patterns</h4>
                 <span class="kbd">GLSL + Cairo</span>
               </div>
-              <p>28 built-in PBR presets and 15 2D/3D floor patterns (herringbone, chevron, tile, LVP, carpet), plus
+              <p>29 built-in PBR presets and 15 2D/3D floor patterns (herringbone, chevron, tile, LVP, carpet), plus
                 external image texture, PBR folder, and .mtl library import.</p>
             </div>
           </div>
@@ -549,8 +654,8 @@
                 <h4>Auto-Save, Updates &amp; Bug Reporter</h4>
                 <span class="kbd">Crash Safe</span>
               </div>
-              <p>Periodic auto-save with rolling backups, startup crash recovery, built-in release update notifications,
-                and one-click diagnostic zip bug reporting.</p>
+              <p>Periodic auto-save with rolling backups, startup crash recovery &amp; reporting, built-in release update notifications,
+                local MCP server, and one-click diagnostic zip bug reporting.</p>
             </div>
           </div>
         </div>
@@ -572,7 +677,7 @@
           <div class="pro-split-col">
             <span class="feature-tag">EstiSketch Free (MIT Open Source)</span>
             <p>Full 2D/3D architectural drafting, Rust/OpenGL 3.3 PBR viewport, unified 3D roof solver, 147 fixtures
-              &amp; 28 PBR materials, Blender live sync, and basic single-view PDF/SVG export.</p>
+              &amp; 29 PBR materials, Blender live sync, and basic single-view PDF/SVG export.</p>
           </div>
           <div class="pro-split-col">
             <span class="feature-tag pro">EstiSketch Pro (Perpetual v1.x Add-on)</span>
@@ -704,7 +809,7 @@
               <li>Full 2D drafting, curved walls, multi-level layers &amp; ghosting</li>
               <li>Unified 3D roof solver, shed/porch roofs &amp; 5 stair geometries</li>
               <li>Real-time Rust/OpenGL 3D viewport, cutaways &amp; WASD walkthrough</li>
-              <li>147-asset fixture, furniture, electrical &amp; HVAC library, Kitchen Wizard &amp; 28 PBR materials
+              <li>147-asset fixture, furniture, electrical &amp; HVAC library, Kitchen Wizard &amp; 29 PBR materials
               </li>
               <li>Scaled PDF/SVG printing, .esk, .sh3d, .glb export &amp; Blender Live Sync</li>
               <li>Open Plugin Host API &amp; live Add-on Manager</li>
@@ -771,7 +876,7 @@
           <div id="os-deb" class="install-panel active" role="tabpanel">
             <p>Download the latest <code>.deb</code> package from GitHub Releases and install with <code>apt</code>:</p>
             <div class="code-block">
-              <pre id="cmd-deb">sudo apt install ./estisketch_1.1.2_amd64.deb
+              <pre id="cmd-deb">sudo apt install ./estisketch_1.2.0_amd64.deb
 estisketch</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-deb">Copy</button>
             </div>
@@ -782,8 +887,8 @@ estisketch</pre>
           <div id="os-appimage" class="install-panel" role="tabpanel">
             <p>Portable single-file Linux bundle with native GTK4 and Rust 3D libraries included:</p>
             <div class="code-block">
-              <pre id="cmd-appimage">chmod +x EstiSketch-1.1.2-x86_64.AppImage
-./EstiSketch-1.1.2-x86_64.AppImage</pre>
+              <pre id="cmd-appimage">chmod +x EstiSketch-1.2.0-x86_64.AppImage
+./EstiSketch-1.2.0-x86_64.AppImage</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-appimage">Copy</button>
             </div>
             <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases/latest" target="_blank"
@@ -794,7 +899,7 @@ estisketch</pre>
           <div id="os-flatpak" class="install-panel" role="tabpanel">
             <p>Sandboxed Linux Flatpak bundle with GTK4 and native Rust 3D runtime dependencies included:</p>
             <div class="code-block">
-              <pre id="cmd-flatpak">flatpak install ./EstiSketch-1.1.2-x86_64.flatpak
+              <pre id="cmd-flatpak">flatpak install ./EstiSketch-1.2.0-x86_64.flatpak
 flatpak run io.github.andyswings.EstiSketch</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-flatpak">Copy</button>
             </div>
@@ -806,7 +911,7 @@ flatpak run io.github.andyswings.EstiSketch</pre>
           <div id="os-snap" class="install-panel" role="tabpanel">
             <p>Install the Linux Snap package directly from the Snap release bundle:</p>
             <div class="code-block">
-              <pre id="cmd-snap">sudo snap install --dangerous ./estisketch_1.1.2_amd64.snap
+              <pre id="cmd-snap">sudo snap install --dangerous ./estisketch_1.2.0_amd64.snap
 estisketch</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-snap">Copy</button>
             </div>
@@ -818,7 +923,7 @@ estisketch</pre>
             <p>Standalone 64-bit Windows installer built with Conda Constructor and bundled OpenGL 3.3 native 3D support
               (verified on Windows 11):</p>
             <div class="code-block">
-              <pre id="cmd-win">EstiSketch-1.1.2-Windows-x86_64.exe</pre>
+              <pre id="cmd-win">EstiSketch-1.2.0-Windows-x86_64.exe</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-win">Copy</button>
             </div>
             <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases/latest" target="_blank"
@@ -831,7 +936,7 @@ estisketch</pre>
               (<code>arm64</code>) and Intel (<code>x86_64</code>), bundling GTK4 and the native OpenGL 3.3 3D viewport:
             </p>
             <div class="code-block">
-              <pre id="cmd-macos">open EstiSketch-1.1.2-MacOSX-arm64.pkg</pre>
+              <pre id="cmd-macos">open EstiSketch-1.2.0-MacOSX-arm64.pkg</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-macos">Copy</button>
             </div>
             <div class="hero-cta-row">
@@ -882,6 +987,9 @@ python run_dev.py</pre>
         <a href="https://github.com/andyswings/EstiSketch/blob/main/RELEASE_NOTES.md" target="_blank"
           rel="noopener">Release Notes</a>
         <a href="https://github.com/andyswings/EstiSketch/issues" target="_blank" rel="noopener">Report a Bug</a>
+        <a href="https://www.youtube.com/playlist?list=PLElp3jjt_wdc" target="_blank" rel="noopener">Video
+          Tutorials</a>
+        <a href="https://www.youtube.com/@estisketch" target="_blank" rel="me noopener">YouTube</a>
         <a href="https://mastodon.social/@estisketch" target="_blank" rel="me noopener">Mastodon</a>
       </div>
     </div>
@@ -921,7 +1029,7 @@ python run_dev.py</pre>
       <ol class="activation-steps">
         <li>
           <strong>Download the EstiSketch Pro Add-on (.zip):</strong>
-          Download <code>estisketch-pro-1.1.0-addon.zip</code> directly from your Polar purchase receipt or Customer
+          Download <code>estisketch-pro-1.2.0-addon.zip</code> directly from your Polar purchase receipt or Customer
           Portal.
         </li>
         <li>

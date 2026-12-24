@@ -369,6 +369,7 @@ def test_curved_wall_xml_roundtrip_and_bridge_parse(tmp_path):
     assert pw.arc_radius == pytest.approx(120.0)
     assert pw.left_finish == "Painted Drywall"
     assert pw.right_finish == "Brick"
+    assert pw.left_color is not None
     assert pw.left_color[0] == pytest.approx(0.85, abs=0.01)
     assert pw.left_baseboard is True
     assert pw.right_baseboard is False

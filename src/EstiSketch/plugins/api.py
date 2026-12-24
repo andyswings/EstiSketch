@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Iterable, Protocol
+from typing import Callable, Iterable, Protocol, Sequence
 
 from ..models.building_units import (
     BuildingUnit,
@@ -21,7 +21,15 @@ from ..settings_schema import SettingGroup
 PLUGIN_API_VERSION: int = 1
 PLUGIN_ENTRY_POINT_GROUP: str = "estisketch.plugins"
 
-VALID_MENU_SECTIONS: tuple[str, ...] = ("file_new", "export", "tools", "plugins")
+VALID_MENU_SECTIONS: tuple[str, ...] = (
+    "file_new",
+    "file_import",
+    "export",
+    "tools",
+    "estimating",
+    "pro",
+    "plugins",
+)
 
 
 @dataclass(frozen=True)
@@ -98,6 +106,113 @@ class WelcomeTemplateSpec:
     order: int = 100
 
 
+@dataclass(frozen=True)
+class FramingViewProviderSpec:
+    """Declarative hook letting a plugin supply 3D structural framing geometry."""
+
+    provider_id: str
+    build_members: Callable[[object, object, dict[str, object]], dict[str, object]]
+    get_construction_type: Callable[[object], str]
+    set_construction_type: Callable[[object, str], None]
+    label: str = "Framing"
+    check_access: Callable[[], bool] | None = None
+    priority: int = 0
+    get_roof_framing_method: Callable[[object], str] | None = None
+    set_roof_framing_method: Callable[[object, str], None] | None = None
+    get_post_footing_type: Callable[[object], str] | None = None
+    set_post_footing_type: Callable[[object, str], None] | None = None
+    post_footing_choices: tuple[str, ...] = ()
+    on_edit_build_specs: Callable[[], None] | None = None
+
+
+@dataclass(frozen=True)
+class LightingPresetSpec:
+    """Declarative sun/lighting preset shared between the 3D Display HUD and Render Studio."""
+
+    preset_id: str
+    label: str
+    time_of_day_hour: float
+    sun_azimuth_deg: float | None = None
+    sun_elevation_deg: float | None = None
+    exposure_ev: float = 0.0
+    tone_mapper: str = "aces"
+    sky_turbidity: float = 2.5
+    description: str = ""
+
+
+@dataclass(frozen=True)
+class LightingProviderSpec:
+    """Declarative hook supplying curated sun/lighting presets to the 3D viewport."""
+
+    provider_id: str
+    presets: tuple[LightingPresetSpec, ...]
+    check_access: Callable[[], bool] | None = None
+    priority: int = 0
+
+
+@dataclass(frozen=True)
+class CameraBookmarkProviderSpec:
+    """Declarative hook for per-project saved 3D camera views stored via plugin extensions."""
+
+    provider_id: str
+    list_views: Callable[[object], Sequence[dict[str, object]]]
+    save_view: Callable[[object, str, dict[str, object]], dict[str, object]]
+    delete_view: Callable[[object, str], bool]
+    check_access: Callable[[], bool] | None = None
+    on_render_all_views: Callable[[], None] | None = None
+    priority: int = 0
+
+
+@dataclass(frozen=True)
+class McpProviderSpec:
+    """Declarative hook letting a plugin register MCP tools and resources."""
+
+    provider_id: str
+    register_mcp: Callable[[object, object], None]
+    on_open_ai_setup: Callable[[], None] | None = None
+    priority: int = 0
+
+
+@dataclass(frozen=True)
+class CommandSpec:
+    """Declarative command surfaced in the global ``Ctrl+K`` Command Palette."""
+
+    command_id: str
+    label: str
+    category: str
+    callback: Callable[[], None]
+    description: str = ""
+    shortcut: str = ""
+    keywords: tuple[str, ...] = ()
+    enabled: bool = True
+    order: int = 100
+    context: str = ""
+
+
+@dataclass(frozen=True)
+class CommandProviderSpec:
+    """Dynamic command provider queried when opening the ``Ctrl+K`` Command Palette."""
+
+    provider_id: str
+    get_commands: Callable[[], Sequence[CommandSpec]]
+    priority: int = 0
+
+
+@dataclass(frozen=True)
+class ProjectOverviewCardSpec:
+    """Declarative hook for a compact plugin card in the ``PropertiesDock`` empty state."""
+
+    card_id: str
+    title: str
+    get_summary: Callable[[object], str]
+    action_label: str = ""
+    on_action: Callable[[], None] | None = None
+    get_detail: Callable[[object], str] | None = None
+    get_badge: Callable[[object], str] | None = None
+    is_visible: Callable[[object], bool] | None = None
+    priority: int = 0
+
+
 @dataclass
 class PluginContext:
     """Host context passed to ``EstiSketchPlugin.register`` at startup."""
@@ -115,7 +230,15 @@ class PluginContext:
     help_topics: list[object] = field(default_factory=list)
     branding: list[BrandingSpec] = field(default_factory=list)
     print_handlers: list[tuple[int, Callable[..., object]]] = field(default_factory=list)
+    render_handlers: list[tuple[int, Callable[..., object]]] = field(default_factory=list)
     welcome_templates: list[WelcomeTemplateSpec] = field(default_factory=list)
+    framing_providers: list[FramingViewProviderSpec] = field(default_factory=list)
+    lighting_providers: list[LightingProviderSpec] = field(default_factory=list)
+    camera_bookmark_providers: list[CameraBookmarkProviderSpec] = field(default_factory=list)
+    mcp_providers: list[McpProviderSpec] = field(default_factory=list)
+    commands: list[CommandSpec] = field(default_factory=list)
+    command_providers: list[CommandProviderSpec] = field(default_factory=list)
+    overview_cards: list[ProjectOverviewCardSpec] = field(default_factory=list)
 
     def register_toolbar_button(self, spec: ToolbarButtonSpec) -> None:
         """Register a toolbar button specification."""
@@ -160,6 +283,73 @@ class PluginContext:
         """Register a starter template entry shown in the Welcome Panel."""
         self.welcome_templates.append(spec)
 
+    def register_framing_provider(self, spec: FramingViewProviderSpec) -> None:
+        """Register a 3D framing component provider displayed in the 3D viewport HUD."""
+        self.framing_providers.append(spec)
+
+    def active_framing_provider(self) -> FramingViewProviderSpec | None:
+        """Return the highest-priority registered :class:`FramingViewProviderSpec`, if any."""
+        if not self.framing_providers:
+            return None
+        return max(self.framing_providers, key=lambda item: item.priority)
+
+    def register_lighting_provider(self, spec: LightingProviderSpec) -> None:
+        """Register a curated sun/lighting preset provider for the 3D Display HUD."""
+        self.lighting_providers.append(spec)
+
+    def active_lighting_provider(self) -> LightingProviderSpec | None:
+        """Return the highest-priority registered :class:`LightingProviderSpec`, if any."""
+        if not self.lighting_providers:
+            return None
+        return max(self.lighting_providers, key=lambda item: item.priority)
+
+    def register_camera_bookmark_provider(self, spec: CameraBookmarkProviderSpec) -> None:
+        """Register a saved named camera bookmark provider for the 3D Camera HUD."""
+        self.camera_bookmark_providers.append(spec)
+
+    def active_camera_bookmark_provider(self) -> CameraBookmarkProviderSpec | None:
+        """Return the highest-priority registered :class:`CameraBookmarkProviderSpec`, if any."""
+        if not self.camera_bookmark_providers:
+            return None
+        return max(self.camera_bookmark_providers, key=lambda item: item.priority)
+
+    def register_mcp_provider(self, spec: McpProviderSpec) -> None:
+        """Register an MCP tool/resource provider for the local MCP server."""
+        self.mcp_providers.append(spec)
+
+    def sorted_mcp_providers(self) -> list[McpProviderSpec]:
+        """Return registered MCP providers ordered by descending priority, then ID."""
+        return sorted(
+            self.mcp_providers,
+            key=lambda item: (-item.priority, item.provider_id),
+        )
+
+    def register_command(self, spec: CommandSpec) -> None:
+        """Register a static command entry for the global ``Ctrl+K`` Command Palette."""
+        self.commands.append(spec)
+
+    def register_command_provider(self, spec: CommandProviderSpec) -> None:
+        """Register a dynamic command provider queried when the Command Palette opens."""
+        self.command_providers.append(spec)
+
+    def sorted_command_providers(self) -> list[CommandProviderSpec]:
+        """Return registered command providers ordered by descending priority, then ID."""
+        return sorted(
+            self.command_providers,
+            key=lambda item: (-item.priority, item.provider_id),
+        )
+
+    def register_overview_card(self, spec: ProjectOverviewCardSpec) -> None:
+        """Register a project overview card displayed in the ``PropertiesDock`` empty state."""
+        self.overview_cards.append(spec)
+
+    def sorted_overview_cards(self) -> list[ProjectOverviewCardSpec]:
+        """Return registered overview cards ordered by descending priority, then ID."""
+        return sorted(
+            self.overview_cards,
+            key=lambda item: (-item.priority, item.card_id),
+        )
+
     def active_branding(self) -> BrandingSpec | None:
         """Return the highest-priority registered :class:`BrandingSpec`, if any."""
         if not self.branding:
@@ -179,6 +369,21 @@ class PluginContext:
         if not self.print_handlers:
             return None
         _prio, handler = max(self.print_handlers, key=lambda item: item[0])
+        return handler
+
+    def register_render_handler(
+        self,
+        handler: Callable[..., object],
+        priority: int = 0,
+    ) -> None:
+        """Register a custom photo/ray-trace render dialog handler overriding Free preview."""
+        self.render_handlers.append((int(priority), handler))
+
+    def active_render_handler(self) -> Callable[..., object] | None:
+        """Return the highest-priority registered render handler, if any."""
+        if not self.render_handlers:
+            return None
+        _prio, handler = max(self.render_handlers, key=lambda item: item[0])
         return handler
 
     def save_config(self) -> None:

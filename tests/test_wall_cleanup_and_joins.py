@@ -122,6 +122,7 @@ def test_merge_contiguous_splits_and_respects_mismatched_attributes() -> None:
     fin2.left_finish = "Drywall"
     # Different layer -> must NOT merge
     lay1 = Wall((0.0, 300.0), (100.0, 300.0), 4.5, 96.0, layer_id=layer1)
+    assert layer2 is not None
     lay2 = Wall((100.0, 300.0), (200.0, 300.0), 4.5, 96.0, layer_id=layer2)
 
     canvas.wall_sets = [[a], [b_rev], [thick_diff, thick_diff2], [fin1, fin2], [lay1], [lay2]]

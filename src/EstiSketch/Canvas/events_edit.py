@@ -26,7 +26,7 @@ class EditEventsMixin:
     ) -> bool:
         """Return True once pointer movement exceeds the click-vs-drag threshold."""
         return math.hypot(offset_x, offset_y) > DRAG_THRESHOLD_PX
-    def join_selected_walls(self, popover: Gtk.Popover) -> None:
+    def join_selected_walls(self, popover: Gtk.Popover | None = None) -> None:
         """
         Join the wall sets that contain the selected walls.
         This merges the entire chains that the selected walls belong to.
@@ -63,11 +63,13 @@ class EditEventsMixin:
 
         # Cleanup
         self.selected_items = []
+        self.emit('selection-changed', self.selected_items)
         self.emit('content-changed')
         self.queue_draw()
-        popover.popdown()
+        if popover is not None:
+            popover.popdown()
 
-    def join_all_connected_walls(self, popover: Gtk.Popover) -> None:
+    def join_all_connected_walls(self, popover: Gtk.Popover | None = None) -> None:
         """
         Globally scan all wall sets and merge any that are connected.
         This effectively reconstructs the wall_sets based on geometric connectivity.
@@ -81,14 +83,16 @@ class EditEventsMixin:
         self.wall_sets = self._group_walls_into_sets(all_walls)
 
         self.selected_items = []
+        self.emit('selection-changed', self.selected_items)
         self.emit('content-changed')
         self.queue_draw()
-        try:
-            popover.popdown()
-        except BaseException:
-            pass
+        if popover is not None:
+            try:
+                popover.popdown()
+            except BaseException:
+                pass
 
-    def separate_walls(self, popover: Gtk.Popover) -> None:
+    def separate_walls(self, popover: Gtk.Popover | None = None) -> None:
         """
         Extract selected walls from their current sets.
         - Selected walls are grouped into new sets based on their connectivity.
@@ -131,12 +135,14 @@ class EditEventsMixin:
 
         # Clear selection and redraw
         self.selected_items = []
+        self.emit('selection-changed', self.selected_items)
         self.emit('content-changed')
         self.queue_draw()
-        try:
-            popover.popdown()
-        except BaseException:
-            pass
+        if popover is not None:
+            try:
+                popover.popdown()
+            except BaseException:
+                pass
 
     def merge_selected_walls(self, popover: Gtk.Popover | None = None) -> bool:
         """Merge two selected collinear, touching walls into a single wall.
@@ -178,7 +184,7 @@ class EditEventsMixin:
                 pass
         return True
 
-    def split_wall(self, popover: Gtk.Popover) -> None:
+    def split_wall(self, popover: Gtk.Popover | None = None) -> None:
         """
         Split a single selected wall into two connected walls at its midpoint.
         """
@@ -260,13 +266,16 @@ class EditEventsMixin:
 
         if found:
             self.selected_items = []
+            self.save_state()
+            self.emit('selection-changed', self.selected_items)
             self.emit('content-changed')
             self.queue_draw()
 
-        try:
-            popover.popdown()
-        except BaseException:
-            pass
+        if popover is not None:
+            try:
+                popover.popdown()
+            except BaseException:
+                pass
 
     def on_drag_update(
             self,

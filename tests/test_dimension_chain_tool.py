@@ -605,12 +605,12 @@ class TestModelAndRendering:
 
     def test_total_length_degenerate(self):
         assert DimensionChain(points=[]).total_length == 0.0
-        assert DimensionChain(points=[(1, 1)]).total_length == 0.0
-        assert DimensionChain(points=[(1, 1), (1, 1)]).total_length == 0.0
+        assert DimensionChain(points=[(1.0, 1.0)]).total_length == 0.0
+        assert DimensionChain(points=[(1.0, 1.0), (1.0, 1.0)]).total_length == 0.0
 
     def test_sorted_points_degenerate(self):
-        assert DimensionChain(points=[(1, 1)]).get_sorted_points() == [(1, 1)]
-        pts = [(1, 1), (1, 1), (3, 3)]
+        assert DimensionChain(points=[(1.0, 1.0)]).get_sorted_points() == [(1.0, 1.0)]
+        pts: list[tuple[float, float]] = [(1.0, 1.0), (1.0, 1.0), (3.0, 3.0)]
         assert DimensionChain(points=pts).get_sorted_points() == pts
 
     @pytest.mark.parametrize("pts,offset,style", [
@@ -631,7 +631,7 @@ class TestModelAndRendering:
     def test_draw_degenerate_chains_are_skipped(self, canvas):
         surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 100, 100)
         cr = cairo.Context(surface)
-        for pts in ([], [(0, 0)], [(5, 5), (5, 5)]):
+        for pts in ([], [(0.0, 0.0)], [(5.0, 5.0), (5.0, 5.0)]):
             canvas._draw_single_dimension_chain(cr, DimensionChain(points=pts), 2.0)
 
     def test_chains_persist_and_roundtrip_after_edit(self, canvas, tmp_path):

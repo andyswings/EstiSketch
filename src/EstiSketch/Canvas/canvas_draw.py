@@ -1615,7 +1615,11 @@ class CanvasDrawMixin:
                 rot_ny = -math.sin(label_angle) * dnx + math.cos(label_angle) * dny
                 label_y = math.copysign(nudge, rot_ny) if abs(rot_ny) > 1e-6 else -nudge
 
-                cr.select_font_face("Sans", 0, 1)
+                cr.select_font_face(
+                    "Sans",
+                    cairo.FONT_SLANT_NORMAL,
+                    cairo.FONT_WEIGHT_BOLD,
+                )
                 cr.set_font_size(11.0 / scale)
                 ext = cr.text_extents(label)
                 pad_x = 4.5 / scale
@@ -1746,6 +1750,13 @@ class CanvasDrawMixin:
             cr.fill()
             cr.move_to(snap_x + 15 / scale, snap_y)
             cr.show_text("Endpoint")
+        elif self.snap_type == "wall_corner":
+            cr.set_source_rgb(0.0, 0.72, 0.45)
+            half_sz = 5.0 / scale
+            cr.rectangle(snap_x - half_sz, snap_y - half_sz, half_sz * 2.0, half_sz * 2.0)
+            cr.fill()
+            cr.move_to(snap_x + 15 / scale, snap_y)
+            cr.show_text("Wall Corner")
         elif self.snap_type == "midpoint":
             cr.set_source_rgb(0, 0, 1)
             cr.arc(snap_x, snap_y, 10 / scale, 0, 2 * math.pi)

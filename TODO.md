@@ -8,114 +8,65 @@
 
 ## 💰 Stage 2 — v1.0 Pro Commercial Launch (Host & Website Hooks)
 
-*Goal: Complete public website, checkout/licensing hooks, and walkthrough videos supporting the $129 one-time `estisketch-pro` commercial add-on.*
+*(No open Stage 2 backlog items — see **Done** below.)*
 
 ## 🏗️ Stage 3 — v1.1 Core Builder Expansion & Native Ray Tracing
 
-*Goal: Expand core 1–4 unit residential modeling, architectural/MEP elements, 3D Asset Library Phases A1–A3*
+*(No open Stage 3 backlog items — see **Done** below.)*
 
+## 🎨 Next Priority — UX, Discoverability & Unified UI Flow (Before Continuing Stage 4)
+
+*Goal: Make tools, contextual actions, and framing/project controls effortless to discover without adding permanent toolbar clutter. Shared UI flow across EstiSketch + EstiSketch Pro: compact single-row toolbar, dynamic Contextual Action Bar, streamlined Properties Dock, natural intent-based header menus, and `Ctrl+K` Command Palette.*
+
+*(No open host UX backlog items — see **Done** below; paired Pro UX items live in `estisketch-pro/TODO.md`.)*
 
 ## 🏗️ Stage 4 — v1.2 Core Builder Expansion & Native Ray Tracing
 
-*Goal: Local MCP integration, and the native Rust ray-tracing renderer (`estisketch_3d_rt`)*
-
-- [ ] Add a lightweight local MCP endpoint to EstiSketch for generating rough framing layouts, room additions, or model queries via natural language.
-
-### Native Rust Ray Tracing Renderer (`estisketch_3d_rt`)
-
-*Architecture Policy (post-v1.0 / pre-v2.0): Keep `estisketch_3d_gl` (**OpenGL 3.3 interactive viewport**) as the default and permanent fallback for live drafting on older or modest hardware. Keep `blender_bridge` (`estisketch_to_blender.py`, Live Sync, and `.glb` export) fully intact as our versatile stop-gap/escape hatch for users who need advanced offline rendering (Blender Cycles). Introduce `estisketch_3d_rt` strictly as an opt-in, zero-dependency preview renderer for users without Blender installed.*
-
-- **Free-Tier Scope:**
-  - **Foreground / modal execution:** Renders a single active view while the user waits for completion (no non-blocking background render queue).
-  - **Preview-tier output:** Preview-tier resolution (e.g., up to 720p) and standard sample settings.
-  - **Opt-in per render:** Triggered explicitly by the user; never replaces the live OpenGL 3.3 viewport.
-
-#### Milestone v1.2.1 — Shared Scene Acceleration & Geometry Prep (`estisketch_3d_core`)
-
-- [ ] Audit Mesh & Material Buffers (`mesh.rs`, `materials.rs`): Expose clean, read-only slice access to triangle positions, normals, UVs, indices, and full PBR parameters (base color/texture, roughness, metallic, emission, and glass transmission) for ray-tracing consumption.
-- [ ] Implement Shared BVH Acceleration (`rust/crates/estisketch_3d_core/src/bvh.rs`): Build a Surface Area Heuristic (SAH) Bounding Volume Hierarchy over `mesher.rs` structural geometry and loaded `.glb` assets (`assets.rs`).
-- [ ] Upgrade 3D Viewport Picking (`picking.rs`): Route existing 3D viewport ray-cast object selection through the new BVH for near-instant picking on complex multi-story plans.
-- [ ] Unit & Benchmark Tests: Add ray-mesh intersection accuracy and BVH build/traversal benchmarks against `qa_test_plans/`.
-
-#### Milestone v1.2.2 — Core CPU Path Tracer (`estisketch_3d_rt`)
-
-- [ ] Scaffold `rust/crates/estisketch_3d_rt`: Register the new crate in `rust/Cargo.toml` depending on `estisketch_3d_core` and `rayon` for multi-core CPU tile parallelism.
-- [ ] Camera Synchronization: Reuse camera projection and transform math from `estisketch_3d_gl/src/camera.rs` so rendered images match the active 3D viewport framing pixel-for-pixel.
-- [ ] Physical Sun & Sky Lighting: Implement a Hosek-Wilkie or Preetham procedural sky dome linked to EstiSketch's compass/north orientation and configurable sun elevation/azimuth.
-- [ ] Direct Lighting & PBR Shader Evaluation:
-  - [ ] Implement Cook-Torrance microfacet BRDF (Lambertian diffuse + GGX specular) with texture UV sampling.
-  - [ ] Implement shadow rays for directional sunlight and interior emissive light fixtures.
-  - [ ] Add transparent shadow-ray attenuation for architectural glass (`openings.rs` windows/doors and shower enclosures) so sunlight enters interiors cleanly without expensive caustics.
-
-#### Milestone v1.2.3 — Global Illumination & Interior Architectural Realism
-
-- [ ] Multi-Bounce Path Tracing: Support configurable bounce depth (default 3–4 bounces) with cosine-weighted hemisphere and GGX importance sampling for indirect diffuse/specular bounce light.
-- [ ] Window Light Portals / Next Event Estimation (NEE): Extract exterior window/opening bounds from `openings.rs` to guide interior indirect rays toward natural light entry points and reduce indoor variance.
-- [ ] Tone Mapping & Color Pipeline: Add ACES Filmic / AgX tone mapping, exposure control, and linear-to-sRGB gamma encoding so bright exterior views do not clip interior shadows.
-- [ ] Visual Regression Suite: Render reference thumbnails for key `qa_test_plans/` scenes (e.g., `01_tiny_studio_cabin.esk`, `16_two_story_open_to_below_foyer.esk`) to verify lighting and material parity.
-
-#### Milestone v1.2.4 — PyO3 Foreground Tile Rendering & GTK 4 Photo Render UI
-
-- [ ] Foreground Modal Tile Renderer in `estisketch_3d_py`: Render the single active view in 32×32 or 64×64 pixel tiles across `rayon` worker threads with a thread-safe progress/framebuffer handle and cancellation flag while a modal dialog waits for completion (keeps GTK 4 repainting and Cancel responsive without adding a background worker queue).
-- [ ] Build `PhotoRenderDialog` (`src/EstiSketch/View3D/`):
-  - [ ] Add an opt-in "Render Image" action alongside "Open in Blender" in the 3D toolbar (`View3D/editor.py` / `View3D/viewport.py`); never replaces the live OpenGL 3.3 viewport.
-  - [ ] Stream progressive tile updates for the single active view into a modal `Gtk.Picture` / `Gdk.Texture` preview dialog with live sample counter, elapsed time, and Cancel button (user waits for completion).
-  - [ ] Scope output to preview-tier resolution (e.g., up to 720p) and standard sample settings (e.g., Draft 32 spp, Standard 128 spp) with PNG/JPEG export.
-  - [ ] Expose basic exposure control reusing the active scene's sun/sky orientation.
-
-#### Milestone v1.2.5 — Cross-Platform Packaging & Documentation Polish
-
-- [ ] Packaging & CI Verification: Verify core `estisketch_3d_rt` builds cleanly and passes checks in `packaging/build_pyinstaller_appimage.sh`, `packaging/build_deb.py`, `packaging/build_windows_installer.ps1`, and `packaging/qa_packaging.py` (no bundled denoiser libraries required in Free).
-- [ ] Documentation & Release Notes: Document the OpenGL 3.3 default viewport, opt-in native preview rendering, Blender 3D export / Cycles for advanced offline rendering, and Pro production rendering capabilities in `help_content.py` and `README.md`.
-
-
-
-- [ ] Trade-focused YouTube walkthroughs and wiring the published channel/playlist URL into `VIDEO_TUTORIALS_URL` (`src/EstiSketch/version.py`).
+*(No open Stage 4 backlog items — see **Done** below.)*
 
 ## ✨ Stage 5 — v1.3 Asset Ecosystem & Presentation Polish
 
 *Goal: User-extensible 3D asset ecosystem (`A4–A5`), studio drafting/UI polish, and codebase modularization.*
 
-- [ ] 3D Asset Library Phases A4–A5 (`docs/3d_asset_library_plan.md`: 4-step `.glb`/`.obj` Import Wizard with zero Blender dependency + `.esk` asset embedding + `.esk-pack` Pack Manager & initial downloadable release packs).
-- [ ] Dark mode toggle & UI/canvas Themes.
-- [ ] Colors by layer.
-- [ ] Line weights/types control on screen (10-category print line weights already exist in `estisketch-pro`).
-- [ ] 2D rendering styles (sketch, blueprint, presentation; 3D `Textured`/`Clay`/`Sketch`/`X-Ray` styles already complete).
-- [ ] Ceiling texture patterns in 3D (deferred from 2D Phase 4).
-- [ ] Saved named 3D camera views / perspectives (active camera/style state saves in `views.json` + 6 standard presets; add multi-bookmark UI).
-- [ ] Vertical / angled 3D section cuts (slice through building; horizontal dollhouse level slicing & auto-hide roofs already complete).
-- [ ] Photorealistic in-app 3D rendering polish (optional; real-time SSAO + one-click live Blender sync already complete).
-- [ ] OBJ export for 3D models (if still desired alongside existing `.glb` export).
-- [ ] Radial/diameter dimensions.
-- [ ] Text styles (save and reuse formatting).
-- [ ] Live associative dimension updates (live drawing preview & chain segment editing exist; link dimensions to walls).
-- [ ] Moldings (crown, chair rail, selectable casing/baseboard profiles; 2D/3D baseboards & 3D casings already exist).
-- [ ] Backsplash patterns & wall tile layouts (floor tile patterns already complete).
-- [ ] Favorites/palette (quick access to tools & fixtures).
-- [ ] Global command/object search palette (`Ctrl+K`; Layers panel & Fixture browser search already exist).
-- [ ] Inline modeless measurement input (type exact dimensions directly while drawing; `LengthInputDialog` & chain double-click already exist).
-- [ ] Customizable UI.
-- [ ] Parametric objects with general user-defined rules & constraints (doors/windows/stairs/roofs/cabinets are already parametric).
-- [ ] Smart guides (equal-spacing / distribution suggestions; alignment, face-flush, & tangent guides already exist).
-- [ ] Polar object snap tracking.
-- [ ] Clean up and split oversized codebase modules (`Dialogs/properties_dock.py`, `Canvas/events_selection.py`, `Canvas/canvas_draw.py`, and legacy roof solver wrappers).
+- [ ] 3D Asset Library Phases A4–A5 (`docs/3d_asset_library_plan.md`: 4-step `.glb`/`.obj` Import Wizard with zero Blender dependency + `.esk` asset embedding + `.esk-pack` Pack Manager & initial downloadable release packs). *(UI flow: Upgrade `File → Import → 3D Fixture / Model...` to the 4-step wizard; surface `.esk-pack` Pack Manager inside `Fixture Browser`, `☰ → Add-on Manager`, and `Ctrl+K`—no new main toolbar button.)*
+- [ ] Dark mode toggle & UI/canvas Themes. *(UI flow: `Settings → General & Canvas`, `Ctrl+K`, and optional quick toggle in the `☰` App Menu.)*
+- [ ] Colors by layer. *(UI flow: Inline color swatch on each layer row in `LayersPanel` + `Color by Layer` toggle in `LayersPanel` header and `Settings`.)*
+- [ ] Line weights/types control on screen (10-category print line weights already exist in `estisketch-pro`). *(UI flow: Per-object style/weight in `PropertiesDock` + layer defaults in `LayersPanel` + quick `Show Line Weights` toggle in `Settings` / `Ctrl+K`.)*
+- [ ] 2D rendering styles (sketch, blueprint, presentation; 3D `Textured`/`Clay`/`Sketch`/`X-Ray` styles already complete). *(UI flow: Compact 2D View/Style pill or status-bar selector mirroring the 3D `Display` HUD popover + `Ctrl+K`.)*
+- [ ] Ceiling texture patterns in 3D (deferred from 2D Phase 4). *(UI flow: `RoomPropertiesWidget` Ceiling section in `PropertiesDock` + 3D `Paint Brush` HUD panel.)*
+- [ ] Saved named 3D camera views / perspectives (active camera/style state saves in `views.json` + 6 standard presets; add multi-bookmark UI). *(UI flow: Add saved view bookmarks and `+ Save View` inside the existing 3D `Camera` HUD popover + `Ctrl+K`.)*
+- [ ] Vertical / angled 3D section cuts (slice through building; horizontal dollhouse level slicing & auto-hide roofs already complete). *(UI flow: Add alongside `Level Slice` inside the existing 3D `Floors` HUD popover—renamed `Floors & Sections`—with an on-canvas drag handle when active.)*
+- [ ] Photorealistic in-app 3D rendering polish (optional; real-time SSAO + one-click live Blender sync already complete). *(UI flow: Keep inside existing 3D `Display` HUD popover and `PhotoRenderDialog` via 3D `Render` button / `File → Export`.)*
+- [ ] OBJ export for 3D models (if still desired alongside existing `.glb` export). *(UI flow: Place under `File → Export` and the 3D `Export` HUD popover alongside `.glb`.)*
+- [ ] Radial/diameter dimensions. *(UI flow: Add under the existing `Annotation Tools` toolbar flyout + mode switcher in the Contextual Action Bar when dimensioning + `Ctrl+K`.)*
+- [ ] Text styles (save and reuse formatting). *(UI flow: Preset dropdown + `Save Style` in `TextPropertiesWidget` (`PropertiesDock`) and quick-pick in the Contextual Action Bar while `Add Text` is active.)*
+- [ ] Live associative dimension updates (live drawing preview & chain segment editing exist; link dimensions to walls). *(UI flow: Automatic when snapping to walls, with an `Associative` toggle in `DimensionPropertiesWidget` and Contextual Action Bar.)*
+- [ ] Moldings (crown, chair rail, selectable casing/baseboard profiles; 2D/3D baseboards & 3D casings already exist). *(UI flow: Group under `Trim & Moldings` inside `Wall`, `Room`, and `Door/Window` pages in `PropertiesDock` + 3D `Paint Brush` sync.)*
+- [ ] Backsplash patterns & wall tile layouts (floor tile patterns already complete). *(UI flow: Inside `WallPropertiesWidget` (`Materials & Finishes`) in `PropertiesDock` + 3D `Paint Brush` HUD panel.)*
+- [ ] Favorites/palette (quick access to tools & fixtures). *(UI flow: Favorites filter/tab inside `FixtureBrowser` + pinned favorites section at top of `Ctrl+K` Command Palette—avoid adding a second permanent toolbar.)*
+- [ ] Inline modeless measurement input (type exact dimensions directly while drawing; `LengthInputDialog` & chain double-click already exist). *(UI flow: Cursor-adjacent HUD readout + Contextual Action Bar length input while drawing walls/rooms/polylines/beams/railings, replacing modal popups.)*
+- [ ] Customizable UI. *(UI flow: Configure flyout defaults, dock layout, and pinned shortcuts inside `Settings → Workspace / UI` + `Ctrl+K`.)*
+- [ ] Parametric objects with general user-defined rules & constraints (doors/windows/stairs/roofs/cabinets are already parametric). *(UI flow: Surface constraint actions on multi-selection in the Contextual Action Bar and list/edit active constraints in `PropertiesDock`.)*
+- [ ] Smart guides (equal-spacing / distribution suggestions; alignment, face-flush, & tangent guides already exist). *(UI flow: Toggle in `Settings → Snapping`, a compact status-bar Snapping quick popover next to Units, and `Ctrl+K`.)*
+- [ ] Polar object snap tracking. *(UI flow: Toggle and angle increment picker in `Settings → Snapping`, the status-bar Snapping quick popover, and `Ctrl+K`.)*
+- [ ] Clean up and split oversized codebase modules (`Dialogs/properties_dock.py`, `Canvas/events_selection.py`, `Canvas/canvas_draw.py`, and legacy roof solver wrappers). *(UI flow: Align `properties_dock.py` and `events_selection.py` splits around a shared action registry powering Contextual Action Bar, Properties Dock, right-click menu, and `Ctrl+K`.)*
 
 ## ⚡ Stage 6 — v2.0 Free Version Upgrade
 
-- [ ] Dormer drawing capability (popup/shed dormers and standard gable/hip dormers) *(Free)*.
-- [ ] Add option to display or hide object names in the plan.
-- [ ] Add dark mode
+- [ ] Add support for multiple languages. *(UI flow: Language selector at the top of `Settings → General & Canvas`.)*
+- [ ] Dormer drawing capability (popup/shed dormers and standard gable/hip dormers) *(Free)*. *(UI flow: Add under the `Roof Tools` toolbar flyout with dormer style/placement controls in the Contextual Action Bar and geometry/pitch editing in `PropertiesDock`.)*
+- [ ] Add option to display or hide object names in the plan. *(UI flow: Toggle in `Settings → General & Canvas`, 2D View options, and `Ctrl+K`, pairing with the inline Name field in `PropertiesDock`.)*
+- [ ] Add dark mode *(see Stage 5 Dark mode toggle & UI/canvas Themes)*
 
 ## ⚡ Stage 7 — v2.0 Paid / Major Platform Upgrades
 
 *Goal: Foundational performance, code-compliance, and platform upgrades.*
 
-- [ ] Add support for brick and block walls. Should be able to do takeoffs for these 
+- [ ] Add support for brick and block walls. Should be able to do takeoffs for these *(UI flow: Wall construction/material type in `WallPropertiesWidget` and `Wall Assemblies`; Pro masonry takeoff specs live in unified `Project Build Specs & Materials`.)*
 - [ ] Benchmark critical paths and selectively migrate hot 2D geometry, snapping, and file I/O paths to Rust.
-- [ ] Expanded IRC/IBC code compliance checking (11 architectural layout checks already complete in `geometry/design_checks.py`).
-- [ ] Artificial interior 3D lighting (sun position, north azimuth, PCF shadows, and SSAO already complete).
-- [ ] Advanced roof join tools.
-- [ ] Built-in Excel (`.xlsx`) workbook preview & light editor in `estisketch-pro` (multi-tab worksheet preview with live formulas, column/sheet visibility toggles, and inline cell adjustments prior to export).
+- [ ] Expanded IRC/IBC code compliance checking (11 architectural layout checks already complete in `geometry/design_checks.py`). *(UI flow: Keep under `Tools → Check Architectural Layout...` + `Ctrl+K`; clicking an issue selects the canvas object to expose its `PropertiesDock` and Contextual Action Bar fixes.)*
+- [ ] Advanced roof join tools. *(UI flow: Surface inside the `Design Roof` Contextual Action Bar and `RoofPropertiesWidget` Actions row—no new top-level roof toolbar icons or right-click-only tools.)*
+- [ ] Built-in Excel (`.xlsx`) workbook preview & light editor in `estisketch-pro` (multi-tab worksheet preview with live formulas, column/sheet visibility toggles, and inline cell adjustments prior to export). *(UI flow: Open as an interactive preview/edit step from `Takeoff` / `Cost Estimate` Excel export actions + `Ctrl+K`.)*
 - [ ] Native macOS Apple Developer signing & notarization (native `.pkg` packaging & CI builds complete; signing/notarization contingent on Apple Developer enrollment).
 
 ## ⚪ Deferred / Out-of-Scope (Beyond v1.x 1–4 Unit Residential Guardrail)
@@ -134,6 +85,40 @@
 
 ## Done ✅ (latest first)
 
+- [x] **Completed Stage 4 — `estisketch_3d_rt` Packaging QA & v1.2 Documentation Refresh (2026-12-24)**:
+  - Hardened `packaging/qa_packaging.py` (`check_packaging_manifests`, `FORBIDDEN_BUNDLED_LIB_PREFIXES` adding `libOpenImageDenoise`, `_native_3d_rt_smoke_code`, `check_native_3d_rt_runtime`, `run_preflight` `native_3d_rt_smoke`, and isolated smoke checks inside `.deb`/Flatpak/Windows/macOS verifiers) to enforce that `estisketch_3d_rt` builds and runs cleanly with zero external C++ denoiser libraries; updated argparse description and added tests in `tests/test_packaging_qa.py`.
+  - Updated `src/EstiSketch/help_content.py` (all 8 topics, 4 structural `TOOL_GUIDES` + `KEYBOARD_SHORTCUTS`, unified flyout tutorial wording, and search/rendering-tier documentation covering OpenGL 3.3, opt-in `estisketch_3d_rt` preview ray tracing, Blender Cycles export/live sync, Pro Render Studio, Contextual Action Bar, `Ctrl+K` Command Palette, reorganized header menus, 147 fixtures, 29 PBR materials, multi-family units, Wall Cleanup, and local MCP), `README.md` (YouTube badge/links, refreshed v1.2.0 feature sections, 4 rendering tiers, Snap install command), `RELEASE_NOTES.md`, and `tests/test_help_and_samples.py`.
+
+- [x] **Wired YouTube Tutorial Playlist & Channel into App & Website (2026-12-24)**:
+  - Set `VIDEO_TUTORIALS_URL` to `https://www.youtube.com/playlist?list=PLElp3jjt_wdc` (*EstiSketch Core Tutorial Series*) and added `YOUTUBE_CHANNEL_URL = "https://www.youtube.com/@estisketch"` in `src/EstiSketch/version.py`.
+  - Registered `app.video_tutorials` in `src/EstiSketch/main.py` (switching `on_video_tutorials_clicked` to shared `open_external_url` with in-app Starter Tutorials fallback), added `Video Tutorials` to the Help menu (`src/EstiSketch/file_menu.py`) and Command Palette (`help.video_tutorials` in `src/EstiSketch/ui/command_registry.py`), added a dynamic tooltip on the Welcome Panel button (`src/EstiSketch/Dialogs/welcome_panel.py`), and added YouTube playlist & channel buttons inside `Help Center → Starter Tutorials` (`src/EstiSketch/Dialogs/help_dialog.py`).
+  - Added the interactive 5-episode **Video Walkthroughs** showcase (`#tutorials`) with `youtube-nocookie.com` embed and episode switcher, navigation/mobile menu links, `rel="me"` channel links, and footer links across `site/index.html`, `site/pro/index.html`, `site/styles.css`, and `site/script.js`.
+  - Added regression tests in `tests/test_welcome_panel.py` and `tests/test_command_palette.py`.
+
+- [x] **Bumped EstiSketch Release Version to `1.2.0` (2026-12-23)**:
+  - Synchronized `1.2.0` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py` (including updated 29 built-in PBR material counts and v1.2.0 feature highlights on `site/index.html`).
+
+- [x] **Contextual Header Menu Routing & Toolbar Flyout Clarity (2026-12-21)**:
+  - Extended `VALID_MENU_SECTIONS` (`src/EstiSketch/plugins/api.py`, re-exported in `src/EstiSketch/plugins/__init__.py`) and `src/EstiSketch/file_menu.py` with `file_import` (`File -> Import` submenu), `estimating` (`Tools -> Estimating` section), and `pro` (`Tools -> EstiSketch Pro` section) alongside `file_new`, `export`, `tools`, and `plugins` (plus alias normalization for `file`/`import`/`file_export`), keeping optional sections hidden in Free builds; aligned fallback plugin command categories in `src/EstiSketch/ui/command_registry.py`.
+  - Added lightweight `.toolbar-flyout-header` group headers and separators inside all 5 toolbar flyout popovers (`src/EstiSketch/toolbar.py`), updated `▾` dropdown tooltips with group contents, and appended `Click ▾ for more: ...` sibling-tool hints to every featured flyout button tooltip (`Beam`, `Railing`, `Cabinet Run`, `Kitchen & Bath Layout`, `Draw Roof Line`, `Dimension Chain`, `Leader Callout`, `Circle`, `Arc`).
+  - Added menu routing and flyout clarity regression tests in `tests/test_plugin_host.py`.
+
+- [x] **Streamlined `PropertiesDock`, Inline Object Identity & Quick Actions, Smart Building Units Visibility & Project Overview Card Slot (2026-12-21)**:
+  - Added `ProjectOverviewCardSpec`, `register_overview_card()`, and `sorted_overview_cards()` on `PluginContext` (`src/EstiSketch/plugins/api.py`, re-exported in `src/EstiSketch/plugins/__init__.py`) and wired startup + `reload_plugins()` synchronization in `src/EstiSketch/main.py`.
+  - Created modular chrome widgets in `src/EstiSketch/Dialogs/properties_chrome.py`: `ObjectIdentityBar` (inline Name, Layer, and Notes/Comment editor supporting single, multi-selection mixed states, groups, and lock/undo hygiene), `ObjectQuickActionsBar` (compact wrapping contextual action row powered by `resolve_context_actions`), and `ProjectOverviewCardsBox` (fault-isolated empty-state plugin overview cards with 1-click actions).
+  - Refactored `PropertiesDock` (`src/EstiSketch/Dialogs/properties_dock.py`) to remove the permanent 40px vertical strip of 18 mostly-disabled icon tabs in favor of a slim toggle rail, clean dynamic selection header, and compact horizontal pill switcher shown only on mixed-type selections; hid `Building Units...` and `Building unit:` unless multi-family units are active in the project; and expanded regression coverage in `tests/test_properties_dock_tabs.py`.
+
+- [x] **Global Command Palette (`Ctrl+K`) & Plugin Command Hook (2026-12-21)**:
+  - Added `CommandSpec`, `CommandProviderSpec`, `register_command()`, `register_command_provider()`, and `sorted_command_providers()` to `src/EstiSketch/plugins/api.py` (re-exported in `src/EstiSketch/plugins/__init__.py`).
+  - Built headless command catalog & multi-token fuzzy search engine in `src/EstiSketch/ui/command_registry.py` (`build_command_catalog`, `filter_commands`, `format_shortcut_spec`, `CommandMatch`) indexing active contextual selection/tool actions (reusing `resolve_context_actions`), all 24 2D tools, 3D viewport modes/camera presets/render styles/toggles, edit actions, File/Import/Export/Tools/Help dialogs, unit switchers, built-in & plugin Settings pages, explicit/dynamic plugin commands (with fault isolation), and fallback plugin menu items with matched inline shortcuts.
+  - Built zero-chrome GTK4 `CommandPaletteDialog` (`src/EstiSketch/ui/command_palette.py`) with inline shortcut keycaps, live fuzzy filtering, full keyboard navigation (`↑`/`↓`/`PgUp`/`PgDn`/`Enter`/`Esc`/`Ctrl+K`), and recent-command tracking.
+  - Added public 3D viewport command helpers (`View3D/viewport.py`), Settings `initial_page_id` deep-linking (`Dialogs/settings_ui.py`), `app.command_palette` + `Ctrl+K` + `set_measurement_units()` wiring (`main.py`), `Tools -> Command Palette...` (`file_menu.py`), Help Center shortcut documentation (`help_content.py`), and headless + GTK4 regression tests in `tests/test_command_palette.py`.
+
+- [x] **Contextual Action Bar (2D Canvas) & Shared Headless Action Resolver (2026-12-21)**:
+  - Added headless action resolver `src/EstiSketch/ui/context_actions.py` (`ContextActionSpec`, `ContextBarState`, `resolve_context_actions`) covering blueprint tools, `design_roof`, active wall drawing (`Exact Length...`, `Curved Wall`, `Finish`), and selection actions (walls, rooms, columns/symmetry, beams, railings, fixtures, doors, dimensions, roofs, stairs, non-ceiling floor openings, and groups) while keeping right-click menus intact.
+  - Added floating top-of-canvas GTK4 pill widget `src/EstiSketch/ui/context_action_bar.py` (`ContextActionBar`) clearing the 20px top ruler and auto-hiding when idle, wrapped `self.canvas` in `self.canvas_overlay` across 2D/Split/3D view modes in `src/EstiSketch/main.py`, and added `_activate_tool_mode` to keep toolbar toggle buttons synced.
+  - Added `tool-state-changed` signal (`CanvasArea`, `set_tool_mode`, `events_roof.py`, `events_wall.py`), `finish_wall_chain()` helper (shared with `Esc` in `main.py`), and popover-optional edit methods (`events_edit.py`, `events_selection.py`) with undo/signal hygiene, plus regression coverage in `tests/test_context_action_bar.py`.
+
 - [x] **AppImage `xkbcommon` Crash Fix (`XKB_CONFIG_ROOT` + Bundled `xkeyboard-config`) (2026-12-18)**:
   - `packaging/build_pyinstaller_appimage.sh` now bundles a symlink-dereferenced `xkeyboard-config` fallback into `$APPDIR/usr/share/X11/xkb/` (preferring `$CONDA_PREFIX/share/xkeyboard-config-2`, then `$CONDA_PREFIX/share/X11/xkb`, `/usr/share/xkeyboard-config-2`, and `/usr/share/X11/xkb`, failing if `rules/evdev` cannot be found).
   - `packaging/build_pyinstaller_appimage.sh` (generated `AppRun`), `packaging/AppRun`, and `packaging/AppRun.fat` now export `XKB_CONFIG_ROOT` when unset, preferring host `/usr/share/X11/xkb/rules/evdev`, then `/usr/share/xkeyboard-config-2/rules/evdev`, then `$HERE/usr/share/X11/xkb/rules/evdev`, while preserving any user-supplied value.
@@ -145,6 +130,31 @@
 - [x] **Bundled `openpyxl` Across Host Installer Manifests, CI, and Packaging QA (2026-12-18)**:
   - Added `openpyxl` to Windows/macOS Conda/Constructor/Pixi manifests (`construct.yaml`, `conda-recipe/meta.yaml` under `requirements.run` and `test.imports`, `pixi.toml`), Linux PyInstaller AppImage (`packaging/estisketch.spec` collecting `openpyxl` and `et_xmlfile`), Debian recommends (`packaging/build_deb.py`), Flatpak wheel vendoring and manifest (`packaging/build_flatpak.py`, `packaging/flatpak/io.github.andyswings.EstiSketch.yml`), Snap (`snap/snapcraft.yaml`), and GitHub Actions release builds (`.github/workflows/release.yml`) so `estisketch_pro` Excel (`.xlsx`) export works out of the box.
   - Updated `packaging/qa_packaging.py` manifest checks, Flatpak OSTree verification, and smoke test imports, plus `tests/test_packaging_qa.py` fixtures and coverage (`test_openpyxl_bundled_across_packaging_manifests`).
+
+- [x] **Implemented Interior Artificial 3D Lighting & Walk-Mode Ceiling Fixes (2026-12-18)**:
+  - Preserved non-overlapped flat/dropped ceiling regions alongside partial roof clips in `scene_ir/solvers.py` (`solve_room_ceiling_facets_3d`, `_subtract_convex_from_convex_list`), tucked upper-story `Floor` soffits (`FloorSoffit` in `mesher.rs`/`mesh.rs`) with `ceiling_material()` instead of upper-floor textures, and kept ceilings visible in `CameraMode::Walkthrough` even when a Dollhouse floor filter is active (`estisketch_3d_gl/src/lib.rs`).
+  - Added GPU point-light extraction (`extract_point_lights`, up to `32` visible lights sorted by distance) and Cook-Torrance interior lighting + self-emissive diffuser glow in `estisketch_3d_gl/src/shaders.rs` and `lib.rs`, raised `light_diffuser_material()` linear emission to `[18.0, 16.0, 12.5]` (`materials.rs`), and added emissive fallback for `"LightDiffuser"` glTF/GLB slots (`assets.rs`).
+
+- [x] **Implemented Native Ray Tracing Milestone v1.2.4 — PyO3 Foreground Tile Rendering & GTK 4 Photo Render UI (2026-12-17)**:
+  - Added progressive foreground `RenderJob` and `RenderProgress` (`rust/crates/estisketch_3d_rt/src/job.rs`) rendering `32×32` tiles across `rayon` worker threads in `[1, 1, 2, 4, 8, ...]` passes with per-pixel sample normalization, cooperative cancellation, and instantaneous re-exposure / tone-map updates.
+  - Exposed `PyRenderJob` (`poll_json`, `copy_tonemapped_rgba`, `cancel`, GIL-free `wait_json`) and `NativeSceneSession.start_photo_render` (`rust/crates/estisketch_3d_py/src/lib.rs`, `src/EstiSketch/native_3d.py`).
+  - Built modal GTK 4 `PhotoRenderDialog` (`src/EstiSketch/View3D/photo_render_dialog.py`) streaming progressive `Gdk.MemoryTexture` updates into `Gtk.Picture` (preview-tier resolutions up to `1280×720`, `Draft 32 spp` / `Standard 128 spp`, `ACES Filmic` / `AgX` / `Reinhard`, `-3.0..+3.0 EV` exposure slider, Cancel button, and PNG/JPEG save via `image_export.write_image_from_rgba`), wired into the 3D HUD bar/Export panel (`View3D/viewport.py`), `File -> Export -> Render Image (Ray Trace)...` (`file_menu.py`, `main.py`), and verified in `tests/test_photo_render.py`.
+
+- [x] **Implemented Native Ray Tracing Milestone v1.2.3 — Global Illumination & Interior Architectural Realism (2026-12-17)**:
+  - Extracted exterior window and glazed/open exterior door `LightPortal` quads in `rust/crates/estisketch_3d_core/src/openings.rs`, `mesh.rs`, and `mesher.rs`, paired with `PortalSet` area-weighted sampling and solid-angle MIS PDFs (`rust/crates/estisketch_3d_rt/src/portals.rs`).
+  - Added cosine-hemisphere + GGX BSDF importance sampling (`sample_cook_torrance`, `pdf_cook_torrance` in `bsdf.rs`), multi-bounce GI path tracing (`trace_path` with Russian roulette, Fresnel glass reflection/transmission, and power-heuristic portal MIS in `integrator.rs`), and ACES Filmic, AgX, and Reinhard tone mapping + exposure control (`tonemap.rs`).
+  - Added thin `NativeSceneSession.render_raytrace_rgba` binding (`estisketch_3d_py/src/lib.rs`, `src/EstiSketch/native_3d.py`) and headless visual regression suite (`tests/test_rt_render.py`) rendering `01_tiny_studio_cabin.esk`, `16_two_story_open_to_below_foyer.esk`, and `house1_gable_2bed_1_5bath_1200sqft.xml` plus interior GI, determinism, tone-mapper, and exposure checks.
+
+- [x] **Implemented Native Ray Tracing Milestone v1.2.2 — Core CPU Path Tracer (`estisketch_3d_rt`) (2026-12-17)**:
+  - Shared `Camera3D`, `CameraMode`, `CameraPreset`, `sun_direction_from_time`, and `sun_direction_from_compass` in `rust/crates/estisketch_3d_core/src/camera.rs` (re-exported by `estisketch_3d_gl/src/camera.rs` so GL and RT framing match pixel-for-pixel).
+  - Scaffolded pure-Rust `rust/crates/estisketch_3d_rt` (`rayon` tile parallelism) with deterministic per-pixel/sample PRNG (`rng.rs`), `RtCamera` (`camera.rs`), Preetham physical sun & sky dome (`sky.rs`), bilinear sRGB-to-linear `CpuTexture` / `TextureLibrary` (`textures.rs`), Cook-Torrance GGX + Lambertian BRDF and two-face architectural glass shadow attenuation (`bsdf.rs`), power-weighted emissive triangle NEE (`lights.rs`), and cancellable tiled `render_image` / `render_image_cancellable` (`integrator.rs`), verified with 11 unit tests.
+
+- [x] **Implemented Native Ray Tracing Milestone v1.2.1 — Shared Scene Acceleration & Geometry Prep (`estisketch_3d_core`) (2026-12-17)**:
+  - Audited and extended `MaterialDef`, `MaterialKey`, `MeshPart`, `BuiltSceneMesh`, and `LoadedGlbPrimitive` (`rust/crates/estisketch_3d_core/src/mesh.rs`, `materials.rs`, `assets.rs`, `scene_ir.rs`) with `emission`, `transmission`, `ior`, `PbrMaterialParams`, architectural glass/emissive diffuser presets, glTF PBR extension parsing, and zero-copy read-only vertex/triangle/index slice accessors.
+  - Built shared binned-SAH BVH acceleration (`rust/crates/estisketch_3d_core/src/bvh.rs`) featuring 32-byte `BvhNode`, `LinearBvh`, `MeshBvh` BLAS (structural & `.glb` assets), `SceneBvh` two-level TLAS/BLAS with filtered closest-hit, occlusion, and `any_hit_filtered` glass traversal, `InstanceTlas`, and `benchmark_scene_bvh`.
+  - Upgraded `ScenePicker` (`rust/crates/estisketch_3d_core/src/picking.rs`) to trace rays through `SceneBvh` while preserving `PickHit` and `PickFilter` semantics, added `native_3d.benchmark_scene_bvh` (`estisketch_3d_py/src/lib.rs`, `src/EstiSketch/native_3d.py`), and verified parity & benchmarks in Rust unit tests and `tests/test_bvh.py`.
+
+- **2026-12-17**: Added local-only MCP (Model Context Protocol, JSON-RPC 2.0) endpoint (`EstiSketch.mcp`) with zero external dependencies, supporting both headless `stdio` / `stdio`-to-HTTP CLI (`python -m EstiSketch.mcp` / `estisketch --mcp`), an opt-in local Streamable HTTP server (`127.0.0.1`, Origin check, optional Bearer token, GTK main-thread marshaling), a Local MCP Server dialog under Tools and Integrations settings, and tools/resources for querying, rough framing, rooms, openings, cabinetry/fixtures, roofs, layout validation, wall cleanup, building units, and undo/redo (`tests/test_mcp.py`).
 
 - [x] **Bumped EstiSketch Release Version to `1.1.1` (2026-12-17)**:
   - Synchronized `1.1.1` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, `packaging/flatpak/io.github.andyswings.EstiSketch.metainfo.xml`, `RELEASE_NOTES.md`, `README.md`, `site/index.html`, `tests/test_basic.py`, and `tests/test_stage1_polish.py` for the metric/imperial unit consistency bug-fix release.

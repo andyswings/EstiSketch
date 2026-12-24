@@ -1,12 +1,18 @@
+use std::collections::HashMap;
 use std::path::Path;
 
 use estisketch_3d_core::{
     build_scene_mesh_with_assets, convert_3d_asset_to_glb, convert_3d_asset_to_glb_with_options,
     inspect_3d_asset_file, inspect_3d_asset_with_options as inspect_3d_asset_with_options_core,
-    write_glb_file, AssetImportOptions, AssetLibrary, BuiltSceneMesh, SceneDeltaIR, SceneIR,
-    ScenePicker, SceneState, SCENE_IR_SCHEMA_VERSION,
+    write_glb_file, write_glb_file_with_textures, AssetImportOptions, AssetLibrary, BuiltSceneMesh,
+    Camera3D, CameraState, EncodedImage, PickFilter, SceneDeltaIR, SceneIR, ScenePicker,
+    SceneState, SCENE_IR_SCHEMA_VERSION,
 };
 use estisketch_3d_gl::{CameraMode, CameraPreset, GlRenderer, RenderStyle};
+use estisketch_3d_rt::{
+    default_gentle_thread_count, detected_cpu_threads, render_image as rt_render_image,
+    RenderConfig, RenderJob, RtScene, SkyConfig, SunConfig, TextureLibrary, ToneMapper,
+};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
@@ -17,6 +23,12 @@ fn to_py_value_error(err: impl std::fmt::Display) -> PyErr {
 
 fn to_py_runtime_error(err: impl std::fmt::Display) -> PyErr {
     PyRuntimeError::new_err(err.to_string())
+}
+
+#[pyfunction]
+fn rt_thread_info() -> (usize, usize) {
+    let avail = detected_cpu_threads();
+    (default_gentle_thread_count(avail), avail)
 }
 
 #[pyfunction]
@@ -55,6 +67,28 @@ fn export_scene_glb(scene_json: &str, output_path: &str) -> PyResult<usize> {
     state.load_scene(scene).map_err(to_py_value_error)?;
     let built = build_scene_mesh_with_assets(&state, None);
     write_glb_file(Path::new(output_path), &built, &state.sun).map_err(to_py_runtime_error)
+}
+
+#[pyfunction]
+#[pyo3(signature = (scene_json, asset_root = None, ray_count = 4096, verify_rays = 64))]
+fn benchmark_scene_bvh(
+    scene_json: &str,
+    asset_root: Option<&str>,
+    ray_count: usize,
+    verify_rays: usize,
+) -> PyResult<String> {
+    let scene: SceneIR = serde_json::from_str(scene_json).map_err(to_py_value_error)?;
+    let mut state = SceneState::new();
+    state.load_scene(scene).map_err(to_py_value_error)?;
+    let mut assets = match asset_root {
+        Some(root) if !root.trim().is_empty() => {
+            Some(AssetLibrary::load_from_dir(Path::new(root)).map_err(to_py_runtime_error)?)
+        }
+        _ => None,
+    };
+    let built = build_scene_mesh_with_assets(&state, assets.as_mut());
+    let report = estisketch_3d_core::benchmark_scene_bvh(&built, ray_count, verify_rays);
+    serde_json::to_string(&report).map_err(to_py_runtime_error)
 }
 
 #[pyfunction]
@@ -107,6 +141,7 @@ pub struct NativeSceneSession {
     state: SceneState,
     renderer: GlRenderer,
     assets: Option<AssetLibrary>,
+    encoded_textures: HashMap<String, EncodedImage>,
     cached_mesh: Option<BuiltSceneMesh>,
     cached_picker: Option<ScenePicker>,
     has_loaded_once: bool,
@@ -144,6 +179,192 @@ impl NativeSceneSession {
         self.cached_mesh = Some(built);
         self.cached_picker = None;
     }
+
+    fn resolve_render_camera(&self, camera_state_json: Option<&str>) -> PyResult<Camera3D> {
+        match camera_state_json {
+            Some(raw) if !raw.trim().is_empty() => {
+                let state: CameraState = serde_json::from_str(raw).map_err(to_py_value_error)?;
+                Camera3D::from_state(&state).map_err(to_py_value_error)
+            }
+            _ => Ok(self.renderer.camera.clone()),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_rt_parts_and_config(
+        &mut self,
+        width: u32,
+        height: u32,
+        samples: u32,
+        max_bounces: u32,
+        tile_size: u32,
+        exposure_ev: f32,
+        tone_mapper: &str,
+        seed: u64,
+        max_threads: Option<usize>,
+        sun_time_of_day: Option<f32>,
+        sun_azimuth_deg: Option<f64>,
+        sun_elevation_deg: Option<f64>,
+        sky_turbidity: Option<f32>,
+    ) -> PyResult<(BuiltSceneMesh, TextureLibrary, PickFilter, RenderConfig)> {
+        let parsed_mapper = ToneMapper::parse(tone_mapper).map_err(to_py_value_error)?;
+        let north_angle_deg = self.state.sun.north_angle_deg;
+        let sun_cfg = match (sun_azimuth_deg, sun_elevation_deg) {
+            (Some(az), Some(el)) => {
+                if !az.is_finite() || !el.is_finite() {
+                    return Err(PyValueError::new_err(
+                        "sun_azimuth_deg and sun_elevation_deg must be finite",
+                    ));
+                }
+                SunConfig::Angles {
+                    north_angle_deg,
+                    azimuth_deg: az.rem_euclid(360.0),
+                    elevation_deg: el.clamp(-89.9, 89.9),
+                }
+            }
+            (Some(_), None) | (None, Some(_)) => {
+                return Err(PyValueError::new_err(
+                    "Both sun_azimuth_deg and sun_elevation_deg must be provided together",
+                ));
+            }
+            (None, None) => {
+                if let Some(hour) = sun_time_of_day {
+                    if !hour.is_finite() {
+                        return Err(PyValueError::new_err("sun_time_of_day must be finite"));
+                    }
+                    SunConfig::TimeOfDay {
+                        north_angle_deg,
+                        hour: hour.clamp(6.0, 20.0),
+                    }
+                } else if let Some((az, el)) = self.renderer.sun_angles_override {
+                    SunConfig::Angles {
+                        north_angle_deg,
+                        azimuth_deg: az,
+                        elevation_deg: el,
+                    }
+                } else {
+                    SunConfig::TimeOfDay {
+                        north_angle_deg,
+                        hour: self.renderer.time_of_day_hour,
+                    }
+                }
+            }
+        };
+        let turbidity = match sky_turbidity {
+            Some(t) => {
+                if !t.is_finite() {
+                    return Err(PyValueError::new_err("sky_turbidity must be finite"));
+                }
+                t.clamp(1.7, 10.0)
+            }
+            None => self.renderer.sky_turbidity.clamp(1.7, 10.0),
+        };
+        let built = self.ensure_mesh(!self.has_loaded_once).clone();
+        let mut textures = TextureLibrary::new();
+        for (tex_id, (tw, th, rgba)) in self.renderer.registered_textures() {
+            textures
+                .insert_rgba8(tex_id.clone(), *tw, *th, rgba.clone())
+                .map_err(to_py_runtime_error)?;
+        }
+        let filter = self.renderer.active_pick_filter();
+        let sky_cfg = SkyConfig {
+            sun: sun_cfg,
+            turbidity,
+            ground_albedo: if self.renderer.ground_plane_enabled {
+                [0.09, 0.15, 0.05]
+            } else {
+                SkyConfig::default().ground_albedo
+            },
+            ..SkyConfig::default()
+        };
+        let config = RenderConfig {
+            width,
+            height,
+            samples,
+            max_bounces,
+            tile_size,
+            tone_mapper: parsed_mapper,
+            exposure_ev,
+            ground_plane: self.renderer.ground_plane_enabled,
+            max_threads,
+            seed,
+            sky: sky_cfg,
+            ..RenderConfig::default()
+        };
+        Ok((built, textures, filter, config))
+    }
+}
+
+#[pyclass]
+pub struct PyRenderJob {
+    inner: RenderJob,
+}
+
+#[pymethods]
+impl PyRenderJob {
+    fn width(&self) -> u32 {
+        self.inner.width()
+    }
+
+    fn height(&self) -> u32 {
+        self.inner.height()
+    }
+
+    fn effective_threads(&self) -> usize {
+        self.inner.effective_threads()
+    }
+
+    fn poll_json(&self, py: Python<'_>) -> PyResult<String> {
+        let progress = py.detach(|| self.inner.poll());
+        serde_json::to_string(&progress).map_err(to_py_runtime_error)
+    }
+
+    #[pyo3(signature = (exposure_ev = None, tone_mapper = None))]
+    fn copy_tonemapped_rgba<'py>(
+        &self,
+        py: Python<'py>,
+        exposure_ev: Option<f32>,
+        tone_mapper: Option<&str>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let ev = exposure_ev.unwrap_or_else(|| self.inner.default_exposure_ev());
+        let mapper = match tone_mapper {
+            Some(raw) => ToneMapper::parse(raw).map_err(to_py_value_error)?,
+            None => self.inner.default_tone_mapper(),
+        };
+        let rgba = py.detach(|| self.inner.copy_tonemapped_rgba(ev, mapper));
+        Ok(PyBytes::new(py, &rgba))
+    }
+
+    #[pyo3(signature = (clear_dirty = true))]
+    fn copy_hdr_and_aov_f32_bytes<'py>(
+        &self,
+        py: Python<'py>,
+        clear_dirty: bool,
+    ) -> (
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+        Bound<'py, PyBytes>,
+    ) {
+        let (hdr, alb, nrm) = py.detach(|| self.inner.copy_hdr_and_aov_f32_bytes(clear_dirty));
+        (
+            PyBytes::new(py, &hdr),
+            PyBytes::new(py, &alb),
+            PyBytes::new(py, &nrm),
+        )
+    }
+
+    fn cancel(&self) {
+        self.inner.cancel();
+    }
+
+    fn wait_json(&mut self, py: Python<'_>) -> PyResult<String> {
+        if let Some(handle) = self.inner.take_worker() {
+            py.detach(move || {
+                let _ = handle.join();
+            });
+        }
+        serde_json::to_string(&self.inner.poll()).map_err(to_py_runtime_error)
+    }
 }
 
 #[pymethods]
@@ -154,6 +375,7 @@ impl NativeSceneSession {
             state: SceneState::new(),
             renderer: GlRenderer::default(),
             assets: None,
+            encoded_textures: HashMap::new(),
             cached_mesh: None,
             cached_picker: None,
             has_loaded_once: false,
@@ -197,6 +419,35 @@ impl NativeSceneSession {
         self.renderer
             .register_texture_rgba(tex_id.to_string(), width, height, rgba.to_vec())
             .map_err(to_py_value_error)
+    }
+
+    fn register_encoded_texture(
+        &mut self,
+        tex_id: &str,
+        mime_type: &str,
+        data: &[u8],
+    ) -> PyResult<()> {
+        if tex_id.trim().is_empty() {
+            return Err(PyValueError::new_err("Texture id cannot be empty"));
+        }
+        if data.is_empty() {
+            return Err(PyValueError::new_err(
+                "Encoded texture data cannot be empty",
+            ));
+        }
+        if !matches!(mime_type, "image/png" | "image/jpeg") {
+            return Err(PyValueError::new_err(format!(
+                "Unsupported glTF image MIME type '{mime_type}'"
+            )));
+        }
+        self.encoded_textures.insert(
+            tex_id.to_string(),
+            EncodedImage {
+                mime_type: mime_type.to_string(),
+                bytes: data.to_vec(),
+            },
+        );
+        Ok(())
     }
 
     fn load_scene(&mut self, scene_json: &str) -> PyResult<String> {
@@ -248,7 +499,9 @@ impl NativeSceneSession {
     fn export_glb(&mut self, output_path: &str) -> PyResult<usize> {
         let sun = self.state.sun.clone();
         let built = self.ensure_mesh(false).clone();
-        write_glb_file(Path::new(output_path), &built, &sun).map_err(to_py_runtime_error)
+        let enc = (!self.encoded_textures.is_empty()).then_some(&self.encoded_textures);
+        write_glb_file_with_textures(Path::new(output_path), &built, &sun, enc)
+            .map_err(to_py_runtime_error)
     }
 
     fn init_gl(&mut self) -> PyResult<()> {
@@ -308,6 +561,16 @@ impl NativeSceneSession {
         self.renderer.fit_scene();
     }
 
+    fn get_camera_state_json(&self) -> PyResult<String> {
+        serde_json::to_string(&self.renderer.camera.to_state()).map_err(to_py_runtime_error)
+    }
+
+    fn set_camera_state_json(&mut self, state_json: &str) -> PyResult<()> {
+        let state: CameraState = serde_json::from_str(state_json).map_err(to_py_value_error)?;
+        self.renderer.camera = Camera3D::from_state(&state).map_err(to_py_value_error)?;
+        Ok(())
+    }
+
     fn jump_to_room(&mut self, x_m: f32, y_m: f32, floor_z_m: f32) {
         self.renderer.camera.jump_to_point(x_m, y_m, floor_z_m);
     }
@@ -318,8 +581,52 @@ impl NativeSceneSession {
         Ok(())
     }
 
+    fn set_ghost_shell(&mut self, enabled: bool) {
+        self.renderer.ghost_shell = enabled;
+    }
+
     fn set_time_of_day(&mut self, hour: f32) {
+        self.renderer.sun_angles_override = None;
         self.renderer.time_of_day_hour = hour.clamp(6.0, 20.0);
+    }
+
+    #[pyo3(signature = (azimuth_deg = None, elevation_deg = None))]
+    fn set_sun_angles(
+        &mut self,
+        azimuth_deg: Option<f64>,
+        elevation_deg: Option<f64>,
+    ) -> PyResult<()> {
+        match (azimuth_deg, elevation_deg) {
+            (Some(az), Some(el)) => {
+                if !az.is_finite() || !el.is_finite() {
+                    return Err(PyValueError::new_err(
+                        "azimuth_deg and elevation_deg must be finite",
+                    ));
+                }
+                self.renderer.sun_angles_override =
+                    Some((az.rem_euclid(360.0), el.clamp(-89.9, 89.9)));
+                Ok(())
+            }
+            (None, None) => {
+                self.renderer.sun_angles_override = None;
+                Ok(())
+            }
+            _ => Err(PyValueError::new_err(
+                "Both azimuth_deg and elevation_deg must be provided together",
+            )),
+        }
+    }
+
+    fn set_sky_turbidity(&mut self, turbidity: f32) -> PyResult<()> {
+        if !turbidity.is_finite() {
+            return Err(PyValueError::new_err("turbidity must be finite"));
+        }
+        self.renderer.sky_turbidity = turbidity.clamp(1.7, 10.0);
+        Ok(())
+    }
+
+    fn active_sun_direction(&self) -> [f32; 3] {
+        self.renderer.active_sun_direction().to_array()
     }
 
     fn set_dollhouse_level(&mut self, level_id: Option<String>) {
@@ -338,6 +645,14 @@ impl NativeSceneSession {
         self.renderer.ssao_enabled
     }
 
+    fn set_ground_plane_enabled(&mut self, enabled: bool) {
+        self.renderer.ground_plane_enabled = enabled;
+    }
+
+    fn ground_plane_enabled(&self) -> bool {
+        self.renderer.ground_plane_enabled
+    }
+
     fn render_offscreen_rgba<'py>(
         &mut self,
         py: Python<'py>,
@@ -350,6 +665,106 @@ impl NativeSceneSession {
             .render_offscreen_rgba(width, height)
             .map_err(to_py_runtime_error)?;
         Ok(PyBytes::new(py, &img.rgba))
+    }
+
+    #[pyo3(signature = (width, height, shadows = true))]
+    fn render_software_rgba<'py>(
+        &mut self,
+        py: Python<'py>,
+        width: u32,
+        height: u32,
+        shadows: bool,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        self.ensure_mesh(!self.has_loaded_once);
+        let img = self
+            .renderer
+            .render_software_rgba(width, height, shadows)
+            .map_err(to_py_runtime_error)?;
+        Ok(PyBytes::new(py, &img.rgba))
+    }
+
+    #[pyo3(signature = (width, height, samples = 8, max_bounces = 4, exposure_ev = 0.0, tone_mapper = "aces", seed = 0, max_threads = None, sun_time_of_day = None, sun_azimuth_deg = None, sun_elevation_deg = None, sky_turbidity = None, camera_state_json = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn render_raytrace_rgba<'py>(
+        &mut self,
+        py: Python<'py>,
+        width: u32,
+        height: u32,
+        samples: u32,
+        max_bounces: u32,
+        exposure_ev: f32,
+        tone_mapper: &str,
+        seed: u64,
+        max_threads: Option<usize>,
+        sun_time_of_day: Option<f32>,
+        sun_azimuth_deg: Option<f64>,
+        sun_elevation_deg: Option<f64>,
+        sky_turbidity: Option<f32>,
+        camera_state_json: Option<&str>,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        let camera = self.resolve_render_camera(camera_state_json)?;
+        let (built, textures, filter, config) = self.build_rt_parts_and_config(
+            width,
+            height,
+            samples,
+            max_bounces,
+            32,
+            exposure_ev,
+            tone_mapper,
+            seed,
+            max_threads,
+            sun_time_of_day,
+            sun_azimuth_deg,
+            sun_elevation_deg,
+            sky_turbidity,
+        )?;
+        let out = py
+            .detach(move || {
+                let rt_scene = RtScene::new(built, textures, filter);
+                rt_render_image(&rt_scene, &camera, &config)
+            })
+            .map_err(to_py_runtime_error)?;
+        Ok(PyBytes::new(py, &out.rgba8))
+    }
+
+    #[pyo3(signature = (width, height, samples = 32, max_bounces = 4, tile_size = 32, exposure_ev = 0.0, tone_mapper = "aces", seed = 0, max_threads = None, sun_time_of_day = None, sun_azimuth_deg = None, sun_elevation_deg = None, sky_turbidity = None, camera_state_json = None))]
+    #[allow(clippy::too_many_arguments)]
+    fn start_photo_render(
+        &mut self,
+        width: u32,
+        height: u32,
+        samples: u32,
+        max_bounces: u32,
+        tile_size: u32,
+        exposure_ev: f32,
+        tone_mapper: &str,
+        seed: u64,
+        max_threads: Option<usize>,
+        sun_time_of_day: Option<f32>,
+        sun_azimuth_deg: Option<f64>,
+        sun_elevation_deg: Option<f64>,
+        sky_turbidity: Option<f32>,
+        camera_state_json: Option<&str>,
+    ) -> PyResult<PyRenderJob> {
+        let camera = self.resolve_render_camera(camera_state_json)?;
+        let (built, textures, filter, config) = self.build_rt_parts_and_config(
+            width,
+            height,
+            samples,
+            max_bounces,
+            tile_size,
+            exposure_ev,
+            tone_mapper,
+            seed,
+            max_threads,
+            sun_time_of_day,
+            sun_azimuth_deg,
+            sun_elevation_deg,
+            sky_turbidity,
+        )?;
+        let job = RenderJob::start_from_parts(built, textures, filter, camera, config)
+            .map_err(to_py_runtime_error)?;
+        Ok(PyRenderJob { inner: job })
     }
 
     fn screen_ray(&self, ndc_x: f32, ndc_y: f32) -> ([f32; 3], [f32; 3]) {
@@ -413,10 +828,13 @@ fn _native_3d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(summarize_scene_ir, m)?)?;
     m.add_function(wrap_pyfunction!(scene_mesh_stats, m)?)?;
     m.add_function(wrap_pyfunction!(export_scene_glb, m)?)?;
+    m.add_function(wrap_pyfunction!(benchmark_scene_bvh, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_3d_asset, m)?)?;
     m.add_function(wrap_pyfunction!(import_3d_asset_to_glb, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_3d_asset_with_options, m)?)?;
     m.add_function(wrap_pyfunction!(import_3d_asset_with_options, m)?)?;
+    m.add_function(wrap_pyfunction!(rt_thread_info, m)?)?;
     m.add_class::<NativeSceneSession>()?;
+    m.add_class::<PyRenderJob>()?;
     Ok(())
 }

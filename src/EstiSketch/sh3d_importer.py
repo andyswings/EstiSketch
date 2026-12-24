@@ -7,8 +7,10 @@ of GTK and Cairo imports so it can be unit-tested headlessly.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import math
 from pathlib import Path, PurePosixPath
+from typing import TypedDict
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -396,7 +398,28 @@ def _safe_zip_member(rel_path: str) -> str | None:
     return str(posix)
 
 
-def import_sh3d(sh3d_file_path: str, canvas_area: object = None) -> dict[str, object]:
+class Sh3dImportResult(TypedDict):
+    """Structured result returned by :func:`import_sh3d`."""
+
+    levels: list[Level]
+    layers: list[Layer]
+    active_level_id: str
+    active_layer_id: str
+    wall_sets: list[list[Wall]]
+    rooms: list[Room]
+    doors: list[tuple[Wall, Door, float]]
+    windows: list[tuple[Wall, Window, float]]
+    fixtures: list[Fixture]
+    stairs: list[Stair]
+    dimensions: list[Dimension]
+    texts: list[Text]
+    polyline_sets: list[list[Polyline]]
+    blueprints: list[BackgroundImage]
+    north_angle: float
+    identifiers: list[str]
+
+
+def import_sh3d(sh3d_file_path: str, canvas_area: object = None) -> Sh3dImportResult:
     """Import a Sweet Home 3D (``.sh3d``) archive into EstiSketch components.
 
     Converts coordinates/dimensions from **centimeters** to **inches** and angles
@@ -894,7 +917,7 @@ def import_sh3d(sh3d_file_path: str, canvas_area: object = None) -> dict[str, ob
     }
 
 
-def apply_sh3d_import_to_canvas(imported: dict[str, object], canvas: object) -> None:
+def apply_sh3d_import_to_canvas(imported: Mapping[str, object], canvas: object) -> None:
     """Reset ``canvas`` and populate all imported SH3D levels, layers, and objects."""
     reset_canvas_content(canvas)
 

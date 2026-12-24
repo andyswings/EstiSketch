@@ -24,18 +24,30 @@ class HeaderMenus:
     app_button: Gtk.MenuButton
 
 
+_SECTION_ALIASES: dict[str, str] = {
+    "file": "file_new",
+    "import": "file_import",
+    "file_export": "export",
+}
+
+
 def _partition_plugin_items(
     plugin_items: Sequence[MenuItemSpec],
 ) -> dict[str, list[MenuItemSpec]]:
     """Group plugin menu entries by target section ordered cleanly."""
     by_section: dict[str, list[MenuItemSpec]] = {
         "file_new": [],
+        "file_import": [],
         "export": [],
         "tools": [],
+        "estimating": [],
+        "pro": [],
         "plugins": [],
     }
     for item in sorted(plugin_items, key=lambda spec: (spec.order, spec.label)):
-        target_sec = item.section if item.section in by_section else "plugins"
+        raw_sec = str(item.section or "").strip().lower()
+        norm_sec = _SECTION_ALIASES.get(raw_sec, raw_sec)
+        target_sec = norm_sec if norm_sec in by_section else "plugins"
         by_section[target_sec].append(item)
     return by_section
 
@@ -73,12 +85,15 @@ def build_file_menu_model(
         "PBR Material / Texture (.png / .jpg / .mtl)...",
         "app.import_material",
     )
+    for spec in by_section["file_import"]:
+        import_sub.append(spec.label, f"app.{spec.action_name}")
 
     export_sub = Gio.Menu()
     export_sub.append("Image (PNG / JPG)...", "app.export_image")
     export_sub.append("Sweet Home 3D (.sh3d)...", "app.export_sh3d")
     export_sub.append("3D Model (.glb)...", "app.export_glb")
     export_sub.append("Open 3D in Blender...", "app.open_in_blender")
+    export_sub.append("Render Image (Ray Trace)...", "app.render_photo")
     for spec in by_section["export"]:
         export_sub.append(spec.label, f"app.{spec.action_name}")
 
@@ -92,18 +107,32 @@ def build_file_menu_model(
 def build_tools_menu_model(
     plugin_items: Sequence[MenuItemSpec] = (),
 ) -> Gio.Menu:
-    """Build the ``Tools`` menu model (drafting tools, checks, active plugins)."""
+    """Build the ``Tools`` menu model (drafting tools, checks, Estimating, Pro, Plugins)."""
     by_section = _partition_plugin_items(plugin_items)
     menu_model = Gio.Menu()
 
     tools_sec = Gio.Menu()
+    tools_sec.append("Command Palette...", "app.command_palette")
     tools_sec.append("Project Summary...", "app.project_summary")
     tools_sec.append("Building Units (Multi-Family)...", "app.building_units")
     tools_sec.append("Check Architectural Layout...", "app.layout_checks")
     tools_sec.append("Clean Up & Heal Walls...", "app.wall_cleanup")
+    tools_sec.append("Local MCP Server...", "app.mcp_server")
     for spec in by_section["tools"]:
         tools_sec.append(spec.label, f"app.{spec.action_name}")
     menu_model.append_section(None, tools_sec)
+
+    if by_section["estimating"]:
+        est_sec = Gio.Menu()
+        for spec in by_section["estimating"]:
+            est_sec.append(spec.label, f"app.{spec.action_name}")
+        menu_model.append_section("Estimating", est_sec)
+
+    if by_section["pro"]:
+        pro_sec = Gio.Menu()
+        for spec in by_section["pro"]:
+            pro_sec.append(spec.label, f"app.{spec.action_name}")
+        menu_model.append_section("EstiSketch Pro", pro_sec)
 
     if by_section["plugins"]:
         plugins_sec = Gio.Menu()
@@ -126,6 +155,7 @@ def build_app_menu_model() -> Gio.Menu:
     help_sec = Gio.Menu()
     help_sec.append("Welcome Panel", "app.welcome_panel")
     help_sec.append("Help Center", "app.help")
+    help_sec.append("Video Tutorials", "app.video_tutorials")
     help_sec.append("Visit estisketch.com", "app.open_website")
     help_sec.append("Report a Bug...", "app.report_bug")
     help_sec.append("Check for Updates...", "app.check_updates")

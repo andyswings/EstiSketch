@@ -1008,6 +1008,7 @@ def test_fixture_click_repairs_off_level_layer_and_blocks_hidden_layer() -> None
     lvl1_layer_id = canvas.active_layer_id
     lvl2_id = canvas.add_level("Level 2")
     lvl2_layer_id = canvas.add_layer("Level 2 Plan", level_id=lvl2_id)
+    assert lvl2_layer_id is not None
     assert canvas.active_level_id == lvl1_id
 
     # Simulate stale off-level active_layer_id while viewing Level 1

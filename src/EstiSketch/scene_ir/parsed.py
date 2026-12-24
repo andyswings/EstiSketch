@@ -13,6 +13,7 @@ import math
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 INCH_TO_M: float = 0.0254
 
@@ -154,6 +155,7 @@ class ParsedRoof:
     eave_lines: list[Line2D] = field(default_factory=list)
     tie_in_lines: list[Line2D] = field(default_factory=list)
     outline_points: list[Point2D] = field(default_factory=list)
+    source_room_id: str = ""
 
 
 @dataclass
@@ -181,6 +183,7 @@ class SolvedGableInfill:
     left_color: RgbColor | None = None
     right_color: RgbColor | None = None
     exterior_finish: str = ""
+    z_end: float | None = None  # inches; defaults to z_base when omitted
 
 
 @dataclass
@@ -192,6 +195,23 @@ class SolvedRoofGeometry:
     material: str
     facets: list[SolvedRoofFacet] = field(default_factory=list)
     gable_infills: list[SolvedGableInfill] = field(default_factory=list)
+
+
+@dataclass
+class SolvedWallExtension:
+    """Vertical exterior wall extension strip above a wall under a tied-in shed roof (inches)."""
+
+    wall_id: str
+    shed_roof_id: str
+    level_id: str
+    p_start: Point2D
+    p_end: Point2D
+    s_start: float  # inches along source wall
+    s_end: float  # inches along source wall
+    wall_length: float  # inches
+    z_bottom: float  # inches
+    z_top: float  # inches
+    thickness: float  # inches
 
 
 @dataclass
@@ -562,7 +582,7 @@ def _coerce_lines(raw_lines: object) -> list[Line2D]:
     return out
 
 
-def parse_estisketch_xml(xml_path: str) -> ParsedProject:
+def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
     """Parse an EstiSketch ``.xml`` project file into pure-Python dataclasses.
 
     Args:
@@ -893,6 +913,7 @@ def parse_estisketch_xml(xml_path: str) -> ParsedProject:
                     eave_lines=_parse_lines(r_el, "EaveLines"),
                     tie_in_lines=_parse_lines(r_el, "TieInLines"),
                     outline_points=outline_pts,
+                    source_room_id=r_el.get("source_room_id", "") or "",
                 )
             )
 
@@ -1473,6 +1494,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 eave_lines=_coerce_lines(getattr(roof, "eave_lines", [])),
                 tie_in_lines=_coerce_lines(getattr(roof, "tie_in_lines", [])),
                 outline_points=outline_pts,
+                source_room_id=_coerce_str(getattr(roof, "source_room_id", "")) or "",
             )
         )
 

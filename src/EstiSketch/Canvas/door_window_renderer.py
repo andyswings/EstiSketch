@@ -1,7 +1,14 @@
 import math
 from typing import Optional
-from .label_utils import upright_angle
+from .label_utils import (
+    OrientedBox,
+    Point,
+    RoomPolygons,
+    choose_opening_label_side,
+    upright_angle,
+)
 from .stroke_utils import resolve_stroke_width
+from .wall_room_renderer import _rounded_rect_path
 from ..geometry.arc_wall import (
     arc_opening_cutout,
     arc_wall_point,
@@ -89,6 +96,208 @@ def _draw_opening_cutout(
     return H_start, H_end
 
 
+def _collect_label_context(
+    canvas,
+    is_visible,
+) -> tuple[
+    list[RoomPolygons],
+    list[OrientedBox],
+    dict[int, OrientedBox],
+    Optional[Point],
+]:
+    """Collect visible rooms, fixture OBBs, wall OBBs, and building center for label placement."""
+    rooms: list[RoomPolygons] = []
+    for room in getattr(canvas, "rooms", []) or []:
+        pts = getattr(room, "points", None) or []
+        if len(pts) < 3 or not is_visible(room):
+            continue
+        holes = []
+        for hole in getattr(room, "holes", []) or []:
+            h_pts = getattr(hole, "points", None) or hole
+            if h_pts and len(h_pts) >= 3:
+                holes.append(h_pts)
+        rooms.append((pts, holes))
+
+    fixture_boxes: list[OrientedBox] = []
+    for fix in getattr(canvas, "fixtures", []) or []:
+        if not is_visible(fix) or getattr(fix, "mount_surface", None) == "ceiling":
+            continue
+        fw = float(getattr(fix, "width", 0.0) or 0.0)
+        fd = float(getattr(fix, "depth", 0.0) or 0.0)
+        if fw <= 0.0 or fd <= 0.0:
+            continue
+        rot = math.radians(float(getattr(fix, "rotation", 0.0) or 0.0))
+        fixture_boxes.append(
+            OrientedBox(
+                center=(float(fix.x), float(fix.y)),
+                ux=math.cos(rot),
+                uy=math.sin(rot),
+                half_w=fw * 0.5,
+                half_h=fd * 0.5,
+            )
+        )
+
+    for asset in getattr(canvas, "custom_assets", []) or []:
+        if not getattr(asset, "visible", True) or not is_visible(asset):
+            continue
+        if getattr(asset, "mount_surface", None) == "ceiling":
+            continue
+        if hasattr(asset, "world_silhouette"):
+            poly = asset.world_silhouette()
+            if len(poly) >= 3:
+                xs = [pt[0] for pt in poly]
+                ys = [pt[1] for pt in poly]
+                min_x, max_x = min(xs), max(xs)
+                min_y, max_y = min(ys), max(ys)
+                fixture_boxes.append(
+                    OrientedBox(
+                        center=((min_x + max_x) * 0.5, (min_y + max_y) * 0.5),
+                        ux=1.0,
+                        uy=0.0,
+                        half_w=(max_x - min_x) * 0.5,
+                        half_h=(max_y - min_y) * 0.5,
+                    )
+                )
+
+    wall_boxes_by_id: dict[int, OrientedBox] = {}
+    default_wt = float(
+        getattr(getattr(canvas, "config", None), "DEFAULT_WALL_WIDTH", 4.5) or 4.5
+    )
+    b_min_x = math.inf
+    b_min_y = math.inf
+    b_max_x = -math.inf
+    b_max_y = -math.inf
+    all_walls = [
+        w_obj
+        for wall_set in (getattr(canvas, "wall_sets", []) or [])
+        for w_obj in (wall_set or [])
+    ]
+    all_walls.extend(getattr(canvas, "walls", []) or [])
+
+    for w_obj in all_walls:
+        if not is_visible(w_obj):
+            continue
+        wt = float(getattr(w_obj, "width", None) or default_wt)
+        if is_curved_wall(w_obj):
+            pts = [arc_wall_point(w_obj, r) for r in (0.0, 0.25, 0.5, 0.75, 1.0)]
+            xs = [pt[0] for pt in pts]
+            ys = [pt[1] for pt in pts]
+            min_x, max_x = min(xs) - wt * 0.5, max(xs) + wt * 0.5
+            min_y, max_y = min(ys) - wt * 0.5, max(ys) + wt * 0.5
+            wall_boxes_by_id[id(w_obj)] = OrientedBox(
+                center=((min_x + max_x) * 0.5, (min_y + max_y) * 0.5),
+                ux=1.0,
+                uy=0.0,
+                half_w=(max_x - min_x) * 0.5,
+                half_h=(max_y - min_y) * 0.5,
+            )
+            b_min_x, b_min_y = min(b_min_x, min_x), min(b_min_y, min_y)
+            b_max_x, b_max_y = max(b_max_x, max_x), max(b_max_y, max_y)
+        else:
+            sx, sy = w_obj.start
+            ex, ey = w_obj.end
+            seg_len = math.hypot(ex - sx, ey - sy)
+            if seg_len > 1e-6:
+                wall_boxes_by_id[id(w_obj)] = OrientedBox(
+                    center=((sx + ex) * 0.5, (sy + ey) * 0.5),
+                    ux=(ex - sx) / seg_len,
+                    uy=(ey - sy) / seg_len,
+                    half_w=seg_len * 0.5,
+                    half_h=wt * 0.5,
+                )
+            b_min_x = min(b_min_x, sx, ex)
+            b_min_y = min(b_min_y, sy, ey)
+            b_max_x = max(b_max_x, sx, ex)
+            b_max_y = max(b_max_y, sy, ey)
+
+    building_center: Optional[Point] = None
+    if b_min_x <= b_max_x and b_min_y <= b_max_y:
+        building_center = ((b_min_x + b_max_x) * 0.5, (b_min_y + b_max_y) * 0.5)
+
+    return rooms, fixture_boxes, wall_boxes_by_id, building_center
+
+
+def _draw_opening_label(
+    cr,
+    H: Point,
+    d: Point,
+    p: Point,
+    wall_thickness: float,
+    text: str,
+    zoom_transform: float,
+    opacity: float,
+    *,
+    wall,
+    rooms: list[RoomPolygons],
+    fixture_boxes: list[OrientedBox],
+    wall_boxes: list[OrientedBox],
+    preferred_side: Optional[Point] = None,
+    building_center: Optional[Point] = None,
+    extra_offset_pos: float = 0.0,
+    extra_offset_neg: float = 0.0,
+) -> None:
+    """Measure, place on the clearest wall side, and draw a readable opening label."""
+    cr.save()
+    try:
+        font_size = 12.0 / zoom_transform
+        cr.select_font_face("Sans", 0, 0)
+        cr.set_font_size(font_size)
+        ext = cr.text_extents(text)
+
+        pad_x = 3.0 / zoom_transform
+        pad_y = 2.0 / zoom_transform
+        pill_w = ext.width + 2.0 * pad_x
+        pill_h = max(ext.height, font_size * 0.72) + 2.0 * pad_y
+        margin = max(3.5, 4.5 / zoom_transform)
+
+        sign = choose_opening_label_side(
+            H,
+            d,
+            p,
+            wall_thickness,
+            pill_w,
+            pill_h,
+            margin,
+            rooms,
+            fixture_boxes,
+            wall_boxes,
+            preferred_side=preferred_side,
+            is_exterior=bool(getattr(wall, "exterior_wall", False)),
+            building_center=building_center,
+            extra_offset_pos=extra_offset_pos,
+            extra_offset_neg=extra_offset_neg,
+        )
+
+        extra = extra_offset_pos if sign > 0 else extra_offset_neg
+        offset = wall_thickness * 0.5 + margin + pill_h * 0.5 + extra
+        label_pos = (
+            H[0] + sign * offset * p[0],
+            H[1] + sign * offset * p[1],
+        )
+
+        theta_text = upright_angle(math.atan2(d[1], d[0]))
+        cr.translate(label_pos[0], label_pos[1])
+        cr.rotate(theta_text)
+
+        _rounded_rect_path(
+            cr,
+            -pill_w * 0.5,
+            -pill_h * 0.5,
+            pill_w,
+            pill_h,
+            2.0 / zoom_transform,
+        )
+        cr.set_source_rgba(1.0, 1.0, 1.0, 0.85 * opacity)
+        cr.fill()
+
+        x_text = -(ext.x_bearing + ext.width * 0.5)
+        y_text = -(ext.y_bearing + ext.height * 0.5)
+        cr.move_to(x_text, y_text)
+        cr.set_source_rgba(0.0, 0.0, 0.0, opacity)
+        cr.show_text(text)
+    finally:
+        cr.restore()
+
 
 def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
     """Draw doors. ``items``/``opacity_override`` let callers draw a ghost."""
@@ -108,6 +317,10 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
         if hasattr(self, 'get_object_opacity'):
             return self.get_object_opacity(obj)
         return 1.0
+
+    rooms, fixture_boxes, wall_boxes_by_id, building_center = _collect_label_context(
+        self, is_visible
+    )
 
     for door_item in (self.doors if items is None else items):
         wall, door, ratio = door_item
@@ -157,6 +370,8 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
         elif door_type == "door frame":
             door_type = "frame"
 
+        preferred_side: Optional[Point] = None
+
         if door_type == "single":
 
             if door.orientation == "inswing":
@@ -198,6 +413,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
                 hinge[1] +
                 w *
                 current_normal[1])
+            preferred_side = (-current_normal[0], -current_normal[1])
 
             # Draw the door leaf line
             cr.set_source_rgba(0, 0, 0, opacity)  # Black color
@@ -266,6 +482,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
                 swing_normal = n_override
             else:  # "inswing"
                 swing_normal = (-n_override[0], -n_override[1])
+            preferred_side = (-swing_normal[0], -swing_normal[1])
 
             # Leaf positions based on swing direction
             F1 = (
@@ -648,6 +865,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             else:  # "inswing"
                 current_normal = (-p[0], -p[1])
                 offset_vector = (current_normal[0], current_normal[1])
+            preferred_side = (-current_normal[0], -current_normal[1])
 
             if (door.orientation == "outswing" and door.swing == "left") or \
                     (door.orientation == "inswing" and door.swing == "right"):
@@ -679,6 +897,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
                 hinge[1] +
                 w *
                 current_normal[1])
+            preferred_side = (-current_normal[0], -current_normal[1])
 
             # Each panel is half the total door width.
             w_half = w / 2
@@ -718,6 +937,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
                 n = (-p[0], -p[1])
             else:  # "inswing"
                 n = (p[0], p[1])
+            preferred_side = (-n[0], -n[1])
 
             # Each panel is one-quarter of the total width
             w_quarter = w / 4
@@ -804,6 +1024,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
                           H_end[1] - (t / 2) * n[1])      # Right inside
 
             depth = door.height  # Extend inward by the door's height
+            preferred_side = (n[0], n[1])
 
             # Endpoints of the inner dashed rectangle (extending inside the
             # garage)
@@ -841,50 +1062,28 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
 
             cr.set_dash([])  # Reset dash pattern
 
-        # Compute label text (e.g., "3'0\" x 6'8\"")
+        # Compute label text (e.g., "3'-0\" x 6'-8\"")
         width_str = self.inches_to_feet_inches(door.width)
         height_str = self.inches_to_feet_inches(door.height)
         text = f"{width_str} x {height_str}"
 
-        # Compute label position (offset from wall center H, opposite the swing
-        # direction n)
-        margin = 6.0  # Offset in inches
-        t = 4.0       # Wall thickness in inches, example value
-        label_pos = (H[0] - (t / 2 + margin) * n[0],
-                     H[1] - (t / 2 + margin) * n[1])
-
-        # Compute the wall's angle
-        theta = math.atan2(d[1], d[0])
-
-        # Adjust theta to avoid upside-down text (SweetHome3D-style)
-        theta_text = upright_angle(theta)
-
-        # Save the Cairo context
-        cr.save()
-
-        # Translate to label position
-        cr.translate(label_pos[0], label_pos[1])
-
-        # Rotate to the adjusted angle
-        cr.rotate(theta_text)
-
-        # Set font properties
-        font_size = 12 / zoom_transform  # Adjust for zoom and DPI
-        cr.select_font_face("Sans", 0, 0)  # Family, slant, weight
-        cr.set_font_size(font_size)
-
-        # Center the text horizontally
-        extents = cr.text_extents(text)
-        x = -extents.width / 2  # Center along the wall
-        y = -font_size * -1.5    # Offset "above" in rotated coordinates
-
-        # Move to position and draw
-        cr.move_to(x, y)
-        cr.set_source_rgba(0, 0, 0, opacity)  # Black text
-        cr.show_text(text)
-
-        # Restore the context
-        cr.restore()
+        other_walls = [wb for wid, wb in wall_boxes_by_id.items() if wid != id(wall)]
+        _draw_opening_label(
+            cr,
+            H,
+            d,
+            p,
+            t,
+            text,
+            zoom_transform,
+            opacity,
+            wall=wall,
+            rooms=rooms,
+            fixture_boxes=fixture_boxes,
+            wall_boxes=other_walls,
+            preferred_side=preferred_side,
+            building_center=building_center,
+        )
     cr.restore()
 
 
@@ -905,6 +1104,10 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
         if hasattr(self, 'get_object_opacity'):
             return self.get_object_opacity(obj)
         return 1.0
+
+    rooms, fixture_boxes, wall_boxes_by_id, building_center = _collect_label_context(
+        self, is_visible
+    )
 
     # Draw windows
     for window_item in (self.windows if items is None else items):  # (wall, window, ratio)
@@ -933,6 +1136,7 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
 
         w = window.width
         t = getattr(wall, "width", None) or self.config.DEFAULT_WALL_WIDTH
+        extra_offset_pos = 0.0
 
         # Window opening endpoints along the wall
         H_start = (H[0] - (w / 2) * d[0], H[1] - (w / 2) * d[1])
@@ -1198,6 +1402,7 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
 
             # Outward casement swing indicator (hinge at H_start on outside face)
             ext = min(w * 0.45, 14.0)
+            extra_offset_pos = ext
             hinge_pt = (H_start[0] + (t / 2) * p[0], H_start[1] + (t / 2) * p[1])
             latch_pt = (H_end[0] + (t / 2) * p[0], H_end[1] + (t / 2) * p[1])
             tip_pt = (latch_pt[0] + ext * p[0], latch_pt[1] + ext * p[1])
@@ -1226,6 +1431,7 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
 
             # Outward top-hung awning projection indicator
             ext = min(w * 0.35, 10.0)
+            extra_offset_pos = ext
             out_s = (H_start[0] + (t / 2) * p[0], H_start[1] + (t / 2) * p[1])
             out_e = (H_end[0] + (t / 2) * p[0], H_end[1] + (t / 2) * p[1])
             proj_s = (out_s[0] + ext * p[0], out_s[1] + ext * p[1])
@@ -1244,24 +1450,21 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
         width_str = self.inches_to_feet_inches(window.width)
         height_str = self.inches_to_feet_inches(window.height)
         text = f"{width_str} x {height_str}"
-        margin = 6.0  # Offset in inches
-        label_pos = (H[0] + (t / 2 + margin) * p[0],
-                     H[1] + (t / 2 + margin) * p[1])
-
-        cr.save()
-        cr.translate(label_pos[0], label_pos[1])
-        theta = math.atan2(d[1], d[0])  # Angle of the wall
-        # Adjust theta to avoid upside-down text (SweetHome3D-style)
-        theta_text = upright_angle(theta)
-        cr.rotate(theta_text)
-        font_size = 12 / zoom_transform  # Adjust for zoom and DPI
-        cr.select_font_face("Sans", 0, 0)
-        cr.set_font_size(font_size)
-        extents = cr.text_extents(text)
-        x_text = -extents.width / 2  # Center horizontally
-        y_text = -font_size * -1.5   # Offset above
-        cr.move_to(x_text, y_text)
-        cr.set_source_rgba(0, 0, 0, opacity)  # Black text
-        cr.show_text(text)
-        cr.restore()
+        other_walls = [wb for wid, wb in wall_boxes_by_id.items() if wid != id(wall)]
+        _draw_opening_label(
+            cr,
+            H,
+            d,
+            p,
+            t,
+            text,
+            zoom_transform,
+            opacity,
+            wall=wall,
+            rooms=rooms,
+            fixture_boxes=fixture_boxes,
+            wall_boxes=other_walls,
+            building_center=building_center,
+            extra_offset_pos=extra_offset_pos,
+        )
     cr.restore()

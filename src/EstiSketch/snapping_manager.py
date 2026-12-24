@@ -1,6 +1,10 @@
 import math
 
-from .geometry.wall_joins import face_flush_offsets
+from .geometry.wall_joins import (
+    WallJoinSegment,
+    collect_wall_corner_points,
+    face_flush_offsets,
+)
 from .measurement_utils import major_unit_inches
 from .geometry.arc_wall import (
     angle_in_arc,
@@ -40,6 +44,7 @@ class SnappingManager:
     # Lower number means higher priority.
     SNAP_PRIORITY = {
         "endpoint": 1,
+        "wall_corner": 1,
         "midpoint": 2,
         "tangent": 2.2,         # Tangent point or tangent continuation off arc wall
         "wall_centerline": 2.5,  # Snap to wall centerline
@@ -314,6 +319,44 @@ class SnappingManager:
         
         if best_dist_sq < self.snap_threshold ** 2:
             return best_point, "wall_edge"
+        return (x, y), "none"
+
+    def snap_to_wall_corners(
+        self,
+        x: float,
+        y: float,
+        walls: list,
+    ) -> tuple[tuple[float, float], str]:
+        """Snap to exact inside/outside mitered wall corner and T/X-junction vertices."""
+        segments: list[WallJoinSegment] = []
+        for wall in walls or ():
+            if is_curved_wall(wall):
+                continue
+            width = float(getattr(wall, "width", 0.0) or 0.0)
+            if width <= 0.0:
+                continue
+            segments.append(
+                WallJoinSegment(
+                    wall_id=id(wall),
+                    start=(float(wall.start[0]), float(wall.start[1])),
+                    end=(float(wall.end[0]), float(wall.end[1])),
+                    width=width,
+                    level_id=str(getattr(wall, "level_id", "") or ""),
+                )
+            )
+        if len(segments) < 2:
+            return (x, y), "none"
+
+        best_point = (x, y)
+        best_dist_sq = self.snap_threshold ** 2
+        for cx, cy in collect_wall_corner_points(segments):
+            dist_sq = (x - cx) ** 2 + (y - cy) ** 2
+            if dist_sq < best_dist_sq:
+                best_point = (cx, cy)
+                best_dist_sq = dist_sq
+
+        if best_dist_sq < self.snap_threshold ** 2:
+            return best_point, "wall_corner"
         return (x, y), "none"
 
     def snap_to_wall_centerline(self, x, y, walls):
@@ -985,6 +1028,7 @@ class SnappingManager:
             exclude_point=(base_x, base_y) if current_wall is not None else None)
         candidates = [
             self.snap_to_points(x, y, points, walls),  # Endpoint/midpoint
+            self.snap_to_wall_corners(x, y, walls),  # Exact mitered wall corners
             self.snap_to_wall_centerline(x, y, walls),  # Snap to wall centerline
             (self.snap_to_face_flush(x, y, base_x, base_y, walls, new_wall_width,
                                      direction=wall_direction)

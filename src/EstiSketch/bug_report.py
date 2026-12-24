@@ -7,6 +7,7 @@ from CLI or GUI bug-reporting workflows.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
@@ -14,6 +15,7 @@ import os
 from pathlib import Path
 import platform
 import tempfile
+from typing import Any, TypedDict
 from urllib.parse import urlencode
 import zipfile
 
@@ -50,6 +52,7 @@ class BugReportInput:
         steps_to_reproduce: Ordered steps or notes to reproduce the issue.
         include_screenshot: Whether to embed ``screenshot.png`` in the ZIP bundle.
         include_project: Whether to embed ``project.esk`` in the ZIP bundle.
+        crash_log: Optional scrubbed traceback or fault log text.
     """
 
     title: str
@@ -57,6 +60,7 @@ class BugReportInput:
     steps_to_reproduce: str = ""
     include_screenshot: bool = True
     include_project: bool = False
+    crash_log: str = ""
 
 
 def _flatten_wall_sets(canvas: object) -> list[object]:
@@ -221,6 +225,26 @@ def _sanitize_settings(config_obj: object | None) -> dict[str, object]:
     return out
 
 
+class _BugReportDiagnosticsBase(TypedDict):
+    """Required top-level fields of the structured bug report diagnostics dict."""
+
+    timestamp_utc: str
+    app: dict[str, Any]
+    system: dict[str, Any]
+    canvas_view: dict[str, Any]
+    levels: list[dict[str, Any]]
+    layers: list[dict[str, Any]]
+    object_counts: dict[str, int]
+    selection: list[dict[str, object]]
+    settings: dict[str, object]
+
+
+class BugReportDiagnostics(_BugReportDiagnosticsBase, total=False):
+    """Structured diagnostics dictionary returned by :func:`collect_diagnostics`."""
+
+    extra_notes: str
+
+
 def collect_diagnostics(
     canvas: object,
     *,
@@ -229,7 +253,7 @@ def collect_diagnostics(
     current_filepath: str = "",
     window_size: tuple[int, int] | None = None,
     extra_notes: str = "",
-) -> dict[str, object]:
+) -> BugReportDiagnostics:
     """Collect structured system, viewport, level, layer, and object diagnostics.
 
     All dimensional values reported for levels follow EstiSketch internal units
@@ -247,7 +271,7 @@ def collect_diagnostics(
     clean_path = str(current_filepath or "").strip()
     file_name = Path(clean_path).name if clean_path else ""
 
-    diagnostics: dict[str, object] = {
+    diagnostics: BugReportDiagnostics = {
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
         "app": {
             "version": __version__,
@@ -290,7 +314,7 @@ def collect_diagnostics(
 
 def format_bug_report_markdown(
     report_input: BugReportInput,
-    diagnostics: dict[str, object],
+    diagnostics: Mapping[str, object],
 ) -> str:
     """Format a concise GitHub-ready Markdown summary from bug report data."""
     app_info = diagnostics.get("app") if isinstance(diagnostics.get("app"), dict) else {}
@@ -300,16 +324,14 @@ def format_bug_report_markdown(
         if isinstance(diagnostics.get("canvas_view"), dict)
         else {}
     )
-    levels = diagnostics.get("levels") if isinstance(diagnostics.get("levels"), list) else []
-    layers = diagnostics.get("layers") if isinstance(diagnostics.get("layers"), list) else []
-    counts = (
-        diagnostics.get("object_counts")
-        if isinstance(diagnostics.get("object_counts"), dict)
-        else {}
-    )
-    selection = (
-        diagnostics.get("selection") if isinstance(diagnostics.get("selection"), list) else []
-    )
+    raw_levels = diagnostics.get("levels")
+    levels: list[object] = raw_levels if isinstance(raw_levels, list) else []
+    raw_layers = diagnostics.get("layers")
+    layers: list[object] = raw_layers if isinstance(raw_layers, list) else []
+    raw_counts = diagnostics.get("object_counts")
+    counts: Mapping[str, object] = raw_counts if isinstance(raw_counts, dict) else {}
+    raw_selection = diagnostics.get("selection")
+    selection: list[object] = raw_selection if isinstance(raw_selection, list) else []
 
     title = report_input.title.strip() or "(Untitled Bug Report)"
     description = report_input.description.strip() or "(No description provided.)"
@@ -324,29 +346,44 @@ def format_bug_report_markdown(
         "## Steps to Reproduce",
         steps,
         "",
-        "## Environment & View State",
-        "| Field | Value |",
-        "| :--- | :--- |",
-        f"| EstiSketch Version | `{app_info.get('version', __version__)}` |",
-        f"| OS / Platform | `{sys_info.get('platform', platform.platform())}` |",
-        f"| Python | `{sys_info.get('python_version', platform.python_version())}` |",
-        f"| Native 3D Engine | `{sys_info.get('native_3d_available', False)}` |",
-        f"| View Mode | `{app_info.get('view_mode', '2d')}` |",
-        f"| Active Tool | `{view_info.get('tool_mode') or 'none'}` |",
-        (
-            f"| Zoom / Pan | `zoom={view_info.get('zoom', 1.0)}, "
-            f"offset=({view_info.get('offset_x', 0.0)}, {view_info.get('offset_y', 0.0)})`"
-        ),
-        (
-            f"| Active Level / Layer | `{view_info.get('active_level_id', '')}` / "
-            f"`{view_info.get('active_layer_id', '')}` |"
-        ),
-        (
-            f"| Undo / Redo Depth | `{view_info.get('undo_depth', 0)}` / "
-            f"`{view_info.get('redo_depth', 0)}` |"
-        ),
-        "",
     ]
+    crash_text = report_input.crash_log.strip()
+    if crash_text:
+        lines.extend(
+            [
+                "## Crash / Traceback Log",
+                "```text",
+                crash_text,
+                "```",
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            "## Environment & View State",
+            "| Field | Value |",
+            "| :--- | :--- |",
+            f"| EstiSketch Version | `{app_info.get('version', __version__)}` |",
+            f"| OS / Platform | `{sys_info.get('platform', platform.platform())}` |",
+            f"| Python | `{sys_info.get('python_version', platform.python_version())}` |",
+            f"| Native 3D Engine | `{sys_info.get('native_3d_available', False)}` |",
+            f"| View Mode | `{app_info.get('view_mode', '2d')}` |",
+            f"| Active Tool | `{view_info.get('tool_mode') or 'none'}` |",
+            (
+                f"| Zoom / Pan | `zoom={view_info.get('zoom', 1.0)}, "
+                f"offset=({view_info.get('offset_x', 0.0)}, {view_info.get('offset_y', 0.0)})`"
+            ),
+            (
+                f"| Active Level / Layer | `{view_info.get('active_level_id', '')}` / "
+                f"`{view_info.get('active_layer_id', '')}` |"
+            ),
+            (
+                f"| Undo / Redo Depth | `{view_info.get('undo_depth', 0)}` / "
+                f"`{view_info.get('redo_depth', 0)}` |"
+            ),
+            "",
+        ]
+    )
 
     if levels:
         lines.extend(
@@ -411,12 +448,14 @@ def format_bug_report_markdown(
             f"- Project (`.esk`) included: `{report_input.include_project}`",
         ]
     )
+    if report_input.crash_log.strip():
+        lines.append("- Crash log included: `True`")
     return "\n".join(lines) + "\n"
 
 
 def build_github_issue_url(
     report_input: BugReportInput,
-    diagnostics: dict[str, object],
+    diagnostics: Mapping[str, object],
     max_body_chars: int = 3800,
 ) -> str:
     """Build a prefilled GitHub New Issue URL within safe query length limits."""
@@ -443,7 +482,7 @@ def write_bug_report_bundle(
     output_zip_path: str | Path,
     *,
     report_input: BugReportInput,
-    diagnostics: dict[str, object],
+    diagnostics: Mapping[str, object],
     screenshot_png: bytes | None = None,
     canvas: object | None = None,
     window_size: tuple[int, int] = (1024, 900),
@@ -478,6 +517,8 @@ def write_bug_report_bundle(
             zf.writestr("diagnostics.json", diag_json)
             if report_input.include_screenshot and screenshot_png:
                 zf.writestr("screenshot.png", screenshot_png)
+            if report_input.crash_log.strip():
+                zf.writestr("crash.log", report_input.crash_log)
             if report_input.include_project and canvas is not None:
                 with tempfile.NamedTemporaryFile(
                     prefix="bug_proj_", suffix=".esk", delete=False

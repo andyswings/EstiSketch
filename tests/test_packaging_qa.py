@@ -80,9 +80,21 @@ def test_verify_appimage_resolves_relative_path(
     dist_dir = tmp_path / "dist"
     dist_dir.mkdir(parents=True)
     fake_appimage = dist_dir / "EstiSketch-1.0.0-x86_64.AppImage"
-    fake_appimage.write_bytes(b"fake-appimage")
+    expected_upd = qa.expected_appimage_update_info(qa.read_github_repo_py(REPO_ROOT))
+    fake_appimage.write_bytes(b"fake-appimage" + expected_upd.encode("utf-8"))
+    fake_zsync = dist_dir / f"{fake_appimage.name}.zsync"
+    fake_zsync.write_bytes(
+        (
+            "zsync: 0.6.2\n"
+            f"Filename: {fake_appimage.name}\n"
+            f"URL: {fake_appimage.name}\n"
+            "\n"
+            "binary-payload"
+        ).encode("ascii")
+    )
     expected_abs = str(fake_appimage.resolve())
 
+    monkeypatch.setattr(qa.shutil, "which", lambda name: None)
     monkeypatch.chdir(tmp_path)
     recorded_cmds: list[list[str]] = []
 
@@ -115,6 +127,21 @@ def test_verify_appimage_resolves_relative_path(
             (sq / "usr" / "share" / "X11" / "xkb" / "rules" / "evdev").write_text(
                 "", encoding="utf-8"
             )
+            github_url = f"https://github.com/{qa.read_github_repo_py(REPO_ROOT)}"
+            desktop_dir = sq / "usr" / "share" / "applications"
+            desktop_dir.mkdir(parents=True)
+            (desktop_dir / "estisketch.desktop").write_text(
+                "[Desktop Entry]\n"
+                "Name=EstiSketch\n"
+                "Exec=estisketch\n"
+                f"X-AppImage-Homepage={github_url}\n"
+                "X-AppImage-Name=EstiSketch\n"
+                "X-AppImage-Version=1.0.0\n"
+                "X-AppImage-Arch=x86_64\n"
+                f"X-AppImage-UpdateURL={github_url}\n",
+                encoding="utf-8",
+            )
+            (sq / "estisketch.desktop").symlink_to("usr/share/applications/estisketch.desktop")
             (sq / "_internal").mkdir()
             for lib in ("libwayland-client.so.0", "libwayland-cursor.so.0", "libwayland-egl.so.1"):
                 (sq / "_internal" / lib).write_bytes(b"so")
@@ -468,8 +495,10 @@ def test_release_workflow_automation_config() -> None:
         "needs.prepare.outputs.should_release == 'true'",
         "tag_name: ${{ needs.prepare.outputs.tag }}",
         "target_commitish: ${{ github.sha }}",
+        "dist/*.AppImage.zsync",
         "release-assets/*.deb",
         "release-assets/*.AppImage",
+        "release-assets/*.AppImage.zsync",
         "release-assets/*.flatpak",
         "release-assets/*.snap",
         "release-assets/*.exe",
@@ -720,6 +749,10 @@ def test_check_bundled_runtime_libs(tmp_path: Path) -> None:
 
     (internal / "libEGL.so.1").write_bytes(b"so")
     assert any("libEGL.so.1" in err for err in qa.check_bundled_runtime_libs(tmp_path))
+    (internal / "libOpenImageDenoise.so.2").write_bytes(b"so")
+    assert any(
+        "libOpenImageDenoise.so.2" in err for err in qa.check_bundled_runtime_libs(tmp_path)
+    )
 
 
 def test_check_glibc_ceiling(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1020,3 +1053,157 @@ def test_openpyxl_bundled_across_packaging_manifests() -> None:
     assert "- openpyxl" in test_section, (
         "conda-recipe/meta.yaml must list openpyxl under test.imports"
     )
+
+
+def test_check_appimage_desktop_metadata(tmp_path: Path) -> None:
+    """AppImage desktop files must contain dynamic X-AppImage-* metadata keys."""
+    qa = _load_qa_module()
+    source_desktop = (REPO_ROOT / "packaging" / "estisketch.desktop").read_text(encoding="utf-8")
+    assert "X-AppImage-" not in source_desktop
+
+    sq_root = tmp_path / "squashfs-root"
+    sq_root.mkdir()
+    missing_errors = qa.check_appimage_desktop_metadata(sq_root, "1.2.3")
+    assert any("estisketch.desktop" in err for err in missing_errors)
+    assert any("usr/share/applications/estisketch.desktop" in err for err in missing_errors)
+
+    desktop_dir = sq_root / "usr" / "share" / "applications"
+    desktop_dir.mkdir(parents=True)
+    desktop_file = desktop_dir / "estisketch.desktop"
+    desktop_file.write_text(
+        "[Desktop Entry]\n"
+        "Name=EstiSketch\n"
+        "X-AppImage-Homepage=https://github.com/andyswings/EstiSketch\n"
+        "X-AppImage-Name=EstiSketch\n"
+        "X-AppImage-Version=1.2.3\n"
+        "X-AppImage-Arch=x86_64\n"
+        "X-AppImage-UpdateURL=https://github.com/andyswings/EstiSketch\n",
+        encoding="utf-8",
+    )
+    (sq_root / "estisketch.desktop").symlink_to("usr/share/applications/estisketch.desktop")
+    assert qa.check_appimage_desktop_metadata(sq_root, "1.2.3") == []
+
+    mismatch_errors = qa.check_appimage_desktop_metadata(sq_root, "1.2.4")
+    assert any("X-AppImage-Version=1.2.4" in err for err in mismatch_errors)
+
+    desktop_file.write_text(
+        "[Desktop Entry]\nName=EstiSketch\nX-AppImage-Version=1.2.3\n",
+        encoding="utf-8",
+    )
+    incomplete_errors = qa.check_appimage_desktop_metadata(sq_root, "1.2.3")
+    assert any("X-AppImage-Homepage=" in err for err in incomplete_errors)
+    assert any("X-AppImage-UpdateURL=" in err for err in incomplete_errors)
+
+
+def test_check_appimage_update_info_and_zsync(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Validate .upd_info via readelf or fallback scan and companion .zsync headers."""
+    qa = _load_qa_module()
+    appimage = tmp_path / "EstiSketch-1.2.3-x86_64.AppImage"
+    expected_upd = qa.expected_appimage_update_info("andyswings/EstiSketch", "x86_64")
+    appimage.write_bytes(b"ELF-header" + expected_upd.encode("utf-8"))
+
+    # 1. Valid .upd_info via readelf
+    monkeypatch.setattr(
+        qa.shutil,
+        "which",
+        lambda name: "/usr/bin/readelf" if name == "readelf" else None,
+    )
+
+    def _fake_readelf_ok(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout=f"\nString dump of section '.upd_info':\n  [     0]  {expected_upd}\n",
+            stderr="",
+        )
+
+    monkeypatch.setattr(qa.subprocess, "run", _fake_readelf_ok)
+    assert qa.check_appimage_update_info(appimage) == []
+
+    # 2. Mismatched .upd_info via readelf
+    def _fake_readelf_bad(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(
+            cmd,
+            0,
+            stdout="\nString dump of section '.upd_info':\n  [     0]  gh-releases-zsync|a|b|c\n",
+            stderr="",
+        )
+
+    monkeypatch.setattr(qa.subprocess, "run", _fake_readelf_bad)
+    assert any(".upd_info" in err for err in qa.check_appimage_update_info(appimage))
+
+    # 3. Fallback byte scan when readelf is unavailable
+    monkeypatch.setattr(qa.shutil, "which", lambda name: None)
+    assert qa.check_appimage_update_info(appimage) == []
+    appimage.write_bytes(b"ELF-header-without-update-info")
+    assert any("missing embedded update info" in err for err in qa.check_appimage_update_info(
+        appimage
+    ))
+
+    # 4. Companion .zsync validation
+    assert any("Missing companion zsync" in err for err in qa.check_appimage_zsync(appimage))
+
+    zsync_file = tmp_path / f"{appimage.name}.zsync"
+    zsync_file.write_bytes(
+        (
+            "zsync: 0.6.2\n"
+            f"Filename: {appimage.name}\n"
+            f"URL: {appimage.name}\n"
+            "\n"
+            "binary-data"
+        ).encode("ascii")
+    )
+    assert qa.check_appimage_zsync(appimage) == []
+
+    zsync_file.write_bytes(
+        (
+            "zsync: 0.6.2\n"
+            "Filename: WrongName.AppImage\n"
+            "URL: WrongName.AppImage\n"
+            "\n"
+            "binary-data"
+        ).encode("ascii")
+    )
+    zsync_errors = qa.check_appimage_zsync(appimage)
+    assert any(f"Filename: {appimage.name}" in err for err in zsync_errors)
+    assert any(f"URL: {appimage.name}" in err for err in zsync_errors)
+
+
+def test_native_3d_rt_packaging_invariants() -> None:
+    """Verify estisketch_3d_rt is wired cleanly without external denoiser libs."""
+    rust_ws = (REPO_ROOT / "rust" / "Cargo.toml").read_text(encoding="utf-8")
+    assert "crates/estisketch_3d_rt" in rust_ws
+
+    rt_cargo = (REPO_ROOT / "rust" / "crates" / "estisketch_3d_rt" / "Cargo.toml").read_text(
+        encoding="utf-8"
+    )
+    assert "oidn" not in rt_cargo.lower()
+    assert "openimagedenoise" not in rt_cargo.lower()
+
+    py_cargo = (REPO_ROOT / "rust" / "crates" / "estisketch_3d_py" / "Cargo.toml").read_text(
+        encoding="utf-8"
+    )
+    assert "estisketch_3d_rt" in py_cargo
+
+    for script_rel in (
+        "packaging/build_pyinstaller_appimage.sh",
+        "packaging/build_deb.py",
+        "packaging/build_windows_installer.ps1",
+    ):
+        text = (REPO_ROOT / script_rel).read_text(encoding="utf-8").lower()
+        assert "openimagedenoise" not in text, f"{script_rel} references OpenImageDenoise"
+        assert "oidn" not in text, f"{script_rel} references OIDN"
+
+
+def test_native_3d_rt_runtime_smoke() -> None:
+    """Verify compiled estisketch_3d_rt bindings render a tiny headless frame."""
+    from EstiSketch import native_3d
+
+    if not native_3d.is_native_3d_available():
+        pytest.skip("EstiSketch._native_3d extension is not compiled")
+
+    qa = _load_qa_module()
+    assert qa.check_native_3d_rt_runtime(REPO_ROOT) == []

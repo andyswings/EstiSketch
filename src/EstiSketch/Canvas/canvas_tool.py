@@ -83,4 +83,7 @@ class CanvasToolMixin:
         if hint_key in TOOL_HINTS:
             self.update_hint(TOOL_HINTS[hint_key])
         elif not mode:
-             self.update_hint(TOOL_HINTS["pointer"])
+            self.update_hint(TOOL_HINTS["pointer"])
+
+        if hasattr(self, "emit"):
+            self.emit("tool-state-changed")

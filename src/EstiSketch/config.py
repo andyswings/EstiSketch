@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 
+from .measurement_utils import detect_locale_unit_system
 from .settings_schema import normalize_settings
 
 
@@ -51,7 +52,7 @@ DEFAULT_ADDON_REGISTRY_URL = (
     "https://raw.githubusercontent.com/andrewr34/EstiSketch-Addons/main/registry.json"
 )
 
-DEFAULT_SETTINGS = {
+DEFAULT_SETTINGS: dict[str, object] = {
     "WINDOW_TITLE": "EstiSketch",
     "WINDOW_WIDTH": 1024,
     "WINDOW_HEIGHT": 900,
@@ -136,6 +137,10 @@ DEFAULT_SETTINGS = {
     "DISABLED_PLUGINS": [],
     "FAVORITE_FIXTURES": [],
     "RECENT_FIXTURES": [],
+    "MCP_ENABLED": False,
+    "MCP_PORT": 8765,
+    "MCP_READ_ONLY": False,
+    "MCP_AUTH_TOKEN": "",
     "DEBUG": False
 }
 
@@ -153,6 +158,8 @@ def load_config() -> dict[str, object]:
                         settings.update(loaded)
         except (json.JSONDecodeError, OSError):
             pass
+    else:
+        settings["UNITS"] = detect_locale_unit_system()
     return normalize_settings(settings, DEFAULT_SETTINGS)
 
 

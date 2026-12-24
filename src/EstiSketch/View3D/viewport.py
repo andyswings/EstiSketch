@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 import math
+import os
 from pathlib import Path
 import sys
-import warnings
 
+import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+import numpy as np  # noqa: E402
 
 from .. import native_3d  # noqa: E402
 from ..Canvas.canvas_events import is_surface_scroll_unit  # noqa: E402
@@ -23,12 +26,9 @@ from ..Canvas.utils import (  # noqa: E402
 )
 from ..components import WALL_FINISH_OPTIONS  # noqa: E402
 from ..config import get_config_dir  # noqa: E402
-from ..material_library import (  # noqa: E402
-    decode_texture_rgba,
-    get_all_materials,
-    resolve_material_override,
-)
+from ..material_library import get_all_materials  # noqa: E402
 from ..scene_ir import (  # noqa: E402
+    FramingMemberIR,
     SceneIR,
     build_scene_ir_from_canvas,
     diff_scene_ir,
@@ -97,6 +97,10 @@ class Viewport3DWidget(Gtk.Overlay):
         canvas: object,
         on_export_glb: Callable[[], None] | None = None,
         on_export_image: Callable[[], None] | None = None,
+        on_render_image: Callable[[], None] | None = None,
+        framing_provider: object | None = None,
+        lighting_provider: object | None = None,
+        camera_bookmark_provider: object | None = None,
     ) -> None:
         """Initialize the 3D overlay widget bound to an EstiSketch 2D ``canvas``.
 
@@ -104,11 +108,34 @@ class Viewport3DWidget(Gtk.Overlay):
             canvas: Source ``CanvasArea`` instance read via ``build_scene_ir_from_canvas``.
             on_export_glb: Optional callback invoked when the user clicks ``Export .glb``.
             on_export_image: Optional callback invoked when the user clicks ``Snapshot``.
+            on_render_image: Optional callback invoked when the user clicks ``Render``.
+            framing_provider: Optional ``FramingViewProviderSpec`` enabling 3D framing mode.
+            lighting_provider: Optional ``LightingProviderSpec`` providing sun/lighting presets.
+            camera_bookmark_provider: Optional ``CameraBookmarkProviderSpec`` for saved views.
         """
         super().__init__()
         self._canvas = canvas
         self._on_export_glb = on_export_glb
         self._on_export_image = on_export_image
+        self._on_render_image = on_render_image
+        self._framing_provider: object | None = framing_provider
+        self._lighting_provider: object | None = lighting_provider
+        self._lighting_presets: list[object] = list(
+            getattr(lighting_provider, "presets", ()) or ()
+        )
+        self._active_lighting_preset_id: str = ""
+        self._sun_angles_override: tuple[float, float] | None = None
+        self._sky_turbidity: float = 2.5
+        self._lighting_exposure_ev: float = 0.0
+        self._lighting_tone_mapper: str = "aces"
+        self._on_lighting_changed: Callable[[dict[str, object]], None] | None = None
+        self._camera_bookmark_provider: object | None = camera_bookmark_provider
+        self._camera_bookmarks: list[dict[str, object]] = []
+        self._on_bookmarks_changed: Callable[[], None] | None = None
+        self._framing_enabled: bool = False
+        self._framing_member_meta: dict[str, dict[str, str]] = {}
+        self._framing_scene_needs_reload: bool = False
+        self._saved_ground_plane_for_framing: bool | None = None
         self._session: native_3d.NativeSceneSessionProtocol | None = None
         self._editor = Editor3DController()
         self._last_ir: SceneIR | None = None
@@ -141,8 +168,22 @@ class Viewport3DWidget(Gtk.Overlay):
         self._pending_view_state: dict[str, object] = {}
         self._pending_fit_camera: bool = False
 
+        self._software_mode: bool = False
+        self._software_fallback_reason: str | None = None
+        self._sw_frame_dirty: bool = True
+        self._sw_interactive: bool = False
+        self._sw_refine_source_id: int | None = None
+        self._sw_surface: cairo.ImageSurface | None = None
+        self._sw_surface_buf: np.ndarray | None = None
+        self._sw_surface_size: tuple[int, int] = (0, 0)
+
         self.set_hexpand(True)
         self.set_vexpand(True)
+
+        self._surface_stack = Gtk.Stack()
+        self._surface_stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self._surface_stack.set_hexpand(True)
+        self._surface_stack.set_vexpand(True)
 
         self._gl_area = Gtk.GLArea()
         self._gl_area.set_required_version(3, 3)
@@ -157,21 +198,114 @@ class Viewport3DWidget(Gtk.Overlay):
         self._gl_area.connect("resize", self._on_gl_resize)
         self._gl_area.connect("render", self._on_gl_render)
         self._gl_area.connect("unrealize", self._on_gl_unrealize)
-        self.set_child(self._gl_area)
+        self._surface_stack.add_named(self._gl_area, "gl")
+
+        self._sw_area = Gtk.DrawingArea()
+        self._sw_area.set_hexpand(True)
+        self._sw_area.set_vexpand(True)
+        self._sw_area.set_focusable(True)
+        self._sw_area.set_draw_func(self._on_sw_draw)
+        self._sw_area.connect("resize", self._on_sw_resize)
+        self._surface_stack.add_named(self._sw_area, "software")
+        self._surface_stack.set_visible_child_name("gl")
+        self.set_child(self._surface_stack)
 
         self._attach_input_controllers()
         self._build_fallback_banner()
         self._build_hud_bar()
+        if self._framing_provider is not None:
+            self._sync_framing_type_dropdown()
         self._build_status_pill()
         self.connect("notify::root", self._on_root_changed)
         self.connect("unmap", self._on_unmap)
 
         if not native_3d.is_native_3d_available():
-            detail = native_3d.native_3d_load_error() or "module not compiled"
-            self._show_fallback(
-                f"Native 3D extension (_native_3d) is unavailable:\n{detail}\n\n"
-                "Run `python3 packaging/build_native_3d.py` to enable live 3D rendering."
+            msg, cmd = native_3d.format_native_3d_unavailable_message(
+                native_3d.native_3d_load_error()
             )
+            self._show_fallback(msg, command=cmd)
+        elif os.environ.get("ESTISKETCH_3D_BACKEND", "").strip().lower() == "software":
+            self._activate_software_fallback(
+                "Software rendering requested via ESTISKETCH_3D_BACKEND=software"
+            )
+
+    @property
+    def is_software_mode(self) -> bool:
+        """Return ``True`` when the viewport is rendering via the CPU software fallback."""
+        return self._software_mode
+
+    def _active_surface(self) -> Gtk.Widget:
+        return self._sw_area if self._software_mode else self._gl_area
+
+    def _queue_render(self, *, interactive: bool = False) -> None:
+        if self._software_mode:
+            self._sw_frame_dirty = True
+            if interactive:
+                self._sw_interactive = True
+                if self._sw_refine_source_id is not None:
+                    GLib.source_remove(self._sw_refine_source_id)
+                self._sw_refine_source_id = GLib.timeout_add(
+                    140, self._on_sw_refine_timeout
+                )
+            else:
+                if self._sw_refine_source_id is not None:
+                    GLib.source_remove(self._sw_refine_source_id)
+                    self._sw_refine_source_id = None
+                self._sw_interactive = False
+            self._sw_area.queue_draw()
+            return
+        if self._gl_error is None:
+            self._gl_area.queue_render()
+
+    def _on_sw_refine_timeout(self) -> bool:
+        self._sw_refine_source_id = None
+        if self._software_mode:
+            self._sw_interactive = False
+            self._sw_frame_dirty = True
+            self._sw_area.queue_draw()
+        return GLib.SOURCE_REMOVE
+
+    def _format_software_badge_tooltip(self, reason: str) -> str:
+        hint = (
+            "On VMs or Windows 11 without hardware OpenGL, install Microsoft's "
+            '"OpenCL, OpenGL, and Vulkan Compatibility Pack" or update GPU drivers '
+            "for hardware acceleration."
+            if sys.platform == "win32"
+            else "Update GPU drivers for OpenGL 3.3+ hardware acceleration."
+        )
+        return f"Using built-in CPU Software 3D renderer.\n\nReason: {reason}\n\n{hint}"
+
+    def _activate_software_fallback(self, reason: str) -> bool:
+        session = self._ensure_session()
+        if session is None or not callable(getattr(session, "render_software_rgba", None)):
+            return False
+        self._software_mode = True
+        self._software_fallback_reason = reason
+        self._gl_error = None
+        self._sw_frame_dirty = True
+        self._sw_interactive = False
+        self._fallback_box.set_visible(False)
+        self._surface_stack.set_visible_child_name("software")
+        self._sw_badge.set_tooltip_text(self._format_software_badge_tooltip(reason))
+        self._sw_badge.set_visible(True)
+        if self._last_ir is None or self._dirty:
+            curr = build_scene_ir_from_canvas(self._canvas)
+            self._last_ir = curr
+            self._dirty = False
+            self._refresh_hud_lists(curr)
+            self.register_user_asset_roots()
+            self._sync_scene_textures(session)
+            session.load_scene(curr.to_json())
+            session.set_selected_entities(selected_entity_ids_from_canvas(self._canvas))
+            if self._pending_fit_camera:
+                session.set_camera_preset("iso")
+                self._pending_fit_camera = False
+            if self._pending_view_state:
+                pending = dict(self._pending_view_state)
+                self._pending_view_state = {}
+                self.apply_view_state(pending)
+        self._queue_render(interactive=False)
+        return True
 
     def _attach_input_controllers(self) -> None:
         drag = Gtk.GestureDrag()
@@ -179,16 +313,16 @@ class Viewport3DWidget(Gtk.Overlay):
         drag.connect("drag-begin", self._on_drag_begin)
         drag.connect("drag-update", self._on_drag_update)
         drag.connect("drag-end", self._on_drag_end)
-        self._gl_area.add_controller(drag)
+        self._surface_stack.add_controller(drag)
 
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", self._on_pointer_motion)
         motion.connect("leave", self._on_pointer_leave)
-        self._gl_area.add_controller(motion)
+        self._surface_stack.add_controller(motion)
 
         scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
         scroll.connect("scroll", self._on_scroll)
-        self._gl_area.add_controller(scroll)
+        self._surface_stack.add_controller(scroll)
         self._scroll_controller = scroll
 
         pinch = Gtk.GestureZoom.new()
@@ -196,28 +330,97 @@ class Viewport3DWidget(Gtk.Overlay):
         pinch.connect("scale-changed", self._on_pinch_scale_changed)
         pinch.connect("end", self._on_pinch_end)
         pinch.connect("cancel", self._on_pinch_end)
-        self._gl_area.add_controller(pinch)
+        self._surface_stack.add_controller(pinch)
         self._pinch_gesture = pinch
 
         key_ctrl = Gtk.EventControllerKey.new()
         key_ctrl.connect("key-pressed", self._on_key_pressed)
-        self._gl_area.add_controller(key_ctrl)
+        self._surface_stack.add_controller(key_ctrl)
 
     def _build_fallback_banner(self) -> None:
-        self._fallback_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._fallback_command: str = ""
+        self._fallback_full_text: str = ""
+
+        self._fallback_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self._fallback_box.set_halign(Gtk.Align.CENTER)
         self._fallback_box.set_valign(Gtk.Align.CENTER)
+        self._fallback_box.set_margin_start(24)
+        self._fallback_box.set_margin_end(24)
+        self._fallback_box.set_margin_top(24)
+        self._fallback_box.set_margin_bottom(24)
         self._fallback_box.set_visible(False)
 
         self._fallback_label = Gtk.Label()
         self._fallback_label.set_justify(Gtk.Justification.CENTER)
         self._fallback_label.set_wrap(True)
+        self._fallback_label.set_max_width_chars(72)
+        self._fallback_label.set_selectable(True)
         self._fallback_box.append(self._fallback_label)
+
+        self._fallback_cmd_label = Gtk.Label()
+        self._fallback_cmd_label.add_css_class("monospace")
+        self._fallback_cmd_label.set_justify(Gtk.Justification.CENTER)
+        self._fallback_cmd_label.set_wrap(True)
+        self._fallback_cmd_label.set_selectable(True)
+        self._fallback_cmd_label.set_visible(False)
+        self._fallback_box.append(self._fallback_cmd_label)
+
+        self._fallback_btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._fallback_btn_box.set_halign(Gtk.Align.CENTER)
+
+        self._fallback_copy_cmd_btn = Gtk.Button(label="Copy Command")
+        self._fallback_copy_cmd_btn.set_visible(False)
+        self._fallback_copy_cmd_btn.connect(
+            "clicked",
+            lambda btn: self._copy_fallback_text(
+                self._fallback_command, btn, "Copy Command"
+            ),
+        )
+        self._fallback_btn_box.append(self._fallback_copy_cmd_btn)
+
+        self._fallback_copy_details_btn = Gtk.Button(label="Copy Details")
+        self._fallback_copy_details_btn.connect(
+            "clicked",
+            lambda btn: self._copy_fallback_text(
+                self._fallback_full_text, btn, "Copy Details"
+            ),
+        )
+        self._fallback_btn_box.append(self._fallback_copy_details_btn)
+
+        self._fallback_box.append(self._fallback_btn_box)
         self.add_overlay(self._fallback_box)
 
-    def _show_fallback(self, message: str) -> None:
+    def _copy_fallback_text(
+        self,
+        text: str,
+        button: Gtk.Button,
+        default_label: str,
+    ) -> None:
+        if not text:
+            return
+        display = self.get_display()
+        if display is None:
+            return
+        display.get_clipboard().set(text)
+        button.set_label("Copied!")
+        GLib.timeout_add(
+            1500,
+            lambda: (button.set_label(default_label), GLib.SOURCE_REMOVE)[1],
+        )
+
+    def _show_fallback(self, message: str, *, command: str | None = None) -> None:
         self._gl_error = message
+        self._fallback_command = (command or "").strip()
+        self._fallback_full_text = (
+            f"{message}\n\n{self._fallback_command}"
+            if self._fallback_command
+            else message
+        )
         self._fallback_label.set_text(message)
+        has_cmd = bool(self._fallback_command)
+        self._fallback_cmd_label.set_text(self._fallback_command)
+        self._fallback_cmd_label.set_visible(has_cmd)
+        self._fallback_copy_cmd_btn.set_visible(has_cmd)
         self._fallback_box.set_visible(True)
 
     def _build_status_pill(self) -> None:
@@ -237,6 +440,23 @@ class Viewport3DWidget(Gtk.Overlay):
         pill.append(self._status_label)
         self._status_pill = pill
         self.add_overlay(pill)
+
+        badge = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        badge.set_halign(Gtk.Align.START)
+        badge.set_valign(Gtk.Align.END)
+        badge.set_margin_start(12)
+        badge.set_margin_bottom(12)
+        badge.add_css_class("osd")
+        badge.set_visible(False)
+
+        badge_label = Gtk.Label(label="Software 3D")
+        badge_label.set_margin_start(8)
+        badge_label.set_margin_end(8)
+        badge_label.set_margin_top(3)
+        badge_label.set_margin_bottom(3)
+        badge.append(badge_label)
+        self._sw_badge = badge
+        self.add_overlay(badge)
 
     def _set_hud_message(self, message: str) -> None:
         text = message.strip()
@@ -306,12 +526,17 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._hud_panel_stack.set_visible_child_name(panel_name)
                 self._hud_panel_frame.set_visible(True)
                 self._active_hud_panel = panel_name
+                if panel_name == "framing":
+                    self._sync_framing_type_dropdown()
             finally:
                 self._updating_hud_panels = False
         elif self._active_hud_panel == panel_name:
             self._close_hud_panel()
 
     def _on_unmap(self, _widget: Gtk.Widget) -> None:
+        if self._sw_refine_source_id is not None:
+            GLib.source_remove(self._sw_refine_source_id)
+            self._sw_refine_source_id = None
         self._close_hud_panel()
 
     def _detach_root_controllers(self) -> None:
@@ -461,6 +686,14 @@ class Viewport3DWidget(Gtk.Overlay):
         )
         hud.append(self._floors_btn)
 
+        self._framing_btn = self._make_hud_menu_button(
+            "Framing",
+            "Toggle 3D structural framing component view",
+            "framing",
+        )
+        self._framing_btn.set_visible(self._framing_provider is not None)
+        hud.append(self._framing_btn)
+
         self._display_btn = self._make_hud_menu_button(
             "Display",
             "Visual style, SSAO, and sun time of day",
@@ -475,6 +708,17 @@ class Viewport3DWidget(Gtk.Overlay):
         )
         hud.append(self._export_btn)
 
+        if self._on_render_image is not None:
+            render_btn = Gtk.Button(label="Render")
+            render_btn.set_tooltip_text(
+                "Render a preview ray-traced image of the active 3D view"
+            )
+            render_btn.connect(
+                "clicked",
+                lambda _btn: (self._close_hud_panel(), self._trigger_render_image())[1],
+            )
+            hud.append(render_btn)
+
         self._hud_bar = hud
         self.add_overlay(hud)
 
@@ -485,6 +729,7 @@ class Viewport3DWidget(Gtk.Overlay):
         self._hud_panel_stack.add_named(self._build_brush_panel(), "brush")
         self._hud_panel_stack.add_named(self._build_camera_panel(), "camera")
         self._hud_panel_stack.add_named(self._build_floors_panel(), "floors")
+        self._hud_panel_stack.add_named(self._build_framing_panel(), "framing")
         self._hud_panel_stack.add_named(self._build_display_panel(), "display")
         self._hud_panel_stack.add_named(self._build_export_panel(), "export")
 
@@ -522,6 +767,51 @@ class Viewport3DWidget(Gtk.Overlay):
             "clicked", lambda b: (self._close_hud_panel(), self._on_fit_clicked(b))[1]
         )
         box.append(fit_btn)
+
+        self._saved_views_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self._saved_views_box.append(Gtk.Separator.new(Gtk.Orientation.HORIZONTAL))
+
+        self._saved_views_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(["Jump to Saved View..."])
+        )
+        self._saved_views_combo.set_hexpand(True)
+        self._saved_views_combo.set_tooltip_text("Restore a saved project camera bookmark")
+        self._saved_views_combo.connect("notify::selected", self._on_saved_view_selected)
+        self._saved_views_box.append(self._labeled_row("Saved Views:", self._saved_views_combo))
+
+        save_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._save_view_entry = Gtk.Entry()
+        self._save_view_entry.set_placeholder_text("View name...")
+        self._save_view_entry.set_hexpand(True)
+        self._save_view_entry.connect("activate", lambda _e: self._on_save_bookmark_clicked())
+        save_row.append(self._save_view_entry)
+
+        self._save_view_btn = Gtk.Button(label="+ Save")
+        self._save_view_btn.set_tooltip_text("Save current camera view to this project (.esk)")
+        self._save_view_btn.connect("clicked", lambda _b: self._on_save_bookmark_clicked())
+        save_row.append(self._save_view_btn)
+
+        self._delete_view_btn = Gtk.Button(label="Delete")
+        self._delete_view_btn.set_sensitive(False)
+        self._delete_view_btn.set_tooltip_text("Delete the selected saved camera bookmark")
+        self._delete_view_btn.connect("clicked", lambda _b: self._on_delete_bookmark_clicked())
+        save_row.append(self._delete_view_btn)
+        self._saved_views_box.append(save_row)
+
+        self._render_all_views_btn = Gtk.Button(label="Render All Saved Views...")
+        self._render_all_views_btn.add_css_class("flat")
+        self._render_all_views_btn.set_sensitive(False)
+        self._render_all_views_btn.set_tooltip_text(
+            "Batch render all saved proposal camera views in Render Studio"
+        )
+        self._render_all_views_btn.connect(
+            "clicked", lambda _b: self._on_render_all_bookmarks_clicked()
+        )
+        self._saved_views_box.append(self._render_all_views_btn)
+
+        self._saved_views_box.set_visible(self._camera_bookmark_provider is not None)
+        box.append(self._saved_views_box)
+        self.refresh_camera_bookmarks()
         return box
 
     def _build_floors_panel(self) -> Gtk.Box:
@@ -541,6 +831,389 @@ class Viewport3DWidget(Gtk.Overlay):
         box.append(self._auto_hide_btn)
         return box
 
+    def _build_framing_panel(self) -> Gtk.Box:
+        box = self._make_panel_box()
+
+        self._framing_enable_switch = Gtk.Switch()
+        self._framing_enable_switch.set_active(False)
+        self._framing_enable_switch.set_halign(Gtk.Align.START)
+        self._framing_enable_switch.connect("notify::active", self._on_framing_toggled)
+        box.append(self._labeled_row("Show Framing:", self._framing_enable_switch))
+
+        self._framing_type_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(["Stick-Frame", "Post-Frame (Pole Barn)"])
+        )
+        self._framing_type_combo.set_hexpand(True)
+        self._framing_type_combo.connect("notify::selected", self._on_framing_type_changed)
+        box.append(self._labeled_row("Building:", self._framing_type_combo))
+
+        self._framing_roof_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(["Trusses", "Stick-Framed (Rafters)"])
+        )
+        self._framing_roof_combo.set_hexpand(True)
+        self._framing_roof_combo.connect("notify::selected", self._on_framing_roof_method_changed)
+        self._framing_roof_row = self._labeled_row("Roof Framing:", self._framing_roof_combo)
+        box.append(self._framing_roof_row)
+
+        self._framing_footing_choices: list[str] = [
+            "Direct-Burial (Concrete Pad)",
+            "Concrete Pier + Bracket",
+            "Precast Perma-Column",
+            "Concrete Slab (Post Brackets)",
+        ]
+        self._framing_footing_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(self._framing_footing_choices)
+        )
+        self._framing_footing_combo.set_hexpand(True)
+        self._framing_footing_combo.connect(
+            "notify::selected", self._on_framing_post_footing_changed
+        )
+        self._framing_footing_row = self._labeled_row(
+            "Post Foundation:", self._framing_footing_combo
+        )
+        box.append(self._framing_footing_row)
+
+        self._framing_shell_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(["Framing Only (Skeleton)", "Ghosted Shell (X-Ray)"])
+        )
+        self._framing_shell_combo.set_hexpand(True)
+        self._framing_shell_combo.connect("notify::selected", self._on_framing_option_changed)
+        box.append(self._labeled_row("Shell Mode:", self._framing_shell_combo))
+
+        self._framing_color_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(["Natural Lumber", "Color-Coded by Role"])
+        )
+        self._framing_color_combo.set_hexpand(True)
+        self._framing_color_combo.connect("notify::selected", self._on_framing_option_changed)
+        box.append(self._labeled_row("Color Mode:", self._framing_color_combo))
+
+        self._framing_chk_foundation = Gtk.CheckButton(label="Foundation / Footings")
+        self._framing_chk_foundation.set_active(True)
+        self._framing_chk_floors = Gtk.CheckButton(label="Floors")
+        self._framing_chk_floors.set_active(True)
+        self._framing_chk_walls = Gtk.CheckButton(label="Walls")
+        self._framing_chk_walls.set_active(True)
+        self._framing_chk_roof = Gtk.CheckButton(label="Roof")
+        self._framing_chk_roof.set_active(True)
+        for chk in (
+            self._framing_chk_foundation,
+            self._framing_chk_floors,
+            self._framing_chk_walls,
+            self._framing_chk_roof,
+        ):
+            chk.connect("toggled", self._on_framing_option_changed)
+            box.append(chk)
+
+        self._framing_summary_label = Gtk.Label(label="")
+        self._framing_summary_label.set_xalign(0.0)
+        self._framing_summary_label.set_wrap(True)
+        self._framing_summary_label.add_css_class("dim-label")
+        box.append(self._framing_summary_label)
+
+        self._framing_edit_specs_btn = Gtk.Button(label="Edit Build Specs...")
+        self._framing_edit_specs_btn.set_tooltip_text(
+            "Open Project Build Specs & Materials to configure framing details"
+        )
+        self._framing_edit_specs_btn.connect("clicked", self._on_framing_edit_specs_clicked)
+        self._framing_edit_specs_btn.set_visible(
+            callable(getattr(self._framing_provider, "on_edit_build_specs", None))
+        )
+        box.append(self._framing_edit_specs_btn)
+        return box
+
+    def _on_framing_edit_specs_clicked(self, _btn: Gtk.Button) -> None:
+        cb = getattr(self._framing_provider, "on_edit_build_specs", None)
+        if callable(cb):
+            self._close_hud_panel()
+            cb()
+
+    def set_framing_provider(self, provider: object | None) -> None:
+        """Attach or detach the plugin-supplied 3D framing provider."""
+        self._framing_provider = provider
+        self._framing_btn.set_visible(provider is not None)
+        if hasattr(self, "_framing_edit_specs_btn"):
+            self._framing_edit_specs_btn.set_visible(
+                callable(getattr(provider, "on_edit_build_specs", None))
+            )
+        if provider is None:
+            if self._framing_enabled:
+                self._framing_enabled = False
+                self._updating_dropdowns = True
+                try:
+                    self._framing_enable_switch.set_active(False)
+                finally:
+                    self._updating_dropdowns = False
+                self._framing_scene_needs_reload = True
+                self._framing_member_meta.clear()
+                self._framing_summary_label.set_text("")
+                if self._session is not None:
+                    self._session.set_ghost_shell(False)
+                self._restore_ground_plane_after_framing()
+                self.schedule_sync()
+            return
+        self._sync_framing_type_dropdown()
+        if self._framing_enabled:
+            self._framing_scene_needs_reload = True
+            self.schedule_sync()
+
+    def _sync_framing_type_dropdown(self) -> None:
+        provider = self._framing_provider
+        if provider is None:
+            return
+        get_fn = getattr(provider, "get_construction_type", None)
+        if not callable(get_fn):
+            return
+        ctype = str(get_fn(self._canvas) or "stick_frame").strip().lower()
+        get_rf = getattr(provider, "get_roof_framing_method", None)
+        get_ft = getattr(provider, "get_post_footing_type", None)
+        raw_choices = tuple(getattr(provider, "post_footing_choices", ()) or ())
+        self._updating_dropdowns = True
+        try:
+            self._framing_type_combo.set_selected(1 if ctype == "post_frame" else 0)
+            show_rf = ctype == "stick_frame" and callable(get_rf)
+            self._framing_roof_row.set_visible(show_rf)
+            if callable(get_rf):
+                rf_val = str(get_rf(self._canvas) or "truss").strip().lower()
+                self._framing_roof_combo.set_selected(1 if rf_val == "stick" else 0)
+            if raw_choices and list(raw_choices) != self._framing_footing_choices:
+                self._framing_footing_choices = list(raw_choices)
+                self._framing_footing_combo.set_model(
+                    Gtk.StringList.new(self._framing_footing_choices)
+                )
+            show_ft = ctype == "post_frame" and callable(get_ft)
+            self._framing_footing_row.set_visible(show_ft)
+            if callable(get_ft):
+                cur_ft = str(get_ft(self._canvas) or "")
+                idx = (
+                    self._framing_footing_choices.index(cur_ft)
+                    if cur_ft in self._framing_footing_choices
+                    else 0
+                )
+                self._framing_footing_combo.set_selected(idx)
+        finally:
+            self._updating_dropdowns = False
+
+    def _framing_options(self) -> dict[str, object]:
+        return {
+            "color_mode": "role" if int(self._framing_color_combo.get_selected()) == 1 else "natural",
+            "shell_mode": "ghosted" if int(self._framing_shell_combo.get_selected()) == 1 else "skeleton",
+            "show_foundation": bool(self._framing_chk_foundation.get_active()),
+            "show_floors": bool(self._framing_chk_floors.get_active()),
+            "show_walls": bool(self._framing_chk_walls.get_active()),
+            "show_roof": bool(self._framing_chk_roof.get_active()),
+        }
+
+    def _restore_ground_plane_after_framing(self) -> None:
+        if self._saved_ground_plane_for_framing is None:
+            return
+        saved = self._saved_ground_plane_for_framing
+        self._saved_ground_plane_for_framing = None
+        self._updating_dropdowns = True
+        try:
+            self._ground_plane_btn.set_active(saved)
+        finally:
+            self._updating_dropdowns = False
+        if self._session is not None:
+            self._session.set_ground_plane_enabled(saved)
+
+    def _on_framing_toggled(self, switch: Gtk.Switch, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        want = bool(switch.get_active())
+        provider = self._framing_provider
+        if want and provider is not None:
+            check_fn = getattr(provider, "check_access", None)
+            if callable(check_fn) and not bool(check_fn()):
+                self._updating_dropdowns = True
+                try:
+                    switch.set_active(False)
+                finally:
+                    self._updating_dropdowns = False
+                return
+            self._sync_framing_type_dropdown()
+        self._framing_enabled = want
+        self._framing_scene_needs_reload = True
+        if not want:
+            self._framing_member_meta.clear()
+            self._framing_summary_label.set_text("")
+            self._set_hud_message("")
+            self._restore_ground_plane_after_framing()
+        self.sync_from_canvas()
+
+    def _on_framing_type_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns or self._framing_provider is None:
+            return
+        mode = "post_frame" if int(combo.get_selected()) == 1 else "stick_frame"
+        set_fn = getattr(self._framing_provider, "set_construction_type", None)
+        if callable(set_fn):
+            set_fn(self._canvas, mode)
+        self._sync_framing_type_dropdown()
+        if self._framing_enabled:
+            self._framing_scene_needs_reload = True
+            self.sync_from_canvas()
+
+    def _on_framing_roof_method_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns or self._framing_provider is None:
+            return
+        method = "stick" if int(combo.get_selected()) == 1 else "truss"
+        set_fn = getattr(self._framing_provider, "set_roof_framing_method", None)
+        if callable(set_fn):
+            set_fn(self._canvas, method)
+        if self._framing_enabled:
+            self._framing_scene_needs_reload = True
+            self.sync_from_canvas()
+
+    def _on_framing_post_footing_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns or self._framing_provider is None:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(self._framing_footing_choices):
+            set_fn = getattr(self._framing_provider, "set_post_footing_type", None)
+            if callable(set_fn):
+                set_fn(self._canvas, self._framing_footing_choices[idx])
+        if self._framing_enabled:
+            self._framing_scene_needs_reload = True
+            self.sync_from_canvas()
+
+    def _on_framing_option_changed(self, *_args: object) -> None:
+        if self._updating_dropdowns or not self._framing_enabled:
+            return
+        self._framing_scene_needs_reload = True
+        self.sync_from_canvas()
+
+    @staticmethod
+    def _coerce_framing_members(raw_members: object) -> list[FramingMemberIR]:
+        out: list[FramingMemberIR] = []
+        if not isinstance(raw_members, list):
+            return out
+        for item in raw_members:
+            if isinstance(item, FramingMemberIR):
+                out.append(item)
+            elif isinstance(item, dict):
+                s = item.get("start_m", (0.0, 0.0, 0.0))
+                e = item.get("end_m", (0.0, 0.0, 0.0))
+                col = item.get("color")
+                color_t = (
+                    (float(col[0]), float(col[1]), float(col[2]))
+                    if isinstance(col, (list, tuple)) and len(col) >= 3
+                    else None
+                )
+                out.append(
+                    FramingMemberIR(
+                        id=str(item.get("id", "")),
+                        level_id=str(item.get("level_id", "")),
+                        system=str(item.get("system", "wall")),
+                        role=str(item.get("role", "framing")),
+                        label=str(item.get("label", "")),
+                        start_m=(float(s[0]), float(s[1]), float(s[2])),
+                        end_m=(float(e[0]), float(e[1]), float(e[2])),
+                        width_m=float(item.get("width_m", 0.038)),
+                        depth_m=float(item.get("depth_m", 0.089)),
+                        roll_rad=float(item.get("roll_rad", 0.0)),
+                        shape=str(item.get("shape", "box")),
+                        material=str(item.get("material", "spf")),
+                        color=color_t,
+                    )
+                )
+        return out
+
+    def _build_framing_display_scene(
+        self,
+        base_ir: SceneIR,
+        session: native_3d.NativeSceneSessionProtocol,
+    ) -> SceneIR:
+        provider = self._framing_provider
+        opts = self._framing_options()
+        build_fn = getattr(provider, "build_members", None)
+        payload = build_fn(self._canvas, base_ir, opts) if callable(build_fn) else {}
+        members = self._coerce_framing_members(
+            payload.get("members", []) if isinstance(payload, dict) else []
+        )
+        summary = str(payload.get("summary", "") if isinstance(payload, dict) else "")
+        self._framing_summary_label.set_text(summary)
+        self._framing_member_meta = {
+            m.id: {"label": m.label, "system": m.system, "role": m.role}
+            for m in members
+        }
+
+        has_below_grade = any(
+            m.role != "slab" and min(m.start_m[2], m.end_m[2]) < -0.20
+            for m in members
+        )
+        if has_below_grade:
+            if self._saved_ground_plane_for_framing is None:
+                self._saved_ground_plane_for_framing = bool(self._ground_plane_btn.get_active())
+                self._updating_dropdowns = True
+                try:
+                    self._ground_plane_btn.set_active(False)
+                finally:
+                    self._updating_dropdowns = False
+            session.set_ground_plane_enabled(False)
+        else:
+            self._restore_ground_plane_after_framing()
+
+        is_ghosted = opts["shell_mode"] == "ghosted"
+        session.set_ghost_shell(is_ghosted)
+        if is_ghosted:
+            return SceneIR(
+                schema_version=base_ir.schema_version,
+                plan_center_in=base_ir.plan_center_in,
+                sun=base_ir.sun,
+                levels=base_ir.levels,
+                walls=base_ir.walls,
+                openings=base_ir.openings,
+                rooms=base_ir.rooms,
+                roofs=base_ir.roofs,
+                footers=base_ir.footers,
+                rim_bands=base_ir.rim_bands,
+                stairs=base_ir.stairs,
+                fixtures=base_ir.fixtures,
+                columns=base_ir.columns,
+                beams=base_ir.beams,
+                railings=base_ir.railings,
+                custom_assets=base_ir.custom_assets,
+                framing_members=members,
+            )
+
+        slab_ids = {
+            str(getattr(r, "identifier", ""))
+            for r in (getattr(self._canvas, "rooms", None) or [])
+            if getattr(r, "is_slab", False)
+        }
+        show_found = bool(opts["show_foundation"])
+        show_walls_or_floors = bool(opts["show_walls"]) or bool(opts["show_floors"])
+        return SceneIR(
+            schema_version=base_ir.schema_version,
+            plan_center_in=base_ir.plan_center_in,
+            sun=base_ir.sun,
+            levels=base_ir.levels,
+            walls=[],
+            openings=[],
+            rooms=[
+                replace(
+                    r,
+                    ceiling_z_m=0.0,
+                    ceiling_facets_m=[],
+                    ceiling_holes_m=[],
+                    ceiling_tray_inner_m=[],
+                    ceiling_gable_walls_m=[],
+                    guardrail_paths_m=[],
+                )
+                for r in base_ir.rooms
+                if show_found and r.id in slab_ids
+            ],
+            roofs=[],
+            footers=base_ir.footers if show_found else [],
+            rim_bands=[],
+            stairs=[],
+            fixtures=[],
+            columns=base_ir.columns if show_walls_or_floors else [],
+            beams=base_ir.beams if show_walls_or_floors else [],
+            railings=[],
+            custom_assets=[],
+            framing_members=members,
+        )
+
     def _build_display_panel(self) -> Gtk.Box:
         box = self._make_panel_box()
         styles = ["Textured", "Clay", "Sketch", "X-Ray"]
@@ -557,6 +1230,14 @@ class Viewport3DWidget(Gtk.Overlay):
         )
         self._ssao_btn.connect("toggled", self._on_ssao_toggled)
         box.append(self._ssao_btn)
+
+        self._ground_plane_btn = Gtk.CheckButton(label="Ground Plane")
+        self._ground_plane_btn.set_active(True)
+        self._ground_plane_btn.set_tooltip_text(
+            "Toggle shadow-receiving lawn ground plane"
+        )
+        self._ground_plane_btn.connect("toggled", self._on_ground_plane_toggled)
+        box.append(self._ground_plane_btn)
 
         sun_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         sun_lbl = Gtk.Label(label="Sun Time:")
@@ -578,7 +1259,35 @@ class Viewport3DWidget(Gtk.Overlay):
         self._sun_time_label = Gtk.Label(label=self._format_sun_time(13.5))
         self._sun_time_label.add_css_class("monospace")
         sun_row.append(self._sun_time_label)
+
+        preset_labels = ["Custom (Sun Slider)"] + [
+            str(getattr(p, "label", "")) for p in self._lighting_presets
+        ]
+        self._lighting_preset_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(preset_labels)
+        )
+        self._lighting_preset_combo.set_selected(0)
+        self._lighting_preset_combo.set_hexpand(True)
+        self._lighting_preset_combo.set_tooltip_text(
+            "Curated sun angle, time-of-day & exposure presets synced with compass north"
+        )
+        self._lighting_preset_combo.connect(
+            "notify::selected", self._on_lighting_preset_changed
+        )
+        self._lighting_preset_row = self._labeled_row(
+            "Lighting:", self._lighting_preset_combo
+        )
+        self._lighting_preset_row.set_visible(bool(self._lighting_presets))
+        box.append(self._lighting_preset_row)
+
         box.append(sun_row)
+
+        self._compass_sun_label = Gtk.Label(label="")
+        self._compass_sun_label.set_xalign(0.0)
+        self._compass_sun_label.add_css_class("caption")
+        self._compass_sun_label.add_css_class("dim-label")
+        box.append(self._compass_sun_label)
+        self._update_compass_sun_label()
         return box
 
     def _build_export_panel(self) -> Gtk.Box:
@@ -603,6 +1312,18 @@ class Viewport3DWidget(Gtk.Overlay):
                 lambda _btn: (self._close_hud_panel(), self._trigger_export_image())[1],
             )
             box.append(snap_btn)
+
+        if self._on_render_image is not None:
+            rt_btn = Gtk.Button(label="Render Image (Ray Trace)...")
+            rt_btn.add_css_class("flat")
+            rt_btn.set_tooltip_text(
+                "Render a preview ray-traced image of the active 3D view"
+            )
+            rt_btn.connect(
+                "clicked",
+                lambda _btn: (self._close_hud_panel(), self._trigger_render_image())[1],
+            )
+            box.append(rt_btn)
         return box
 
     def _build_brush_panel(self) -> Gtk.Box:
@@ -839,29 +1560,7 @@ class Viewport3DWidget(Gtk.Overlay):
         self, session: native_3d.NativeSceneSessionProtocol
     ) -> None:
         """Upload RGBA8 pixel payloads for any textures referenced by fixture materials."""
-        for fx in getattr(self._canvas, "fixtures", []):
-            overrides = getattr(fx, "material_overrides", None)
-            if not isinstance(overrides, dict):
-                continue
-            for raw_ov in overrides.values():
-                if not isinstance(raw_ov, dict):
-                    continue
-                resolved, tex_path = resolve_material_override(raw_ov)
-                tex_id = str(resolved.get("texture_id") or "").strip()
-                if not tex_id or not tex_path:
-                    continue
-                if tex_id in self._registered_textures or not Path(tex_path).is_file():
-                    continue
-                try:
-                    w, h, rgba = decode_texture_rgba(tex_path)
-                    session.register_texture_rgba(tex_id, w, h, rgba)
-                    self._registered_textures.add(tex_id)
-                except (OSError, ValueError, RuntimeError) as exc:
-                    warnings.warn(
-                        f"Failed to register 3D texture '{tex_path}': {exc}",
-                        UserWarning,
-                        stacklevel=2,
-                    )
+        native_3d.register_canvas_textures(self._canvas, session, self._registered_textures)
 
     def reset_for_new_project(
         self, view_state: dict[str, object] | None = None
@@ -884,6 +1583,7 @@ class Viewport3DWidget(Gtk.Overlay):
         if self._session is not None:
             self._session.set_dollhouse_level(None)
             self._session.set_auto_hide_roofs(True)
+        self.refresh_camera_bookmarks()
         self.mark_dirty()
 
     def mark_dirty(self) -> None:
@@ -909,28 +1609,42 @@ class Viewport3DWidget(Gtk.Overlay):
             return
         ids = selected_entity_ids_from_canvas(self._canvas)
         session.set_selected_entities(ids)
-        if self._gl_error is None:
-            self._gl_area.queue_render()
+        self._queue_render()
 
     def sync_from_canvas(self) -> None:
         """Rebuild ``SceneIR`` from canvas, push incremental delta to Rust, and redraw."""
-        curr = build_scene_ir_from_canvas(self._canvas)
-        prev = self._last_ir
-        self._last_ir = curr
+        base_ir = build_scene_ir_from_canvas(self._canvas)
         self._dirty = False
-        self._refresh_hud_lists(curr)
+        self._refresh_hud_lists(base_ir)
+        self._update_compass_sun_label()
+        self.refresh_camera_bookmarks()
+        if self._framing_provider is not None:
+            self._sync_framing_type_dropdown()
 
         session = self._ensure_session()
         if session is None:
+            self._last_ir = base_ir
             return
         self.register_user_asset_roots()
         self._sync_scene_textures(session)
-        if prev is None:
+
+        if self._framing_enabled and self._framing_provider is not None:
+            curr = self._build_framing_display_scene(base_ir, session)
+        else:
+            session.set_ghost_shell(False)
+            curr = base_ir
+
+        prev = self._last_ir
+        self._last_ir = curr
+        force_reload = self._framing_scene_needs_reload
+        self._framing_scene_needs_reload = False
+
+        if prev is None or force_reload:
             session.load_scene(curr.to_json())
-            if self._pending_fit_camera:
+            if prev is None and self._pending_fit_camera:
                 session.set_camera_preset("iso")
                 self._pending_fit_camera = False
-            if self._pending_view_state:
+            if prev is None and self._pending_view_state:
                 pending = dict(self._pending_view_state)
                 self._pending_view_state = {}
                 self.apply_view_state(pending)
@@ -938,8 +1652,7 @@ class Viewport3DWidget(Gtk.Overlay):
             delta = diff_scene_ir(prev, curr)
             session.upsert_entities(delta.to_json())
         session.set_selected_entities(selected_entity_ids_from_canvas(self._canvas))
-        if self._gl_error is None:
-            self._gl_area.queue_render()
+        self._queue_render()
 
     def _refresh_hud_lists(self, scene: SceneIR) -> None:
         self._updating_dropdowns = True
@@ -977,9 +1690,13 @@ class Viewport3DWidget(Gtk.Overlay):
             self._updating_dropdowns = False
 
     def _on_gl_realize(self, area: Gtk.GLArea) -> None:
+        if self._software_mode:
+            return
         area.make_current()
         err = area.get_error()
         if err is not None:
+            if self._activate_software_fallback(str(err)):
+                return
             msg = f"OpenGL 3.3 context unavailable: {err}"
             if sys.platform == "win32":
                 msg += (
@@ -1020,15 +1737,20 @@ class Viewport3DWidget(Gtk.Overlay):
             self._fallback_box.set_visible(False)
             self._gl_error = None
         except (OSError, RuntimeError, ValueError) as exc:
+            session.destroy_gl()
+            if self._activate_software_fallback(f"OpenGL initialization failed: {exc}"):
+                return
             self._show_fallback(f"Failed to initialize 3D viewport: {exc}")
 
     def _on_gl_resize(self, _area: Gtk.GLArea, width: int, height: int) -> None:
+        if self._software_mode:
+            return
         session = self._session
         if session is not None and width > 0 and height > 0:
             session.resize_gl(width, height)
 
     def _on_gl_render(self, _area: Gtk.GLArea, _context: Gdk.GLContext) -> bool:
-        if self._gl_error is not None:
+        if self._software_mode or self._gl_error is not None:
             return False
         session = self._session
         if session is None:
@@ -1037,6 +1759,8 @@ class Viewport3DWidget(Gtk.Overlay):
             session.render_gl()
             return True
         except (OSError, RuntimeError, ValueError) as exc:
+            if self._activate_software_fallback(f"3D render error: {exc}"):
+                return False
             self._show_fallback(f"3D render error: {exc}")
             return False
 
@@ -1048,14 +1772,94 @@ class Viewport3DWidget(Gtk.Overlay):
         if area.get_error() is None:
             session.destroy_gl()
 
+    def _on_sw_resize(self, _area: Gtk.DrawingArea, width: int, height: int) -> None:
+        session = self._session
+        if session is not None and width > 0 and height > 0:
+            session.resize_gl(width, height)
+        self._sw_frame_dirty = True
+
+    def _on_sw_draw(
+        self,
+        _area: Gtk.DrawingArea,
+        cr: cairo.Context,
+        width: int,
+        height: int,
+    ) -> None:
+        if width <= 0 or height <= 0:
+            return
+        session = self._session
+        if session is None:
+            return
+
+        if self._sw_interactive:
+            scale = 0.6
+            max_dim = 800
+            shadows = False
+        else:
+            scale = 1.0
+            max_dim = 1600
+            shadows = True
+
+        target_w = max(1, int(round(width * scale)))
+        target_h = max(1, int(round(height * scale)))
+        longest = max(target_w, target_h)
+        if longest > max_dim:
+            clamp_ratio = max_dim / float(longest)
+            target_w = max(1, int(round(target_w * clamp_ratio)))
+            target_h = max(1, int(round(target_h * clamp_ratio)))
+
+        need_render = any((
+            self._sw_frame_dirty,
+            self._sw_surface is None,
+            self._sw_surface_size != (target_w, target_h),
+        ))
+        if need_render:
+            session.resize_gl(width, height)
+            rgba = session.render_software_rgba(target_w, target_h, shadows=shadows)
+            arr = np.frombuffer(rgba, dtype=np.uint8).reshape((target_h, target_w, 4))
+            bgra = np.empty((target_h, target_w, 4), dtype=np.uint8)
+            if sys.byteorder == "little":
+                bgra[:, :, 0] = arr[:, :, 2]
+                bgra[:, :, 1] = arr[:, :, 1]
+                bgra[:, :, 2] = arr[:, :, 0]
+                bgra[:, :, 3] = 255
+            else:
+                bgra[:, :, 0] = 255
+                bgra[:, :, 1] = arr[:, :, 0]
+                bgra[:, :, 2] = arr[:, :, 1]
+                bgra[:, :, 3] = arr[:, :, 2]
+            surface = cairo.ImageSurface.create_for_data(
+                bgra, cairo.FORMAT_ARGB32, target_w, target_h, target_w * 4
+            )
+            self._sw_surface_buf = bgra
+            self._sw_surface = surface
+            self._sw_surface_size = (target_w, target_h)
+            self._sw_frame_dirty = False
+
+        surface = self._sw_surface
+        if surface is None:
+            return
+        rw, rh = self._sw_surface_size
+        cr.save()
+        try:
+            if rw != width or rh != height:
+                cr.scale(width / float(rw), height / float(rh))
+            cr.set_source_surface(surface, 0.0, 0.0)
+            if rw != width or rh != height:
+                cr.get_source().set_filter(cairo.FILTER_BILINEAR)
+            cr.paint()
+        finally:
+            cr.restore()
+
     def _pick_at_widget_xy(
         self, x: float, y: float
     ) -> tuple[native_3d.PickHit | None, tuple[float, float, float], tuple[float, float, float]]:
         session = self._session
         if session is None:
             return (None, (0.0, 0.0, 0.0), (0.0, 0.0, -1.0))
+        surface = self._active_surface()
         ndc_x, ndc_y = ndc_from_widget_xy(
-            x, y, float(self._gl_area.get_width()), float(self._gl_area.get_height())
+            x, y, float(surface.get_width()), float(surface.get_height())
         )
         origin, direction = session.screen_ray(ndc_x, ndc_y)
         raw_hit = session.pick_screen(ndc_x, ndc_y)
@@ -1083,8 +1887,8 @@ class Viewport3DWidget(Gtk.Overlay):
             finally:
                 self._syncing_from_3d = False
             return
-        if result.needs_render and self._gl_error is None:
-            self._gl_area.queue_render()
+        if result.needs_render:
+            self._queue_render()
 
     def _on_pointer_motion(
         self, _ctrl: Gtk.EventControllerMotion, x: float, y: float
@@ -1103,19 +1907,17 @@ class Viewport3DWidget(Gtk.Overlay):
                 session.set_hovered_entity(None, None, False)
             else:
                 session.set_hovered_entity(hover_key[0], hover_key[1], hover_key[2])
-            if self._gl_error is None:
-                self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_pointer_leave(self, _ctrl: Gtk.EventControllerMotion) -> None:
         if self._last_hover_key is not None and self._session is not None:
             self._last_hover_key = None
             self._session.set_hovered_entity(None, None, False)
-            if self._gl_error is None:
-                self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_drag_begin(self, gesture: Gtk.GestureDrag, x: float, y: float) -> None:
         self._close_hud_panel()
-        self._gl_area.grab_focus()
+        self._active_surface().grab_focus()
         self._drag_last_x = 0.0
         self._drag_last_y = 0.0
         self._drag_start_x = x
@@ -1135,6 +1937,9 @@ class Viewport3DWidget(Gtk.Overlay):
         shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
         alt = bool(state & Gdk.ModifierType.ALT_MASK)
         hit, origin, direction = self._pick_at_widget_xy(x, y)
+        if hit is not None and hit.entity_id.startswith("fm:"):
+            self._drag_editing = False
+            return
         res = self._editor.begin_drag(
             self._canvas,
             hit,
@@ -1164,11 +1969,12 @@ class Viewport3DWidget(Gtk.Overlay):
         is_shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
 
         if self._drag_editing and self._last_ir is not None:
+            surface = self._active_surface()
             ndc_x, ndc_y = ndc_from_widget_xy(
                 self._drag_start_x + offset_x,
                 self._drag_start_y + offset_y,
-                float(self._gl_area.get_width()),
-                float(self._gl_area.get_height()),
+                float(surface.get_width()),
+                float(surface.get_height()),
             )
             origin, direction = session.screen_ray(ndc_x, ndc_y)
             res = self._editor.update_drag(
@@ -1185,7 +1991,7 @@ class Viewport3DWidget(Gtk.Overlay):
             session.pan_drag(dx, dy)
         elif self._drag_button in (1, 2):
             session.orbit_drag(dx, dy)
-        self._gl_area.queue_render()
+        self._queue_render(interactive=True)
 
     def _on_drag_end(
         self, gesture: Gtk.GestureDrag, offset_x: float, offset_y: float
@@ -1212,6 +2018,16 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._drag_start_x + offset_x,
                 self._drag_start_y + offset_y,
             )
+            if hit is not None and hit.entity_id.startswith("fm:"):
+                meta = self._framing_member_meta.get(hit.entity_id, {})
+                lbl = meta.get("label") or hit.entity_id
+                role = meta.get("role") or ""
+                msg = f"Framing: {lbl} [{role}]" if role else f"Framing: {lbl}"
+                self._set_hud_message(msg)
+                if self._session is not None:
+                    self._session.set_selected_entities([hit.entity_id])
+                self._queue_render()
+                return
             self._syncing_from_3d = True
             try:
                 res = self._editor.handle_click(self._canvas, hit, shift=shift, alt=alt)
@@ -1233,7 +2049,7 @@ class Viewport3DWidget(Gtk.Overlay):
         if steps == 0.0:
             return False
         session.zoom_scroll(-steps)
-        self._gl_area.queue_render()
+        self._queue_render(interactive=True)
         return True
 
     def _on_pinch_begin(
@@ -1255,7 +2071,7 @@ class Viewport3DWidget(Gtk.Overlay):
         session = self._session
         if session is not None and delta != 0.0:
             session.zoom_scroll(delta)
-            self._gl_area.queue_render()
+            self._queue_render(interactive=True)
 
     def _on_pinch_end(
         self, _ctrl: Gtk.GestureZoom, _sequence: object = None
@@ -1292,7 +2108,7 @@ class Viewport3DWidget(Gtk.Overlay):
             ids = select_from_hit(self._canvas, None, extend=False)
             session.set_selected_entities(ids)
             self._set_hud_message("")
-            self._gl_area.queue_render()
+            self._queue_render()
             return True
 
         if not self._walk_btn.get_active():
@@ -1337,7 +2153,7 @@ class Viewport3DWidget(Gtk.Overlay):
             session.walk_move(0.0, 0.0, -step * 0.7)
             moved = True
         if moved:
-            self._gl_area.queue_render()
+            self._queue_render(interactive=True)
         return moved
 
     def _on_mode_toggled(self, btn: Gtk.ToggleButton) -> None:
@@ -1365,7 +2181,7 @@ class Viewport3DWidget(Gtk.Overlay):
         session = self._session
         if session is not None:
             session.set_camera_mode(cam_mode)
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_view_preset_changed(
         self, combo: Gtk.DropDown, _pspec: object
@@ -1378,7 +2194,7 @@ class Viewport3DWidget(Gtk.Overlay):
             if self._walk_btn.get_active():
                 self._select_btn.set_active(True)
             self._session.set_camera_preset(presets[idx])
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_fit_clicked(self, _btn: Gtk.Button) -> None:
         if self._session is None:
@@ -1386,7 +2202,7 @@ class Viewport3DWidget(Gtk.Overlay):
         if self._walk_btn.get_active():
             self._select_btn.set_active(True)
         self._session.fit_scene()
-        self._gl_area.queue_render()
+        self._queue_render()
 
     def _on_room_jump_changed(
         self, combo: Gtk.DropDown, _pspec: object
@@ -1398,7 +2214,7 @@ class Viewport3DWidget(Gtk.Overlay):
             cx, cy, fz = self._room_centers[idx]
             self._walk_btn.set_active(True)
             self._session.jump_to_room(cx, cy, fz)
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_level_changed(
         self, combo: Gtk.DropDown, _pspec: object
@@ -1409,12 +2225,12 @@ class Viewport3DWidget(Gtk.Overlay):
         if 0 <= idx < len(self._level_ids):
             lvl_id = self._level_ids[idx] or None
             self._session.set_dollhouse_level(lvl_id)
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_auto_hide_toggled(self, btn: Gtk.ToggleButton | Gtk.CheckButton) -> None:
         if self._session is not None:
             self._session.set_auto_hide_roofs(btn.get_active())
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_style_changed(
         self, combo: Gtk.DropDown, _pspec: object
@@ -1425,24 +2241,598 @@ class Viewport3DWidget(Gtk.Overlay):
         idx = int(combo.get_selected())
         if 0 <= idx < len(styles):
             self._session.set_render_style(styles[idx])
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_ssao_toggled(self, btn: Gtk.ToggleButton | Gtk.CheckButton) -> None:
         if self._session is not None:
             self._session.set_ssao_enabled(btn.get_active())
-            self._gl_area.queue_render()
+            self._queue_render()
+
+    def _on_ground_plane_toggled(
+        self, btn: Gtk.ToggleButton | Gtk.CheckButton
+    ) -> None:
+        if self._session is not None:
+            self._session.set_ground_plane_enabled(btn.get_active())
+            self._queue_render()
 
     def _on_sun_changed(self, scale: Gtk.Scale) -> None:
         val = float(scale.get_value())
         if hasattr(self, "_sun_time_label"):
             self._sun_time_label.set_text(self._format_sun_time(val))
+        if not self._updating_dropdowns:
+            self._active_lighting_preset_id = ""
+            self._sun_angles_override = None
+            if (
+                hasattr(self, "_lighting_preset_combo")
+                and int(self._lighting_preset_combo.get_selected()) != 0
+            ):
+                self._updating_dropdowns = True
+                try:
+                    self._lighting_preset_combo.set_selected(0)
+                finally:
+                    self._updating_dropdowns = False
+        self._update_compass_sun_label()
         if self._session is not None:
             self._session.set_time_of_day(val)
-            self._gl_area.queue_render()
+            self._queue_render()
+        if not self._updating_dropdowns:
+            self._notify_lighting_changed()
+
+    def _canvas_north_angle_deg(self) -> float:
+        raw = getattr(self._canvas, "north_angle", 0.0)
+        try:
+            return float(raw or 0.0) % 360.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _update_compass_sun_label(self) -> None:
+        if not hasattr(self, "_compass_sun_label"):
+            return
+        north = self._canvas_north_angle_deg()
+        if self._sun_angles_override is not None:
+            az, el = self._sun_angles_override
+            bearing = (az + north) % 360.0
+            self._compass_sun_label.set_text(
+                f"Compass North: {north:.0f}° • Sun {bearing:.0f}° / {el:.0f}° elev"
+            )
+        else:
+            hour = float(self._sun_scale.get_value()) if hasattr(self, "_sun_scale") else 13.5
+            self._compass_sun_label.set_text(
+                f"Compass North: {north:.0f}° • Time {self._format_sun_time(hour)}"
+            )
+
+    def _notify_lighting_changed(self) -> None:
+        cb = self._on_lighting_changed
+        if callable(cb):
+            cb(self.get_lighting_state())
+
+    def _sync_lighting_session(self) -> None:
+        session = self._session
+        if session is None:
+            return
+        set_turb = getattr(session, "set_sky_turbidity", None)
+        if callable(set_turb):
+            set_turb(self._sky_turbidity)
+        set_angles = getattr(session, "set_sun_angles", None)
+        if self._sun_angles_override is not None and callable(set_angles):
+            az, el = self._sun_angles_override
+            set_angles(az, el)
+        else:
+            if callable(set_angles):
+                set_angles(None, None)
+            session.set_time_of_day(float(self._sun_scale.get_value()))
+        self._queue_render()
+
+    def _find_lighting_preset_index(self, preset_id: str) -> int:
+        for idx, preset in enumerate(self._lighting_presets):
+            if str(getattr(preset, "preset_id", "")) == preset_id:
+                return idx + 1
+        return 0
+
+    def set_lighting_provider(self, provider: object | None) -> None:
+        """Attach or detach the plugin-supplied sun/lighting preset provider."""
+        self._lighting_provider = provider
+        self._lighting_presets = list(getattr(provider, "presets", ()) or ())
+        if hasattr(self, "_lighting_preset_combo"):
+            labels = ["Custom (Sun Slider)"] + [
+                str(getattr(p, "label", "")) for p in self._lighting_presets
+            ]
+            self._updating_dropdowns = True
+            try:
+                self._lighting_preset_combo.set_model(Gtk.StringList.new(labels))
+                idx = (
+                    self._find_lighting_preset_index(self._active_lighting_preset_id)
+                    if self._active_lighting_preset_id
+                    else 0
+                )
+                self._lighting_preset_combo.set_selected(idx)
+                if idx == 0:
+                    self._active_lighting_preset_id = ""
+                    self._sun_angles_override = None
+                self._lighting_preset_row.set_visible(bool(self._lighting_presets))
+            finally:
+                self._updating_dropdowns = False
+        self._update_compass_sun_label()
+        self._sync_lighting_session()
+
+    def set_on_lighting_changed(
+        self,
+        callback: Callable[[dict[str, object]], None] | None,
+    ) -> None:
+        """Register a listener invoked whenever Display HUD sun/lighting state changes."""
+        self._on_lighting_changed = callback
+
+    def get_lighting_state(self) -> dict[str, object]:
+        """Return active sun/lighting state synced with project compass north."""
+        az: float | None = None
+        el: float | None = None
+        if self._sun_angles_override is not None:
+            az, el = self._sun_angles_override
+        return {
+            "lighting_preset_id": self._active_lighting_preset_id,
+            "time_of_day": float(self._sun_scale.get_value()),
+            "sun_azimuth_deg": az,
+            "sun_elevation_deg": el,
+            "sky_turbidity": float(self._sky_turbidity),
+            "exposure_ev": float(self._lighting_exposure_ev),
+            "tone_mapper": self._lighting_tone_mapper,
+            "north_angle_deg": self._canvas_north_angle_deg(),
+        }
+
+    def apply_lighting_preset(
+        self,
+        preset_id: str,
+        *,
+        check_access: bool = False,
+    ) -> bool:
+        """Select a lighting preset by ID (or ``""`` for Custom) and sync live 3D."""
+        target = str(preset_id or "")
+        if not target:
+            self._active_lighting_preset_id = ""
+            self._sun_angles_override = None
+            self._sky_turbidity = 2.5
+            self._lighting_exposure_ev = 0.0
+            self._lighting_tone_mapper = "aces"
+            if hasattr(self, "_lighting_preset_combo"):
+                self._updating_dropdowns = True
+                try:
+                    self._lighting_preset_combo.set_selected(0)
+                finally:
+                    self._updating_dropdowns = False
+            self._update_compass_sun_label()
+            self._sync_lighting_session()
+            self._notify_lighting_changed()
+            return True
+
+        idx = self._find_lighting_preset_index(target)
+        if idx <= 0:
+            return False
+        provider = self._lighting_provider
+        if check_access and provider is not None:
+            check_fn = getattr(provider, "check_access", None)
+            if callable(check_fn) and not bool(check_fn()):
+                return False
+
+        preset = self._lighting_presets[idx - 1]
+        hour = max(6.0, min(20.0, float(getattr(preset, "time_of_day_hour", 13.5))))
+        raw_az = getattr(preset, "sun_azimuth_deg", None)
+        raw_el = getattr(preset, "sun_elevation_deg", None)
+        if isinstance(raw_az, (int, float)) and isinstance(raw_el, (int, float)):
+            self._sun_angles_override = (float(raw_az) % 360.0, max(-89.9, min(89.9, float(raw_el))))
+        else:
+            self._sun_angles_override = None
+        self._active_lighting_preset_id = target
+        self._sky_turbidity = max(1.7, min(10.0, float(getattr(preset, "sky_turbidity", 2.5))))
+        self._lighting_exposure_ev = float(getattr(preset, "exposure_ev", 0.0))
+        self._lighting_tone_mapper = str(getattr(preset, "tone_mapper", "aces") or "aces")
+
+        self._updating_dropdowns = True
+        try:
+            self._lighting_preset_combo.set_selected(idx)
+            self._sun_scale.set_value(hour)
+            if hasattr(self, "_sun_time_label"):
+                self._sun_time_label.set_text(self._format_sun_time(hour))
+        finally:
+            self._updating_dropdowns = False
+
+        self._update_compass_sun_label()
+        self._sync_lighting_session()
+        self._notify_lighting_changed()
+        return True
+
+    def set_lighting_custom(
+        self,
+        *,
+        time_of_day: float | None = None,
+        sun_azimuth_deg: float | None = None,
+        sun_elevation_deg: float | None = None,
+        sky_turbidity: float | None = None,
+    ) -> None:
+        """Apply custom sun parameters without matching a named preset."""
+        self._active_lighting_preset_id = ""
+        if sun_azimuth_deg is not None and sun_elevation_deg is not None:
+            self._sun_angles_override = (
+                float(sun_azimuth_deg) % 360.0,
+                max(-89.9, min(89.9, float(sun_elevation_deg))),
+            )
+        elif time_of_day is not None:
+            self._sun_angles_override = None
+        if sky_turbidity is not None:
+            self._sky_turbidity = max(1.7, min(10.0, float(sky_turbidity)))
+        self._updating_dropdowns = True
+        try:
+            if hasattr(self, "_lighting_preset_combo"):
+                self._lighting_preset_combo.set_selected(0)
+            if time_of_day is not None:
+                clamped = max(6.0, min(20.0, float(time_of_day)))
+                self._sun_scale.set_value(clamped)
+                if hasattr(self, "_sun_time_label"):
+                    self._sun_time_label.set_text(self._format_sun_time(clamped))
+        finally:
+            self._updating_dropdowns = False
+        self._update_compass_sun_label()
+        self._sync_lighting_session()
+        self._notify_lighting_changed()
+
+    def _on_lighting_preset_changed(
+        self,
+        combo: Gtk.DropDown,
+        _pspec: object,
+    ) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if idx <= 0:
+            self.apply_lighting_preset("", check_access=False)
+            return
+        if idx - 1 >= len(self._lighting_presets):
+            return
+        preset_id = str(getattr(self._lighting_presets[idx - 1], "preset_id", ""))
+        ok = self.apply_lighting_preset(preset_id, check_access=True)
+        if not ok:
+            self._updating_dropdowns = True
+            try:
+                prev_idx = (
+                    self._find_lighting_preset_index(self._active_lighting_preset_id)
+                    if self._active_lighting_preset_id
+                    else 0
+                )
+                combo.set_selected(prev_idx)
+            finally:
+                self._updating_dropdowns = False
+
+    def set_camera_bookmark_provider(self, provider: object | None) -> None:
+        """Attach or detach the plugin-supplied saved camera bookmark provider."""
+        self._camera_bookmark_provider = provider
+        if hasattr(self, "_saved_views_box"):
+            self._saved_views_box.set_visible(provider is not None)
+        self.refresh_camera_bookmarks()
+
+    def set_on_bookmarks_changed(self, callback: Callable[[], None] | None) -> None:
+        """Register a listener invoked when saved camera bookmarks change."""
+        self._on_bookmarks_changed = callback
+
+    def _notify_bookmarks_changed(self) -> None:
+        cb = self._on_bookmarks_changed
+        if callable(cb):
+            cb()
+
+    def refresh_camera_bookmarks(self) -> None:
+        """Reload saved camera bookmarks from the active provider into the Camera HUD."""
+        provider = self._camera_bookmark_provider
+        if provider is None:
+            self._camera_bookmarks = []
+        else:
+            list_fn = getattr(provider, "list_views", None)
+            raw = list_fn(self._canvas) if callable(list_fn) else []
+            self._camera_bookmarks = [
+                dict(item) for item in (raw or ()) if isinstance(item, dict)
+            ]
+
+        if not hasattr(self, "_saved_views_combo"):
+            return
+        labels = ["Jump to Saved View..."] + [
+            str(bm.get("name") or "Saved View") for bm in self._camera_bookmarks
+        ]
+        prev_idx = int(self._saved_views_combo.get_selected())
+        self._updating_dropdowns = True
+        try:
+            self._saved_views_combo.set_model(Gtk.StringList.new(labels))
+            if 1 <= prev_idx <= len(self._camera_bookmarks):
+                self._saved_views_combo.set_selected(prev_idx)
+            else:
+                self._saved_views_combo.set_selected(0)
+        finally:
+            self._updating_dropdowns = False
+        has_views = bool(self._camera_bookmarks)
+        if hasattr(self, "_delete_view_btn"):
+            self._delete_view_btn.set_sensitive(
+                has_views and int(self._saved_views_combo.get_selected()) > 0
+            )
+        if hasattr(self, "_render_all_views_btn"):
+            batch_cb = (
+                getattr(provider, "on_render_all_views", None)
+                if provider is not None
+                else None
+            )
+            self._render_all_views_btn.set_sensitive(has_views and callable(batch_cb))
+
+    def capture_camera_bookmark_payload(self) -> dict[str, object]:
+        """Snapshot the active 3D camera, lighting, and dollhouse state for bookmarking."""
+        import json
+
+        session = self.prepare_native_session()
+        get_cam = getattr(session, "get_camera_state_json", None)
+        if callable(get_cam):
+            cam_json = str(get_cam())
+        else:
+            cam_json = json.dumps({"mode": "orbit"})
+        l_idx = int(self._level_combo.get_selected())
+        level_id = (
+            self._level_ids[l_idx]
+            if 0 <= l_idx < len(self._level_ids)
+            else ""
+        )
+        lighting = self.get_lighting_state()
+        return {
+            "camera_state_json": cam_json,
+            "lighting_preset_id": lighting.get("lighting_preset_id", ""),
+            "time_of_day": lighting.get("time_of_day"),
+            "sun_azimuth_deg": lighting.get("sun_azimuth_deg"),
+            "sun_elevation_deg": lighting.get("sun_elevation_deg"),
+            "sky_turbidity": lighting.get("sky_turbidity"),
+            "dollhouse_level": level_id,
+            "auto_hide_roofs": bool(self._auto_hide_btn.get_active()),
+        }
+
+    def apply_camera_bookmark_payload(self, payload: dict[str, object]) -> bool:
+        """Restore a camera bookmark's pose, lighting, and dollhouse slice onto the 3D view."""
+        import json
+
+        cam_json = str(payload.get("camera_state_json") or "")
+        if not cam_json:
+            return False
+        session = self.prepare_native_session()
+        set_cam = getattr(session, "set_camera_state_json", None)
+        if callable(set_cam):
+            set_cam(cam_json)
+        try:
+            cam_data = json.loads(cam_json)
+            mode = str(cam_data.get("mode", "orbit")).lower()
+            if mode in ("walk", "walkthrough"):
+                self._walk_btn.set_active(True)
+            elif self._walk_btn.get_active():
+                self._select_btn.set_active(True)
+        except (ValueError, TypeError, AttributeError):
+            pass
+
+        preset_id = str(payload.get("lighting_preset_id") or "")
+        if preset_id:
+            self.apply_lighting_preset(preset_id, check_access=False)
+        else:
+            raw_az = payload.get("sun_azimuth_deg")
+            raw_el = payload.get("sun_elevation_deg")
+            raw_time = payload.get("time_of_day")
+            raw_turb = payload.get("sky_turbidity")
+            if (
+                isinstance(raw_az, (int, float))
+                and isinstance(raw_el, (int, float))
+            ) or isinstance(raw_time, (int, float)):
+                self.set_lighting_custom(
+                    time_of_day=float(raw_time) if isinstance(raw_time, (int, float)) else None,
+                    sun_azimuth_deg=float(raw_az) if isinstance(raw_az, (int, float)) else None,
+                    sun_elevation_deg=float(raw_el) if isinstance(raw_el, (int, float)) else None,
+                    sky_turbidity=float(raw_turb) if isinstance(raw_turb, (int, float)) else None,
+                )
+
+        if "auto_hide_roofs" in payload:
+            self._auto_hide_btn.set_active(bool(payload["auto_hide_roofs"]))
+        level_id = str(payload.get("dollhouse_level") or "")
+        if level_id in self._level_ids:
+            self._updating_dropdowns = True
+            try:
+                self._level_combo.set_selected(self._level_ids.index(level_id))
+            finally:
+                self._updating_dropdowns = False
+            session.set_dollhouse_level(level_id or None)
+        self._queue_render()
+        return True
+
+    def save_current_camera_bookmark(
+        self,
+        name: str = "",
+        *,
+        check_access: bool = False,
+    ) -> dict[str, object] | None:
+        """Persist the active 3D camera state through the bookmark provider."""
+        provider = self._camera_bookmark_provider
+        if provider is None:
+            return None
+        if check_access:
+            check_fn = getattr(provider, "check_access", None)
+            if callable(check_fn) and not bool(check_fn()):
+                return None
+        save_fn = getattr(provider, "save_view", None)
+        if not callable(save_fn):
+            return None
+        payload = self.capture_camera_bookmark_payload()
+        saved = save_fn(self._canvas, name, payload)
+        self.refresh_camera_bookmarks()
+        if isinstance(saved, dict):
+            saved_id = str(saved.get("view_id") or "")
+            for idx, bm in enumerate(self._camera_bookmarks):
+                if str(bm.get("view_id") or "") == saved_id:
+                    self._updating_dropdowns = True
+                    try:
+                        self._saved_views_combo.set_selected(idx + 1)
+                    finally:
+                        self._updating_dropdowns = False
+                    self._delete_view_btn.set_sensitive(True)
+                    break
+            self._set_hud_message(f"Saved view: {saved.get('name', 'Saved View')}")
+        self._notify_bookmarks_changed()
+        return saved if isinstance(saved, dict) else None
+
+    def delete_camera_bookmark(
+        self,
+        view_id: str,
+        *,
+        check_access: bool = False,
+    ) -> bool:
+        """Delete a saved camera bookmark by ``view_id`` through the bookmark provider."""
+        provider = self._camera_bookmark_provider
+        if provider is None or not view_id:
+            return False
+        if check_access:
+            check_fn = getattr(provider, "check_access", None)
+            if callable(check_fn) and not bool(check_fn()):
+                return False
+        del_fn = getattr(provider, "delete_view", None)
+        if not callable(del_fn):
+            return False
+        removed = bool(del_fn(self._canvas, view_id))
+        self.refresh_camera_bookmarks()
+        if removed:
+            self._notify_bookmarks_changed()
+        return removed
+
+    def jump_to_camera_bookmark(
+        self,
+        view_id: str,
+        *,
+        check_access: bool = False,
+    ) -> bool:
+        """Restore the saved camera bookmark matching ``view_id``."""
+        if check_access and self._camera_bookmark_provider is not None:
+            check_fn = getattr(self._camera_bookmark_provider, "check_access", None)
+            if callable(check_fn) and not bool(check_fn()):
+                return False
+        for idx, bm in enumerate(self._camera_bookmarks):
+            if str(bm.get("view_id") or "") == view_id:
+                ok = self.apply_camera_bookmark_payload(bm)
+                if ok and hasattr(self, "_saved_views_combo"):
+                    self._updating_dropdowns = True
+                    try:
+                        self._saved_views_combo.set_selected(idx + 1)
+                    finally:
+                        self._updating_dropdowns = False
+                    if hasattr(self, "_delete_view_btn"):
+                        self._delete_view_btn.set_sensitive(True)
+                return ok
+        return False
+
+    def _on_saved_view_selected(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if hasattr(self, "_delete_view_btn"):
+            self._delete_view_btn.set_sensitive(idx > 0)
+        if idx <= 0 or idx - 1 >= len(self._camera_bookmarks):
+            return
+        bm = self._camera_bookmarks[idx - 1]
+        self.apply_camera_bookmark_payload(bm)
+        self._set_hud_message(f"Camera: {bm.get('name', 'Saved View')}")
+
+    def _on_save_bookmark_clicked(self) -> None:
+        raw_name = self._save_view_entry.get_text().strip()
+        try:
+            saved = self.save_current_camera_bookmark(raw_name, check_access=True)
+        except (RuntimeError, ValueError, OSError) as exc:
+            self._set_hud_message(f"Save view failed: {exc}")
+            return
+        if saved is not None:
+            self._save_view_entry.set_text("")
+
+    def _on_delete_bookmark_clicked(self) -> None:
+        idx = int(self._saved_views_combo.get_selected())
+        if idx <= 0 or idx - 1 >= len(self._camera_bookmarks):
+            return
+        view_id = str(self._camera_bookmarks[idx - 1].get("view_id") or "")
+        if self.delete_camera_bookmark(view_id, check_access=True):
+            self._set_hud_message("Deleted saved camera view")
+
+    def _on_render_all_bookmarks_clicked(self) -> None:
+        provider = self._camera_bookmark_provider
+        cb = getattr(provider, "on_render_all_views", None) if provider is not None else None
+        if callable(cb):
+            self._close_hud_panel()
+            cb()
 
     def is_ready_for_camera(self) -> bool:
         """Return True when the native 3D session is initialized without GL errors."""
         return self._session is not None and self._gl_error is None
+
+    def has_framing_provider(self) -> bool:
+        """Return True when a plugin 3D structural framing provider is active."""
+        return self._framing_provider is not None
+
+    def set_interaction_mode(self, mode: str) -> None:
+        """Activate a 3D viewport interaction mode (``select``, ``orbit``, ``paint``, ``walk``)."""
+        mode_buttons = {
+            "select": self._select_btn,
+            "orbit": self._orbit_btn,
+            "paint": self._paint_btn,
+            "walk": self._walk_btn,
+            "walkthrough": self._walk_btn,
+        }
+        btn = mode_buttons.get(mode.lower())
+        if btn is not None and not btn.get_active():
+            btn.set_active(True)
+
+    def apply_camera_preset(self, preset: str) -> None:
+        """Apply a named 3D camera preset (``iso``, ``top``, ``front``, ``back``, ``left``, ``right``)."""
+        presets = ["iso", "top", "front", "back", "left", "right"]
+        norm = preset.lower()
+        if norm not in presets:
+            return
+        idx = presets.index(norm)
+        if self._walk_btn.get_active():
+            self._select_btn.set_active(True)
+        if int(self._view_combo.get_selected()) != idx:
+            self._view_combo.set_selected(idx)
+        elif self._session is not None:
+            self._session.set_camera_preset(norm)
+            self._queue_render()
+
+    def fit_camera(self) -> None:
+        """Frame the entire building inside the 3D viewport."""
+        if self._session is None:
+            self._pending_fit_camera = True
+            return
+        self._on_fit_clicked(self._select_btn)
+
+    def set_render_style(self, style: str) -> None:
+        """Switch 3D viewport render style (``textured``, ``clay``, ``sketch``, ``xray``)."""
+        styles = ["textured", "clay", "sketch", "xray"]
+        norm = style.lower()
+        if norm not in styles:
+            return
+        idx = styles.index(norm)
+        if int(self._style_combo.get_selected()) != idx:
+            self._style_combo.set_selected(idx)
+        elif self._session is not None:
+            self._session.set_render_style(norm)
+            self._queue_render()
+
+    def toggle_auto_hide_roofs(self) -> None:
+        """Toggle automatic roof hiding when looking downward in 3D."""
+        self._auto_hide_btn.set_active(not self._auto_hide_btn.get_active())
+
+    def toggle_ssao(self) -> None:
+        """Toggle real-time screen-space ambient occlusion in 3D."""
+        self._ssao_btn.set_active(not self._ssao_btn.get_active())
+
+    def toggle_ground_plane(self) -> None:
+        """Toggle the exterior ground/lawn plane in 3D."""
+        self._ground_plane_btn.set_active(not self._ground_plane_btn.get_active())
+
+    def toggle_framing_view(self) -> None:
+        """Toggle the 3D structural framing component view when a provider is registered."""
+        if self._framing_provider is None:
+            return
+        self._framing_enable_switch.set_active(
+            not self._framing_enable_switch.get_active()
+        )
 
     def demo_reset_camera_preset(self, preset: str = "iso") -> bool:
         """Reset camera to Orbit mode and apply a named preset for automated playback."""
@@ -1453,7 +2843,7 @@ class Viewport3DWidget(Gtk.Overlay):
             self._select_btn.set_active(True)
         session.set_camera_mode("orbit")
         session.set_camera_preset(preset)
-        self._gl_area.queue_render()
+        self._queue_render()
         return True
 
     def demo_step_camera(
@@ -1475,7 +2865,7 @@ class Viewport3DWidget(Gtk.Overlay):
             session.pan_drag(float(pan_dx), float(pan_dy))
         if zoom_delta != 0.0:
             session.zoom_scroll(float(zoom_delta))
-        self._gl_area.queue_render()
+        self._queue_render()
         return True
 
     def demo_set_auto_hide_roofs(self, enabled: bool) -> None:
@@ -1485,8 +2875,7 @@ class Viewport3DWidget(Gtk.Overlay):
             self._auto_hide_btn.set_active(flag)
         if self._session is not None:
             self._session.set_auto_hide_roofs(flag)
-            if self._gl_error is None:
-                self._gl_area.queue_render()
+            self._queue_render()
 
     def demo_set_dollhouse_level(self, level_id: str | None) -> None:
         """Select a dollhouse level filter (or ``None`` for all levels) in 3D view."""
@@ -1500,8 +2889,7 @@ class Viewport3DWidget(Gtk.Overlay):
             self._updating_dropdowns = False
         if self._session is not None:
             self._session.set_dollhouse_level(level_id or None)
-            if self._gl_error is None:
-                self._gl_area.queue_render()
+            self._queue_render()
 
     def demo_set_render_style(self, style: str = "textured") -> None:
         """Select visual render style (``textured``, ``clay``, ``sketch``, ``xray``)."""
@@ -1515,8 +2903,7 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._updating_dropdowns = False
             if self._session is not None:
                 self._session.set_render_style(norm)
-                if self._gl_error is None:
-                    self._gl_area.queue_render()
+                self._queue_render()
 
     def demo_set_time_of_day(self, hour: float) -> None:
         """Set sun daylight hour (`6.0` to `20.0`) on the 3D HUD slider."""
@@ -1556,7 +2943,16 @@ class Viewport3DWidget(Gtk.Overlay):
             "auto_hide_roofs": bool(self._auto_hide_btn.get_active()),
             "render_style": styles[s_idx] if 0 <= s_idx < len(styles) else "textured",
             "ssao_enabled": bool(self._ssao_btn.get_active()),
+            "ground_plane_enabled": bool(self._ground_plane_btn.get_active()),
             "time_of_day": float(self._sun_scale.get_value()),
+            "lighting_preset_id": self._active_lighting_preset_id,
+            "sun_azimuth_deg": (
+                self._sun_angles_override[0] if self._sun_angles_override is not None else None
+            ),
+            "sun_elevation_deg": (
+                self._sun_angles_override[1] if self._sun_angles_override is not None else None
+            ),
+            "sky_turbidity": float(self._sky_turbidity),
         }
 
     def apply_view_state(self, state: dict[str, object]) -> None:
@@ -1572,11 +2968,26 @@ class Viewport3DWidget(Gtk.Overlay):
         dollhouse_level = str(state.get("dollhouse_level", ""))
         auto_hide = bool(state.get("auto_hide_roofs", True))
         ssao = bool(state.get("ssao_enabled", True))
+        ground_plane = bool(state.get("ground_plane_enabled", True))
         raw_time = state.get("time_of_day", 13.5)
         time_of_day = (
             float(raw_time)
             if isinstance(raw_time, (int, float))
             else 13.5
+        )
+        raw_preset_id = str(state.get("lighting_preset_id", "") or "")
+        raw_az = state.get("sun_azimuth_deg")
+        raw_el = state.get("sun_elevation_deg")
+        raw_turb = state.get("sky_turbidity", 2.5)
+        if isinstance(raw_az, (int, float)) and isinstance(raw_el, (int, float)):
+            self._sun_angles_override = (float(raw_az) % 360.0, max(-89.9, min(89.9, float(raw_el))))
+        else:
+            self._sun_angles_override = None
+        self._active_lighting_preset_id = raw_preset_id
+        self._sky_turbidity = (
+            max(1.7, min(10.0, float(raw_turb)))
+            if isinstance(raw_turb, (int, float))
+            else 2.5
         )
 
         self._updating_dropdowns = True
@@ -1593,9 +3004,18 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._level_combo.set_selected(0)
             self._auto_hide_btn.set_active(auto_hide)
             self._ssao_btn.set_active(ssao)
+            self._ground_plane_btn.set_active(ground_plane)
             self._sun_scale.set_value(time_of_day)
+            if hasattr(self, "_lighting_preset_combo"):
+                p_idx = (
+                    self._find_lighting_preset_index(raw_preset_id)
+                    if raw_preset_id
+                    else 0
+                )
+                self._lighting_preset_combo.set_selected(p_idx)
         finally:
             self._updating_dropdowns = False
+        self._update_compass_sun_label()
 
         if self._session is not None:
             if view_preset in presets:
@@ -1605,12 +3025,32 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session.set_dollhouse_level(dollhouse_level or None)
             self._session.set_auto_hide_roofs(auto_hide)
             self._session.set_ssao_enabled(ssao)
-            self._session.set_time_of_day(time_of_day)
-            self._gl_area.queue_render()
+            self._session.set_ground_plane_enabled(ground_plane)
+            self._sync_lighting_session()
 
     def _trigger_export_image(self) -> None:
         if self._on_export_image is not None:
             self._on_export_image()
+
+    def _trigger_render_image(self) -> None:
+        if self._on_render_image is not None:
+            self._on_render_image()
+
+    def prepare_native_session(self) -> native_3d.NativeSceneSessionProtocol:
+        """Compile/sync the current 3D scene and textures and return the native session."""
+        session = self._ensure_session()
+        if session is None:
+            raise RuntimeError("Native 3D engine is unavailable")
+        if self._dirty or self._last_ir is None:
+            curr = build_scene_ir_from_canvas(self._canvas)
+            self._last_ir = curr
+            self._dirty = False
+            self.register_user_asset_roots()
+            self._sync_scene_textures(session)
+            session.load_scene(curr.to_json())
+        else:
+            self._sync_scene_textures(session)
+        return session
 
     def render_snapshot_rgba(self, width: int = 1280, height: int = 720) -> bytes:
         """Render current 3D scene headlessly via EGL and return straight RGBA8 bytes."""

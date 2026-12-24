@@ -1,7 +1,11 @@
 import copy
+from typing import Any
 
 
 class CanvasStateMixin:
+    undo_stack: list[Any]
+    redo_stack: list[Any]
+
     def _rebind_opening_walls(self) -> None:
         """Ensure every door/window tuple references the live Wall instance in ``wall_sets``."""
         live_by_id: dict[int, object] = {}
