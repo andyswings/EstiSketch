@@ -1,0 +1,28 @@
+{
+  "version": "1.2.0",
+  "name": "EstiSketch Pro 1.2.0",
+  "published_at": "2026-12-24",
+  "prerelease": false,
+  "summary": "EstiSketch Pro 1.2.0 adds multi-family presets, local AI setup & BYOK floor plan generation, pure-Rust AOV ray-trace denoising, client proposal sheets, 3D structural framing, and post-frame takeoffs.",
+  "highlights": [
+    "2\u20134 unit multi-family presets, OpenAI-compatible AI floor plans, and Local AI setup wizard",
+    "Pure-Rust AOV wavelet denoiser, Render Studio queue, sun/lighting presets, and camera bookmarks",
+    "Client proposal sheet layout and PDF export",
+    "3D stick-frame & post-frame structural framing views and pole-barn takeoff solver",
+    "Unified Project Build Specs, Framing Overview Card, and Pro MCP bridge"
+  ],
+  "download_url": "https://github.com/andyswings/estisketch-pro/releases/tag/v1.2.0",
+  "release_notes_url": "https://github.com/andyswings/estisketch-pro/releases/tag/v1.2.0",
+  "purchase_url": "https://buy.polar.sh/polar_cl_vbEHaK0oLmD6wX477gnQyITgw0X777Sz1K1FB339FGu",
+  "min_estisketch_version": "1.2.0",
+  "downloads": {
+    "universal": {
+      "url": "https://github.com/andyswings/estisketch-pro/releases/download/v1.2.0/estisketch-pro-1.2.0-addon.zip",
+      "sha256": ""
+    },
+    "macos": {
+      "url": "https://github.com/andyswings/estisketch-pro/releases/download/v1.2.0/estisketch-pro-1.2.0-macos-universal2.zip",
+      "sha256": ""
+    }
+  }
+}
