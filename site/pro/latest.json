@@ -11,18 +11,18 @@
     "3D stick-frame & post-frame structural framing views and pole-barn takeoff solver",
     "Unified Project Build Specs, Framing Overview Card, and Pro MCP bridge"
   ],
-  "download_url": "https://github.com/andyswings/estisketch-pro/releases/tag/v1.2.0",
-  "release_notes_url": "https://github.com/andyswings/estisketch-pro/releases/tag/v1.2.0",
+  "download_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.2.0",
+  "release_notes_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.2.0",
   "purchase_url": "https://buy.polar.sh/polar_cl_vbEHaK0oLmD6wX477gnQyITgw0X777Sz1K1FB339FGu",
   "min_estisketch_version": "1.2.0",
   "downloads": {
     "universal": {
-      "url": "https://github.com/andyswings/estisketch-pro/releases/download/v1.2.0/estisketch-pro-1.2.0-addon.zip",
-      "sha256": ""
+      "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.2.0/estisketch-pro-1.2.0-addon.zip",
+      "sha256": "c7b35f265c00289909e93274733881869e4448243c75a386739231b82761a1e1"
     },
     "macos": {
-      "url": "https://github.com/andyswings/estisketch-pro/releases/download/v1.2.0/estisketch-pro-1.2.0-macos-universal2.zip",
-      "sha256": ""
+      "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.2.0/estisketch-pro-1.2.0-macos-universal2.zip",
+      "sha256": "0ce77e73c3730990a6f2e9a5e4ca7fbac8cc2abeafa344844305cab275340970"
     }
   }
 }
