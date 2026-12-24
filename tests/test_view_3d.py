@@ -5,11 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import cairo  # noqa: E402
 import gi
 
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
+import numpy as np  # noqa: E402
 import pytest  # noqa: E402
 
 from EstiSketch import config, native_3d  # noqa: E402
@@ -208,3 +210,48 @@ def test_viewport_fallback_banner_is_selectable_and_exposes_copy_buttons() -> No
     assert widget._fallback_cmd_label.get_visible() is False  # noqa: SLF001
     assert widget._fallback_copy_cmd_btn.get_visible() is False  # noqa: SLF001
     assert widget._fallback_copy_details_btn.get_visible() is True  # noqa: SLF001
+
+
+def test_viewport_3d_activates_software_fallback_on_gl_error() -> None:
+    """When OpenGL is unavailable, Viewport3DWidget switches cleanly to CPU software rendering."""
+    _require_gtk_display()
+    if not native_3d.is_native_3d_available():
+        pytest.skip("compiled _native_3d extension unavailable")
+
+    cfg = SimpleNamespace(**config.DEFAULT_SETTINGS)
+    canvas = canvas_area.create_canvas_area(cfg)
+    open_project(canvas, str(SIMPLE_HOUSE_XML))
+    widget = Viewport3DWidget(canvas)
+
+    reason = "gdk-gl-error-quark: No GL implementation is available (0)"
+    assert widget._activate_software_fallback(reason) is True  # noqa: SLF001
+    assert widget.is_software_mode is True
+    assert widget._gl_error is None  # noqa: SLF001
+    assert widget._fallback_box.get_visible() is False  # noqa: SLF001
+    assert widget._sw_badge.get_visible() is True  # noqa: SLF001
+    assert widget._surface_stack.get_visible_child_name() == "software"  # noqa: SLF001
+
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 320, 240)
+    cr = cairo.Context(surface)
+    widget._on_sw_draw(widget._sw_area, cr, 320, 240)  # noqa: SLF001
+    surface.flush()
+    buf = np.frombuffer(surface.get_data(), dtype=np.uint8).reshape((240, 320, 4))
+    unique_rgb = {tuple(buf[y, x, :3].tolist()) for y in range(0, 240, 8) for x in range(0, 320, 8)}
+    assert len(unique_rgb) > 20
+
+
+def test_viewport_3d_env_override_forces_software_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ESTISKETCH_3D_BACKEND=software forces the built-in CPU fallback immediately."""
+    _require_gtk_display()
+    if not native_3d.is_native_3d_available():
+        pytest.skip("compiled _native_3d extension unavailable")
+
+    monkeypatch.setenv("ESTISKETCH_3D_BACKEND", "software")
+    cfg = SimpleNamespace(**config.DEFAULT_SETTINGS)
+    canvas = canvas_area.create_canvas_area(cfg)
+    widget = Viewport3DWidget(canvas)
+    assert widget.is_software_mode is True
+    assert widget._sw_badge.get_visible() is True  # noqa: SLF001
+    assert widget._surface_stack.get_visible_child_name() == "software"  # noqa: SLF001

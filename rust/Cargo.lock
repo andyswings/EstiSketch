@@ -101,6 +101,7 @@ dependencies = [
  "glam",
  "glow",
  "libloading",
+ "rayon",
 ]
 
 [[package]]

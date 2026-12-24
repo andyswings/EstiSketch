@@ -382,6 +382,15 @@ class NativeSceneSessionProtocol(Protocol):
         """Render the loaded 3D scene headlessly via EGL to tightly packed RGBA8 ``bytes``."""
         ...
 
+    def render_software_rgba(
+        self,
+        width: int,
+        height: int,
+        shadows: bool = True,
+    ) -> bytes:
+        """Render the loaded 3D scene on CPU to tightly packed RGBA8 ``bytes``."""
+        ...
+
     def render_raytrace_rgba(
         self,
         width: int,
@@ -527,6 +536,7 @@ _REQUIRED_SESSION_METHODS: tuple[str, ...] = (
     "ground_plane_enabled",
     "register_encoded_texture",
     "render_offscreen_rgba",
+    "render_software_rgba",
     "render_raytrace_rgba",
     "start_photo_render",
 )

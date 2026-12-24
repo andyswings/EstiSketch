@@ -667,6 +667,22 @@ impl NativeSceneSession {
         Ok(PyBytes::new(py, &img.rgba))
     }
 
+    #[pyo3(signature = (width, height, shadows = true))]
+    fn render_software_rgba<'py>(
+        &mut self,
+        py: Python<'py>,
+        width: u32,
+        height: u32,
+        shadows: bool,
+    ) -> PyResult<Bound<'py, PyBytes>> {
+        self.ensure_mesh(!self.has_loaded_once);
+        let img = self
+            .renderer
+            .render_software_rgba(width, height, shadows)
+            .map_err(to_py_runtime_error)?;
+        Ok(PyBytes::new(py, &img.rgba))
+    }
+
     #[pyo3(signature = (width, height, samples = 8, max_bounces = 4, exposure_ev = 0.0, tone_mapper = "aces", seed = 0, max_threads = None, sun_time_of_day = None, sun_azimuth_deg = None, sun_elevation_deg = None, sky_turbidity = None, camera_state_json = None))]
     #[allow(clippy::too_many_arguments)]
     fn render_raytrace_rgba<'py>(

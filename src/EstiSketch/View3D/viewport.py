@@ -5,14 +5,17 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 import math
+import os
 from pathlib import Path
 import sys
 
+import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+import numpy as np  # noqa: E402
 
 from .. import native_3d  # noqa: E402
 from ..Canvas.canvas_events import is_surface_scroll_unit  # noqa: E402
@@ -165,8 +168,22 @@ class Viewport3DWidget(Gtk.Overlay):
         self._pending_view_state: dict[str, object] = {}
         self._pending_fit_camera: bool = False
 
+        self._software_mode: bool = False
+        self._software_fallback_reason: str | None = None
+        self._sw_frame_dirty: bool = True
+        self._sw_interactive: bool = False
+        self._sw_refine_source_id: int | None = None
+        self._sw_surface: cairo.ImageSurface | None = None
+        self._sw_surface_buf: np.ndarray | None = None
+        self._sw_surface_size: tuple[int, int] = (0, 0)
+
         self.set_hexpand(True)
         self.set_vexpand(True)
+
+        self._surface_stack = Gtk.Stack()
+        self._surface_stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self._surface_stack.set_hexpand(True)
+        self._surface_stack.set_vexpand(True)
 
         self._gl_area = Gtk.GLArea()
         self._gl_area.set_required_version(3, 3)
@@ -181,7 +198,17 @@ class Viewport3DWidget(Gtk.Overlay):
         self._gl_area.connect("resize", self._on_gl_resize)
         self._gl_area.connect("render", self._on_gl_render)
         self._gl_area.connect("unrealize", self._on_gl_unrealize)
-        self.set_child(self._gl_area)
+        self._surface_stack.add_named(self._gl_area, "gl")
+
+        self._sw_area = Gtk.DrawingArea()
+        self._sw_area.set_hexpand(True)
+        self._sw_area.set_vexpand(True)
+        self._sw_area.set_focusable(True)
+        self._sw_area.set_draw_func(self._on_sw_draw)
+        self._sw_area.connect("resize", self._on_sw_resize)
+        self._surface_stack.add_named(self._sw_area, "software")
+        self._surface_stack.set_visible_child_name("gl")
+        self.set_child(self._surface_stack)
 
         self._attach_input_controllers()
         self._build_fallback_banner()
@@ -197,6 +224,88 @@ class Viewport3DWidget(Gtk.Overlay):
                 native_3d.native_3d_load_error()
             )
             self._show_fallback(msg, command=cmd)
+        elif os.environ.get("ESTISKETCH_3D_BACKEND", "").strip().lower() == "software":
+            self._activate_software_fallback(
+                "Software rendering requested via ESTISKETCH_3D_BACKEND=software"
+            )
+
+    @property
+    def is_software_mode(self) -> bool:
+        """Return ``True`` when the viewport is rendering via the CPU software fallback."""
+        return self._software_mode
+
+    def _active_surface(self) -> Gtk.Widget:
+        return self._sw_area if self._software_mode else self._gl_area
+
+    def _queue_render(self, *, interactive: bool = False) -> None:
+        if self._software_mode:
+            self._sw_frame_dirty = True
+            if interactive:
+                self._sw_interactive = True
+                if self._sw_refine_source_id is not None:
+                    GLib.source_remove(self._sw_refine_source_id)
+                self._sw_refine_source_id = GLib.timeout_add(
+                    140, self._on_sw_refine_timeout
+                )
+            else:
+                if self._sw_refine_source_id is not None:
+                    GLib.source_remove(self._sw_refine_source_id)
+                    self._sw_refine_source_id = None
+                self._sw_interactive = False
+            self._sw_area.queue_draw()
+            return
+        if self._gl_error is None:
+            self._gl_area.queue_render()
+
+    def _on_sw_refine_timeout(self) -> bool:
+        self._sw_refine_source_id = None
+        if self._software_mode:
+            self._sw_interactive = False
+            self._sw_frame_dirty = True
+            self._sw_area.queue_draw()
+        return GLib.SOURCE_REMOVE
+
+    def _format_software_badge_tooltip(self, reason: str) -> str:
+        hint = (
+            "On VMs or Windows 11 without hardware OpenGL, install Microsoft's "
+            '"OpenCL, OpenGL, and Vulkan Compatibility Pack" or update GPU drivers '
+            "for hardware acceleration."
+            if sys.platform == "win32"
+            else "Update GPU drivers for OpenGL 3.3+ hardware acceleration."
+        )
+        return f"Using built-in CPU Software 3D renderer.\n\nReason: {reason}\n\n{hint}"
+
+    def _activate_software_fallback(self, reason: str) -> bool:
+        session = self._ensure_session()
+        if session is None or not callable(getattr(session, "render_software_rgba", None)):
+            return False
+        self._software_mode = True
+        self._software_fallback_reason = reason
+        self._gl_error = None
+        self._sw_frame_dirty = True
+        self._sw_interactive = False
+        self._fallback_box.set_visible(False)
+        self._surface_stack.set_visible_child_name("software")
+        self._sw_badge.set_tooltip_text(self._format_software_badge_tooltip(reason))
+        self._sw_badge.set_visible(True)
+        if self._last_ir is None or self._dirty:
+            curr = build_scene_ir_from_canvas(self._canvas)
+            self._last_ir = curr
+            self._dirty = False
+            self._refresh_hud_lists(curr)
+            self.register_user_asset_roots()
+            self._sync_scene_textures(session)
+            session.load_scene(curr.to_json())
+            session.set_selected_entities(selected_entity_ids_from_canvas(self._canvas))
+            if self._pending_fit_camera:
+                session.set_camera_preset("iso")
+                self._pending_fit_camera = False
+            if self._pending_view_state:
+                pending = dict(self._pending_view_state)
+                self._pending_view_state = {}
+                self.apply_view_state(pending)
+        self._queue_render(interactive=False)
+        return True
 
     def _attach_input_controllers(self) -> None:
         drag = Gtk.GestureDrag()
@@ -204,16 +313,16 @@ class Viewport3DWidget(Gtk.Overlay):
         drag.connect("drag-begin", self._on_drag_begin)
         drag.connect("drag-update", self._on_drag_update)
         drag.connect("drag-end", self._on_drag_end)
-        self._gl_area.add_controller(drag)
+        self._surface_stack.add_controller(drag)
 
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", self._on_pointer_motion)
         motion.connect("leave", self._on_pointer_leave)
-        self._gl_area.add_controller(motion)
+        self._surface_stack.add_controller(motion)
 
         scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
         scroll.connect("scroll", self._on_scroll)
-        self._gl_area.add_controller(scroll)
+        self._surface_stack.add_controller(scroll)
         self._scroll_controller = scroll
 
         pinch = Gtk.GestureZoom.new()
@@ -221,12 +330,12 @@ class Viewport3DWidget(Gtk.Overlay):
         pinch.connect("scale-changed", self._on_pinch_scale_changed)
         pinch.connect("end", self._on_pinch_end)
         pinch.connect("cancel", self._on_pinch_end)
-        self._gl_area.add_controller(pinch)
+        self._surface_stack.add_controller(pinch)
         self._pinch_gesture = pinch
 
         key_ctrl = Gtk.EventControllerKey.new()
         key_ctrl.connect("key-pressed", self._on_key_pressed)
-        self._gl_area.add_controller(key_ctrl)
+        self._surface_stack.add_controller(key_ctrl)
 
     def _build_fallback_banner(self) -> None:
         self._fallback_command: str = ""
@@ -332,6 +441,23 @@ class Viewport3DWidget(Gtk.Overlay):
         self._status_pill = pill
         self.add_overlay(pill)
 
+        badge = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        badge.set_halign(Gtk.Align.START)
+        badge.set_valign(Gtk.Align.END)
+        badge.set_margin_start(12)
+        badge.set_margin_bottom(12)
+        badge.add_css_class("osd")
+        badge.set_visible(False)
+
+        badge_label = Gtk.Label(label="Software 3D")
+        badge_label.set_margin_start(8)
+        badge_label.set_margin_end(8)
+        badge_label.set_margin_top(3)
+        badge_label.set_margin_bottom(3)
+        badge.append(badge_label)
+        self._sw_badge = badge
+        self.add_overlay(badge)
+
     def _set_hud_message(self, message: str) -> None:
         text = message.strip()
         if not text:
@@ -408,6 +534,9 @@ class Viewport3DWidget(Gtk.Overlay):
             self._close_hud_panel()
 
     def _on_unmap(self, _widget: Gtk.Widget) -> None:
+        if self._sw_refine_source_id is not None:
+            GLib.source_remove(self._sw_refine_source_id)
+            self._sw_refine_source_id = None
         self._close_hud_panel()
 
     def _detach_root_controllers(self) -> None:
@@ -1480,8 +1609,7 @@ class Viewport3DWidget(Gtk.Overlay):
             return
         ids = selected_entity_ids_from_canvas(self._canvas)
         session.set_selected_entities(ids)
-        if self._gl_error is None:
-            self._gl_area.queue_render()
+        self._queue_render()
 
     def sync_from_canvas(self) -> None:
         """Rebuild ``SceneIR`` from canvas, push incremental delta to Rust, and redraw."""
@@ -1524,8 +1652,7 @@ class Viewport3DWidget(Gtk.Overlay):
             delta = diff_scene_ir(prev, curr)
             session.upsert_entities(delta.to_json())
         session.set_selected_entities(selected_entity_ids_from_canvas(self._canvas))
-        if self._gl_error is None:
-            self._gl_area.queue_render()
+        self._queue_render()
 
     def _refresh_hud_lists(self, scene: SceneIR) -> None:
         self._updating_dropdowns = True
@@ -1563,9 +1690,13 @@ class Viewport3DWidget(Gtk.Overlay):
             self._updating_dropdowns = False
 
     def _on_gl_realize(self, area: Gtk.GLArea) -> None:
+        if self._software_mode:
+            return
         area.make_current()
         err = area.get_error()
         if err is not None:
+            if self._activate_software_fallback(str(err)):
+                return
             msg = f"OpenGL 3.3 context unavailable: {err}"
             if sys.platform == "win32":
                 msg += (
@@ -1606,15 +1737,20 @@ class Viewport3DWidget(Gtk.Overlay):
             self._fallback_box.set_visible(False)
             self._gl_error = None
         except (OSError, RuntimeError, ValueError) as exc:
+            session.destroy_gl()
+            if self._activate_software_fallback(f"OpenGL initialization failed: {exc}"):
+                return
             self._show_fallback(f"Failed to initialize 3D viewport: {exc}")
 
     def _on_gl_resize(self, _area: Gtk.GLArea, width: int, height: int) -> None:
+        if self._software_mode:
+            return
         session = self._session
         if session is not None and width > 0 and height > 0:
             session.resize_gl(width, height)
 
     def _on_gl_render(self, _area: Gtk.GLArea, _context: Gdk.GLContext) -> bool:
-        if self._gl_error is not None:
+        if self._software_mode or self._gl_error is not None:
             return False
         session = self._session
         if session is None:
@@ -1623,6 +1759,8 @@ class Viewport3DWidget(Gtk.Overlay):
             session.render_gl()
             return True
         except (OSError, RuntimeError, ValueError) as exc:
+            if self._activate_software_fallback(f"3D render error: {exc}"):
+                return False
             self._show_fallback(f"3D render error: {exc}")
             return False
 
@@ -1634,14 +1772,94 @@ class Viewport3DWidget(Gtk.Overlay):
         if area.get_error() is None:
             session.destroy_gl()
 
+    def _on_sw_resize(self, _area: Gtk.DrawingArea, width: int, height: int) -> None:
+        session = self._session
+        if session is not None and width > 0 and height > 0:
+            session.resize_gl(width, height)
+        self._sw_frame_dirty = True
+
+    def _on_sw_draw(
+        self,
+        _area: Gtk.DrawingArea,
+        cr: cairo.Context,
+        width: int,
+        height: int,
+    ) -> None:
+        if width <= 0 or height <= 0:
+            return
+        session = self._session
+        if session is None:
+            return
+
+        if self._sw_interactive:
+            scale = 0.6
+            max_dim = 800
+            shadows = False
+        else:
+            scale = 1.0
+            max_dim = 1600
+            shadows = True
+
+        target_w = max(1, int(round(width * scale)))
+        target_h = max(1, int(round(height * scale)))
+        longest = max(target_w, target_h)
+        if longest > max_dim:
+            clamp_ratio = max_dim / float(longest)
+            target_w = max(1, int(round(target_w * clamp_ratio)))
+            target_h = max(1, int(round(target_h * clamp_ratio)))
+
+        need_render = any((
+            self._sw_frame_dirty,
+            self._sw_surface is None,
+            self._sw_surface_size != (target_w, target_h),
+        ))
+        if need_render:
+            session.resize_gl(width, height)
+            rgba = session.render_software_rgba(target_w, target_h, shadows=shadows)
+            arr = np.frombuffer(rgba, dtype=np.uint8).reshape((target_h, target_w, 4))
+            bgra = np.empty((target_h, target_w, 4), dtype=np.uint8)
+            if sys.byteorder == "little":
+                bgra[:, :, 0] = arr[:, :, 2]
+                bgra[:, :, 1] = arr[:, :, 1]
+                bgra[:, :, 2] = arr[:, :, 0]
+                bgra[:, :, 3] = 255
+            else:
+                bgra[:, :, 0] = 255
+                bgra[:, :, 1] = arr[:, :, 0]
+                bgra[:, :, 2] = arr[:, :, 1]
+                bgra[:, :, 3] = arr[:, :, 2]
+            surface = cairo.ImageSurface.create_for_data(
+                bgra, cairo.FORMAT_ARGB32, target_w, target_h, target_w * 4
+            )
+            self._sw_surface_buf = bgra
+            self._sw_surface = surface
+            self._sw_surface_size = (target_w, target_h)
+            self._sw_frame_dirty = False
+
+        surface = self._sw_surface
+        if surface is None:
+            return
+        rw, rh = self._sw_surface_size
+        cr.save()
+        try:
+            if rw != width or rh != height:
+                cr.scale(width / float(rw), height / float(rh))
+            cr.set_source_surface(surface, 0.0, 0.0)
+            if rw != width or rh != height:
+                cr.get_source().set_filter(cairo.FILTER_BILINEAR)
+            cr.paint()
+        finally:
+            cr.restore()
+
     def _pick_at_widget_xy(
         self, x: float, y: float
     ) -> tuple[native_3d.PickHit | None, tuple[float, float, float], tuple[float, float, float]]:
         session = self._session
         if session is None:
             return (None, (0.0, 0.0, 0.0), (0.0, 0.0, -1.0))
+        surface = self._active_surface()
         ndc_x, ndc_y = ndc_from_widget_xy(
-            x, y, float(self._gl_area.get_width()), float(self._gl_area.get_height())
+            x, y, float(surface.get_width()), float(surface.get_height())
         )
         origin, direction = session.screen_ray(ndc_x, ndc_y)
         raw_hit = session.pick_screen(ndc_x, ndc_y)
@@ -1669,8 +1887,8 @@ class Viewport3DWidget(Gtk.Overlay):
             finally:
                 self._syncing_from_3d = False
             return
-        if result.needs_render and self._gl_error is None:
-            self._gl_area.queue_render()
+        if result.needs_render:
+            self._queue_render()
 
     def _on_pointer_motion(
         self, _ctrl: Gtk.EventControllerMotion, x: float, y: float
@@ -1689,19 +1907,17 @@ class Viewport3DWidget(Gtk.Overlay):
                 session.set_hovered_entity(None, None, False)
             else:
                 session.set_hovered_entity(hover_key[0], hover_key[1], hover_key[2])
-            if self._gl_error is None:
-                self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_pointer_leave(self, _ctrl: Gtk.EventControllerMotion) -> None:
         if self._last_hover_key is not None and self._session is not None:
             self._last_hover_key = None
             self._session.set_hovered_entity(None, None, False)
-            if self._gl_error is None:
-                self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_drag_begin(self, gesture: Gtk.GestureDrag, x: float, y: float) -> None:
         self._close_hud_panel()
-        self._gl_area.grab_focus()
+        self._active_surface().grab_focus()
         self._drag_last_x = 0.0
         self._drag_last_y = 0.0
         self._drag_start_x = x
@@ -1753,11 +1969,12 @@ class Viewport3DWidget(Gtk.Overlay):
         is_shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
 
         if self._drag_editing and self._last_ir is not None:
+            surface = self._active_surface()
             ndc_x, ndc_y = ndc_from_widget_xy(
                 self._drag_start_x + offset_x,
                 self._drag_start_y + offset_y,
-                float(self._gl_area.get_width()),
-                float(self._gl_area.get_height()),
+                float(surface.get_width()),
+                float(surface.get_height()),
             )
             origin, direction = session.screen_ray(ndc_x, ndc_y)
             res = self._editor.update_drag(
@@ -1774,7 +1991,7 @@ class Viewport3DWidget(Gtk.Overlay):
             session.pan_drag(dx, dy)
         elif self._drag_button in (1, 2):
             session.orbit_drag(dx, dy)
-        self._gl_area.queue_render()
+        self._queue_render(interactive=True)
 
     def _on_drag_end(
         self, gesture: Gtk.GestureDrag, offset_x: float, offset_y: float
@@ -1809,8 +2026,7 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._set_hud_message(msg)
                 if self._session is not None:
                     self._session.set_selected_entities([hit.entity_id])
-                if self._gl_error is None:
-                    self._gl_area.queue_render()
+                self._queue_render()
                 return
             self._syncing_from_3d = True
             try:
@@ -1833,7 +2049,7 @@ class Viewport3DWidget(Gtk.Overlay):
         if steps == 0.0:
             return False
         session.zoom_scroll(-steps)
-        self._gl_area.queue_render()
+        self._queue_render(interactive=True)
         return True
 
     def _on_pinch_begin(
@@ -1855,7 +2071,7 @@ class Viewport3DWidget(Gtk.Overlay):
         session = self._session
         if session is not None and delta != 0.0:
             session.zoom_scroll(delta)
-            self._gl_area.queue_render()
+            self._queue_render(interactive=True)
 
     def _on_pinch_end(
         self, _ctrl: Gtk.GestureZoom, _sequence: object = None
@@ -1892,7 +2108,7 @@ class Viewport3DWidget(Gtk.Overlay):
             ids = select_from_hit(self._canvas, None, extend=False)
             session.set_selected_entities(ids)
             self._set_hud_message("")
-            self._gl_area.queue_render()
+            self._queue_render()
             return True
 
         if not self._walk_btn.get_active():
@@ -1937,7 +2153,7 @@ class Viewport3DWidget(Gtk.Overlay):
             session.walk_move(0.0, 0.0, -step * 0.7)
             moved = True
         if moved:
-            self._gl_area.queue_render()
+            self._queue_render(interactive=True)
         return moved
 
     def _on_mode_toggled(self, btn: Gtk.ToggleButton) -> None:
@@ -1965,7 +2181,7 @@ class Viewport3DWidget(Gtk.Overlay):
         session = self._session
         if session is not None:
             session.set_camera_mode(cam_mode)
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_view_preset_changed(
         self, combo: Gtk.DropDown, _pspec: object
@@ -1978,7 +2194,7 @@ class Viewport3DWidget(Gtk.Overlay):
             if self._walk_btn.get_active():
                 self._select_btn.set_active(True)
             self._session.set_camera_preset(presets[idx])
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_fit_clicked(self, _btn: Gtk.Button) -> None:
         if self._session is None:
@@ -1986,7 +2202,7 @@ class Viewport3DWidget(Gtk.Overlay):
         if self._walk_btn.get_active():
             self._select_btn.set_active(True)
         self._session.fit_scene()
-        self._gl_area.queue_render()
+        self._queue_render()
 
     def _on_room_jump_changed(
         self, combo: Gtk.DropDown, _pspec: object
@@ -1998,7 +2214,7 @@ class Viewport3DWidget(Gtk.Overlay):
             cx, cy, fz = self._room_centers[idx]
             self._walk_btn.set_active(True)
             self._session.jump_to_room(cx, cy, fz)
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_level_changed(
         self, combo: Gtk.DropDown, _pspec: object
@@ -2009,12 +2225,12 @@ class Viewport3DWidget(Gtk.Overlay):
         if 0 <= idx < len(self._level_ids):
             lvl_id = self._level_ids[idx] or None
             self._session.set_dollhouse_level(lvl_id)
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_auto_hide_toggled(self, btn: Gtk.ToggleButton | Gtk.CheckButton) -> None:
         if self._session is not None:
             self._session.set_auto_hide_roofs(btn.get_active())
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_style_changed(
         self, combo: Gtk.DropDown, _pspec: object
@@ -2025,19 +2241,19 @@ class Viewport3DWidget(Gtk.Overlay):
         idx = int(combo.get_selected())
         if 0 <= idx < len(styles):
             self._session.set_render_style(styles[idx])
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_ssao_toggled(self, btn: Gtk.ToggleButton | Gtk.CheckButton) -> None:
         if self._session is not None:
             self._session.set_ssao_enabled(btn.get_active())
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_ground_plane_toggled(
         self, btn: Gtk.ToggleButton | Gtk.CheckButton
     ) -> None:
         if self._session is not None:
             self._session.set_ground_plane_enabled(btn.get_active())
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def _on_sun_changed(self, scale: Gtk.Scale) -> None:
         val = float(scale.get_value())
@@ -2058,7 +2274,7 @@ class Viewport3DWidget(Gtk.Overlay):
         self._update_compass_sun_label()
         if self._session is not None:
             self._session.set_time_of_day(val)
-            self._gl_area.queue_render()
+            self._queue_render()
         if not self._updating_dropdowns:
             self._notify_lighting_changed()
 
@@ -2105,8 +2321,7 @@ class Viewport3DWidget(Gtk.Overlay):
             if callable(set_angles):
                 set_angles(None, None)
             session.set_time_of_day(float(self._sun_scale.get_value()))
-        if self._gl_error is None:
-            self._gl_area.queue_render()
+        self._queue_render()
 
     def _find_lighting_preset_index(self, preset_id: str) -> int:
         for idx, preset in enumerate(self._lighting_presets):
@@ -2420,8 +2635,7 @@ class Viewport3DWidget(Gtk.Overlay):
             finally:
                 self._updating_dropdowns = False
             session.set_dollhouse_level(level_id or None)
-        if self._gl_error is None:
-            self._gl_area.queue_render()
+        self._queue_render()
         return True
 
     def save_current_camera_bookmark(
@@ -2578,7 +2792,7 @@ class Viewport3DWidget(Gtk.Overlay):
             self._view_combo.set_selected(idx)
         elif self._session is not None:
             self._session.set_camera_preset(norm)
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def fit_camera(self) -> None:
         """Frame the entire building inside the 3D viewport."""
@@ -2598,7 +2812,7 @@ class Viewport3DWidget(Gtk.Overlay):
             self._style_combo.set_selected(idx)
         elif self._session is not None:
             self._session.set_render_style(norm)
-            self._gl_area.queue_render()
+            self._queue_render()
 
     def toggle_auto_hide_roofs(self) -> None:
         """Toggle automatic roof hiding when looking downward in 3D."""
@@ -2629,7 +2843,7 @@ class Viewport3DWidget(Gtk.Overlay):
             self._select_btn.set_active(True)
         session.set_camera_mode("orbit")
         session.set_camera_preset(preset)
-        self._gl_area.queue_render()
+        self._queue_render()
         return True
 
     def demo_step_camera(
@@ -2651,7 +2865,7 @@ class Viewport3DWidget(Gtk.Overlay):
             session.pan_drag(float(pan_dx), float(pan_dy))
         if zoom_delta != 0.0:
             session.zoom_scroll(float(zoom_delta))
-        self._gl_area.queue_render()
+        self._queue_render()
         return True
 
     def demo_set_auto_hide_roofs(self, enabled: bool) -> None:
@@ -2661,8 +2875,7 @@ class Viewport3DWidget(Gtk.Overlay):
             self._auto_hide_btn.set_active(flag)
         if self._session is not None:
             self._session.set_auto_hide_roofs(flag)
-            if self._gl_error is None:
-                self._gl_area.queue_render()
+            self._queue_render()
 
     def demo_set_dollhouse_level(self, level_id: str | None) -> None:
         """Select a dollhouse level filter (or ``None`` for all levels) in 3D view."""
@@ -2676,8 +2889,7 @@ class Viewport3DWidget(Gtk.Overlay):
             self._updating_dropdowns = False
         if self._session is not None:
             self._session.set_dollhouse_level(level_id or None)
-            if self._gl_error is None:
-                self._gl_area.queue_render()
+            self._queue_render()
 
     def demo_set_render_style(self, style: str = "textured") -> None:
         """Select visual render style (``textured``, ``clay``, ``sketch``, ``xray``)."""
@@ -2691,8 +2903,7 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._updating_dropdowns = False
             if self._session is not None:
                 self._session.set_render_style(norm)
-                if self._gl_error is None:
-                    self._gl_area.queue_render()
+                self._queue_render()
 
     def demo_set_time_of_day(self, hour: float) -> None:
         """Set sun daylight hour (`6.0` to `20.0`) on the 3D HUD slider."""

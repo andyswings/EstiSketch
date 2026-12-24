@@ -266,3 +266,46 @@ def test_interior_lights_brighten_enclosed_room_and_walkthrough_ceilings(
     idx = (cy * 240 + cx) * 4
     r, g, b = rgba_up[idx], rgba_up[idx + 1], rgba_up[idx + 2]
     assert abs(int(r) - int(b)) < 25
+
+
+@pytest.mark.skipif(
+    not native_3d.is_native_3d_available(), reason="compiled _native_3d extension unavailable"
+)
+def test_software_render_demo_house_and_styles() -> None:
+    """Pure-Rust CPU software renderer renders demo houses across styles and highlights."""
+    width, height = 320, 240
+    session, scene = _load_session(DEMO_HOUSES[0])
+
+    tex_on = session.render_software_rgba(width, height, shadows=True)
+    tex_off = session.render_software_rgba(width, height, shadows=False)
+    assert len(tex_on) == width * height * 4
+    assert len(tex_off) == width * height * 4
+    sample_colors = {
+        tex_on[idx:idx + 3]  # noqa: E203
+        for idx in range(0, len(tex_on), 64 * 4)
+    }
+    assert len(sample_colors) > 25
+    assert _pixel_diff_count(tex_on, tex_off) > 20
+
+    session.set_render_style("clay")
+    clay = session.render_software_rgba(width, height, shadows=True)
+    session.set_render_style("sketch")
+    sketch = session.render_software_rgba(width, height, shadows=True)
+    session.set_render_style("xray")
+    xray = session.render_software_rgba(width, height, shadows=True)
+    assert _pixel_diff_count(tex_on, clay) > 500
+    assert _pixel_diff_count(clay, sketch) > 1000
+    assert _pixel_diff_count(tex_on, xray) > 200
+
+    session.set_render_style("textured")
+    assert scene.walls
+    # Select all walls so exterior walls visible from the default iso angle are guaranteed covered.
+    session.set_selected_entities([w.id for w in scene.walls])
+    selected = session.render_software_rgba(width, height, shadows=True)
+    assert _pixel_diff_count(tex_on, selected) > 100
+
+    session.set_selected_entities([])
+    session.set_camera_mode("walkthrough")
+    session.jump_to_room(0.0, 0.0, 0.0)
+    walk = session.render_software_rgba(width, height, shadows=False)
+    assert len(walk) == width * height * 4

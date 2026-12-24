@@ -4,6 +4,7 @@ pub mod camera;
 pub mod loader;
 pub mod offscreen;
 pub mod shaders;
+pub mod software;
 
 use std::collections::HashMap;
 use std::num::NonZeroU32;
@@ -17,6 +18,7 @@ use glow::HasContext;
 
 pub use camera::{Camera3D, CameraMode, CameraPreset};
 pub use offscreen::{render_offscreen, OffscreenImage};
+pub use software::render_software;
 
 type TexturePayload = (u32, u32, Vec<u8>);
 
@@ -781,6 +783,16 @@ impl GlRenderer {
         render_offscreen(self, width, height)
     }
 
+    /// Render the current scene on CPU without an OpenGL context to straight RGBA8 pixels.
+    pub fn render_software_rgba(
+        &self,
+        width: u32,
+        height: u32,
+        shadows: bool,
+    ) -> Result<OffscreenImage, String> {
+        render_software(self, width, height, shadows)
+    }
+
     /// Update viewport framebuffer dimensions in physical pixels.
     pub fn resize(&mut self, width: u32, height: u32) {
         self.viewport_width = width.max(1);
@@ -915,7 +927,7 @@ impl GlRenderer {
         )
     }
 
-    fn part_model_matrix(&self, entity_id: &str) -> Mat4 {
+    pub(crate) fn part_model_matrix(&self, entity_id: &str) -> Mat4 {
         if let Some(ref preview) = self.transform_preview {
             if preview.entity_id == entity_id {
                 return preview.model_matrix();
@@ -924,21 +936,20 @@ impl GlRenderer {
         Mat4::IDENTITY
     }
 
-    fn part_highlight_mode(&self, part: &GpuPart) -> i32 {
-        if self
-            .selected_entity_ids
-            .iter()
-            .any(|id| id == &part.entity_id)
-        {
+    pub(crate) fn part_highlight_mode_ids(&self, entity_id: &str, sub_part: &str) -> i32 {
+        if self.selected_entity_ids.iter().any(|id| id == entity_id) {
             return 2;
         }
-        if self.hovered_entity_id.as_deref() == Some(part.entity_id.as_str())
-            && (!self.hover_sub_part_only
-                || self.hovered_sub_part.as_deref() == Some(part.sub_part.as_str()))
+        if self.hovered_entity_id.as_deref() == Some(entity_id)
+            && (!self.hover_sub_part_only || self.hovered_sub_part.as_deref() == Some(sub_part))
         {
             return 1;
         }
         0
+    }
+
+    fn part_highlight_mode(&self, part: &GpuPart) -> i32 {
+        self.part_highlight_mode_ids(&part.entity_id, &part.sub_part)
     }
 
     /// Render shadow pass, backdrop, opaque geometry, and transparent glass into `Gtk.GLArea` FBO.
@@ -1443,7 +1454,7 @@ unsafe fn set_uniform_mat4(gl: &glow::Context, prog: glow::Program, name: &str, 
     }
 }
 
-fn extract_point_lights(mesh: &BuiltSceneMesh) -> Vec<GpuPointLight> {
+pub(crate) fn extract_point_lights(mesh: &BuiltSceneMesh) -> Vec<GpuPointLight> {
     estisketch_3d_core::extract_point_lights(mesh)
         .into_iter()
         .map(|l| GpuPointLight {
@@ -1513,7 +1524,7 @@ unsafe fn upload_point_lights(
     }
 }
 
-fn compute_light_vp(min: [f32; 3], max: [f32; 3], sun_dir: Vec3) -> Mat4 {
+pub(crate) fn compute_light_vp(min: [f32; 3], max: [f32; 3], sun_dir: Vec3) -> Mat4 {
     let vmin = Vec3::from_array(min);
     let vmax = Vec3::from_array(max);
     let center = 0.5 * (vmin + vmax);

@@ -17,6 +17,7 @@ pub mod mesh;
 pub mod mesher;
 pub mod openings;
 pub mod picking;
+pub mod procedural;
 pub mod scene_ir;
 pub mod sinks;
 
@@ -49,6 +50,7 @@ pub use mesh::{
 pub use mesher::{build_scene_mesh, build_scene_mesh_with_assets};
 pub use openings::extract_opening_portal;
 pub use picking::{is_part_visible, PickFilter, PickHit, ScenePicker};
+pub use procedural::{evaluate_ground_macro_modulation, evaluate_procedural_srgb};
 pub use scene_ir::{
     CustomAssetIR, FixtureIR, FooterIR, GableInfillIR, LevelIR, MaterialOverrideIR, OpeningCutIR,
     OpeningIR, RimBandIR, RoofFacetIR, RoofIR, RoomIR, SceneDeltaIR, SceneIR, StairIR, SunIR,
