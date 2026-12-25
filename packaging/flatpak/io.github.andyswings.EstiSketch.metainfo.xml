@@ -60,6 +60,17 @@
   </requires>
 
   <releases>
+    <release version="1.2.1" date="2026-12-24">
+      <description>
+        <p>
+          EstiSketch 1.2.1 adds min_estisketch_version compatibility gating
+          across addon_manifest.json, pyproject.toml, and PluginMetadata.
+          Add-ons requiring a newer host are paused before import and display
+          an Update Required status badge, inline Update EstiSketch action,
+          and friendly upgrade dialog instead of red error messages.
+        </p>
+      </description>
+    </release>
     <release version="1.2.0" date="2026-12-23">
       <description>
         <p>

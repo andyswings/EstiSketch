@@ -1,5 +1,16 @@
 # EstiSketch Release Notes
 
+## Version 1.2.1
+**Date:** 2026-12-24
+
+### Bug Fixes & Improvements
+- **Add-on Host Version Compatibility & Upgrade Prompts:** Added `min_estisketch_version` support in `addon_manifest.json`, `pyproject.toml` (`[tool.estisketch]`), and `PluginMetadata`. `PluginManager` now gates add-ons requiring a newer EstiSketch host before importing them without logging load errors, and the Add-on Manager / startup flow displays a calm **`[Update Required]`** status badge, inline **`Update EstiSketch`** action, and friendly upgrade dialog instead of red error messages.
+
+### Packaging & Infrastructure
+- Bumped release version to `1.2.1` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, Flatpak AppStream metainfo, `README.md`, `site/index.html`, `site/pro/index.html`, `site/pro/latest.json`, and tests.
+
+---
+
 ## Version 1.2.0
 **Date:** 2026-12-23
 

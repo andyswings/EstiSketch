@@ -1,27 +1,27 @@
 {
-  "version": "1.2.0",
-  "name": "EstiSketch Pro 1.2.0",
+  "version": "1.2.1",
+  "name": "EstiSketch Pro 1.2.1",
   "published_at": "2026-12-24",
   "prerelease": false,
-  "summary": "EstiSketch Pro 1.2.0 adds multi-family presets, local AI setup & BYOK floor plan generation, pure-Rust AOV ray-trace denoising, client proposal sheets, 3D structural framing, and post-frame takeoffs.",
+  "summary": "EstiSketch Pro 1.2.1 improves host version compatibility gating, adds friendly upgrade prompts on older EstiSketch releases, makes LightingPresetSpec imports lazy, and stabilizes public release mirror publishing.",
   "highlights": [
-    "2\u20134 unit multi-family presets, OpenAI-compatible AI floor plans, and Local AI setup wizard",
-    "Pure-Rust AOV wavelet denoiser, Render Studio queue, sun/lighting presets, and camera bookmarks",
-    "Client proposal sheet layout and PDF export",
-    "3D stick-frame & post-frame structural framing views and pole-barn takeoff solver",
-    "Unified Project Build Specs, Framing Overview Card, and Pro MCP bridge"
+    "Stamps min_estisketch_version into addon_manifest.json and PluginMetadata for clean [Update Required] host gating",
+    "Shows a friendly Update EstiSketch dialog on legacy hosts instead of raw Python errors",
+    "Filters unsupported optional host spec fields for backwards compatibility across EstiSketch 1.2.x",
+    "Lazy LightingPresetSpec import unblocks Render Studio and Printing modules on older hosts",
+    "Fixes public releases repository initialization and release notes mirroring in CI"
   ],
-  "download_url": "https://github.com/andyswings/estisketch-pro/releases/tag/v1.2.0",
-  "release_notes_url": "https://github.com/andyswings/estisketch-pro/releases/tag/v1.2.0",
+  "download_url": "https://github.com/andyswings/estisketch-pro/releases/tag/v1.2.1",
+  "release_notes_url": "https://github.com/andyswings/estisketch-pro/releases/tag/v1.2.1",
   "purchase_url": "https://buy.polar.sh/polar_cl_vbEHaK0oLmD6wX477gnQyITgw0X777Sz1K1FB339FGu",
   "min_estisketch_version": "1.2.0",
   "downloads": {
     "universal": {
-      "url": "https://github.com/andyswings/estisketch-pro/releases/download/v1.2.0/estisketch-pro-1.2.0-addon.zip",
+      "url": "https://github.com/andyswings/estisketch-pro/releases/download/v1.2.1/estisketch-pro-1.2.1-addon.zip",
       "sha256": ""
     },
     "macos": {
-      "url": "https://github.com/andyswings/estisketch-pro/releases/download/v1.2.0/estisketch-pro-1.2.0-macos-universal2.zip",
+      "url": "https://github.com/andyswings/estisketch-pro/releases/download/v1.2.1/estisketch-pro-1.2.1-macos-universal2.zip",
       "sha256": ""
     }
   }

@@ -2,7 +2,7 @@
 channels = ["conda-forge"]
 name = "EstiSketch"
 platforms = ["win-64", "osx-arm64", "osx-64"]
-version = "1.2.0"
+version = "1.2.1"
 
 [tasks]
 build-conda-pkg = "conda build conda-recipe --python 3.12 --no-anaconda-upload -c conda-forge"
