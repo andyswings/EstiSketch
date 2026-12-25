@@ -32,6 +32,7 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
     tomllib = None  # type: ignore[assignment]
 
 from .. import config as app_config
+from ..update_checker import is_newer_version
 from ..version import __version__
 
 ADDON_MANIFEST_NAME = "addon_manifest.json"
@@ -80,6 +81,7 @@ class InstalledAddonManifest:
     python_paths: list[str]
     source: str
     install_path: Path
+    min_estisketch_version: str = ""
 
 
 @dataclass(frozen=True)
@@ -142,6 +144,12 @@ def _parse_pyproject_toml(pyproject_path: Path) -> tuple[dict[str, str], dict[st
                     for ep_name, ep_val in group_eps.items():
                         if isinstance(ep_name, str) and isinstance(ep_val, str):
                             entry_points[ep_name] = ep_val
+        tool_cfg = data.get("tool", {}) if isinstance(data, dict) else {}
+        estisketch_cfg = tool_cfg.get("estisketch", {}) if isinstance(tool_cfg, dict) else {}
+        if isinstance(estisketch_cfg, dict):
+            min_ver = estisketch_cfg.get("min_estisketch_version")
+            if isinstance(min_ver, str):
+                project_meta["min_estisketch_version"] = min_ver.strip()
         return project_meta, entry_points
 
     # Minimal Python 3.10 TOML section fallback when tomllib is absent.
@@ -160,6 +168,8 @@ def _parse_pyproject_toml(pyproject_path: Path) -> tuple[dict[str, str], dict[st
         k, v = match.group(1), match.group(2)
         if section == "project" and k in ("name", "version", "description"):
             project_meta[k] = v
+        elif section == "tool.estisketch" and k == "min_estisketch_version":
+            project_meta["min_estisketch_version"] = v.strip()
         elif section in (
             f'project.entry-points."{ENTRY_POINT_GROUP}"',
             f"project.entry-points.'{ENTRY_POINT_GROUP}'",
@@ -228,6 +238,7 @@ def inspect_addon_directory(source_dir: Path) -> InstalledAddonManifest:
                 python_paths=py_paths,
                 source=str(data.get("source") or "user"),
                 install_path=source_dir,
+                min_estisketch_version=str(data.get("min_estisketch_version") or "").strip(),
             )
 
     pyproject_file = source_dir / "pyproject.toml"
@@ -245,6 +256,7 @@ def inspect_addon_directory(source_dir: Path) -> InstalledAddonManifest:
                 python_paths=py_paths,
                 source="user",
                 install_path=source_dir,
+                min_estisketch_version=meta.get("min_estisketch_version", "").strip(),
             )
 
     dist_meta, dist_eps = _parse_dist_info(source_dir)
@@ -326,6 +338,23 @@ def _platform_matches(target_platform: str, prefixes: set[str]) -> bool:
         target_platform == prefix or target_platform.startswith(prefix)
         for prefix in prefixes
     )
+
+
+def check_host_version_compatibility(
+    min_estisketch_version: str,
+    *,
+    host_version: str | None = None,
+) -> str | None:
+    """Return the normalized required host version if running EstiSketch is too old."""
+    required = str(min_estisketch_version or "").strip().lstrip("vV")
+    if not required:
+        return None
+    current = str(host_version if host_version is not None else __version__).strip()
+    if not current:
+        return None
+    if is_newer_version(required, current):
+        return required
+    return None
 
 
 def check_bundle_platform_compatibility(

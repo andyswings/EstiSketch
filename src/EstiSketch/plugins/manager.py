@@ -24,7 +24,9 @@ from .api import (
 )
 from .installer import (
     ADDON_MANIFEST_NAME,
+    InstalledAddonManifest,
     check_bundle_platform_compatibility,
+    check_host_version_compatibility,
     inspect_addon_directory,
 )
 
@@ -41,6 +43,19 @@ class PluginLoadError:
     source: str
     error: str
     install_path: Path | None = None
+
+
+class HostVersionRequiredError(RuntimeError):
+    """Raised internally when a discovered add-on requires a newer EstiSketch host."""
+
+    def __init__(self, manifest: InstalledAddonManifest, required_version: str) -> None:
+        """Initialize with the add-on manifest and minimum required EstiSketch version."""
+        super().__init__(
+            f"Add-on '{manifest.name or manifest.addon_id}' requires "
+            f"EstiSketch v{required_version} or newer."
+        )
+        self.manifest = manifest
+        self.required_version = required_version
 
 
 def _norm_path_key(path: Path) -> str:
@@ -78,6 +93,7 @@ class PluginRecord:
     enabled: bool
     loaded: bool
     error: str | None = None
+    requires_host_version: str | None = None
 
 
 def _coerce_plugin(obj: object, source: str) -> EstiSketchPlugin | None:
@@ -115,6 +131,8 @@ class PluginManager:
         self._loaded: dict[str, EstiSketchPlugin] = {}
         self._records: dict[str, PluginRecord] = {}
         self.load_errors: list[PluginLoadError] = []
+        self.host_upgrade_required: list[PluginRecord] = []
+        self._deferred_host_upgrades: list[tuple[InstalledAddonManifest, str]] = []
         self.context: PluginContext | None = None
 
     @property
@@ -176,6 +194,9 @@ class PluginManager:
 
     def _load_bundle_plugins(self, bundle_dir: Path) -> list[EstiSketchPlugin]:
         manifest = inspect_addon_directory(bundle_dir)
+        required_host = check_host_version_compatibility(manifest.min_estisketch_version)
+        if required_host is not None:
+            raise HostVersionRequiredError(manifest, required_host)
         compat_error = check_bundle_platform_compatibility(bundle_dir, manifest)
         if compat_error is not None:
             raise ImportError(compat_error)
@@ -245,6 +266,8 @@ class PluginManager:
                 try:
                     for plugin in self._load_bundle_plugins(entry):
                         discovered.append((source, plugin))
+                except HostVersionRequiredError as exc:
+                    self._deferred_host_upgrades.append((exc.manifest, exc.required_version))
                 except Exception as exc:
                     self._record_error(source, exc, install_path=entry)
             elif (entry / "__init__.py").is_file():
@@ -318,6 +341,8 @@ class PluginManager:
         """Discover and register all enabled plugins onto ``context``."""
         self.context = context
         self._records.clear()
+        self.host_upgrade_required.clear()
+        self._deferred_host_upgrades.clear()
         disabled_set = set(disabled_plugins or ())
         candidates: list[tuple[str, EstiSketchPlugin]] = []
         if include_entry_points:
@@ -348,6 +373,26 @@ class PluginManager:
                 )
                 continue
 
+            required_host = check_host_version_compatibility(
+                getattr(meta, "min_estisketch_version", "")
+            )
+            if required_host is not None:
+                rec = PluginRecord(
+                    plugin_id=meta.plugin_id,
+                    name=meta.name,
+                    version=meta.version,
+                    description=meta.description,
+                    source=record_source,
+                    install_path=install_path,
+                    enabled=True,
+                    loaded=False,
+                    error=None,
+                    requires_host_version=required_host,
+                )
+                self._records[meta.plugin_id] = rec
+                self.host_upgrade_required.append(rec)
+                continue
+
             err_before = len(self.load_errors)
             ok = self.register_plugin(
                 plugin,
@@ -376,6 +421,29 @@ class PluginManager:
                 loaded=ok,
                 error=err_msg,
             )
+
+        # Include deferred host-version-gated add-ons without marking them as errors.
+        for manifest, required_host in self._deferred_host_upgrades:
+            resolved_key = _norm_path_key(manifest.install_path)
+            if resolved_key in seen_paths:
+                continue
+            seen_paths.add(resolved_key)
+            is_enabled = manifest.addon_id not in disabled_set
+            rec = PluginRecord(
+                plugin_id=manifest.addon_id,
+                name=manifest.name,
+                version=manifest.version,
+                description=manifest.description,
+                source="user",
+                install_path=manifest.install_path,
+                enabled=is_enabled,
+                loaded=False,
+                error=None,
+                requires_host_version=required_host,
+            )
+            self._records[f"upgrade:{manifest.install_path.name}"] = rec
+            if is_enabled:
+                self.host_upgrade_required.append(rec)
 
         # Include discovery failures so broken user add-ons remain visible & removable.
         for err in self.load_errors:
@@ -480,6 +548,8 @@ class PluginManager:
         """Unload active plugins and reload all enabled plugins onto ``context``."""
         self.unload_all()
         self.load_errors.clear()
+        self.host_upgrade_required.clear()
+        self._deferred_host_upgrades.clear()
         if purge_user_modules and include_user_dir:
             target_dir = plugins_dir if plugins_dir is not None else get_user_plugins_dir()
             self._purge_user_plugin_modules(target_dir)

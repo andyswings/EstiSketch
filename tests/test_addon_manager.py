@@ -27,6 +27,7 @@ from EstiSketch.plugins import (  # noqa: E402
 from EstiSketch.toolbar import create_toolbar  # noqa: E402
 from EstiSketch.plugins.installer import (  # noqa: E402
     check_bundle_platform_compatibility,
+    check_host_version_compatibility,
     discover_installed_manifests,
     fetch_addon_catalog,
     inspect_addon_directory,
@@ -787,5 +788,171 @@ def test_addon_manager_live_reload_surfaces_plugin_load_errors(
         assert "Failed to load add-on:" in status_text
         assert "native binaries for Linux" in status_text
         assert dlg._status_bar.has_css_class("error")  # noqa: SLF001
+    finally:
+        dlg.close()
+
+
+def test_check_host_version_compatibility() -> None:
+    """Host version check returns normalized version only when host is strictly older."""
+    assert check_host_version_compatibility("", host_version="1.2.0") is None
+    assert check_host_version_compatibility("1.2.0", host_version="1.2.0") is None
+    assert check_host_version_compatibility("v1.2.0", host_version="1.3.0") is None
+    assert check_host_version_compatibility("v1.3.0", host_version="1.2.0") == "1.3.0"
+    assert check_host_version_compatibility("2.0.0", host_version="1.9.9") == "2.0.0"
+    assert check_host_version_compatibility("invalid", host_version="1.2.0") is None
+    assert check_host_version_compatibility("9.9.0", host_version="") is None
+
+
+def test_install_preserves_min_estisketch_version(tmp_path: Path) -> None:
+    """inspect_addon_directory and install_from_local_path preserve min_estisketch_version."""
+    repo_dir = tmp_path / "repo_min_host"
+    _write_sample_pyproject_repo(repo_dir, "sample_min_host", "sample.min_host")
+    pyproject = repo_dir / "pyproject.toml"
+    extra = '\n\n[tool.estisketch]\nmin_estisketch_version = "9.9.0"\n'
+    pyproject.write_text(pyproject.read_text(encoding="utf-8") + extra, encoding="utf-8")
+    inspected = inspect_addon_directory(repo_dir)
+    assert inspected.min_estisketch_version == "9.9.0"
+
+    plugins_dir = tmp_path / "plugins"
+    res = install_from_local_path(repo_dir, plugins_dir=plugins_dir)
+    assert res.success is True
+    assert res.install_path is not None
+
+    manifest_data = json.loads(
+        (res.install_path / "addon_manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest_data["min_estisketch_version"] == "9.9.0"
+    assert inspect_addon_directory(res.install_path).min_estisketch_version == "9.9.0"
+
+
+def test_plugin_manager_skips_import_when_host_too_old(tmp_path: Path) -> None:
+    """PluginManager records Update Required without importing code or logging an error."""
+    plugins_dir = tmp_path / "plugins"
+    bundle_dir = plugins_dir / "future-addon"
+    src_dir = bundle_dir / "src"
+    src_dir.mkdir(parents=True)
+    (bundle_dir / "addon_manifest.json").write_text(
+        json.dumps({
+            "addon_id": "future-addon",
+            "name": "Future Add-on",
+            "version": "2.0.0",
+            "description": "Requires a newer EstiSketch",
+            "entry_points": {"main": "future_addon_boom:create_plugin"},
+            "python_paths": ["src"],
+            "source": "user",
+            "min_estisketch_version": "9.9.0",
+        }),
+        encoding="utf-8",
+    )
+    (src_dir / "future_addon_boom.py").write_text(
+        'raise AssertionError("must not import")\n',
+        encoding="utf-8",
+    )
+
+    mgr = PluginManager()
+    ctx = _dummy_context(tmp_path)
+    loaded = mgr.load_all(ctx, plugins_dir=plugins_dir, include_entry_points=False)
+
+    assert loaded == []
+    assert mgr.load_errors == []
+    assert len(mgr.host_upgrade_required) == 1
+    rec = mgr.host_upgrade_required[0]
+    assert rec.plugin_id == "future-addon"
+    assert rec.loaded is False
+    assert rec.error is None
+    assert rec.requires_host_version == "9.9.0"
+
+
+def test_plugin_manager_gates_metadata_min_estisketch_version(tmp_path: Path) -> None:
+    """Plugins declaring PluginMetadata.min_estisketch_version above host skip register()."""
+    from EstiSketch.plugins.api import PluginMetadata
+
+    called: list[str] = []
+
+    class _FuturePlugin:
+        metadata = PluginMetadata(
+            plugin_id="test.future_meta",
+            name="Future Meta Plugin",
+            version="1.0.0",
+            min_estisketch_version="9.9.0",
+        )
+
+        def register(self, _ctx: PluginContext) -> None:
+            called.append("registered")
+
+    mgr = PluginManager()
+    ctx = _dummy_context(tmp_path)
+    mgr.discover_entry_points = lambda *_a, **_kw: [("entry_point:future", _FuturePlugin())]  # type: ignore[method-assign]
+    loaded = mgr.load_all(ctx, plugins_dir=tmp_path / "empty", include_user_dir=False)
+
+    assert called == []
+    assert loaded == []
+    assert mgr.load_errors == []
+    assert len(mgr.host_upgrade_required) == 1
+    rec = mgr.host_upgrade_required[0]
+    assert rec.plugin_id == "test.future_meta"
+    assert rec.error is None
+    assert rec.requires_host_version == "9.9.0"
+
+
+def test_addon_manager_dialog_shows_update_required_not_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """AddonManagerDialog displays Update Required with calm non-error status text."""
+    if not Gtk.init_check():
+        pytest.skip("GTK4 display not available")
+
+    monkeypatch.setattr("EstiSketch.Dialogs.addon_manager_dialog.app_config.load_config", dict)
+    monkeypatch.setattr(
+        "EstiSketch.Dialogs.addon_manager_dialog.app_config.save_config",
+        lambda _d: None,
+    )
+
+    plugins_dir = tmp_path / "plugins"
+    bundle_dir = plugins_dir / "future-addon"
+    bundle_dir.mkdir(parents=True)
+    (bundle_dir / "addon_manifest.json").write_text(
+        json.dumps({
+            "addon_id": "future-addon",
+            "name": "Future Add-on",
+            "version": "2.0.0",
+            "description": "Requires a newer host",
+            "entry_points": {"main": "future_addon_never:create_plugin"},
+            "python_paths": ["src"],
+            "source": "user",
+            "min_estisketch_version": "9.9.0",
+        }),
+        encoding="utf-8",
+    )
+
+    mgr = PluginManager()
+    ctx = _dummy_context(tmp_path)
+    mgr.load_all(ctx, plugins_dir=plugins_dir, include_entry_points=False)
+
+    dlg = AddonManagerDialog(
+        parent=None,
+        plugin_manager=mgr,
+        config_ns=SimpleNamespace(
+            ADDON_REGISTRY_URL=config.DEFAULT_ADDON_REGISTRY_URL,
+            DISABLED_PLUGINS=[],
+        ),
+        plugins_dir=plugins_dir,
+        on_plugins_changed=lambda: mgr.reload_all(
+            ctx, plugins_dir=plugins_dir, include_entry_points=False
+        ),
+    )
+    try:
+        rows = dlg._collect_display_rows()  # noqa: SLF001
+        assert len(rows) == 1
+        assert rows[0].status_label == "Update Required"
+        assert rows[0].error is None
+        assert rows[0].requires_host_version == "9.9.0"
+
+        dlg._apply_live_reload("Installed 'future-addon'.")  # noqa: SLF001
+        status_text = dlg._status_bar.get_text()  # noqa: SLF001
+        assert "Update EstiSketch to v9.9.0" in status_text
+        assert "Future Add-on" in status_text
+        assert not dlg._status_bar.has_css_class("error")  # noqa: SLF001
     finally:
         dlg.close()

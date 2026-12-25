@@ -19,6 +19,7 @@ from .. import config as app_config  # noqa: E402
 from ..plugins.installer import (  # noqa: E402
     CatalogAddonEntry,
     InstallResult,
+    check_host_version_compatibility,
     discover_installed_manifests,
     fetch_addon_catalog,
     install_from_local_path,
@@ -26,8 +27,39 @@ from ..plugins.installer import (  # noqa: E402
     uninstall_addon,
 )
 from ..plugins.manager import PluginManager, PluginRecord, get_user_plugins_dir  # noqa: E402
-from ..version import WEBSITE_URL  # noqa: E402
+from ..version import DOWNLOAD_PAGE_URL, WEBSITE_URL, __version__  # noqa: E402
 from .url_launcher import open_external_url  # noqa: E402
+
+
+def present_host_upgrade_dialog(
+    parent: Gtk.Window | None,
+    addon_name: str,
+    required_version: str,
+    *,
+    current_version: str = __version__,
+) -> Gtk.AlertDialog:
+    """Present a friendly GTK4 dialog prompting the user to update EstiSketch."""
+    alert = Gtk.AlertDialog()
+    alert.set_message(f"Update EstiSketch to Use {addon_name}")
+    alert.set_detail(
+        f"'{addon_name}' requires EstiSketch v{required_version} or newer "
+        f"(currently running v{current_version}).\n\n"
+        "Updating EstiSketch is free and keeps all your projects and add-ons."
+    )
+    alert.set_buttons(["Later", "Download Update"])
+    alert.set_cancel_button(0)
+    alert.set_default_button(1)
+
+    def _on_response(dlg: Gtk.AlertDialog, result: Gio.AsyncResult) -> None:
+        try:
+            choice = dlg.choose_finish(result)
+        except GLib.Error:
+            return
+        if choice == 1:
+            open_external_url(DOWNLOAD_PAGE_URL, parent)
+
+    alert.choose(parent, None, _on_response)
+    return alert
 
 
 @dataclass(frozen=True)
@@ -43,6 +75,7 @@ class _DisplayAddonRow:
     enabled: bool
     status_label: str
     error: str | None = None
+    requires_host_version: str | None = None
 
 
 class AddonManagerDialog(Gtk.Window):
@@ -319,6 +352,25 @@ class AddonManagerDialog(Gtk.Window):
                 is_error=True,
             )
             return
+        upgrade_needed = (
+            self._plugin_manager.host_upgrade_required
+            if self._plugin_manager is not None
+            else []
+        )
+        if upgrade_needed:
+            first = upgrade_needed[0]
+            self._set_status(
+                f"{action_summary} Update EstiSketch to v{first.requires_host_version} "
+                f"or newer to use '{first.name}'.",
+                is_error=False,
+            )
+            if not os.environ.get("PYTEST_CURRENT_TEST") and first.requires_host_version:
+                present_host_upgrade_dialog(
+                    self,
+                    first.name or first.plugin_id,
+                    first.requires_host_version,
+                )
+            return
         self._set_status(f"{action_summary} Applied immediately — no restart required.")
 
     def _on_reload_all_clicked(self, _button: Gtk.Button) -> None:
@@ -345,6 +397,8 @@ class AddonManagerDialog(Gtk.Window):
             is_enabled = rec.plugin_id not in disabled
             if not is_enabled:
                 status = "Disabled"
+            elif rec.requires_host_version:
+                status = "Update Required"
             elif rec.loaded:
                 status = "Active"
             elif rec.error:
@@ -362,6 +416,7 @@ class AddonManagerDialog(Gtk.Window):
                     enabled=is_enabled,
                     status_label=status,
                     error=rec.error,
+                    requires_host_version=rec.requires_host_version,
                 )
             )
 
@@ -370,6 +425,13 @@ class AddonManagerDialog(Gtk.Window):
             if resolved in seen_paths:
                 continue
             is_enabled = manifest.addon_id not in disabled
+            req_ver = check_host_version_compatibility(manifest.min_estisketch_version)
+            if not is_enabled:
+                pending_status = "Disabled"
+            elif req_ver:
+                pending_status = "Update Required"
+            else:
+                pending_status = "Pending (Restart required)"
             rows.append(
                 _DisplayAddonRow(
                     addon_id=manifest.addon_id,
@@ -379,8 +441,9 @@ class AddonManagerDialog(Gtk.Window):
                     source="user",
                     install_path=manifest.install_path,
                     enabled=is_enabled,
-                    status_label="Disabled" if not is_enabled else "Pending (Restart required)",
+                    status_label=pending_status,
                     error=None,
+                    requires_host_version=req_ver if is_enabled else None,
                 )
             )
 
@@ -435,6 +498,8 @@ class AddonManagerDialog(Gtk.Window):
         status_lbl = Gtk.Label(label=f"[{item.status_label}]")
         if item.error:
             status_lbl.add_css_class("error")
+        elif item.status_label == "Update Required":
+            status_lbl.add_css_class("warning")
         elif item.status_label == "Active":
             status_lbl.add_css_class("success")
         else:
@@ -455,11 +520,31 @@ class AddonManagerDialog(Gtk.Window):
             err_lbl.set_wrap(True)
             err_lbl.add_css_class("error")
             info_box.append(err_lbl)
+        elif item.requires_host_version:
+            req_lbl = Gtk.Label(
+                label=(
+                    f"Requires EstiSketch v{item.requires_host_version} or newer "
+                    f"(installed: v{__version__}). Updating EstiSketch is free."
+                )
+            )
+            req_lbl.set_xalign(0.0)
+            req_lbl.set_wrap(True)
+            req_lbl.add_css_class("dim-label")
+            info_box.append(req_lbl)
 
         row_box.append(info_box)
 
         controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         controls.set_valign(Gtk.Align.CENTER)
+
+        if item.requires_host_version and not item.error:
+            update_btn = Gtk.Button(label="Update EstiSketch")
+            update_btn.add_css_class("suggested-action")
+            update_btn.connect(
+                "clicked",
+                lambda _b: open_external_url(DOWNLOAD_PAGE_URL, self),
+            )
+            controls.append(update_btn)
 
         switch = Gtk.Switch()
         switch.set_active(item.enabled)

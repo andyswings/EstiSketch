@@ -610,6 +610,24 @@ class EstimatorApp(Gtk.Application):
             self.viewport_3d.set_camera_bookmark_provider(
                 self.plugin_context.active_camera_bookmark_provider()
             )
+        has_host_upgrade = bool(
+            self.plugin_manager is not None and self.plugin_manager.host_upgrade_required
+        )
+        if has_host_upgrade and not os.environ.get("PYTEST_CURRENT_TEST") and isinstance(self.window, Gtk.Window):
+            first = self.plugin_manager.host_upgrade_required[0]
+            req_ver = first.requires_host_version
+            if req_ver:
+                from .Dialogs.addon_manager_dialog import present_host_upgrade_dialog
+
+                def _prompt_host_upgrade() -> bool:
+                    present_host_upgrade_dialog(
+                        self.window,
+                        first.name or first.plugin_id,
+                        req_ver,
+                    )
+                    return False
+
+                GLib.idle_add(_prompt_host_upgrade)
 
     def _apply_app_branding(self) -> None:
         """Apply active plugin branding (title and icon) or revert to Free defaults."""

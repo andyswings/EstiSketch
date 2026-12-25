@@ -41,6 +41,7 @@ class PluginMetadata:
     version: str
     description: str = ""
     api_version: int = PLUGIN_API_VERSION
+    min_estisketch_version: str = ""
 
 
 @dataclass(frozen=True)
