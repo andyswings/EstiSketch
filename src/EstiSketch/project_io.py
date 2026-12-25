@@ -407,6 +407,16 @@ def build_project_xml_tree(
         custom_glb = str(getattr(fx, "custom_glb_path", "") or "").strip()
         if custom_glb:
             fx_elem.set("custom_glb_path", custom_glb)
+        raw_shower_specs = getattr(fx, "shower_specs", None)
+        if getattr(fx, "symbol_type", "") == "custom_tile_shower" or (
+            isinstance(raw_shower_specs, dict) and raw_shower_specs
+        ):
+            from .fixtures_catalog import normalize_shower_specs
+
+            fx_elem.set(
+                "shower_specs_json",
+                json.dumps(normalize_shower_specs(raw_shower_specs), sort_keys=True),
+            )
 
     # Save Columns / Posts & Symmetry Constraints
     columns_elem = ET.SubElement(root, "Columns")
@@ -1898,6 +1908,15 @@ def load_project_xml_root(
                         }
                 except ValueError:
                     parsed_mat_ov = {}
+            raw_shower_json = fx_elem.get("shower_specs_json", "")
+            parsed_shower_specs = None
+            if raw_shower_json:
+                try:
+                    loaded_ss = json.loads(raw_shower_json)
+                    if isinstance(loaded_ss, dict):
+                        parsed_shower_specs = loaded_ss
+                except ValueError:
+                    parsed_shower_specs = None
             fx = Fixture(
                 symbol_type=fx_elem.get("symbol_type", "base_cabinet"),
                 x=_get_attr_float(fx_elem, "x", 0.0),
@@ -1922,6 +1941,7 @@ def load_project_xml_root(
                 layer_id=fx_elem.get("layer_id", "") or "",
                 material_overrides=parsed_mat_ov,
                 custom_glb_path=fx_elem.get("custom_glb_path", "") or "",
+                shower_specs=parsed_shower_specs,
             )
             _load_obj_meta(fx_elem, fx)
             canvas.fixtures.append(fx)

@@ -26,6 +26,7 @@ All bundled models in `src/EstiSketch/assets_3d/` are released clean-room under 
 | `bathtub` | Bathtub (60x30) | `bathroom_fixture` | `glb` | 944 | 1.52×0.76×0.46 | CC0-1.0 |
 | `shower_square` | Shower Enclosure (36x36) | `bathroom_fixture` | `parametric_rust` | 0 | 0.91×0.91×2.03 | CC0-1.0 |
 | `shower_corner` | Corner Neo-Angle Shower | `bathroom_fixture` | `parametric_rust` | 0 | 0.97×0.97×2.03 | CC0-1.0 |
+| `custom_tile_shower` | Custom Tile Shower | `bathroom_fixture` | `parametric_rust` | 0 | 1.52×0.91×2.13 | CC0-1.0 |
 | `pedestal_sink` | Pedestal / Lavatory Sink | `bathroom_fixture` | `glb` | 1676 | 0.56×0.48×0.86 | CC0-1.0 |
 | `kitchen_sink_single` | Kitchen Sink (Single Bowl) | `bathroom_fixture` | `glb` | 1412 | 0.64×0.56×0.44 | CC0-1.0 |
 | `kitchen_sink_double` | Kitchen Sink (Double Bowl) | `bathroom_fixture` | `glb` | 1864 | 0.84×0.56×0.44 | CC0-1.0 |

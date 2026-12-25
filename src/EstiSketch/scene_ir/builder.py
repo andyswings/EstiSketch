@@ -45,6 +45,7 @@ from .schema import (
     SCENE_IR_SCHEMA_VERSION,
     SceneDeltaIR,
     SceneIR,
+    ShowerSpecsIR,
     StairIR,
     SunIR,
     WallIR,
@@ -868,6 +869,28 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             ov_kwargs, _tex = resolve_material_override(raw_ov)
             if ov_kwargs:
                 resolved_overrides[str(slot_key)] = MaterialOverrideIR(**ov_kwargs)
+        shower_specs_ir: ShowerSpecsIR | None = None
+        if fx.symbol_type == "custom_tile_shower":
+            from ..fixtures_catalog import normalize_shower_specs
+
+            ss = normalize_shower_specs(getattr(fx, "shower_specs", None))
+            tile_h_in = float(ss["tile_height_in"])  # type: ignore[arg-type]
+            bench_w_in = float(ss["bench_width_in"])  # type: ignore[arg-type]
+            shower_specs_ir = ShowerSpecsIR(
+                tiled_walls=int(ss["tiled_walls"]),  # type: ignore[arg-type]
+                tile_height_m=tile_h_in * INCH_TO_M,
+                tile_ceiling=bool(ss["tile_ceiling"]),
+                pan_type=str(ss["pan_type"]),
+                waterproofing_system=str(ss["waterproofing_system"]),
+                curb_type=str(ss["curb_type"]),
+                drain_type=str(ss["drain_type"]),
+                glass_enclosure=str(ss["glass_enclosure"]),
+                niche_count=int(ss["niche_count"]),  # type: ignore[arg-type]
+                has_bench=bool(ss["has_bench"]),
+                bench_width_m=bench_w_in * INCH_TO_M,
+                wall_tile_type=str(ss["wall_tile_type"]),
+                floor_tile_type=str(ss["floor_tile_type"]),
+            )
         fixtures_ir.append(
             FixtureIR(
                 id=fx.identifier,
@@ -888,6 +911,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 countertop_color=fx.countertop_color,
                 material_overrides=resolved_overrides,
                 custom_glb_path=(fx.custom_glb_path or None),
+                shower_specs=shower_specs_ir,
             )
         )
 

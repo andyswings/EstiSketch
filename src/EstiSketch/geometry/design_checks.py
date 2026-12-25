@@ -50,6 +50,7 @@ _WINDOW_FORBIDDEN_FIXTURES = frozenset({
     "cooktop",
     "shower_square",
     "shower_corner",
+    "custom_tile_shower",
     "bookshelf",
     "water_heater",
     "furnace",

@@ -245,6 +245,25 @@ class MaterialOverrideIR:
 
 
 @dataclass
+class ShowerSpecsIR:
+    """Custom tile shower configuration passed to the 3D mesher (meters)."""
+
+    tiled_walls: int = 3
+    tile_height_m: float = 2.1336
+    tile_ceiling: bool = False
+    pan_type: str = "foam_kit"
+    waterproofing_system: str = "sheet_membrane"
+    curb_type: str = "curbed"
+    drain_type: str = "center"
+    glass_enclosure: str = "frameless_hinged"
+    niche_count: int = 1
+    has_bench: bool = False
+    bench_width_m: float = 0.0
+    wall_tile_type: str = "porcelain"
+    floor_tile_type: str = "mosaic_porcelain"
+
+
+@dataclass
 class FixtureIR:
     """3D cabinet, plumbing fixture, appliance, or furniture piece (meters/radians)."""
 
@@ -266,6 +285,7 @@ class FixtureIR:
     countertop_color: RgbColor | None = None
     material_overrides: dict[str, MaterialOverrideIR] = field(default_factory=dict)
     custom_glb_path: str | None = None
+    shower_specs: ShowerSpecsIR | None = None
 
 
 @dataclass

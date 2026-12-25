@@ -49,7 +49,16 @@ from ..fixtures_catalog import (
     COUNTERTOP_MATERIALS,
     FIXTURE_CATALOG,
     MOUNT_SURFACES,
+    SHOWER_CURB_TYPES,
+    SHOWER_DRAIN_TYPES,
+    SHOWER_FLOOR_TILE_TYPES,
+    SHOWER_GLASS_ENCLOSURES,
+    SHOWER_PAN_TYPES,
+    SHOWER_TILED_WALL_CHOICES,
+    SHOWER_WALL_TILE_TYPES,
+    SHOWER_WATERPROOFING_SYSTEMS,
     get_fixture_spec,
+    normalize_shower_specs,
     resolve_fixture_surface,
 )
 from ..geometry.room_holes import polygon_area, room_floor_area_sqft, sync_stair_holes
@@ -4402,6 +4411,7 @@ class FixturePropertiesWidget(Gtk.Box):
 
         # Countertop frame
         ct_frame = Gtk.Frame(label="Countertop")
+        self.ct_frame = ct_frame
         ct_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         ct_box.set_margin_top(6)
         ct_box.set_margin_bottom(6)
@@ -4431,6 +4441,66 @@ class FixturePropertiesWidget(Gtk.Box):
         self.backsplash_check = Gtk.CheckButton(label="Include 4\" Backsplash")
         self.backsplash_check.connect("toggled", self.on_ct_changed)
         ct_box.append(self.backsplash_check)
+
+        # Custom Tile Shower frame
+        shower_frame = Gtk.Frame(label="Custom Tile Shower")
+        self.shower_frame = shower_frame
+        sh_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        sh_box.set_margin_top(6)
+        sh_box.set_margin_bottom(6)
+        sh_box.set_margin_start(6)
+        sh_box.set_margin_end(6)
+        shower_frame.set_child(sh_box)
+        shower_frame.set_visible(False)
+        self.append(shower_frame)
+
+        def _make_combo(choices):
+            cb = Gtk.ComboBoxText()
+            for cid, clabel in choices:
+                cb.append(cid, clabel)
+            cb.connect("changed", self.on_shower_specs_changed)
+            return cb
+
+        self.sh_walls_combo = _make_combo(SHOWER_TILED_WALL_CHOICES)
+        add_row(sh_box, "Tiled Walls:", self.sh_walls_combo)
+
+        self.sh_tile_h_spin = Gtk.SpinButton.new_with_range(36.0, 120.0, 1.0)
+        _bind_spin(self.sh_tile_h_spin, self.on_shower_specs_changed)
+        add_row(sh_box, "Tile Height (in):", self.sh_tile_h_spin)
+
+        self.sh_tile_ceil_check = Gtk.CheckButton(label="Tile Ceiling")
+        self.sh_tile_ceil_check.connect("toggled", self.on_shower_specs_changed)
+        sh_box.append(self.sh_tile_ceil_check)
+
+        self.sh_pan_combo = _make_combo(SHOWER_PAN_TYPES)
+        add_row(sh_box, "Pan System:", self.sh_pan_combo)
+
+        self.sh_wp_combo = _make_combo(SHOWER_WATERPROOFING_SYSTEMS)
+        add_row(sh_box, "Waterproofing:", self.sh_wp_combo)
+
+        self.sh_curb_combo = _make_combo(SHOWER_CURB_TYPES)
+        add_row(sh_box, "Entry / Curb:", self.sh_curb_combo)
+
+        self.sh_drain_combo = _make_combo(SHOWER_DRAIN_TYPES)
+        add_row(sh_box, "Drain Type:", self.sh_drain_combo)
+
+        self.sh_glass_combo = _make_combo(SHOWER_GLASS_ENCLOSURES)
+        add_row(sh_box, "Glass Enclosure:", self.sh_glass_combo)
+
+        self.sh_niche_spin = Gtk.SpinButton.new_with_range(0.0, 4.0, 1.0)
+        self.sh_niche_spin.set_digits(0)
+        _bind_spin(self.sh_niche_spin, self.on_shower_specs_changed)
+        add_row(sh_box, "Recessed Niches:", self.sh_niche_spin)
+
+        self.sh_bench_check = Gtk.CheckButton(label="Built-In Tiled Bench")
+        self.sh_bench_check.connect("toggled", self.on_shower_specs_changed)
+        sh_box.append(self.sh_bench_check)
+
+        self.sh_wall_tile_combo = _make_combo(SHOWER_WALL_TILE_TYPES)
+        add_row(sh_box, "Wall Tile:", self.sh_wall_tile_combo)
+
+        self.sh_floor_tile_combo = _make_combo(SHOWER_FLOOR_TILE_TYPES)
+        add_row(sh_box, "Floor Tile:", self.sh_floor_tile_combo)
 
     def _commit(self):
         if self.canvas:
@@ -4750,11 +4820,68 @@ class FixturePropertiesWidget(Gtk.Box):
         for f in self.current_fixtures:
             f.symbol_type = sym
             f.category = spec["category"]
+            if sym == "custom_tile_shower":
+                f.shower_specs = normalize_shower_specs(getattr(f, "shower_specs", None))
+        is_tile_shower = sym == "custom_tile_shower"
+        self.shower_frame.set_visible(is_tile_shower)
+        self.ct_frame.set_visible(not is_tile_shower)
         self._block_updates = True
         try:
+            if is_tile_shower:
+                self._sync_shower_widgets(self.current_fixtures[0])
             self._rebuild_material_slots()
         finally:
             self._block_updates = False
+        self._commit()
+
+    def _sync_shower_widgets(self, fx) -> None:
+        ss = normalize_shower_specs(getattr(fx, "shower_specs", None))
+        self.sh_walls_combo.set_active_id(str(ss["tiled_walls"]))
+        self.sh_tile_h_spin.set_value(float(ss["tile_height_in"]))  # type: ignore[arg-type]
+        self.sh_tile_ceil_check.set_active(bool(ss["tile_ceiling"]))
+        self.sh_pan_combo.set_active_id(str(ss["pan_type"]))
+        self.sh_wp_combo.set_active_id(str(ss["waterproofing_system"]))
+        self.sh_curb_combo.set_active_id(str(ss["curb_type"]))
+        self.sh_drain_combo.set_active_id(str(ss["drain_type"]))
+        self.sh_glass_combo.set_active_id(str(ss["glass_enclosure"]))
+        self.sh_niche_spin.set_value(float(ss["niche_count"]))  # type: ignore[arg-type]
+        self.sh_bench_check.set_active(bool(ss["has_bench"]))
+        self.sh_wall_tile_combo.set_active_id(str(ss["wall_tile_type"]))
+        self.sh_floor_tile_combo.set_active_id(str(ss["floor_tile_type"]))
+
+    def on_shower_specs_changed(self, widget) -> None:
+        if self._block_updates or not self.current_fixtures:
+            return
+        tile_h = float(self.sh_tile_h_spin.get_value())
+        updated = normalize_shower_specs({
+            "tiled_walls": int(self.sh_walls_combo.get_active_id() or 3),
+            "tile_height_in": tile_h,
+            "tile_ceiling": bool(self.sh_tile_ceil_check.get_active()),
+            "pan_type": self.sh_pan_combo.get_active_id() or "foam_kit",
+            "waterproofing_system": self.sh_wp_combo.get_active_id() or "sheet_membrane",
+            "curb_type": self.sh_curb_combo.get_active_id() or "curbed",
+            "drain_type": self.sh_drain_combo.get_active_id() or "center",
+            "glass_enclosure": self.sh_glass_combo.get_active_id() or "frameless_hinged",
+            "niche_count": int(self.sh_niche_spin.get_value()),
+            "has_bench": bool(self.sh_bench_check.get_active()),
+            "wall_tile_type": self.sh_wall_tile_combo.get_active_id() or "porcelain",
+            "floor_tile_type": self.sh_floor_tile_combo.get_active_id() or "mosaic_porcelain",
+        })
+        sync_height = widget is self.sh_tile_h_spin
+        for f in self.current_fixtures:
+            if f.symbol_type == "custom_tile_shower":
+                cur = normalize_shower_specs(getattr(f, "shower_specs", None))
+                updated_copy = dict(updated)
+                updated_copy["bench_width_in"] = cur.get("bench_width_in", 0.0)
+                f.shower_specs = updated_copy
+                if sync_height:
+                    f.height = tile_h
+        if sync_height:
+            self._block_updates = True
+            try:
+                self.height_spin.set_value(tile_h)
+            finally:
+                self._block_updates = False
         self._commit()
 
     def on_width_changed(self, _spin):
@@ -4927,6 +5054,11 @@ class FixturePropertiesWidget(Gtk.Box):
             or spec.get("native_size_m")
         )
         self.imported_tools_box.set_visible(is_custom)
+        is_tile_shower = first.symbol_type == "custom_tile_shower"
+        self.shower_frame.set_visible(is_tile_shower)
+        self.ct_frame.set_visible(not is_tile_shower)
+        if is_tile_shower:
+            self._sync_shower_widgets(first)
         self._rebuild_material_slots()
         self._refresh_surface_label()
         self._block_updates = False

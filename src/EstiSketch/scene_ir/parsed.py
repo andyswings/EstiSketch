@@ -297,6 +297,7 @@ class ParsedFixture:
     countertop_color: RgbColor | None = None
     material_overrides: dict[str, dict[str, object]] = field(default_factory=dict)
     custom_glb_path: str = ""
+    shower_specs: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass
@@ -401,6 +402,19 @@ class ParsedProject:
     skipped_openings: list[str] = field(default_factory=list)
     unit_colors: dict[str, RgbColor] = field(default_factory=dict)
     show_unit_overlay: bool = False
+
+
+def _parse_material_overrides_json_or_dict(raw: object) -> dict[str, object]:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            loaded = json.loads(raw)
+            if isinstance(loaded, dict):
+                return dict(loaded)
+        except ValueError:
+            return {}
+    return {}
 
 
 def _parse_material_overrides_json(raw: object) -> dict[str, dict[str, object]]:
@@ -1030,6 +1044,9 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                         f_el.get("material_overrides_json", "")
                     ),
                     custom_glb_path=f_el.get("custom_glb_path", "") or "",
+                    shower_specs=_parse_material_overrides_json_or_dict(
+                        f_el.get("shower_specs_json", "")
+                    ),
                 )
             )
 
@@ -1609,6 +1626,9 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                     getattr(fx, "material_overrides", None)
                 ),
                 custom_glb_path=_coerce_str(getattr(fx, "custom_glb_path", "")),
+                shower_specs=_parse_material_overrides_json_or_dict(
+                    getattr(fx, "shower_specs", None)
+                ),
             )
         )
 

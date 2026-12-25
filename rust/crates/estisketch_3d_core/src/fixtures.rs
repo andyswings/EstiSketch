@@ -103,6 +103,7 @@ pub fn emit_procedural_fixture(fx: &FixtureIR, parts: &mut Vec<MeshPart>) {
         "shower_square" | "shower_corner" => {
             build_shower(&mut bag, origin, rot, w, d, h, sym == "shower_corner")
         }
+        "custom_tile_shower" => build_custom_tile_shower(&mut bag, fx, origin, rot, w, d, h),
         "pedestal_sink" => build_pedestal_sink(&mut bag, fx, origin, rot, w, d, h),
         "kitchen_sink_single" | "kitchen_sink_double" | "utility_sink" => {
             build_utility_or_kitchen_sink(&mut bag, origin, rot, w, d, h, &sym)
@@ -415,6 +416,320 @@ fn build_shower(
         [0.045, 0.045],
         0.03,
         12,
+    );
+}
+
+fn shower_wall_tile_color(tile_type: &str) -> [f32; 4] {
+    match tile_type {
+        "ceramic" => [0.92, 0.91, 0.89, 1.0],
+        "natural_stone" => [0.78, 0.74, 0.68, 1.0],
+        "glass_mosaic" => [0.72, 0.84, 0.88, 1.0],
+        _ => [0.89, 0.90, 0.90, 1.0], // porcelain
+    }
+}
+
+fn shower_floor_tile_color(tile_type: &str) -> [f32; 4] {
+    match tile_type {
+        "pebble_stone" => [0.64, 0.62, 0.58, 1.0],
+        "ceramic_mosaic" => [0.84, 0.83, 0.80, 1.0],
+        _ => [0.76, 0.78, 0.79, 1.0], // mosaic_porcelain
+    }
+}
+
+fn build_custom_tile_shower(
+    bag: &mut PartBag,
+    fx: &FixtureIR,
+    origin: Vec3,
+    rot: f32,
+    w: f32,
+    d: f32,
+    h: f32,
+) {
+    let specs = fx.shower_specs.clone().unwrap_or_default();
+    let tiled_walls = specs.tiled_walls.clamp(1, 3);
+    let tile_h = (specs.tile_height_m as f32).clamp(0.9, h.max(0.9));
+    let wall_t = 0.032f32;
+    let is_curbed = specs.curb_type != "curbless";
+    let pan_h = if is_curbed { 0.045f32 } else { 0.018f32 };
+    let curb_h = if is_curbed { 0.115f32 } else { 0.022f32 };
+    let curb_w = 0.095f32;
+
+    bag.primary_mat = MaterialDef {
+        name: "WallTile".to_string(),
+        base_color: shower_wall_tile_color(&specs.wall_tile_type),
+        roughness: if specs.wall_tile_type == "glass_mosaic" {
+            0.18
+        } else {
+            0.35
+        },
+        metallic: 0.0,
+        style: MaterialStyle::Tile,
+        pattern_scale: 1.4,
+        ..MaterialDef::default()
+    };
+    bag.accent_mat = MaterialDef {
+        name: "FloorTile".to_string(),
+        base_color: shower_floor_tile_color(&specs.floor_tile_type),
+        roughness: 0.40,
+        metallic: 0.0,
+        style: MaterialStyle::Tile,
+        pattern_scale: 3.2,
+        ..MaterialDef::default()
+    };
+
+    // Floor pan (Trim slot)
+    bag.accent.push_oriented_box(
+        origin,
+        rot,
+        Vec3::new(0.0, 0.0, pan_h * 0.5),
+        Vec3::new(w, d, pan_h),
+    );
+    // Raised curb or curbless threshold strip along open edge(s)
+    if is_curbed {
+        bag.accent.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(0.0, -d * 0.5 + curb_w * 0.5, curb_h * 0.5),
+            Vec3::new(w, curb_w, curb_h),
+            0.008,
+        );
+        if tiled_walls <= 2 {
+            bag.accent.push_beveled_box(
+                origin,
+                rot,
+                Vec3::new(w * 0.5 - curb_w * 0.5, 0.0, curb_h * 0.5),
+                Vec3::new(curb_w, d, curb_h),
+                0.008,
+            );
+        }
+        if tiled_walls <= 1 {
+            bag.accent.push_beveled_box(
+                origin,
+                rot,
+                Vec3::new(-w * 0.5 + curb_w * 0.5, 0.0, curb_h * 0.5),
+                Vec3::new(curb_w, d, curb_h),
+                0.008,
+            );
+        }
+    } else {
+        bag.accent.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(0.0, -d * 0.5 + 0.02, pan_h * 0.5 + 0.002),
+            Vec3::new(w, 0.04, pan_h + 0.004),
+        );
+    }
+
+    // Tiled back wall (+Y), left (-X when >=2), right (+X when >=3) (Body slot)
+    bag.primary.push_oriented_box(
+        origin,
+        rot,
+        Vec3::new(0.0, d * 0.5 - wall_t * 0.5, tile_h * 0.5),
+        Vec3::new(w, wall_t, tile_h),
+    );
+    if tiled_walls >= 2 {
+        bag.primary.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(-w * 0.5 + wall_t * 0.5, 0.0, tile_h * 0.5),
+            Vec3::new(wall_t, d, tile_h),
+        );
+    }
+    if tiled_walls >= 3 {
+        bag.primary.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(w * 0.5 - wall_t * 0.5, 0.0, tile_h * 0.5),
+            Vec3::new(wall_t, d, tile_h),
+        );
+    }
+    if specs.tile_ceiling {
+        bag.primary.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, tile_h - wall_t * 0.5),
+            Vec3::new(w, d, wall_t),
+        );
+    }
+
+    // Recessed niche surround frame(s) on back wall (+Y)
+    let niches = specs.niche_count.min(4) as usize;
+    if niches > 0 {
+        let niche_w = (w * 0.45 / niches as f32).clamp(0.24, 0.46);
+        let niche_h = 0.34f32.min((tile_h - 0.25).max(0.20));
+        let gap = 0.10f32;
+        let total = niche_w * niches as f32 + gap * (niches.saturating_sub(1)) as f32;
+        let z_min = niche_h * 0.5 + 0.15;
+        let z_max = (tile_h - niche_h * 0.5 - 0.10).max(z_min);
+        let z_mid = (tile_h * 0.58).clamp(z_min, z_max);
+        let frame_y = d * 0.5 - wall_t - 0.012;
+        for i in 0..niches {
+            let cx = -total * 0.5 + niche_w * 0.5 + i as f32 * (niche_w + gap);
+            bag.accent.push_oriented_box(
+                origin,
+                rot,
+                Vec3::new(cx, frame_y, z_mid - niche_h * 0.5),
+                Vec3::new(niche_w, 0.03, 0.024),
+            );
+            bag.accent.push_oriented_box(
+                origin,
+                rot,
+                Vec3::new(cx, frame_y, z_mid + niche_h * 0.5),
+                Vec3::new(niche_w, 0.03, 0.024),
+            );
+            bag.primary.push_oriented_box(
+                origin,
+                rot,
+                Vec3::new(cx - niche_w * 0.5, frame_y, z_mid),
+                Vec3::new(0.024, 0.028, niche_h),
+            );
+            bag.primary.push_oriented_box(
+                origin,
+                rot,
+                Vec3::new(cx + niche_w * 0.5, frame_y, z_mid),
+                Vec3::new(0.024, 0.028, niche_h),
+            );
+        }
+    }
+
+    // Optional built-in tiled bench on left end (-X)
+    if specs.has_bench {
+        let bench_w = if specs.bench_width_m > 0.05 {
+            (specs.bench_width_m as f32).min(w * 0.45)
+        } else {
+            (0.40f32).min(w * 0.35)
+        };
+        let bench_d = (d - wall_t - curb_w).max(0.45);
+        let bench_h = 0.46f32;
+        bag.primary.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(-w * 0.5 + wall_t + bench_w * 0.5, 0.0, bench_h * 0.5),
+            Vec3::new(bench_w, bench_d, bench_h),
+        );
+        bag.accent.push_beveled_box(
+            origin,
+            rot,
+            Vec3::new(-w * 0.5 + wall_t + bench_w * 0.5, 0.0, bench_h + 0.015),
+            Vec3::new(bench_w + 0.02, bench_d + 0.02, 0.03),
+            0.005,
+        );
+    }
+
+    // Drain hardware (Hardware slot)
+    if specs.drain_type == "linear" {
+        bag.metal.push_oriented_box(
+            origin,
+            rot,
+            Vec3::new(0.0, d * 0.5 - wall_t - 0.09, pan_h + 0.004),
+            Vec3::new((w - 0.16).max(0.35), 0.05, 0.008),
+        );
+    } else {
+        bag.metal.push_cylinder(
+            origin,
+            rot,
+            Vec3::new(0.0, 0.0, pan_h + 0.002),
+            [0.05, 0.05],
+            0.006,
+            12,
+        );
+    }
+
+    // Glass enclosure panels & clips/handle
+    let glass_base = if is_curbed { curb_h } else { pan_h };
+    let glass_h = (tile_h - glass_base - 0.05).max(1.4);
+    let glass_cz = glass_base + glass_h * 0.5;
+    if specs.glass_enclosure != "none" {
+        match specs.glass_enclosure.as_str() {
+            "fixed_panel" => {
+                let pw = (w * 0.55).max(0.5);
+                let px = -w * 0.5 + pw * 0.5 + 0.02;
+                bag.clear_glass.push_oriented_box(
+                    origin,
+                    rot,
+                    Vec3::new(px, -d * 0.5 + 0.022, glass_cz),
+                    Vec3::new(pw, 0.012, glass_h),
+                );
+            }
+            "sliding_bypass" => {
+                let pw = w * 0.52;
+                bag.clear_glass.push_oriented_box(
+                    origin,
+                    rot,
+                    Vec3::new(-w * 0.5 + pw * 0.5 + 0.01, -d * 0.5 + 0.018, glass_cz),
+                    Vec3::new(pw, 0.012, glass_h),
+                );
+                bag.clear_glass.push_oriented_box(
+                    origin,
+                    rot,
+                    Vec3::new(w * 0.5 - pw * 0.5 - 0.01, -d * 0.5 + 0.042, glass_cz),
+                    Vec3::new(pw, 0.012, glass_h),
+                );
+                bag.metal.push_oriented_box(
+                    origin,
+                    rot,
+                    Vec3::new(0.0, -d * 0.5 + 0.03, glass_base + glass_h - 0.02),
+                    Vec3::new(w - 0.04, 0.045, 0.04),
+                );
+            }
+            _ => {
+                // frameless_hinged
+                bag.clear_glass.push_oriented_box(
+                    origin,
+                    rot,
+                    Vec3::new(0.0, -d * 0.5 + 0.024, glass_cz),
+                    Vec3::new(w - 0.04, 0.012, glass_h),
+                );
+                // Vertical pull handle
+                bag.metal.push_cylinder(
+                    origin,
+                    rot,
+                    Vec3::new(w * 0.12, -d * 0.5 - 0.025, glass_base + 1.0),
+                    [0.010, 0.010],
+                    0.26,
+                    10,
+                );
+            }
+        }
+        if tiled_walls == 2 {
+            bag.clear_glass.push_oriented_box(
+                origin,
+                rot,
+                Vec3::new(w * 0.5 - 0.024, 0.0, glass_cz),
+                Vec3::new(0.012, d - 0.04, glass_h),
+            );
+        }
+    }
+
+    // Shower arm, rain head & mixing valve on plumbing wall (+Y)
+    let arm_z = (tile_h - 0.14).max(1.85);
+    let head_x = if tiled_walls >= 3 {
+        w * 0.5 - 0.28
+    } else {
+        0.0
+    };
+    let head_y = d * 0.5 - wall_t - 0.10;
+    bag.metal.push_oriented_box(
+        origin,
+        rot,
+        Vec3::new(head_x, head_y, arm_z),
+        Vec3::new(0.024, 0.20, 0.024),
+    );
+    bag.metal.push_cylinder(
+        origin,
+        rot,
+        Vec3::new(head_x, head_y - 0.09, arm_z - 0.03),
+        [0.08, 0.04],
+        0.025,
+        14,
+    );
+    bag.metal.push_cylinder(
+        origin,
+        rot,
+        Vec3::new(head_x, d * 0.5 - wall_t - 0.02, 1.15),
+        [0.06, 0.06],
+        0.025,
+        14,
     );
 }
 

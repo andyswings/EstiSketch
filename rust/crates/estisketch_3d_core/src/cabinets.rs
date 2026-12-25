@@ -974,6 +974,7 @@ mod tests {
             countertop_color: None,
             material_overrides: HashMap::new(),
             custom_glb_path: None,
+            shower_specs: None,
         };
 
         // 1. Legacy "Body" + wildcard "*" shouldn't be clobbered by "*", and "Doors" overrides only Doors.

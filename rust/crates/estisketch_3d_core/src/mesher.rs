@@ -2426,6 +2426,8 @@ mod tests {
                 countertop_color: None,
                 material_overrides: std::collections::HashMap::new(),
                 custom_glb_path: None,
+                shower_specs: None,
+            shower_specs: None,
             }],
             columns: vec![],
             beams: vec![],
@@ -2593,6 +2595,8 @@ mod tests {
                 countertop_color: None,
                 material_overrides: std::collections::HashMap::new(),
                 custom_glb_path: None,
+                shower_specs: None,
+            shower_specs: None,
             })
             .collect();
         let mut state = SceneState::new();
@@ -2670,6 +2674,7 @@ mod tests {
             "bathtub",
             "shower_square",
             "shower_corner",
+            "custom_tile_shower",
             "pedestal_sink",
             "kitchen_sink_single",
             "kitchen_sink_double",
@@ -2761,6 +2766,8 @@ mod tests {
                 countertop_color: None,
                 material_overrides: std::collections::HashMap::new(),
                 custom_glb_path: None,
+                shower_specs: None,
+            shower_specs: None,
             }];
             let mut state = SceneState::new();
             state.load_scene(scene).unwrap();
@@ -2802,6 +2809,7 @@ mod tests {
             countertop_color: None,
             material_overrides: std::collections::HashMap::new(),
             custom_glb_path: None,
+            shower_specs: None,
         }];
         let mut state = SceneState::new();
         state.load_scene(scene).unwrap();
@@ -2919,6 +2927,8 @@ mod tests {
                 countertop_color: None,
                 material_overrides: std::collections::HashMap::new(),
                 custom_glb_path: None,
+                shower_specs: None,
+            shower_specs: None,
             })
             .collect();
 
@@ -3153,6 +3163,8 @@ mod tests {
                 countertop_color: None,
                 material_overrides: std::collections::HashMap::new(),
                 custom_glb_path: None,
+                shower_specs: None,
+            shower_specs: None,
             })
             .collect();
 
@@ -3292,6 +3304,8 @@ mod tests {
                 countertop_color: None,
                 material_overrides: std::collections::HashMap::new(),
                 custom_glb_path: None,
+                shower_specs: None,
+            shower_specs: None,
             })
             .collect();
 
@@ -3556,6 +3570,7 @@ mod tests {
             countertop_color: None,
             material_overrides: std::collections::HashMap::new(),
             custom_glb_path: None,
+            shower_specs: None,
         }
     }
 
@@ -4859,6 +4874,7 @@ mod tests {
             countertop_color: None,
             material_overrides: Default::default(),
             custom_glb_path: None,
+            shower_specs: None,
         }];
         let mut state = SceneState::new();
         state.load_scene(scene).unwrap();

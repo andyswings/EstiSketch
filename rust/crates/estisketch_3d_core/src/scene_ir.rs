@@ -259,6 +259,45 @@ pub struct MaterialOverrideIR {
     pub texture_id: Option<String>,
 }
 
+/// Custom tile shower configuration passed from Python (meters).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShowerSpecsIR {
+    pub tiled_walls: u8,
+    pub tile_height_m: f64,
+    pub tile_ceiling: bool,
+    pub pan_type: String,
+    pub waterproofing_system: String,
+    pub curb_type: String,
+    pub drain_type: String,
+    pub glass_enclosure: String,
+    pub niche_count: u8,
+    pub has_bench: bool,
+    pub bench_width_m: f64,
+    pub wall_tile_type: String,
+    pub floor_tile_type: String,
+}
+
+impl Default for ShowerSpecsIR {
+    fn default() -> Self {
+        Self {
+            tiled_walls: 3,
+            tile_height_m: 2.1336,
+            tile_ceiling: false,
+            pan_type: "foam_kit".to_string(),
+            waterproofing_system: "sheet_membrane".to_string(),
+            curb_type: "curbed".to_string(),
+            drain_type: "center".to_string(),
+            glass_enclosure: "frameless_hinged".to_string(),
+            niche_count: 1,
+            has_bench: false,
+            bench_width_m: 0.0,
+            wall_tile_type: "porcelain".to_string(),
+            floor_tile_type: "mosaic_porcelain".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FixtureIR {
     pub id: String,
@@ -284,6 +323,8 @@ pub struct FixtureIR {
     pub material_overrides: HashMap<String, MaterialOverrideIR>,
     #[serde(default)]
     pub custom_glb_path: Option<String>,
+    #[serde(default)]
+    pub shower_specs: Option<ShowerSpecsIR>,
 }
 
 /// Apply one [`MaterialOverrideIR`] in place onto a [`MaterialDef`].

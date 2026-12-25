@@ -699,6 +699,61 @@
       "author": "EstiSketch Project",
       "sha256": ""
     },
+    "custom_tile_shower": {
+      "label": "Custom Tile Shower",
+      "category": "bathroom_fixture",
+      "tags": [
+        "bathroom fixture",
+        "custom tile shower",
+        "walk-in shower",
+        "tile",
+        "kerdi",
+        "shower pan"
+      ],
+      "short_tag": "TSHW",
+      "generator": "parametric_rust",
+      "glb": null,
+      "native_size_m": [
+        1.524,
+        0.9144,
+        2.1336
+      ],
+      "default_size_in": [
+        60.0,
+        36.0,
+        84.0
+      ],
+      "has_countertop": false,
+      "countertop_overhang": 0.0,
+      "is_upper": false,
+      "resizable_axes": [
+        "width",
+        "depth",
+        "height"
+      ],
+      "aspect_lock": false,
+      "mount_surface": "auto",
+      "default_elevation_in": 0.0,
+      "wall_snap": "back_flush",
+      "anchor": "bottom_center",
+      "recolor_slots": [
+        "Body",
+        "Trim",
+        "Glass",
+        "Hardware"
+      ],
+      "symbol_2d": {
+        "mode": "builtin_cairo",
+        "outer": [],
+        "creases": []
+      },
+      "thumbnail": "thumbs/custom_tile_shower.png",
+      "tri_count": 0,
+      "license": "CC0-1.0",
+      "source": "rust/crates/estisketch_3d_core/",
+      "author": "EstiSketch Project",
+      "sha256": ""
+    },
     "pedestal_sink": {
       "label": "Pedestal / Lavatory Sink",
       "category": "bathroom_fixture",
