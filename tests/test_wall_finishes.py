@@ -1,4 +1,5 @@
 import json
+import math
 import os
 from pathlib import Path
 import struct
@@ -19,7 +20,12 @@ from EstiSketch import config, native_3d  # noqa: E402
 from EstiSketch.Canvas import canvas_area  # noqa: E402
 from EstiSketch.Canvas.wall_room_renderer import draw_walls  # noqa: E402
 from EstiSketch.Dialogs.properties_dock import WallPropertiesWidget  # noqa: E402
-from EstiSketch.components import Wall  # noqa: E402
+from EstiSketch.components import Door, Wall, Window  # noqa: E402
+from EstiSketch.geometry.arc_wall import (  # noqa: E402
+    arc_baseboard_angle_spans,
+    arc_wall_face_radii,
+)
+from EstiSketch.geometry.wall_chain import opening_chain_cut_intervals  # noqa: E402
 from EstiSketch.geometry.wall_joins import (  # noqa: E402
     WallJoinSegment,
     compute_baseboard_polylines,
@@ -405,3 +411,152 @@ def test_metal_siding_option_and_native_3d_meshing() -> None:
     stats = native_3d.scene_mesh_stats(scene)
     assert int(stats["part_count"]) >= 1
     assert int(stats["triangle_count"]) > 0
+
+
+def test_baseboard_door_cut_geometry() -> None:
+    """Pure geometry helpers cut door spans on straight, chained, and curved walls."""
+    # 1. L-corner with door opening cut on wall 2 preserves miter at (-3.5, -3.5) and (3.5, 3.5).
+    w1 = WallJoinSegment(
+        wall_id=1, start=(0.0, 100.0), end=(0.0, 0.0), width=6.0, level_id="lvl_1",
+        left_baseboard=True, right_baseboard=True,
+    )
+    w2 = WallJoinSegment(
+        wall_id=2, start=(0.0, 0.0), end=(120.0, 0.0), width=6.0, level_id="lvl_1",
+        left_baseboard=True, right_baseboard=True,
+    )
+    polys = compute_baseboard_polylines(
+        [w1, w2], bb_offset=0.5, opening_cuts={2: [(40.0, 76.0)]}
+    )
+    verts = {tuple(round(c, 2) for c in pt) for pts, _c, _o in polys for pt in pts}
+    assert (-3.5, -3.5) in verts
+    assert (3.5, 3.5) in verts
+    assert (40.0, -3.5) in verts and (76.0, -3.5) in verts
+    assert (40.0, 3.5) in verts and (76.0, 3.5) in verts
+    for pts, _c, _o in polys:
+        for pa, pb in zip(pts[:-1], pts[1:]):
+            if abs(pa[1] - pb[1]) < 1e-3 and abs(abs(pa[1]) - 3.5) < 1e-3:
+                assert not (min(pa[0], pb[0]) < 58.0 < max(pa[0], pb[0]))
+
+    # 2. Collinear two-wall chain with reversed second wall cuts both host walls accurately.
+    wa = Wall((0.0, 0.0), (100.0, 0.0), width=6.0, height=96.0, identifier="wa")
+    wb_rev = Wall((200.0, 0.0), (100.0, 0.0), width=6.0, height=96.0, identifier="wb")
+    cuts = opening_chain_cut_intervals(wa, ratio=0.92, opening_width=36.0, candidates=[wa, wb_rev])
+    cut_map = {w.identifier: (round(t0, 3), round(t1, 3)) for w, t0, t1 in cuts}
+    assert cut_map["wa"] == pytest.approx((74.0, 100.0))
+    # [100, 110] along +X maps to [90, 100] from wb_rev.start=(200, 0) toward (100, 0).
+    assert cut_map["wb"] == pytest.approx((90.0, 100.0))
+
+    # 3. Curved walls (CCW and CW) omit the door angular span from baseboard arc spans.
+    ccw_wall = Wall((100.0, 0.0), (0.0, 100.0), width=6.0, height=96.0, identifier="w-ccw")
+    ccw_wall.is_curved = True
+    ccw_wall.arc_center = (0.0, 0.0)
+    ccw_wall.arc_radius = 100.0
+    ccw_spans = arc_baseboard_angle_spans(ccw_wall, [(0.5, 36.0)])
+    assert len(ccw_spans) == 2
+    mid_ccw = math.pi / 4.0
+    assert all(not (min(a, b) < mid_ccw < max(a, b)) for a, b in ccw_spans)
+    assert all(b > a for a, b in ccw_spans)
+
+    cw_wall = Wall((0.0, 100.0), (100.0, 0.0), width=6.0, height=96.0, identifier="w-cw")
+    cw_wall.is_curved = True
+    cw_wall.arc_center = (0.0, 0.0)
+    cw_wall.arc_radius = 100.0
+    cw_spans = arc_baseboard_angle_spans(cw_wall, [(0.5, 36.0)])
+    assert len(cw_spans) == 2
+    assert all(not (min(a, b) < mid_ccw < max(a, b)) for a, b in cw_spans)
+    assert all(b < a for a, b in cw_spans)
+
+
+def test_cairo_draw_walls_skips_baseboard_across_doors_only() -> None:
+    """draw_walls omits baseboards across visible doors (straight, chained, curved) only."""
+
+    def _render_and_sampler(c, width_px: int = 800, height_px: int = 400, scale: float = 4.0,
+                            tx: float = 40.0, ty: float = 200.0):
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, width_px, height_px)
+        cr = cairo.Context(surface)
+        cr.set_source_rgb(1.0, 1.0, 1.0)
+        cr.paint()
+        cr.translate(tx, ty)
+        cr.scale(scale, scale)
+        draw_walls(c, cr, printing=True)
+        surface.flush()
+        buf = bytes(surface.get_data())
+        stride = surface.get_stride()
+
+        def _is_brown(ux: float, uy: float) -> bool:
+            px = int(round(tx + ux * scale))
+            py = int(round(ty + uy * scale))
+            off = py * stride + px * 4
+            r, g, b = buf[off + 2], buf[off + 1], buf[off]
+            return r > b + 30 and r > 80
+
+        return _is_brown
+
+    # 1. Straight wall with door [42, 78] and window [112, 148] (wall width=6 -> bb at y=+-3.5).
+    c1 = _make_canvas()
+    lid = c1.active_layer_id
+    w = Wall((0.0, 0.0), (180.0, 0.0), width=6.0, height=96.0, identifier="w-open", layer_id=lid)
+    w.left_baseboard = True
+    w.right_baseboard = True
+    door = Door("single", 36.0, 80.0, "left", "inswing", identifier="d-1", layer_id=lid)
+    win = Window(36.0, 48.0, "single_hung", identifier="win-1", layer_id=lid)
+    c1.wall_sets = [[w]]
+    c1.doors = [(w, door, 60.0 / 180.0)]
+    c1.windows = [(w, win, 130.0 / 180.0)]
+    is_brown = _render_and_sampler(c1)
+    for y_bb in (-3.5, 3.5):
+        assert is_brown(20.0, y_bb)
+        assert is_brown(95.0, y_bb)
+        assert is_brown(130.0, y_bb)  # continuous underneath window
+        assert is_brown(165.0, y_bb)
+        for x_door in (46.0, 60.0, 74.0):
+            assert not is_brown(x_door, y_bb)
+
+    # 2. Hidden door does NOT cut the baseboard.
+    door_hidden = Door(
+        "single", 36.0, 80.0, "left", "inswing", identifier="d-hid", layer_id=lid, visible=False
+    )
+    c1.doors = [(w, door_hidden, 60.0 / 180.0)]
+    is_brown_hidden = _render_and_sampler(c1)
+    assert is_brown_hidden(60.0, -3.5)
+    assert is_brown_hidden(60.0, 3.5)
+
+    # 3. Door straddling a two-wall collinear split cuts baseboards on both walls.
+    c2 = _make_canvas()
+    lid2 = c2.active_layer_id
+    wa = Wall((0.0, 0.0), (90.0, 0.0), width=6.0, height=96.0, identifier="wa-sp", layer_id=lid2)
+    wb = Wall((90.0, 0.0), (180.0, 0.0), width=6.0, height=96.0, identifier="wb-sp", layer_id=lid2)
+    wa.left_baseboard = wa.right_baseboard = True
+    wb.left_baseboard = wb.right_baseboard = True
+    d_split = Door("single", 36.0, 80.0, "left", "inswing", identifier="d-sp", layer_id=lid2)
+    c2.wall_sets = [[wa, wb]]
+    # Centre at x=88 on wa -> spans [70, 106], crossing the split at x=90.
+    c2.doors = [(wa, d_split, 88.0 / 90.0)]
+    is_brown_sp = _render_and_sampler(c2)
+    for y_bb in (-3.5, 3.5):
+        assert is_brown_sp(30.0, y_bb)
+        assert is_brown_sp(140.0, y_bb)
+        assert not is_brown_sp(76.0, y_bb)  # on wa inside door
+        assert not is_brown_sp(100.0, y_bb)  # on wb inside door
+
+    # 4. Curved wall with door omits baseboard arc across the door opening on both faces.
+    c3 = _make_canvas()
+    lid3 = c3.active_layer_id
+    wc = Wall(
+        (80.0, 0.0), (0.0, 80.0), width=6.0, height=96.0, identifier="wc-arc", layer_id=lid3
+    )
+    wc.is_curved = True
+    wc.arc_center = (0.0, 0.0)
+    wc.arc_radius = 80.0
+    wc.left_baseboard = True
+    wc.right_baseboard = True
+    d_arc = Door("single", 32.0, 80.0, "left", "inswing", identifier="d-arc", layer_id=lid3)
+    c3.wall_sets = [[wc]]
+    c3.doors = [(wc, d_arc, 0.5)]
+    r_left, r_right = arc_wall_face_radii(wc)
+    is_brown_arc = _render_and_sampler(c3, width_px=500, height_px=500, scale=4.0, tx=50.0, ty=50.0)
+    for r_bb in (r_left - 0.5, r_right + 0.5):
+        ang_open = math.pi / 4.0
+        ang_solid = 0.12
+        assert is_brown_arc(r_bb * math.cos(ang_solid), r_bb * math.sin(ang_solid))
+        assert not is_brown_arc(r_bb * math.cos(ang_open), r_bb * math.sin(ang_open))

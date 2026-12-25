@@ -704,21 +704,23 @@ fn emit_baseboards_for_segment(
             } else {
                 s1
             };
-            let span_len = (m1 - m0).max(0.02);
-            let uc = 0.5 * (m0 + m1);
-            let center = p0 + d * uc - n * (half_t + bb_t * 0.5);
-            trim_mb.push_oriented_box(
-                Vec3::new(center.x, center.y, z_base + (bb_h - bevel_h) * 0.5),
-                rot_z,
-                Vec3::ZERO,
-                Vec3::new(span_len, bb_t, bb_h - bevel_h),
-            );
-            trim_mb.push_oriented_box(
-                Vec3::new(center.x, center.y, z_base + bb_h - bevel_h * 0.5),
-                rot_z,
-                Vec3::new(0.0, bb_t * 0.18, 0.0),
-                Vec3::new(span_len, bb_t * 0.64, bevel_h),
-            );
+            let span_len = m1 - m0;
+            if span_len > 0.01 {
+                let uc = 0.5 * (m0 + m1);
+                let center = p0 + d * uc - n * (half_t + bb_t * 0.5);
+                trim_mb.push_oriented_box(
+                    Vec3::new(center.x, center.y, z_base + (bb_h - bevel_h) * 0.5),
+                    rot_z,
+                    Vec3::ZERO,
+                    Vec3::new(span_len, bb_t, bb_h - bevel_h),
+                );
+                trim_mb.push_oriented_box(
+                    Vec3::new(center.x, center.y, z_base + bb_h - bevel_h * 0.5),
+                    rot_z,
+                    Vec3::new(0.0, bb_t * 0.18, 0.0),
+                    Vec3::new(span_len, bb_t * 0.64, bevel_h),
+                );
+            }
         }
         if seg.right_baseboard {
             let m0 = if s0 <= 1e-3 { miter.s_r0 + shift_l } else { s0 };
@@ -727,21 +729,23 @@ fn emit_baseboards_for_segment(
             } else {
                 s1
             };
-            let span_len = (m1 - m0).max(0.02);
-            let uc = 0.5 * (m0 + m1);
-            let center = p0 + d * uc + n * (half_t + bb_t * 0.5);
-            trim_mb.push_oriented_box(
-                Vec3::new(center.x, center.y, z_base + (bb_h - bevel_h) * 0.5),
-                rot_z,
-                Vec3::ZERO,
-                Vec3::new(span_len, bb_t, bb_h - bevel_h),
-            );
-            trim_mb.push_oriented_box(
-                Vec3::new(center.x, center.y, z_base + bb_h - bevel_h * 0.5),
-                rot_z,
-                Vec3::new(0.0, -bb_t * 0.18, 0.0),
-                Vec3::new(span_len, bb_t * 0.64, bevel_h),
-            );
+            let span_len = m1 - m0;
+            if span_len > 0.01 {
+                let uc = 0.5 * (m0 + m1);
+                let center = p0 + d * uc + n * (half_t + bb_t * 0.5);
+                trim_mb.push_oriented_box(
+                    Vec3::new(center.x, center.y, z_base + (bb_h - bevel_h) * 0.5),
+                    rot_z,
+                    Vec3::ZERO,
+                    Vec3::new(span_len, bb_t, bb_h - bevel_h),
+                );
+                trim_mb.push_oriented_box(
+                    Vec3::new(center.x, center.y, z_base + bb_h - bevel_h * 0.5),
+                    rot_z,
+                    Vec3::new(0.0, -bb_t * 0.18, 0.0),
+                    Vec3::new(span_len, bb_t * 0.64, bevel_h),
+                );
+            }
         }
     }
 }
@@ -5306,5 +5310,141 @@ mod tests {
 
         assert!((f_min_x + 0.1).abs() < 1e-4 && (f_max_x - 2.1).abs() < 1e-4);
         assert!(c_min_x.abs() < 1e-4 && (c_max_x - 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn baseboards_skip_door_openings_and_inward_miter_stubs_but_span_windows() {
+        let mut scene = rich_scene();
+        scene.openings.clear();
+        scene.rooms.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.walls = vec![
+            WallIR {
+                id: "w_bb".into(),
+                level_id: "lvl_1".into(),
+                layer_id: "layer_0".into(),
+                visible: true,
+                locked: false,
+                custom_3d_override: None,
+                segments: vec![WallSegmentIR {
+                    seg_index: 0,
+                    start_m: [0.0, 0.0],
+                    end_m: [4.0, 0.0],
+                    thickness_m: 0.15,
+                    height_start_m: 2.4,
+                    height_end_m: 2.4,
+                    left_angle_rad: 0.0,
+                    right_angle_rad: 0.0,
+                    exterior: false,
+                    left_finish: "Drywall".into(),
+                    right_finish: "Drywall".into(),
+                    left_color: None,
+                    right_color: None,
+                    left_baseboard: true,
+                    right_baseboard: true,
+                    opening_cuts: vec![
+                        OpeningCutIR {
+                            opening_id: "d_1".into(),
+                            x0_m: 1.0,
+                            x1_m: 1.9,
+                            z0_m: 0.0,
+                            z1_m: 2.03,
+                        },
+                        OpeningCutIR {
+                            opening_id: "win_1".into(),
+                            x0_m: 2.5,
+                            x1_m: 3.4,
+                            z0_m: 0.9,
+                            z1_m: 2.0,
+                        },
+                    ],
+                }],
+            },
+            WallIR {
+                id: "w_bb_miter".into(),
+                level_id: "lvl_1".into(),
+                layer_id: "layer_0".into(),
+                visible: true,
+                locked: false,
+                custom_3d_override: None,
+                segments: vec![WallSegmentIR {
+                    seg_index: 0,
+                    start_m: [0.0, 2.0],
+                    end_m: [3.0, 2.0],
+                    thickness_m: 0.15,
+                    height_start_m: 2.4,
+                    height_end_m: 2.4,
+                    left_angle_rad: -std::f64::consts::FRAC_PI_4,
+                    right_angle_rad: 0.0,
+                    exterior: false,
+                    left_finish: "Drywall".into(),
+                    right_finish: "Drywall".into(),
+                    left_color: None,
+                    right_color: None,
+                    left_baseboard: true,
+                    right_baseboard: true,
+                    opening_cuts: vec![OpeningCutIR {
+                        opening_id: "d_corner".into(),
+                        x0_m: 0.04,
+                        x1_m: 0.94,
+                        z0_m: 0.0,
+                        z1_m: 2.03,
+                    }],
+                }],
+            },
+        ];
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).expect("valid scene");
+        let built = build_scene_mesh(&state);
+
+        let bb_main = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "w_bb" && p.sub_part == "Baseboard")
+            .expect("baseboard on w_bb");
+        assert!(
+            bb_main
+                .vertices
+                .iter()
+                .all(|v| v.pos[0] <= 1.0 + 1e-3 || v.pos[0] >= 1.9 - 1e-3),
+            "baseboard intruded into door opening [1.0, 1.9]"
+        );
+        // Window opening [2.5, 3.4] sits above floor, so baseboard runs continuously [1.9, 4.0].
+        assert!(
+            bb_main
+                .vertices
+                .iter()
+                .any(|v| (v.pos[0] - 1.9).abs() < 1e-3),
+            "expected baseboard starting at door end 1.9"
+        );
+        assert!(
+            bb_main
+                .vertices
+                .iter()
+                .any(|v| (v.pos[0] - 4.0).abs() < 1e-3),
+            "expected baseboard reaching wall end 4.0 under window"
+        );
+        assert!(
+            bb_main
+                .vertices
+                .iter()
+                .all(|v| (v.pos[0] - 2.5).abs() > 1e-2 && (v.pos[0] - 3.4).abs() > 1e-2),
+            "baseboard should not split at elevated window opening [2.5, 3.4]"
+        );
+
+        let bb_miter = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "w_bb_miter" && p.sub_part == "Baseboard")
+            .expect("baseboard on w_bb_miter");
+        assert!(
+            bb_miter
+                .vertices
+                .iter()
+                .all(|v| v.pos[0] <= 0.04 + 1e-3 || v.pos[0] >= 0.94 - 1e-3),
+            "inward-mitered baseboard stub intruded into corner door opening [0.04, 0.94]"
+        );
     }
 }

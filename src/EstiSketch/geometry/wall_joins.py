@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Mapping, Optional, Sequence, Tuple
 
 Point = Tuple[float, float]
 
@@ -619,6 +619,7 @@ def compute_baseboard_polylines(
     bb_offset: float = 0.5,
     join_tol: float = 0.5,
     miter_limit: float = 10.0,
+    opening_cuts: Optional[Mapping[int, Sequence[Tuple[float, float]]]] = None,
 ) -> list[tuple[list[Point], bool, float]]:
     """Compute mitered, trimmed 2D baseboard polylines across straight wall joins (inches).
 
@@ -626,6 +627,15 @@ def compute_baseboard_polylines(
     T-junctions, and X-crossings on each floor level, returning ``(points, closed, opacity)``
     polylines ready to stroke with miter joins so outside corners meet cleanly without
     gaps and inside corners stop cleanly without crossing or double-alpha darkening.
+
+    Args:
+        segments: Straight wall descriptors in inches.
+        bb_offset: Radial offset of the baseboard stroke from each wall face (inches).
+        join_tol: Endpoint clustering tolerance (inches).
+        miter_limit: Maximum miter extension factor relative to wall thickness.
+        opening_cuts: Optional mapping from ``wall_id`` to ``(t0, t1)`` station intervals
+            (inches from ``seg.start`` along the wall's unit direction) to omit from both
+            left and right baseboards (e.g., door openings).
     """
     by_level: dict[str, list[WallJoinSegment]] = {}
     for seg in segments:
@@ -647,6 +657,12 @@ def compute_baseboard_polylines(
             u = (dx / length, dy / length)
             n_left = (-u[1], u[0])
             seg_geom[seg.wall_id] = (u, n_left, length)
+            initial_cuts: list[tuple[float, float]] = []
+            if opening_cuts:
+                for ca, cb in opening_cuts.get(seg.wall_id, ()):
+                    lo, hi = (ca, cb) if ca <= cb else (cb, ca)
+                    if hi - lo > 1e-4:
+                        initial_cuts.append((lo, hi))
             for side, has_bb in (
                 (1.0, seg.left_baseboard),
                 (-1.0, seg.right_baseboard),
@@ -661,7 +677,7 @@ def compute_baseboard_polylines(
                     length=length,
                     t_start=0.0,
                     t_end=length,
-                    cuts=[],
+                    cuts=list(initial_cuts),
                 )
 
         if not runs:

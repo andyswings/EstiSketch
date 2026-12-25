@@ -3,9 +3,16 @@ from types import SimpleNamespace
 
 import cairo
 from ..components import is_layer_on_ground_floor
+from ..geometry.arc_wall import (
+    arc_baseboard_angle_spans,
+    arc_wall_face_radii,
+    arc_wall_params,
+    is_curved_wall,
+)
 from ..geometry.ceilings import compute_2d_ceiling_overlay
 from ..geometry.room_holes import sync_stair_holes
 from ..geometry.room_summary import format_room_tag_lines, polygon_label_anchor
+from ..geometry.wall_chain import opening_chain_cut_intervals
 from ..geometry.wall_joins import (
     WallJoinSegment,
     collect_wall_corner_joins,
@@ -197,6 +204,47 @@ def _stroke_wall_chain(
         )
 
 
+def _collect_door_baseboard_cuts(
+    canvas: object,
+    is_visible,
+    straight_walls_by_level: dict[str, list[object]],
+) -> tuple[dict[int, list[tuple[float, float]]], dict[int, list[tuple[float, float]]]]:
+    """Collect door opening baseboard cuts (inches for straight walls, ratio/width for arcs).
+
+    Windows are intentionally ignored so baseboards continue beneath window sills.
+    """
+    straight_cuts_by_wall: dict[int, list[tuple[float, float]]] = {}
+    curved_doors_by_wall: dict[int, list[tuple[float, float]]] = {}
+
+    for door_item in getattr(canvas, "doors", None) or ():
+        if not isinstance(door_item, (tuple, list)) or len(door_item) < 3:
+            continue
+        door_wall, door, ratio = door_item[0], door_item[1], door_item[2]
+        if any((
+            door_wall is None,
+            door is None,
+            getattr(door_wall, "symbolic", False),
+            not is_visible(door),
+            not is_visible(door_wall),
+        )):
+            continue
+        door_width = float(getattr(door, "width", 0.0) or 0.0)
+        if door_width <= 0.0:
+            continue
+        ratio_f = float(ratio)
+        if is_curved_wall(door_wall):
+            curved_doors_by_wall.setdefault(id(door_wall), []).append((ratio_f, door_width))
+            continue
+        level_id = _resolve_wall_level_id(canvas, door_wall)
+        candidates = straight_walls_by_level.get(level_id, ())
+        for member, t0, t1 in opening_chain_cut_intervals(
+            door_wall, ratio_f, door_width, candidates
+        ):
+            straight_cuts_by_wall.setdefault(id(member), []).append((t0, t1))
+
+    return straight_cuts_by_wall, curved_doors_by_wall
+
+
 def _draw_wall_side_accents(
     cr,
     wall_set,
@@ -204,11 +252,9 @@ def _draw_wall_side_accents(
     get_opacity,
     bb_line_width: float = 0.7,
     draw_straight_baseboards: bool = True,
+    curved_door_openings: dict[int, list[tuple[float, float]]] | None = None,
 ):
     """Draw optional per-side finish colors and baseboard trim indicators on straight and curved walls."""
-    import math
-    from ..geometry.arc_wall import arc_wall_face_radii, arc_wall_params
-
     for wall in wall_set:
         if not is_visible(wall) or getattr(wall, "symbolic", False):
             continue
@@ -233,33 +279,39 @@ def _draw_wall_side_accents(
             # left normal radial sign is (-1 if angle_diff >= 0 else +1)
             l_rad_sign = -1.0 if angle_diff >= 0.0 else 1.0
             r_rad_sign = -l_rad_sign
+            door_openings = (curved_door_openings or {}).get(id(wall), ())
 
             cr.save()
-            cr.set_line_cap(cairo.LINE_CAP_BUTT)
-            for face_r, rad_sign, color, has_bb in (
-                (r_left, l_rad_sign, left_color, left_bb),
-                (r_right, r_rad_sign, right_color, right_bb),
-            ):
-                if isinstance(color, (tuple, list)) and len(color) >= 3:
-                    # Inset slightly into the wall face
-                    r_strip = max(1e-3, face_r - rad_sign * (strip_w / 2.0))
-                    cr.set_line_width(strip_w)
-                    cr.set_source_rgba(float(color[0]), float(color[1]), float(color[2]), opacity)
-                    if angle_diff < 0:
-                        cr.arc_negative(cx, cy, r_strip, start_angle, end_angle)
-                    else:
-                        cr.arc(cx, cy, r_strip, start_angle, end_angle)
-                    cr.stroke()
-                if has_bb:
-                    r_bb = max(1e-3, face_r + rad_sign * 0.5)
-                    cr.set_line_width(bb_line_width)
-                    cr.set_source_rgba(0.55, 0.35, 0.18, opacity * 0.85)
-                    if angle_diff < 0:
-                        cr.arc_negative(cx, cy, r_bb, start_angle, end_angle)
-                    else:
-                        cr.arc(cx, cy, r_bb, start_angle, end_angle)
-                    cr.stroke()
-            cr.restore()
+            try:
+                cr.set_line_cap(cairo.LINE_CAP_BUTT)
+                for face_r, rad_sign, color, has_bb in (
+                    (r_left, l_rad_sign, left_color, left_bb),
+                    (r_right, r_rad_sign, right_color, right_bb),
+                ):
+                    if isinstance(color, (tuple, list)) and len(color) >= 3:
+                        # Inset slightly into the wall face
+                        r_strip = max(1e-3, face_r - rad_sign * (strip_w / 2.0))
+                        cr.set_line_width(strip_w)
+                        cr.set_source_rgba(
+                            float(color[0]), float(color[1]), float(color[2]), opacity
+                        )
+                        if angle_diff < 0:
+                            cr.arc_negative(cx, cy, r_strip, start_angle, end_angle)
+                        else:
+                            cr.arc(cx, cy, r_strip, start_angle, end_angle)
+                        cr.stroke()
+                    if has_bb:
+                        r_bb = max(1e-3, face_r + rad_sign * 0.5)
+                        cr.set_line_width(bb_line_width)
+                        cr.set_source_rgba(0.55, 0.35, 0.18, opacity * 0.85)
+                        for span_start, span_end in arc_baseboard_angle_spans(wall, door_openings):
+                            if angle_diff < 0:
+                                cr.arc_negative(cx, cy, r_bb, span_start, span_end)
+                            else:
+                                cr.arc(cx, cy, r_bb, span_start, span_end)
+                            cr.stroke()
+            finally:
+                cr.restore()
             continue
 
         x1, y1 = wall.start
@@ -274,29 +326,30 @@ def _draw_wall_side_accents(
         opacity = get_opacity(wall)
 
         cr.save()
-        cr.set_line_cap(cairo.LINE_CAP_BUTT)
+        try:
+            cr.set_line_cap(cairo.LINE_CAP_BUTT)
 
-        for sign, color, has_bb in (
-            (1.0, left_color, left_bb),
-            (-1.0, right_color, right_bb),
-        ):
-            if isinstance(color, (tuple, list)) and len(color) >= 3:
-                strip_w = min(float(wall.width) * 0.28, 1.5)
-                off = sign * (half_w - strip_w / 2.0)
-                cr.set_line_width(strip_w)
-                cr.set_source_rgba(float(color[0]), float(color[1]), float(color[2]), opacity)
-                cr.move_to(x1 + nx * off, y1 + ny * off)
-                cr.line_to(x2 + nx * off, y2 + ny * off)
-                cr.stroke()
-            if has_bb and draw_straight_baseboards:
-                off = sign * (half_w + 0.5)
-                cr.set_line_width(bb_line_width)
-                cr.set_source_rgba(0.55, 0.35, 0.18, opacity * 0.85)
-                cr.move_to(x1 + nx * off, y1 + ny * off)
-                cr.line_to(x2 + nx * off, y2 + ny * off)
-                cr.stroke()
-
-        cr.restore()
+            for sign, color, has_bb in (
+                (1.0, left_color, left_bb),
+                (-1.0, right_color, right_bb),
+            ):
+                if isinstance(color, (tuple, list)) and len(color) >= 3:
+                    strip_w = min(float(wall.width) * 0.28, 1.5)
+                    off = sign * (half_w - strip_w / 2.0)
+                    cr.set_line_width(strip_w)
+                    cr.set_source_rgba(float(color[0]), float(color[1]), float(color[2]), opacity)
+                    cr.move_to(x1 + nx * off, y1 + ny * off)
+                    cr.line_to(x2 + nx * off, y2 + ny * off)
+                    cr.stroke()
+                if has_bb and draw_straight_baseboards:
+                    off = sign * (half_w + 0.5)
+                    cr.set_line_width(bb_line_width)
+                    cr.set_source_rgba(0.55, 0.35, 0.18, opacity * 0.85)
+                    cr.move_to(x1 + nx * off, y1 + ny * off)
+                    cr.line_to(x2 + nx * off, y2 + ny * off)
+                    cr.stroke()
+        finally:
+            cr.restore()
 
 
 def draw_walls(self, cr, printing=False):
@@ -369,6 +422,32 @@ def draw_walls(self, cr, printing=False):
         finally:
             cr.restore()
 
+    straight_walls_by_level: dict[str, list[object]] = {}
+    for wall_set in self.wall_sets:
+        for wall in wall_set or ():
+            if all((
+                wall is not None,
+                not getattr(wall, "symbolic", False),
+                not is_curved_wall(wall),
+                is_visible(wall),
+            )):
+                straight_walls_by_level.setdefault(
+                    _resolve_wall_level_id(self, wall), []
+                ).append(wall)
+    for wall in active_chain:
+        if all((
+            wall is not None,
+            not getattr(wall, "symbolic", False),
+            not is_curved_wall(wall),
+            is_visible(wall),
+        )):
+            straight_walls_by_level.setdefault(
+                _resolve_wall_level_id(self, wall), []
+            ).append(wall)
+    straight_door_cuts, curved_door_openings = _collect_door_baseboard_cuts(
+        self, is_visible, straight_walls_by_level
+    )
+
     bb_lw = 0.7
     if getattr(self, "_print_line_weights", None) is not None:
         ppi = getattr(self.config, "PIXELS_PER_INCH", 2.0)
@@ -382,10 +461,15 @@ def draw_walls(self, cr, printing=False):
                 get_opacity,
                 bb_line_width=bb_lw,
                 draw_straight_baseboards=False,
+                curved_door_openings=curved_door_openings,
             )
 
     bb_polylines = compute_baseboard_polylines(
-        join_segments, bb_offset=0.5, join_tol=0.5, miter_limit=10.0
+        join_segments,
+        bb_offset=0.5,
+        join_tol=0.5,
+        miter_limit=10.0,
+        opening_cuts=straight_door_cuts,
     )
     if bb_polylines:
         cr.save()

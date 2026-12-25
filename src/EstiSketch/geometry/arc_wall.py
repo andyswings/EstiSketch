@@ -4,7 +4,7 @@ Kept free of GTK/Cairo so snapping, projection, intersections, and door/window
 cutouts can be unit-tested headlessly.
 """
 import math
-from typing import Dict, List, Optional, Tuple, TypedDict
+from typing import Dict, List, Optional, Sequence, Tuple, TypedDict
 
 Point = Tuple[float, float]
 
@@ -371,3 +371,66 @@ def arc_opening_cutout(
         "jamb_end": jamb_end,
         "half_span": half_span,
     }
+
+
+def arc_baseboard_angle_spans(
+    wall,
+    door_openings: Sequence[Tuple[float, float]],
+) -> List[Tuple[float, float]]:
+    """Return directed ``(start_angle, end_angle)`` baseboard arc spans (radians).
+
+    Subtracts each ``(ratio, opening_width_in)`` door opening's angular span (computed
+    via :func:`arc_opening_cutout`) from the curved wall's sweep so baseboards stop
+    cleanly at radial door jambs.
+
+    Args:
+        wall: Curved wall object with ``start``, ``end``, ``arc_center``, ``arc_radius``.
+        door_openings: Sequence of ``(ratio, opening_width_in)`` pairs for doors on ``wall``.
+
+    Returns:
+        Ordered list of ``(angle_start, angle_end)`` pairs in radians following the
+        wall's native arc direction (CCW when ``angle_diff >= 0``, CW when ``< 0``).
+    """
+    params = arc_wall_params(wall)
+    if params is None:
+        return []
+    _cx, _cy, _radius, start_angle, angle_diff = params
+    total_sweep = abs(angle_diff)
+    if total_sweep <= 1e-7:
+        return []
+    if not door_openings:
+        return [(start_angle, start_angle + angle_diff)]
+
+    sign = 1.0 if angle_diff >= 0.0 else -1.0
+    cuts: List[Tuple[float, float]] = []
+    for ratio, opening_width in door_openings:
+        cut = arc_opening_cutout(wall, ratio, opening_width)
+        if cut is None:
+            continue
+        s_center = float(ratio) * total_sweep
+        half_span = cut["half_span"]
+        lo = max(0.0, s_center - half_span)
+        hi = min(total_sweep, s_center + half_span)
+        if hi - lo > 1e-5:
+            cuts.append((lo, hi))
+
+    if not cuts:
+        return [(start_angle, start_angle + angle_diff)]
+
+    cuts.sort(key=lambda c: (c[0], c[1]))
+    merged: List[Tuple[float, float]] = [cuts[0]]
+    for ca, cb in cuts[1:]:
+        if ca <= merged[-1][1] + 1e-6:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], cb))
+        else:
+            merged.append((ca, cb))
+
+    spans: List[Tuple[float, float]] = []
+    cursor = 0.0
+    for ca, cb in merged:
+        if ca - cursor > 1e-5:
+            spans.append((start_angle + sign * cursor, start_angle + sign * ca))
+        cursor = max(cursor, cb)
+    if total_sweep - cursor > 1e-5:
+        spans.append((start_angle + sign * cursor, start_angle + sign * total_sweep))
+    return spans
