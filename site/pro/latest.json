@@ -3,8 +3,14 @@
   "name": "EstiSketch Pro 1.2.1",
   "published_at": "2026-12-25",
   "prerelease": false,
-  "summary": "",
-  "highlights": [],
+  "summary": "EstiSketch Pro 1.2.1 improves host version compatibility gating, adds friendly upgrade prompts on older EstiSketch releases, makes LightingPresetSpec imports lazy, and stabilizes public release mirror publishing.",
+  "highlights": [
+    "Stamps min_estisketch_version into addon_manifest.json and PluginMetadata for clean [Update Required] host gating",
+    "Shows a friendly Update EstiSketch dialog on legacy hosts instead of raw Python errors",
+    "Filters unsupported optional host spec fields for backwards compatibility across EstiSketch 1.2.x",
+    "Lazy LightingPresetSpec import unblocks Render Studio and Printing modules on older hosts",
+    "Fixes public releases repository initialization and release notes mirroring in CI"
+  ],
   "download_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.2.1",
   "release_notes_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.2.1",
   "purchase_url": "https://buy.polar.sh/polar_cl_vbEHaK0oLmD6wX477gnQyITgw0X777Sz1K1FB339FGu",

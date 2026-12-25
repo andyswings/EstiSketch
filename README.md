@@ -1,6 +1,6 @@
-# EstiSketch ![Version](https://img.shields.io/badge/Version-1.2.0-brightgreen) [![Website](https://img.shields.io/badge/Website-www.estisketch.com-blue)](https://www.estisketch.com) [![YouTube Tutorials](https://img.shields.io/badge/YouTube-Tutorial%20Series-red)](https://www.youtube.com/playlist?list=PLElp3jjt_wdc)
+# EstiSketch ![Version](https://img.shields.io/badge/Version-1.2.1-brightgreen) [![Website](https://img.shields.io/badge/Website-www.estisketch.com-blue)](https://www.estisketch.com) [![YouTube Tutorials](https://img.shields.io/badge/YouTube-Tutorial%20Series-red)](https://www.youtube.com/playlist?list=PLElp3jjt_wdc)
 
-> **EstiSketch v1.2.0**: Open-core GTK4 + Rust 2D/3D architectural drafting with an OpenGL 3.3 real-time viewport, opt-in native CPU preview ray tracing, Blender Live Sync, a streamlined UX (`Ctrl+K` Command Palette, Contextual Action Bar, unified toolbar flyouts), 147 fixtures, 29 PBR materials, local MCP automation, and fit-to-page PDF printing. Report bugs or feedback on our issue tracker.
+> **EstiSketch v1.2.1**: Open-core GTK4 + Rust 2D/3D architectural drafting with an OpenGL 3.3 real-time viewport, opt-in native CPU preview ray tracing, Blender Live Sync, a streamlined UX (`Ctrl+K` Command Palette, Contextual Action Bar, unified toolbar flyouts), 147 fixtures, 29 PBR materials, local MCP automation, and fit-to-page PDF printing. Report bugs or feedback on our issue tracker.
 
 EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation tool designed for contractors, builders, and designers to draft multi-story floor plans, inspect real-time 3D models, preview ray-traced stills, sync live with Blender, and produce PDF/SVG construction prints.
 
@@ -49,26 +49,26 @@ Download the latest installers for Linux, Windows, and macOS at [www.estisketch.
 
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./dist/estisketch_1.2.0_amd64.deb
+  sudo apt install ./dist/estisketch_1.2.1_amd64.deb
   estisketch
   ```
 - **Linux Portable (`AppImage`):**
   ```bash
-  chmod +x dist/EstiSketch-1.2.0-x86_64.AppImage
-  ./dist/EstiSketch-1.2.0-x86_64.AppImage
+  chmod +x dist/EstiSketch-1.2.1-x86_64.AppImage
+  ./dist/EstiSketch-1.2.1-x86_64.AppImage
   ```
 - **Linux (`Flatpak`):**
   ```bash
-  flatpak install --user dist/EstiSketch-1.2.0-x86_64.flatpak
+  flatpak install --user dist/EstiSketch-1.2.1-x86_64.flatpak
   flatpak run io.github.andyswings.EstiSketch
   ```
 - **Linux (`Snap`):**
   ```bash
-  sudo snap install --dangerous ./dist/estisketch_1.2.0_amd64.snap
+  sudo snap install --dangerous ./dist/estisketch_1.2.1_amd64.snap
   estisketch
   ```
-- **Windows (`.exe`):** Run the Conda `constructor` installer (`EstiSketch-1.2.0-Windows-x86_64.exe`).
-- **macOS (`.pkg`):** Run the Conda `constructor` installer for Apple Silicon (`EstiSketch-1.2.0-MacOSX-arm64.pkg`) or Intel (`EstiSketch-1.2.0-MacOSX-x86_64.pkg`). (Unsigned builds: Control-click and choose **Open** on first launch if Gatekeeper prompts.)
+- **Windows (`.exe`):** Run the Conda `constructor` installer (`EstiSketch-1.2.1-Windows-x86_64.exe`).
+- **macOS (`.pkg`):** Run the Conda `constructor` installer for Apple Silicon (`EstiSketch-1.2.1-MacOSX-arm64.pkg`) or Intel (`EstiSketch-1.2.1-MacOSX-x86_64.pkg`). (Unsigned builds: Control-click and choose **Open** on first launch if Gatekeeper prompts.)
 
 ### Run or Build from Source
 
@@ -97,9 +97,9 @@ Download the latest installers for Linux, Windows, and macOS at [www.estisketch.
    ```
 
 ### Building Release Packages Locally
-- **Debian `.deb`:** `python3 packaging/build_deb.py` -> `dist/estisketch_1.2.0_amd64.deb`
-- **Linux AppImage:** `bash packaging/build_pyinstaller_appimage.sh` -> `dist/EstiSketch-1.2.0-x86_64.AppImage`
-- **Linux Flatpak:** `python3 packaging/build_flatpak.py` -> `dist/EstiSketch-1.2.0-x86_64.flatpak`
+- **Debian `.deb`:** `python3 packaging/build_deb.py` -> `dist/estisketch_1.2.1_amd64.deb`
+- **Linux AppImage:** `bash packaging/build_pyinstaller_appimage.sh` -> `dist/EstiSketch-1.2.1-x86_64.AppImage`
+- **Linux Flatpak:** `python3 packaging/build_flatpak.py` -> `dist/EstiSketch-1.2.1-x86_64.flatpak`
 - **Windows `.exe` (on Windows with Conda + `conda-build` + `constructor`):** `powershell -ExecutionPolicy Bypass -File packaging/build_windows_installer.ps1`
 - **macOS `.pkg` (on macOS with Conda + `conda-build` + `constructor`):** `bash packaging/build_macos_installer.sh`
 
