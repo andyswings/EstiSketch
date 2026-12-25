@@ -28,6 +28,7 @@ from ..plugins.installer import (  # noqa: E402
 )
 from ..plugins.manager import PluginManager, PluginRecord, get_user_plugins_dir  # noqa: E402
 from ..version import DOWNLOAD_PAGE_URL, WEBSITE_URL, __version__  # noqa: E402
+from ._tab_memory import bind_stack_tab_memory  # noqa: E402
 from .url_launcher import open_external_url  # noqa: E402
 
 
@@ -171,6 +172,8 @@ class AddonManagerDialog(Gtk.Window):
 
         browse_page = self._build_browse_tab()
         self._stack.add_titled(browse_page, "browse", "Browse & Install")
+
+        bind_stack_tab_memory(self._stack, "estisketch.addon_manager")
 
         self._status_bar = Gtk.Label(label="")
         self._status_bar.set_xalign(0.0)

@@ -126,6 +126,7 @@ class RoomIR:
     level_id: str
     name: str
     outer_m: list[Point2D]
+    floor_outer_m: list[Point2D] = field(default_factory=list)
     floor_holes_m: list[list[Point2D]] = field(default_factory=list)
     ceiling_holes_m: list[list[Point2D]] = field(default_factory=list)
     ceiling_facets_m: list[list[Point3D]] = field(default_factory=list)

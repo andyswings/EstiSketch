@@ -7,6 +7,76 @@ from .door_window_renderer import get_point_on_wall, get_wall_direction
 
 
 class CanvasSelectionMixin:
+    def _hit_test_wall_widget(
+        self,
+        click_pt: Tuple[float, float],
+        wall: Any,
+        scale_t: float,
+        fixed_threshold: float,
+    ) -> Optional[float]:
+        """Return centerline pixel distance if ``click_pt`` hits ``wall``, else ``None``.
+
+        Scales the hit zone with the rendered wall width (``wall.width * scale_t``)
+        while preserving ``fixed_threshold`` pixels as a minimum pick target when
+        zoomed far out.
+        """
+        start_widget = (
+            (wall.start[0] * scale_t) + self.offset_x,
+            (wall.start[1] * scale_t) + self.offset_y,
+        )
+        end_widget = (
+            (wall.end[0] * scale_t) + self.offset_x,
+            (wall.end[1] * scale_t) + self.offset_y,
+        )
+        wall_width_in = float(getattr(wall, "width", 5.5) or 5.5)
+        half_wall_px = 0.5 * wall_width_in * scale_t
+        eff_threshold = max(fixed_threshold, half_wall_px)
+
+        if (
+            getattr(wall, "is_curved", False)
+            and getattr(wall, "arc_center", None)
+            and getattr(wall, "arc_radius", None)
+        ):
+            center_widget = (
+                (wall.arc_center[0] * scale_t) + self.offset_x,
+                (wall.arc_center[1] * scale_t) + self.offset_y,
+            )
+            radius_widget = wall.arc_radius * scale_t
+            start_angle = math.atan2(
+                start_widget[1] - center_widget[1],
+                start_widget[0] - center_widget[0],
+            )
+            end_angle = math.atan2(
+                end_widget[1] - center_widget[1],
+                end_widget[0] - center_widget[0],
+            )
+            dist_arc = self.distance_point_to_arc(
+                click_pt, center_widget, radius_widget, start_angle, end_angle
+            )
+            return dist_arc if dist_arc < eff_threshold else None
+
+        dist_seg = self.distance_point_to_segment(
+            click_pt, start_widget, end_widget
+        )
+        if dist_seg < fixed_threshold:
+            return dist_seg
+
+        dx = end_widget[0] - start_widget[0]
+        dy = end_widget[1] - start_widget[1]
+        seg_len = math.hypot(dx, dy)
+        if seg_len > 1e-6:
+            ux = dx / seg_len
+            uy = dy / seg_len
+            vx = click_pt[0] - start_widget[0]
+            vy = click_pt[1] - start_widget[1]
+            along = vx * ux + vy * uy
+            perp = abs(-vx * uy + vy * ux)
+            if perp <= half_wall_px and -half_wall_px <= along <= seg_len + half_wall_px:
+                return dist_seg
+        elif dist_seg <= half_wall_px:
+            return dist_seg
+        return None
+
     # State attributes mixed in from CanvasArea
     zoom: float
     offset_x: float
@@ -683,55 +753,12 @@ class CanvasSelectionMixin:
                     if self.is_object_on_locked_layer(
                             wall) or not self.is_object_on_visible_layer(wall):
                         continue
-                    start_widget = (
-                        (wall.start[0] * T) + self.offset_x,
-                        (wall.start[1] * T) + self.offset_y
+                    hit_dist = self._hit_test_wall_widget(
+                        click_pt, wall, T, fixed_threshold
                     )
-                    end_widget = (
-                        (wall.end[0] * T) + self.offset_x,
-                        (wall.end[1] * T) + self.offset_y
-                    )
-                    dist_start = math.hypot(click_pt[0] - start_widget[0],
-                                            click_pt[1] - start_widget[1])
-                    dist_end = math.hypot(click_pt[0] - end_widget[0],
-                                          click_pt[1] - end_widget[1])
-                    if dist_start < fixed_threshold and dist_start < best_dist:
-                        best_dist = dist_start
+                    if hit_dist is not None and hit_dist < best_dist:
+                        best_dist = hit_dist
                         selected_item = {"type": "wall", "object": wall}
-                    if dist_end < fixed_threshold and dist_end < best_dist:
-                        best_dist = dist_end
-                        selected_item = {"type": "wall", "object": wall}
-                    
-                    # Check distance to wall path (straight or curved)
-                    if wall.is_curved and wall.arc_center and wall.arc_radius:
-                        # Curved wall - check distance to arc
-                        # Convert center to widget coordinates
-                        center_widget = (
-                            (wall.arc_center[0] * T) + self.offset_x,
-                            (wall.arc_center[1] * T) + self.offset_y
-                        )
-                        radius_widget = wall.arc_radius * T
-                        
-                        # Calculate angles in widget space
-                        start_angle = math.atan2(start_widget[1] - center_widget[1], 
-                                                start_widget[0] - center_widget[0])
-                        end_angle = math.atan2(end_widget[1] - center_widget[1],
-                                              end_widget[0] - center_widget[0])
-                        
-                        dist_arc = self.distance_point_to_arc(
-                            click_pt, center_widget, radius_widget, start_angle, end_angle
-                        )
-                        
-                        if dist_arc < fixed_threshold and dist_arc < best_dist:
-                            best_dist = dist_arc
-                            selected_item = {"type": "wall", "object": wall}
-                    else:
-                        # Straight wall - use line segment distance
-                        dist_seg = self.distance_point_to_segment(
-                            click_pt, start_widget, end_widget)
-                        if dist_seg < fixed_threshold and dist_seg < best_dist:
-                            best_dist = dist_seg
-                            selected_item = {"type": "wall", "object": wall}
 
         for opening in getattr(self, "floor_openings", []):
             if self.is_object_on_locked_layer(opening) or not self.is_object_on_visible_layer(opening):
@@ -1658,31 +1685,27 @@ class CanvasSelectionMixin:
                         self.wall_drag_start_model = self.device_to_model(
                             start_x, start_y, pixels_per_inch)
     
-                        # Find all walls connected to this wall's endpoints
+                        # Find walls connected to this wall's endpoints strictly within the
+                        # same wall set so separated walls do not pull each other.
                         connected_start = []
                         connected_end = []
                         tol = getattr(self.config, "JOINT_SNAP_TOLERANCE", 0.25)
-    
-                        for wall_set in self.wall_sets:
-                            for w in wall_set:
-                                if w is not wall:  # Don't include the dragged wall itself
-                                    # Check if other wall's start connects to
-                                    # dragged wall's start
-                                    if self._points_close(
-                                            w.start, wall.start, tol):
-                                        connected_start.append((w, "start"))
-                                    # Check if other wall's end connects to dragged
-                                    # wall's start
-                                    if self._points_close(w.end, wall.start, tol):
-                                        connected_start.append((w, "end"))
-                                    # Check if other wall's start connects to
-                                    # dragged wall's end
-                                    if self._points_close(w.start, wall.end, tol):
-                                        connected_end.append((w, "start"))
-                                    # Check if other wall's end connects to dragged
-                                    # wall's end
-                                    if self._points_close(w.end, wall.end, tol):
-                                        connected_end.append((w, "end"))
+                        owner_set = (
+                            self._wall_set_containing(wall)
+                            if hasattr(self, "_wall_set_containing")
+                            else [wall]
+                        )
+
+                        for w in owner_set:
+                            if w is not wall:  # Don't include the dragged wall itself
+                                if self._points_close(w.start, wall.start, tol):
+                                    connected_start.append((w, "start"))
+                                if self._points_close(w.end, wall.start, tol):
+                                    connected_start.append((w, "end"))
+                                if self._points_close(w.start, wall.end, tol):
+                                    connected_end.append((w, "start"))
+                                if self._points_close(w.end, wall.end, tol):
+                                    connected_end.append((w, "end"))
     
                         self.wall_drag_connected_start = connected_start
                         self.wall_drag_connected_end = connected_end
@@ -4927,19 +4950,7 @@ class CanvasSelectionMixin:
             for wall in wall_set:
                 if self.is_object_on_locked_layer(wall) or not self.is_object_on_visible_layer(wall):
                     continue
-                start_widget = ((wall.start[0] * T) + self.offset_x, (wall.start[1] * T) + self.offset_y)
-                end_widget = ((wall.end[0] * T) + self.offset_x, (wall.end[1] * T) + self.offset_y)
-                hit_wall = False
-                if getattr(wall, "is_curved", False) and getattr(wall, "arc_center", None) and getattr(wall, "arc_radius", None):
-                    center_widget = ((wall.arc_center[0] * T) + self.offset_x, (wall.arc_center[1] * T) + self.offset_y)
-                    radius_widget = wall.arc_radius * T
-                    start_ang = math.atan2(start_widget[1] - center_widget[1], start_widget[0] - center_widget[0])
-                    end_ang = math.atan2(end_widget[1] - center_widget[1], end_widget[0] - center_widget[0])
-                    if self.distance_point_to_arc(click_pt, center_widget, radius_widget, start_ang, end_ang) < fixed_threshold:
-                        hit_wall = True
-                elif self.distance_point_to_segment(click_pt, start_widget, end_widget) < fixed_threshold:
-                    hit_wall = True
-                if hit_wall:
+                if self._hit_test_wall_widget(click_pt, wall, T, fixed_threshold) is not None:
                     _add_candidate({"type": "wall", "object": wall})
 
         # 6. Floor Opening corners & Floor Openings

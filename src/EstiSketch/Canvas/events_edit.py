@@ -26,6 +26,16 @@ class EditEventsMixin:
     ) -> bool:
         """Return True once pointer movement exceeds the click-vs-drag threshold."""
         return math.hypot(offset_x, offset_y) > DRAG_THRESHOLD_PX
+    def _wall_set_containing(self, wall: object) -> list[object]:
+        """Return the wall chain/set containing ``wall``, or ``[wall]`` if standalone."""
+        for ws in getattr(self, "wall_sets", []) or []:
+            if any(w is wall for w in ws):
+                return ws
+        active_walls = getattr(self, "walls", None)
+        if active_walls and any(w is wall for w in active_walls):
+            return active_walls
+        return [wall]
+
     def join_selected_walls(self, popover: Gtk.Popover | None = None) -> None:
         """
         Join the wall sets that contain the selected walls.
@@ -63,6 +73,7 @@ class EditEventsMixin:
 
         # Cleanup
         self.selected_items = []
+        self.save_state()
         self.emit('selection-changed', self.selected_items)
         self.emit('content-changed')
         self.queue_draw()
@@ -99,8 +110,11 @@ class EditEventsMixin:
         - Remaining unselected walls in affected sets are also regrouped.
         - Other unaffected sets remain unchanged.
         """
-        selected_walls = [item["object"]
-                          for item in self.selected_items if item["type"] == "wall"]
+        selected_walls = [
+            item["object"]
+            for item in self.selected_items
+            if item["type"] == "wall" and not self.is_object_on_locked_layer(item["object"])
+        ]
         if not selected_walls:
             return
 
@@ -133,8 +147,9 @@ class EditEventsMixin:
         # Combine everything
         self.wall_sets = walls_to_keep_as_is + new_selected_sets + new_remaining_sets
 
-        # Clear selection and redraw
+        # Clear selection, record undo snapshot, and redraw
         self.selected_items = []
+        self.save_state()
         self.emit('selection-changed', self.selected_items)
         self.emit('content-changed')
         self.queue_draw()

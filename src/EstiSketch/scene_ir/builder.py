@@ -198,6 +198,141 @@ def _resolve_countertop_mount_elevation_in(
     return fx.elevation
 
 
+def _compute_room_floor_outer_in(
+    room_pts_in: list[Point2D],
+    level_walls: list[ParsedWall],
+    is_upper_floor: bool,
+) -> list[Point2D]:
+    """Expand an interior room polygon outward under adjacent enclosing walls (inches).
+
+    Preserves ``Room.points`` as the net interior face polygon for ceilings, tags, and
+    flooring takeoffs while eliminating the bottom-view 3D gap between an inset floor
+    slab and the walls sitting on or outside its perimeter.
+    """
+    pts = list(room_pts_in)
+    if len(pts) >= 2 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 1e-4:
+        pts.pop()
+    n = len(pts)
+    if n < 3 or not level_walls:
+        return []
+
+    signed_area = 0.0
+    for i in range(n):
+        x1, y1 = pts[i]
+        x2, y2 = pts[(i + 1) % n]
+        signed_area += x1 * y2 - x2 * y1
+    if abs(signed_area) <= 1.0:
+        return []
+    is_ccw = signed_area > 0.0
+
+    edge_dirs: list[tuple[float, float]] = []
+    edge_out_normals: list[tuple[float, float]] = []
+    edge_deltas: list[float] = []
+
+    for i in range(n):
+        p0 = pts[i]
+        p1 = pts[(i + 1) % n]
+        dx = p1[0] - p0[0]
+        dy = p1[1] - p0[1]
+        edge_len = math.hypot(dx, dy)
+        if edge_len <= 1.0:
+            edge_dirs.append((1.0, 0.0))
+            edge_out_normals.append((0.0, 0.0))
+            edge_deltas.append(0.0)
+            continue
+        ux, uy = dx / edge_len, dy / edge_len
+        # Outward unit normal points away from the room interior.
+        out_n = (uy, -ux) if is_ccw else (-uy, ux)
+        edge_dirs.append((ux, uy))
+        edge_out_normals.append(out_n)
+
+        best_err = 0.75
+        best_wall: ParsedWall | None = None
+        for pw in level_walls:
+            if pw.symbolic or pw.is_curved:
+                continue
+            wdx = pw.end[0] - pw.start[0]
+            wdy = pw.end[1] - pw.start[1]
+            wlen = math.hypot(wdx, wdy)
+            if wlen <= 1.0:
+                continue
+            wux, wuy = wdx / wlen, wdy / wlen
+            if abs(ux * wux + uy * wuy) < 0.99:
+                continue
+            t0 = (pw.start[0] - p0[0]) * ux + (pw.start[1] - p0[1]) * uy
+            t1 = (pw.end[0] - p0[0]) * ux + (pw.end[1] - p0[1]) * uy
+            overlap = min(edge_len, max(t0, t1)) - max(0.0, min(t0, t1))
+            if overlap <= min(2.0, edge_len * 0.25):
+                continue
+            perp = (pw.start[0] - p0[0]) * out_n[0] + (pw.start[1] - p0[1]) * out_n[1]
+            if perp <= 0.0:
+                continue
+            err = abs(perp - 0.5 * pw.width)
+            if err <= best_err:
+                best_err = err
+                best_wall = pw
+
+        if best_wall is None:
+            edge_deltas.append(0.0)
+        elif best_wall.exterior_wall:
+            if is_upper_floor:
+                # Tuck 2mm into the centered RimBandIR without poking outside siding.
+                edge_deltas.append(0.08)
+            else:
+                # Ground-floor slab extends to 3mm inside the exterior wall's outer face.
+                edge_deltas.append(max(0.0, best_wall.width - 0.12))
+        else:
+            # Meet adjacent rooms cleanly at interior wall centerlines.
+            edge_deltas.append(0.5 * best_wall.width)
+
+    if not any(d > 1e-4 for d in edge_deltas):
+        return []
+
+    expanded: list[Point2D] = []
+    for i in range(n):
+        prev_i = (i - 1) % n
+        d_prev = edge_deltas[prev_i]
+        d_curr = edge_deltas[i]
+        n_prev = edge_out_normals[prev_i]
+        n_curr = edge_out_normals[i]
+        u_prev = edge_dirs[prev_i]
+        u_curr = edge_dirs[i]
+        orig = pts[i]
+
+        if d_prev <= 1e-4 and d_curr <= 1e-4:
+            expanded.append(orig)
+            continue
+
+        det = u_prev[0] * (-u_curr[1]) - u_prev[1] * (-u_curr[0])
+        if abs(det) > 1e-4:
+            q_prev = (orig[0] + n_prev[0] * d_prev, orig[1] + n_prev[1] * d_prev)
+            q_curr = (orig[0] + n_curr[0] * d_curr, orig[1] + n_curr[1] * d_curr)
+            rhs_x = q_curr[0] - q_prev[0]
+            rhs_y = q_curr[1] - q_prev[1]
+            t_param = (rhs_x * (-u_curr[1]) - rhs_y * (-u_curr[0])) / det
+            ix = q_prev[0] + u_prev[0] * t_param
+            iy = q_prev[1] + u_prev[1] * t_param
+            max_miter = 4.0 * max(d_prev, d_curr) + 1e-3
+            if math.hypot(ix - orig[0], iy - orig[1]) <= max_miter:
+                expanded.append((ix, iy))
+                continue
+
+        # Parallel or acute corner fallback: sum orthogonal shifts safely clamped.
+        if d_prev >= d_curr:
+            expanded.append((orig[0] + n_prev[0] * d_prev, orig[1] + n_prev[1] * d_prev))
+        else:
+            expanded.append((orig[0] + n_curr[0] * d_curr, orig[1] + n_curr[1] * d_curr))
+
+    exp_area = 0.0
+    for i in range(len(expanded)):
+        x1, y1 = expanded[i]
+        x2, y2 = expanded[(i + 1) % len(expanded)]
+        exp_area += x1 * y2 - x2 * y1
+    if abs(exp_area) < abs(signed_area) * 0.99:
+        return []
+    return expanded
+
+
 def build_scene_ir(project: ParsedProject) -> SceneIR:
     """Build a complete centered-meter :class:`SceneIR` v1 from a ``ParsedProject``.
 
@@ -564,12 +699,21 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             ceiling_z_m = (lvl.elevation + room.height) * INCH_TO_M
 
         thick_in = room.slab_thickness if room.is_slab else lvl.floor_thickness
+        level_walls = [w for w in non_symbolic_walls if w.level_id == room.level_id]
+        is_upper_floor = (lvl.elevation - thick_in) * INCH_TO_M > 0.05
+        floor_outer_in = _compute_room_floor_outer_in(
+            room.points, level_walls, is_upper_floor
+        )
+        floor_outer_m = [
+            inches_to_blender_xy(x, y, cx, cy) for x, y in floor_outer_in
+        ]
         rooms_ir.append(
             RoomIR(
                 id=room.identifier,
                 level_id=room.level_id,
                 name=room.name,
                 outer_m=outer_m,
+                floor_outer_m=floor_outer_m,
                 floor_holes_m=floor_holes_m,
                 ceiling_holes_m=ceiling_holes_m,
                 ceiling_facets_m=ceiling_facets_m,
@@ -668,12 +812,8 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             thick_m = max(0.02, pw.width * INCH_TO_M)
             left_off_m = max(0.0, pw.footer_left_offset * INCH_TO_M)
             right_off_m = max(0.0, pw.footer_right_offset * INCH_TO_M)
-            if pw.symbolic:
-                y0 = -(thick_m / 2.0 + left_off_m)
-                y1 = thick_m / 2.0 + right_off_m
-            else:
-                y0 = -left_off_m
-                y1 = thick_m + right_off_m
+            y0 = -(thick_m / 2.0 + left_off_m)
+            y1 = thick_m / 2.0 + right_off_m
             start_idx = len(segs)
             for idx in range(len(pts_m) - 1):
                 segs.append(StripSegment(pts_m[idx], pts_m[idx + 1], y0, y1))
@@ -721,7 +861,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             thick_m = max(0.02, pw.width * INCH_TO_M)
             start_idx = len(segs)
             for idx in range(len(pts_m) - 1):
-                segs.append(StripSegment(pts_m[idx], pts_m[idx + 1], 0.0, thick_m))
+                segs.append(StripSegment(pts_m[idx], pts_m[idx + 1], -thick_m / 2.0, thick_m / 2.0))
             seg_ranges.append((pw, start_idx, len(segs)))
 
         polys = compute_mitered_strip_polygons(segs)
@@ -766,30 +906,44 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
         d_ux, d_uy = dx_m / seg_len_m, dy_m / seg_len_m
         n_ux, n_uy = -d_uy, d_ux
         thick_m = max(0.02, ext.thickness * INCH_TO_M)
+        half_t = thick_m * 0.5
         miter_l, miter_r = wall_miters.get(wid, (0.0, 0.0))
-        max_shear = 4.0 * thick_m
-        shear_l = (
-            max(-max_shear, min(max_shear, math.tan(miter_l) * thick_m))
+        max_shear = 4.0 * half_t
+        half_shear_l = (
+            max(-max_shear, min(max_shear, math.tan(miter_l) * half_t))
             if ext.s_start <= 1.0
             else 0.0
         )
-        shear_r = (
-            max(-max_shear, min(max_shear, math.tan(miter_r) * thick_m))
+        half_shear_r = (
+            max(-max_shear, min(max_shear, math.tan(miter_r) * half_t))
             if ext.s_end >= ext.wall_length - 1.0
             else 0.0
         )
-        u_r0 = shear_l
-        u_r1 = seg_len_m + shear_r
+        u_l0 = -half_shear_l
+        u_l1 = seg_len_m - half_shear_r
+        if u_l1 - u_l0 <= 1e-4:
+            u_l0 = 0.0
+            u_l1 = seg_len_m
+        u_r0 = half_shear_l
+        u_r1 = seg_len_m + half_shear_r
         if u_r1 - u_r0 <= 1e-4:
             u_r0 = 0.0
             u_r1 = seg_len_m
+        p_l0 = (
+            a_m[0] + d_ux * u_l0 - n_ux * half_t,
+            a_m[1] + d_uy * u_l0 - n_uy * half_t,
+        )
+        p_l1 = (
+            a_m[0] + d_ux * u_l1 - n_ux * half_t,
+            a_m[1] + d_uy * u_l1 - n_uy * half_t,
+        )
         p_r1 = (
-            a_m[0] + d_ux * u_r1 + n_ux * thick_m,
-            a_m[1] + d_uy * u_r1 + n_uy * thick_m,
+            a_m[0] + d_ux * u_r1 + n_ux * half_t,
+            a_m[1] + d_uy * u_r1 + n_uy * half_t,
         )
         p_r0 = (
-            a_m[0] + d_ux * u_r0 + n_ux * thick_m,
-            a_m[1] + d_uy * u_r0 + n_uy * thick_m,
+            a_m[0] + d_ux * u_r0 + n_ux * half_t,
+            a_m[1] + d_uy * u_r0 + n_uy * half_t,
         )
         fin, col = _resolve_exterior_finish_and_color(
             pw.left_finish,
@@ -803,7 +957,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             RimBandIR(
                 id=f"porch_ext:{ext.shed_roof_id}:{wid}:{ext_idx}",
                 level_id=ext.level_id,
-                footprint_m=[a_m, b_m, p_r1, p_r0],
+                footprint_m=[p_l0, p_l1, p_r1, p_r0],
                 z_bottom_m=ext.z_bottom * INCH_TO_M,
                 height_m=(ext.z_top - ext.z_bottom) * INCH_TO_M,
                 finish=fin,

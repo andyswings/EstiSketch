@@ -358,6 +358,7 @@ mod tests {
                 level_id: "lvl_0".into(),
                 name: "Living".into(),
                 outer_m: vec![[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]],
+                floor_outer_m: vec![],
                 floor_holes_m: Vec::new(),
                 ceiling_holes_m: Vec::new(),
                 ceiling_facets_m: Vec::new(),

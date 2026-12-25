@@ -845,11 +845,55 @@ class EstimatorApp(Gtk.Application):
                         print(f"{btn_to_toggle} mode activated")
                 finally:
                     self._updating_tool_buttons = False
+            elif getattr(self.canvas, "tool_mode", None) != btn_to_toggle:
+                # Defensive guard: if the toolbar button appeared active while
+                # canvas.tool_mode drifted (e.g., set directly by a dialog),
+                # clicking it should re-activate that tool instead of clearing it.
+                self._updating_tool_buttons = True
+                try:
+                    for btn in toggle_btn_list:
+                        target_active = (btn == btn_to_toggle)
+                        if self.tool_buttons[btn].get_active() != target_active:
+                            self.tool_buttons[btn].set_active(target_active)
+                    self.canvas.set_tool_mode(btn_to_toggle)
+                    if btn_to_toggle == "panning":
+                        cursor = Gdk.Cursor.new_from_name("grab", None)
+                        self.canvas.set_cursor(cursor)
+                    else:
+                        self.canvas.set_cursor(None)
+                finally:
+                    self._updating_tool_buttons = False
             elif not any(
                 self.tool_buttons[btn].get_active() for btn in toggle_btn_list
             ):
                 self.canvas.set_tool_mode(None)
                 self.canvas.set_cursor(None)
+
+        def _sync_toolbar_to_tool_mode(*_args: object) -> None:
+            if self._updating_tool_buttons:
+                return
+            active_mode = getattr(self.canvas, "tool_mode", None)
+            self._updating_tool_buttons = True
+            prev_suppress = self._suppress_tool_popups
+            self._suppress_tool_popups = True
+            try:
+                for btn in TOGGLE_BTNS:
+                    widget = self.tool_buttons.get(btn)
+                    if widget is None:
+                        continue
+                    should_active = (btn == active_mode)
+                    if widget.get_active() != should_active:
+                        widget.set_active(should_active)
+                if active_mode == "panning":
+                    self.canvas.set_cursor(Gdk.Cursor.new_from_name("grab", None))
+                else:
+                    self.canvas.set_cursor(None)
+            finally:
+                self._suppress_tool_popups = prev_suppress
+                self._updating_tool_buttons = False
+
+        self._sync_toolbar_to_tool_mode = _sync_toolbar_to_tool_mode
+        self.canvas.connect("tool-state-changed", _sync_toolbar_to_tool_mode)
 
         def on_pointer_toggled(toggle_button):
             on_btn_toggled("pointer", toggle_button, TOGGLE_BTNS)
@@ -893,7 +937,10 @@ class EstimatorApp(Gtk.Application):
         def on_add_stair_toggled(toggle_button):
             on_btn_toggled("add_stair", toggle_button, TOGGLE_BTNS)
 
-        def open_fixture_browser():
+        def open_fixture_browser(
+            category_id: str | None = None,
+            symbol: str | None = None,
+        ) -> None:
             from EstiSketch.Dialogs.fixture_browser import FixtureBrowserDialog
             if not getattr(self, "_fixture_browser_win", None):
                 self._fixture_browser_win = FixtureBrowserDialog(self.window, self.canvas)
@@ -901,12 +948,20 @@ class EstimatorApp(Gtk.Application):
                     "close-request",
                     lambda _w: (setattr(self, "_fixture_browser_win", None), False)[1],
                 )
+            if category_id or symbol:
+                self._fixture_browser_win.select_category_and_symbol(
+                    category_id, symbol
+                )
             self._fixture_browser_win.present()
 
-        def open_kitchen_layout_dialog():
+        def open_kitchen_layout_dialog() -> None:
             from EstiSketch.Dialogs.fixture_browser import KitchenLayoutDialog
             if not getattr(self, "_kitchen_layout_win", None):
-                self._kitchen_layout_win = KitchenLayoutDialog(self.window, self.canvas)
+                self._kitchen_layout_win = KitchenLayoutDialog(
+                    self.window,
+                    self.canvas,
+                    on_open_single_browser=open_fixture_browser,
+                )
                 self._kitchen_layout_win.connect(
                     "close-request",
                     lambda _w: (setattr(self, "_kitchen_layout_win", None), False)[1],
@@ -1457,6 +1512,15 @@ class EstimatorApp(Gtk.Application):
         ctrl_pressed = bool(state & Gdk.ModifierType.CONTROL_MASK)
         shift_pressed = bool(state & Gdk.ModifierType.SHIFT_MASK)
         alt_pressed = bool(state & Gdk.ModifierType.ALT_MASK)
+
+        # Handle Escape regardless of Shift so holding Shift+Esc still cancels/finishes.
+        if keyname == "escape" and not ctrl_pressed:
+            if self.canvas.tool_mode in ("calibrate_blueprint", "move_blueprint", "straighten_blueprint"):
+                self.canvas.cancel_blueprint_tool()
+                return True
+            if self.canvas.tool_mode == "draw_walls" and self.canvas.drawing_wall:
+                self.canvas.finish_wall_chain()
+                return True
 
         if not ctrl_pressed and not shift_pressed:
             if keyname == "v":
@@ -2330,11 +2394,24 @@ class EstimatorApp(Gtk.Application):
         if callable(handler):
             handler(self.window, self.viewport_3d, default_stem=default_stem)
             return
+        existing = getattr(self, "_photo_render_dialog", None)
+        if existing is not None:
+            existing.present()
+            return
         dlg = PhotoRenderDialog(
             self.window,
             self.viewport_3d,
             default_stem=default_stem,
         )
+
+        def _clear_render(*_a: object) -> bool:
+            if getattr(self, "_photo_render_dialog", None) is dlg:
+                self._photo_render_dialog = None
+            return False
+
+        dlg.connect("close-request", _clear_render)
+        dlg.connect("destroy", lambda *_a: _clear_render())
+        self._photo_render_dialog = dlg
         dlg.present()
 
     def apply_external_plan(
@@ -2388,12 +2465,25 @@ class EstimatorApp(Gtk.Application):
         dlg.present()
 
     def on_layout_checks(self, action: object, parameter: object) -> None:
-        """Open the non-modal architectural layout checks window."""
-        layout_checks_dialog.show_layout_checks_dialog(
+        """Open or focus the non-modal architectural layout checks window."""
+        existing = getattr(self, "_layout_checks_window", None)
+        if existing is not None:
+            existing.present()
+            return
+        win = layout_checks_dialog.show_layout_checks_dialog(
             self.window,
             self.canvas,
             on_navigate=self._refresh_sidebar_layers,
         )
+
+        def _clear_lc(*_a: object) -> bool:
+            if getattr(self, "_layout_checks_window", None) is win:
+                self._layout_checks_window = None
+            return False
+
+        win.connect("close-request", _clear_lc)
+        win.connect("destroy", lambda *_a: _clear_lc())
+        self._layout_checks_window = win
 
     def on_wall_cleanup(self, action: object, parameter: object) -> None:
         """Open or focus the non-modal Wall Cleanup & Auto-Heal window."""
@@ -2417,13 +2507,15 @@ class EstimatorApp(Gtk.Application):
         *args: object,
         initial_page_id: str | None = None,
     ) -> None:
-        """
-        Open the application settings dialog.
-
-        Creates and presents the settings dialog, allowing the user to modify
-        application and canvas preferences. Changes are applied when the dialog
-        is accepted.
-        """
+        """Open or focus the single-instance application settings dialog."""
+        existing = getattr(self, "_settings_dialog", None)
+        if existing is not None:
+            if initial_page_id:
+                sel = getattr(existing, "select_page", None)
+                if callable(sel):
+                    sel(initial_page_id)
+            existing.present()
+            return
         extra_groups = (
             self.plugin_context.settings_groups
             if self.plugin_context is not None
@@ -2442,7 +2534,16 @@ class EstimatorApp(Gtk.Application):
             extra_defaults=extra_defaults,
             initial_page_id=initial_page_id,
         )
+
+        def _clear_settings(*_a: object) -> bool:
+            if getattr(self, "_settings_dialog", None) is dialog:
+                self._settings_dialog = None
+            return False
+
+        dialog.connect("close-request", _clear_settings)
+        dialog.connect("destroy", lambda *_a: _clear_settings())
         dialog.connect("response", self.on_settings_response)
+        self._settings_dialog = dialog
         dialog.present()
 
     def on_settings_response(self, dialog: Gtk.Dialog, response: Gtk.ResponseType) -> None:
@@ -2573,8 +2674,21 @@ class EstimatorApp(Gtk.Application):
         open_external_url(WEBSITE_URL, getattr(self, "window", None))
 
     def on_about_clicked(self, *_args: object) -> None:
-        """Open the modal About EstiSketch dialog displaying version info."""
+        """Open or focus the About EstiSketch dialog displaying version info."""
+        existing = getattr(self, "_about_dialog", None)
+        if existing is not None:
+            existing.present()
+            return
         dlg = about_dialog.create_about_dialog(self.window)
+
+        def _clear_about(*_a: object) -> bool:
+            if getattr(self, "_about_dialog", None) is dlg:
+                self._about_dialog = None
+            return False
+
+        dlg.connect("close-request", _clear_about)
+        dlg.connect("destroy", lambda *_a: _clear_about())
+        self._about_dialog = dlg
         dlg.present()
 
     def on_check_updates(self, *_args: object) -> None:
@@ -2787,10 +2901,14 @@ class EstimatorApp(Gtk.Application):
         *args,
         initial_page: str | None = None,
     ) -> None:
-        """Open the searchable, contextual EstiSketch Help Center window."""
+        """Open or focus the searchable, contextual EstiSketch Help Center window."""
         if self._help_window is not None:
-            self._help_window.close()
-            self._help_window = None
+            if initial_page:
+                sel = getattr(self._help_window, "select_page", None)
+                if callable(sel):
+                    sel(initial_page)
+            self._help_window.present()
+            return
         active_tool = getattr(self.canvas, "tool_mode", None)
         win = help_dialog.create_help_dialog(
             self.window,
@@ -2801,15 +2919,23 @@ class EstimatorApp(Gtk.Application):
             on_about=self.on_about_clicked,
             on_welcome_panel=self.show_welcome_panel,
         )
-        win.connect(
-            "close-request",
-            lambda _w: (setattr(self, "_help_window", None), False)[1],
-        )
+
+        def _clear_help(*_a: object) -> bool:
+            if self._help_window is win:
+                self._help_window = None
+            return False
+
+        win.connect("close-request", _clear_help)
+        win.connect("destroy", lambda *_a: _clear_help())
         self._help_window = win
         win.present()
 
     def on_report_bug(self, *_args: object) -> None:
-        """Open the In-App Bug Reporter dialog with automatic current-view capture."""
+        """Open or focus the In-App Bug Reporter dialog with current-view capture."""
+        existing = getattr(self, "_bug_report_dialog", None)
+        if existing is not None:
+            existing.present()
+            return
         win_w = self.window.get_width() or getattr(self.config, "WINDOW_WIDTH", 1024)
         win_h = self.window.get_height() or getattr(self.config, "WINDOW_HEIGHT", 900)
         dlg = bug_report_dialog.create_bug_report_dialog(
@@ -2821,6 +2947,15 @@ class EstimatorApp(Gtk.Application):
             current_filepath=str(self.current_filepath or ""),
             window_size=(int(win_w), int(win_h)),
         )
+
+        def _clear_bug(*_a: object) -> bool:
+            if getattr(self, "_bug_report_dialog", None) is dlg:
+                self._bug_report_dialog = None
+            return False
+
+        dlg.connect("close-request", _clear_bug)
+        dlg.connect("destroy", lambda *_a: _clear_bug())
+        self._bug_report_dialog = dlg
         dlg.present()
 
     def open_bug_report_for_crash(self, report: CrashReport) -> None:

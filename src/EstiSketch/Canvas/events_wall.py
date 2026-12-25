@@ -336,6 +336,7 @@ class CanvasWallMixin:
                 self.last_wall_angle = math.atan2(dy, dx)
 
                 self.current_wall.start = (snapped_x, snapped_y)
+                self.current_wall.end = (snapped_x, snapped_y)
                 if near_foot_info is not None:
                     target_ft = near_foot_info["nearest_foot"]
                     if near_foot_info.get("auto_applied"):
@@ -347,37 +348,11 @@ class CanvasWallMixin:
                 self.queue_draw()
 
         elif n_press == 2:
-            cur_wall = self.current_wall
-            if self.drawing_wall and self.walls and cur_wall is not None:
-                # Removed save_state here - only save when wall set is
-                # finalized
-                cur_wall.end = (snapped_x, snapped_y)
-                if cur_wall.start != cur_wall.end:
-                    duplicate = any(
-                        w.start == cur_wall.start and w.end == cur_wall.end
-                        for w in self.walls
-                    )
-                    if not duplicate:
-                        if cur_wall.identifier not in self.existing_ids:
-                            self.existing_ids.append(
-                                cur_wall.identifier
-                            )
-                        self.walls.append(cur_wall)
-                        if near_foot_info is not None and not near_foot_info.get("auto_applied"):
-                            if getattr(self.config, "WALL_NEAR_FOOT_BEHAVIOR", "auto") == "prompt":
-                                self._prompt_near_foot_wall_fix(cur_wall, near_foot_info["nearest_foot"])
-
-                else:
-                    self.wall_sets.append(self.walls.copy())
-                    self.walls = []
-                    self.current_wall = None
-                    self.drawing_wall = False
-                    self.snap_type = "none"
-                    self.alignment_candidate = None
-                    self.raw_current_end = None
-                    self.save_state()  # Save after cleanup to avoid state duplication
-                    self.emit('content-changed')
-                    self._emit_tool_state_changed()
+            if self.drawing_wall:
+                # The first click of the double-click already committed the final
+                # segment (if non-zero); finalize cleanly without appending the
+                # transient ``current_wall`` preview.
+                self.finish_wall_chain()
             else:
                 # Double-click when NOT drawing walls: create walls from room
                 test_point = (snapped_x, snapped_y)
@@ -451,8 +426,13 @@ class CanvasWallMixin:
         )
         tol = getattr(self.config, "JOINT_SNAP_TOLERANCE", 0.25)
 
-        all_walls = [w for ws in self.wall_sets for w in ws] + list(self.walls)
-        for w in all_walls:
+        # Only move walls in the same wall set so separated walls stay detached.
+        owner_set = (
+            self._wall_set_containing(wall)
+            if hasattr(self, "_wall_set_containing")
+            else [wall]
+        )
+        for w in owner_set:
             if w is wall:
                 continue
             if self._points_close(w.start, (old_ex, old_ey), tol):
@@ -527,28 +507,36 @@ class CanvasWallMixin:
             emit_fn("tool-state-changed")
 
     def finish_wall_chain(self) -> bool:
-        """Finalize the active wall-drawing chain and reset transient drawing state.
+        """Finalize committed wall segments and discard the unfinalized preview segment.
 
         Returns:
             True if an active wall-drawing session was finalized, False otherwise.
         """
         if self.tool_mode != "draw_walls" or not getattr(self, "drawing_wall", False):
             return False
-        if self.walls:
-            self.wall_sets.append(self.walls.copy())
+        valid_walls = [
+            w for w in self.walls
+            if math.hypot(w.end[0] - w.start[0], w.end[1] - w.start[1]) > 1e-4
+        ]
+        had_walls = bool(valid_walls)
+        if had_walls:
+            self.wall_sets.append(valid_walls)
         self.walls = []
         self.current_wall = None
         self.drawing_wall = False
         self.wall_curve_mode = False
         self.wall_curve_point = None
+        self.auto_dimension_mode = False
         self.snap_type = "none"
         self.alignment_candidate = None
         self.raw_current_end = None
         self.update_hint(TOOL_HINTS["draw_walls"])
-        self.save_state()
+        if had_walls:
+            self.save_state()
         emit_fn = getattr(self, "emit", None)
         if callable(emit_fn):
-            emit_fn("content-changed")
+            if had_walls:
+                emit_fn("content-changed")
             emit_fn("tool-state-changed")
         self.queue_draw()
         return True

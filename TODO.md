@@ -81,9 +81,19 @@
 
 ## 🐛 Known Bugs / FIXMEs
 
-*(No open bugs — see **Done** below.)*
+_None currently tracked._
 
 ## Done ✅ (latest first)
+
+- [x] **Resolved all 8 Known Bugs across EstiSketch & EstiSketch Pro (2026-12-25)**:
+  - **Sticky cabinet tool mode**: `CanvasToolMixin.set_tool_mode` now clears fixture/layout/cabinet-run interaction state and clears selections on creation tools; `KitchenLayoutDialog._switch_to_single_browser` routes through the tracked singleton `FixtureBrowserDialog` callback; `main.py` connects `canvas` `tool-state-changed` to `_sync_toolbar_to_tool_mode` and guards `on_btn_toggled` against drifted button state.
+  - **Remember last used dialog tabs**: Added headless `dialog_tab_state.py` and GTK4 `Dialogs/_tab_memory.py` (persisting `dialog_tabs.json` in the user config dir) across `EstiSketch` (`settings_ui`, `help_dialog`, `addon_manager_dialog`, `fixture_browser`) and `estisketch-pro` (`takeoff_dialog`, `estimate_cost`, `bid_generator_dialog`, `manage_materials`, `schedules_dialog`, `assemblies_templates_dialog`, `pdf_export_dialog`, `floor_plan_generator_dialog`) while honoring explicit deep-link tabs.
+  - **Single-instance sub-windows**: Added `_open_dialogs` / `_present_or_open` singleton tracking and clean `unregister()` teardown in `estisketch-pro/plugin.py` (plus standalone singleton in `estimate_cost.py`), and single-instance guards in `EstiSketch/main.py` for `on_layout_checks`, `on_settings_clicked`, `on_about_clicked`, `on_help_clicked`, `on_report_bug`, and `show_photo_render_dialog`.
+  - **Wall separation stays separated**: Added `_wall_set_containing` helper, locked-layer filtering, and `save_state()` in `events_edit.py`, and restricted connected-endpoint dragging/resizing strictly to the same `wall_set` in `events_selection.py`, `canvas_events.py`, `multi_move.py`, and `events_wall.py`.
+  - **Zoom-scaled wall click target**: Added `_hit_test_wall_widget` in `events_selection.py` so straight and curved wall pick targets scale with `wall.width * zoom` while keeping `fixed_threshold` as the minimum target when zoomed out.
+  - **Discard unfinalized wall segment on Esc**: Updated `events_wall.py` (`finish_wall_chain` filters degenerate segments and skips undo/dirty emit when no committed segments exist, `n_press == 2` finalizes without appending `current_wall`, resets `current_wall.end` after click), `canvas_tool.py` (cleans up `self.walls` and curve state on mode switch), and `main.py` (handles `Esc` regardless of `Shift`).
+  - **3D centered walls & bottom-view floor-wall gap**: Centered 3D wall geometry, miters, baseboards, gable infills, openings, footers, rim bands, and porch extensions on `[-T/2, +T/2]` (eliminating the `+T/2` gap behind wall-snapped cabinets/fixtures) and added `RoomIR.floor_outer_m` via `_compute_room_floor_outer_in` so auto-created room floor slabs close cleanly under enclosing walls while preserving net interior `outer_m` area.
+  - Added regression suites in `EstiSketch/tests/test_known_bugs_fixes.py` and `estisketch-pro/tests/test_dialog_single_instance_and_tabs.py`.
 
 - [x] **Completed Stage 4 — `estisketch_3d_rt` Packaging QA & v1.2 Documentation Refresh (2026-12-24)**:
   - Hardened `packaging/qa_packaging.py` (`check_packaging_manifests`, `FORBIDDEN_BUNDLED_LIB_PREFIXES` adding `libOpenImageDenoise`, `_native_3d_rt_smoke_code`, `check_native_3d_rt_runtime`, `run_preflight` `native_3d_rt_smoke`, and isolated smoke checks inside `.deb`/Flatpak/Windows/macOS verifiers) to enforce that `estisketch_3d_rt` builds and runs cleanly with zero external C++ denoiser libraries; updated argparse description and added tests in `tests/test_packaging_qa.py`.

@@ -12,6 +12,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from .. import config as app_config  # noqa: E402
+from ._tab_memory import bind_stack_tab_memory  # noqa: E402
 from ..measurement_utils import (  # noqa: E402
     UNITS_FEET_INCHES,
     UNIT_SYSTEMS,
@@ -630,7 +631,18 @@ def create_settings_dialog(
 
     dialog.refresh_from_config = _refresh_from_config  # type: ignore[attr-defined]
 
-    if initial_page_id and initial_page_id in page_containers:
-        stack.set_visible_child_name(initial_page_id)
+    def _select_page(page_id: str) -> bool:
+        if page_id and page_id in page_containers:
+            stack.set_visible_child_name(page_id)
+            return True
+        return False
+
+    dialog.select_page = _select_page  # type: ignore[attr-defined]
+    bind_stack_tab_memory(
+        stack,
+        "estisketch.settings",
+        explicit_page=initial_page_id if initial_page_id in page_containers else None,
+        valid_pages=set(page_containers.keys()),
+    )
 
     return dialog

@@ -249,21 +249,28 @@ struct MiterProfile {
 }
 
 fn segment_miter_profile(seg: &WallSegmentIR, len: f32) -> MiterProfile {
-    let t = seg.thickness_m as f32;
-    let max_shear = 4.0 * t;
-    // Matches `solve_hb5_miter_angles` convention: right_a / left_b > 0 extends the outer face.
-    let shear_l = ((seg.left_angle_rad as f32).tan() * t).clamp(-max_shear, max_shear);
-    let shear_r = ((seg.right_angle_rad as f32).tan() * t).clamp(-max_shear, max_shear);
+    let half_t = seg.thickness_m as f32 * 0.5;
+    let max_shear = 4.0 * half_t;
+    // Center the wall symmetrically across [-T/2, +T/2] around its 2D centerline:
+    // left face (-n * T/2) and right face (+n * T/2) receive opposite half-shears.
+    let half_shear_l = ((seg.left_angle_rad as f32).tan() * half_t).clamp(-max_shear, max_shear);
+    let half_shear_r = ((seg.right_angle_rad as f32).tan() * half_t).clamp(-max_shear, max_shear);
 
-    let mut u_r0 = shear_l;
-    let mut u_r1 = len + shear_r;
+    let mut u_l0 = -half_shear_l;
+    let mut u_l1 = len - half_shear_r;
+    if u_l1 - u_l0 <= 1e-4 {
+        u_l0 = 0.0;
+        u_l1 = len;
+    }
+    let mut u_r0 = half_shear_l;
+    let mut u_r1 = len + half_shear_r;
     if u_r1 - u_r0 <= 1e-4 {
         u_r0 = 0.0;
         u_r1 = len;
     }
     MiterProfile {
-        s_l0: 0.0,
-        s_l1: len,
+        s_l0: u_l0,
+        s_l1: u_l1,
         s_r0: u_r0,
         s_r1: u_r1,
     }
@@ -297,14 +304,15 @@ fn wall_segment_geom_key<'a>(
     let d = delta / len;
     let n = Vec2::new(-d.y, d.x);
     let thick = seg.thickness_m.max(0.02) as f32;
+    let half_t = thick * 0.5;
     let h0 = (seg.height_start_m as f32).max(0.05);
     let h1 = (seg.height_end_m as f32).max(0.05);
     let miter = segment_miter_profile(seg, len);
 
-    let l0 = p0 + d * miter.s_l0;
-    let l1 = p0 + d * miter.s_l1;
-    let r0 = p0 + d * miter.s_r0 + n * thick;
-    let r1 = p0 + d * miter.s_r1 + n * thick;
+    let l0 = p0 + d * miter.s_l0 - n * half_t;
+    let l1 = p0 + d * miter.s_l1 - n * half_t;
+    let r0 = p0 + d * miter.s_r0 + n * half_t;
+    let r1 = p0 + d * miter.s_r1 + n * half_t;
 
     let mut corners_mm = [
         (quantize_mm(l0.x), quantize_mm(l0.y), quantize_mm(h0)),
@@ -351,13 +359,22 @@ fn emit_wall_meshes(
         let d = delta / len;
         let n = Vec2::new(-d.y, d.x);
         let thick = seg.thickness_m.max(0.02) as f32;
+        let half_t = thick * 0.5;
         let h0 = seg.height_start_m as f32;
         let h1 = seg.height_end_m as f32;
         let miter = segment_miter_profile(seg, len);
 
         let pt_left = |u: f32, z: f32| -> Vec3 {
-            let ul = u.clamp(miter.s_l0, miter.s_l1);
-            let xy = p0 + d * ul;
+            let l_min = miter.s_l0.min(miter.s_l1);
+            let l_max = miter.s_l0.max(miter.s_l1);
+            let ul = if u <= 1e-4 {
+                miter.s_l0
+            } else if u >= len - 1e-4 {
+                miter.s_l1
+            } else {
+                u.clamp(l_min, l_max)
+            };
+            let xy = p0 + d * ul - n * half_t;
             Vec3::new(xy.x, xy.y, z_base + z)
         };
         let pt_right = |u: f32, z: f32| -> Vec3 {
@@ -370,7 +387,7 @@ fn emit_wall_meshes(
             } else {
                 u.clamp(r_min, r_max)
             };
-            let xy = p0 + d * ur + n * thick;
+            let xy = p0 + d * ur + n * half_t;
             Vec3::new(xy.x, xy.y, z_base + z)
         };
         let wall_h_at = |u: f32| -> f32 {
@@ -678,13 +695,18 @@ fn emit_baseboards_for_segment(
     let shift_l = ((seg.left_angle_rad as f32).tan() * bb_t).clamp(-max_m, max_m);
     let shift_r = ((seg.right_angle_rad as f32).tan() * bb_t).clamp(-max_m, max_m);
 
+    let half_t = thick * 0.5;
     for (s0, s1) in spans {
         if seg.left_baseboard {
-            let m0 = if s0 <= 1e-3 { s0 - shift_l } else { s0 };
-            let m1 = if s1 >= len - 1e-3 { s1 - shift_r } else { s1 };
+            let m0 = if s0 <= 1e-3 { miter.s_l0 - shift_l } else { s0 };
+            let m1 = if s1 >= len - 1e-3 {
+                miter.s_l1 - shift_r
+            } else {
+                s1
+            };
             let span_len = (m1 - m0).max(0.02);
             let uc = 0.5 * (m0 + m1);
-            let center = p0 + d * uc - n * (bb_t * 0.5);
+            let center = p0 + d * uc - n * (half_t + bb_t * 0.5);
             trim_mb.push_oriented_box(
                 Vec3::new(center.x, center.y, z_base + (bb_h - bevel_h) * 0.5),
                 rot_z,
@@ -707,7 +729,7 @@ fn emit_baseboards_for_segment(
             };
             let span_len = (m1 - m0).max(0.02);
             let uc = 0.5 * (m0 + m1);
-            let center = p0 + d * uc + n * (thick + bb_t * 0.5);
+            let center = p0 + d * uc + n * (half_t + bb_t * 0.5);
             trim_mb.push_oriented_box(
                 Vec3::new(center.x, center.y, z_base + (bb_h - bevel_h) * 0.5),
                 rot_z,
@@ -733,6 +755,11 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
     let z_top = room.z_top_m as f32;
     let thick = (room.thickness_m as f32).max(0.02);
     let raw_bot = z_top - thick;
+    let floor_poly: &[[f64; 2]] = if room.floor_outer_m.len() >= 3 {
+        &room.floor_outer_m
+    } else {
+        &room.outer_m
+    };
     let is_upper_floor = raw_bot > 0.05;
     if is_upper_floor {
         // Tuck upper-floor undersides 2mm above ceiling plane to prevent Z-fighting
@@ -740,13 +767,13 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
         let z_bot = (raw_bot + 0.002).min(z_top - 0.005);
         floor_mb.push_extruded_polygon_with_bottom(
             Some(&mut soffit_mb),
-            &room.outer_m,
+            floor_poly,
             &room.floor_holes_m,
             z_bot,
             z_top,
         );
     } else {
-        floor_mb.push_extruded_polygon(&room.outer_m, &room.floor_holes_m, raw_bot, z_top);
+        floor_mb.push_extruded_polygon(floor_poly, &room.floor_holes_m, raw_bot, z_top);
     }
     if let Some(p) = floor_mb.into_part(
         &room.id,
@@ -1146,13 +1173,14 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
         let u = dir / len;
         let n = Vec2::new(-u.y, u.x);
         let t = (g.thickness_m as f32).max(0.02);
+        let half_t = t * 0.5;
         let zb0 = g.z_base_m as f32;
         let zb1 = g.z_end_m.unwrap_or(g.z_base_m) as f32;
         let zp = g.z_peak_m as f32;
 
-        let l0 = Vec3::new(a.x, a.y, zb0);
-        let mut l1 = Vec3::new(b.x, b.y, zb1);
-        let mut lp = Vec3::new(pk.x, pk.y, zp);
+        let l0 = Vec3::new(a.x - n.x * half_t, a.y - n.y * half_t, zb0);
+        let mut l1 = Vec3::new(b.x - n.x * half_t, b.y - n.y * half_t, zb1);
+        let mut lp = Vec3::new(pk.x - n.x * half_t, pk.y - n.y * half_t, zp);
         let cross = (l1 - l0).cross(lp - l0);
         if cross.length_squared() <= 1e-8 {
             continue;
@@ -1192,9 +1220,9 @@ fn emit_roof_meshes(roof: &RoofIR, ext_finish: &str, parts: &mut Vec<MeshPart>) 
             g.right_color
         };
 
-        let r0 = Vec3::new(a.x + n.x * t, a.y + n.y * t, zb0);
-        let mut r1 = Vec3::new(b.x + n.x * t, b.y + n.y * t, zb1);
-        let mut rp = Vec3::new(pk.x + n.x * t, pk.y + n.y * t, zp);
+        let r0 = Vec3::new(a.x + n.x * half_t, a.y + n.y * half_t, zb0);
+        let mut r1 = Vec3::new(b.x + n.x * half_t, b.y + n.y * half_t, zb1);
+        let mut rp = Vec3::new(pk.x + n.x * half_t, pk.y + n.y * half_t, zp);
 
         let pk_u = (pk - a).dot(u);
         // Align V with world Z (meters) so horizontal siding courses match across
@@ -2323,6 +2351,7 @@ mod tests {
                 level_id: "lvl_1".into(),
                 name: "Living".into(),
                 outer_m: vec![[-3.0, -2.0], [3.0, -2.0], [3.0, 2.0], [-3.0, 2.0]],
+                floor_outer_m: vec![],
                 floor_holes_m: vec![vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]],
                 ceiling_holes_m: vec![],
                 ceiling_facets_m: vec![],
@@ -2427,7 +2456,6 @@ mod tests {
                 material_overrides: std::collections::HashMap::new(),
                 custom_glb_path: None,
                 shower_specs: None,
-            shower_specs: None,
             }],
             columns: vec![],
             beams: vec![],
@@ -2539,22 +2567,30 @@ mod tests {
         state.load_scene(scene).unwrap();
         let built = build_scene_mesh(&state);
 
-        let has_outer_corner = |wall_id: &str| {
+        let has_corner = |wall_id: &str, sub_part: &str, tx: f32, ty: f32| {
             built.parts.iter().any(|p| {
                 p.entity_id == wall_id
-                    && p.sub_part == "RightFace"
+                    && p.sub_part == sub_part
                     && p.vertices
                         .iter()
-                        .any(|v| (v.pos[0] - 0.15).abs() < 1e-4 && (v.pos[1] - 0.15).abs() < 1e-4)
+                        .any(|v| (v.pos[0] - tx).abs() < 1e-4 && (v.pos[1] - ty).abs() < 1e-4)
             })
         };
         assert!(
-            has_outer_corner("w_a"),
-            "Wall A outer face missed miter point (0.15, 0.15)"
+            has_corner("w_a", "RightFace", 0.075, 0.075),
+            "Wall A outer face missed centered miter point (0.075, 0.075)"
         );
         assert!(
-            has_outer_corner("w_b"),
-            "Wall B outer face missed miter point (0.15, 0.15)"
+            has_corner("w_b", "RightFace", 0.075, 0.075),
+            "Wall B outer face missed centered miter point (0.075, 0.075)"
+        );
+        assert!(
+            has_corner("w_a", "LeftFace", -0.075, -0.075),
+            "Wall A inner face missed centered miter point (-0.075, -0.075)"
+        );
+        assert!(
+            has_corner("w_b", "LeftFace", -0.075, -0.075),
+            "Wall B inner face missed centered miter point (-0.075, -0.075)"
         );
     }
 
@@ -2596,7 +2632,6 @@ mod tests {
                 material_overrides: std::collections::HashMap::new(),
                 custom_glb_path: None,
                 shower_specs: None,
-            shower_specs: None,
             })
             .collect();
         let mut state = SceneState::new();
@@ -2767,7 +2802,6 @@ mod tests {
                 material_overrides: std::collections::HashMap::new(),
                 custom_glb_path: None,
                 shower_specs: None,
-            shower_specs: None,
             }];
             let mut state = SceneState::new();
             state.load_scene(scene).unwrap();
@@ -2928,7 +2962,6 @@ mod tests {
                 material_overrides: std::collections::HashMap::new(),
                 custom_glb_path: None,
                 shower_specs: None,
-            shower_specs: None,
             })
             .collect();
 
@@ -3164,7 +3197,6 @@ mod tests {
                 material_overrides: std::collections::HashMap::new(),
                 custom_glb_path: None,
                 shower_specs: None,
-            shower_specs: None,
             })
             .collect();
 
@@ -3305,7 +3337,6 @@ mod tests {
                 material_overrides: std::collections::HashMap::new(),
                 custom_glb_path: None,
                 shower_specs: None,
-            shower_specs: None,
             })
             .collect();
 
@@ -3675,6 +3706,7 @@ mod tests {
                 level_id: "lvl_1".into(),
                 name: "Great Room".into(),
                 outer_m: vec![[-3.0, -4.0], [3.0, -4.0], [3.0, 4.0], [-3.0, 4.0]],
+                floor_outer_m: vec![],
                 floor_holes_m: vec![],
                 ceiling_holes_m: vec![],
                 ceiling_facets_m: vec![
@@ -4293,6 +4325,7 @@ mod tests {
                 level_id: "lvl_1".into(),
                 name: "Dropped".into(),
                 outer_m: vec![[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]],
+                floor_outer_m: vec![],
                 floor_holes_m: vec![],
                 ceiling_holes_m: vec![],
                 ceiling_facets_m: vec![],
@@ -4313,6 +4346,7 @@ mod tests {
                 level_id: "lvl_1".into(),
                 name: "Tray".into(),
                 outer_m: vec![[3.0, -2.0], [7.0, -2.0], [7.0, 2.0], [3.0, 2.0]],
+                floor_outer_m: vec![],
                 floor_holes_m: vec![],
                 ceiling_holes_m: vec![],
                 ceiling_facets_m: vec![],
@@ -4333,6 +4367,7 @@ mod tests {
                 level_id: "lvl_1".into(),
                 name: "Vault".into(),
                 outer_m: vec![[-7.0, -2.0], [-3.0, -2.0], [-3.0, 2.0], [-7.0, 2.0]],
+                floor_outer_m: vec![],
                 floor_holes_m: vec![],
                 ceiling_holes_m: vec![],
                 ceiling_facets_m: vec![
@@ -4755,6 +4790,7 @@ mod tests {
             level_id: "lvl_2".into(),
             name: "Upper".into(),
             outer_m: vec![[-2.0, -2.0], [2.0, -2.0], [2.0, 2.0], [-2.0, 2.0]],
+            floor_outer_m: vec![],
             floor_holes_m: vec![],
             ceiling_holes_m: vec![],
             ceiling_facets_m: vec![],
@@ -4827,6 +4863,7 @@ mod tests {
             level_id: "lvl_1".into(),
             name: "Kitchen".into(),
             outer_m: vec![[0.0, 0.0], [4.0, 0.0], [4.0, 4.0], [0.0, 4.0]],
+            floor_outer_m: vec![],
             floor_holes_m: vec![],
             ceiling_holes_m: vec![],
             ceiling_facets_m: vec![
@@ -4938,9 +4975,8 @@ mod tests {
 
         let mut rect_reversed = rect_wall.clone();
         rect_reversed.id = "wall_rect_b".into();
-        let thick = rect_reversed.segments[0].thickness_m;
-        rect_reversed.segments[0].start_m = [3.0, 2.0 + thick];
-        rect_reversed.segments[0].end_m = [-3.0, 2.0 + thick];
+        rect_reversed.segments[0].start_m = [3.0, 2.0];
+        rect_reversed.segments[0].end_m = [-3.0, 2.0];
 
         scene.walls = vec![dup_no_cuts, base_wall.clone(), rect_wall, rect_reversed];
         scene.openings.retain(|op| op.host_wall_id == base_wall.id);
@@ -5108,5 +5144,167 @@ mod tests {
             porch_ext.z_min_m,
             rim_z_bottom
         );
+    }
+
+    #[test]
+    fn centered_wall_and_opening_span_half_thickness() {
+        let mut scene = rich_scene();
+        scene.walls = vec![WallIR {
+            id: "w_center".into(),
+            level_id: "lvl_1".into(),
+            layer_id: "layer_0".into(),
+            visible: true,
+            locked: false,
+            segments: vec![WallSegmentIR {
+                seg_index: 0,
+                start_m: [-2.0, 0.0],
+                end_m: [2.0, 0.0],
+                thickness_m: 0.15,
+                height_start_m: 2.4,
+                height_end_m: 2.4,
+                left_angle_rad: 0.0,
+                right_angle_rad: 0.0,
+                exterior: true,
+                left_finish: "Drywall".into(),
+                right_finish: "Siding".into(),
+                left_color: None,
+                right_color: None,
+                left_baseboard: false,
+                right_baseboard: false,
+                opening_cuts: vec![],
+            }],
+            custom_3d_override: None,
+        }];
+        scene.openings = vec![OpeningIR {
+            id: "op_center".into(),
+            kind: "door".into(),
+            host_wall_id: "w_center".into(),
+            host_seg_index: 0,
+            x_local_m: 1.5,
+            z_local_m: 0.0,
+            width_m: 0.9,
+            depth_m: 0.15,
+            height_m: 2.0,
+            style: "single".into(),
+            swing: "left".into(),
+            orientation: "inswing".into(),
+        }];
+        scene.rooms.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).expect("valid scene");
+        let built = build_scene_mesh(&state);
+
+        let left = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "w_center" && p.sub_part == "LeftFace")
+            .expect("left face");
+        let right = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "w_center" && p.sub_part == "RightFace")
+            .expect("right face");
+        assert!(left
+            .vertices
+            .iter()
+            .all(|v| (v.pos[1] + 0.075).abs() < 1e-4));
+        assert!(right
+            .vertices
+            .iter()
+            .all(|v| (v.pos[1] - 0.075).abs() < 1e-4));
+
+        let op_parts: Vec<&MeshPart> = built
+            .parts
+            .iter()
+            .filter(|p| p.entity_id == "op_center")
+            .collect();
+        assert!(!op_parts.is_empty());
+        let min_y = op_parts
+            .iter()
+            .flat_map(|p| p.vertices.iter())
+            .map(|v| v.pos[1])
+            .fold(f32::INFINITY, f32::min);
+        let max_y = op_parts
+            .iter()
+            .flat_map(|p| p.vertices.iter())
+            .map(|v| v.pos[1])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let center_y = 0.5 * (min_y + max_y);
+        assert!(
+            center_y.abs() < 0.02,
+            "expected opening centered near y=0, got [{min_y}, {max_y}]"
+        );
+    }
+
+    #[test]
+    fn room_floor_outer_m_overrides_slab_only_not_ceiling() {
+        let mut scene = rich_scene();
+        scene.walls.clear();
+        scene.openings.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.rooms = vec![RoomIR {
+            id: "r_exp".into(),
+            level_id: "lvl_1".into(),
+            name: "Bath".into(),
+            outer_m: vec![[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]],
+            floor_outer_m: vec![[-0.1, -0.1], [2.1, -0.1], [2.1, 2.1], [-0.1, 2.1]],
+            floor_holes_m: vec![],
+            ceiling_holes_m: vec![],
+            ceiling_facets_m: vec![],
+            z_top_m: 0.0,
+            thickness_m: 0.25,
+            ceiling_z_m: 2.4,
+            floor_pattern: "tile".into(),
+            pattern_rotation_deg: 0.0,
+            pattern_scale: 1.0,
+            guardrail_paths_m: vec![],
+            guardrail_height_m: 0.9144,
+            ceiling_slab_top_m: 0.0,
+            ceiling_tray_inner_m: vec![],
+            ceiling_gable_walls_m: vec![],
+        }];
+
+        let mut state = SceneState::new();
+        state.load_scene(scene).expect("valid scene");
+        let built = build_scene_mesh(&state);
+
+        let floor = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "r_exp" && p.sub_part == "Floor")
+            .expect("floor part");
+        let ceil = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "r_exp" && p.sub_part == "Ceiling")
+            .expect("ceiling part");
+
+        let f_min_x = floor
+            .vertices
+            .iter()
+            .map(|v| v.pos[0])
+            .fold(f32::INFINITY, f32::min);
+        let f_max_x = floor
+            .vertices
+            .iter()
+            .map(|v| v.pos[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let c_min_x = ceil
+            .vertices
+            .iter()
+            .map(|v| v.pos[0])
+            .fold(f32::INFINITY, f32::min);
+        let c_max_x = ceil
+            .vertices
+            .iter()
+            .map(|v| v.pos[0])
+            .fold(f32::NEG_INFINITY, f32::max);
+
+        assert!((f_min_x + 0.1).abs() < 1e-4 && (f_max_x - 2.1).abs() < 1e-4);
+        assert!(c_min_x.abs() < 1e-4 && (c_max_x - 2.0).abs() < 1e-4);
     }
 }

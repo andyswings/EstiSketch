@@ -7,10 +7,23 @@ class CanvasToolMixin:
     circle_radius_preview: Optional[float]
 
     def set_tool_mode(self, mode):
+        # Finalize any committed wall chain segments and discard unfinalized
+        # ``current_wall`` preview when leaving the wall drawing tool.
+        if getattr(self, "tool_mode", None) == "draw_walls" and (
+            getattr(self, "drawing_wall", False) or getattr(self, "walls", None)
+        ):
+            if getattr(self, "walls", None) and hasattr(self, "finish_wall_chain"):
+                self.finish_wall_chain()
+            self.walls = []
+            self.wall_curve_mode = False
+            self.wall_curve_point = None
+
         self.tool_mode = mode
         self.opening_ghost = None  # clear door/window ghost on tool change
         self.current_wall = None
         self.drawing_wall = False
+        self.wall_curve_mode = False
+        self.wall_curve_point = None
         self.wall_hover_measurements = None
         self.snap_type = "none"
         self.alignment_candidate = None
@@ -44,6 +57,8 @@ class CanvasToolMixin:
         self.temp_object = None
         self.temp_start_point = None
         self.action_state = "idle"
+        if hasattr(self, "_reset_fixture_interaction_state"):
+            self._reset_fixture_interaction_state()
         if hasattr(self, "_reset_column_interaction_state"):
             self._reset_column_interaction_state()
         if hasattr(self, "_reset_beam_interaction_state"):
@@ -66,9 +81,11 @@ class CanvasToolMixin:
         # Clear selection when activating creation tools
         creation_tools = (
             "add_dimension_chain", "add_dimension", "add_leader",
-            "draw_walls", "draw_rooms", "add_polyline", "add_doors",
-            "add_windows", "add_circle", "add_arc", "add_stair", "add_roof_line",
-            "add_column", "add_column_array", "add_beam", "add_railing",
+            "draw_walls", "draw_rooms", "add_floor_opening", "add_polyline",
+            "add_doors", "add_windows", "add_circle", "add_arc", "add_stair",
+            "add_roof_line", "add_fixture", "add_kitchen_layout",
+            "draw_cabinet_run", "add_column", "add_column_array",
+            "add_beam", "add_railing",
         )
         if mode in creation_tools and getattr(self, "selected_items", None):
             self.selected_items = []

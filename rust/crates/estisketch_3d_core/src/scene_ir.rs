@@ -116,6 +116,10 @@ pub struct RoomIR {
     pub level_id: String,
     pub name: String,
     pub outer_m: Vec<Point2D>,
+    /// Optional expanded floor-slab footprint (meters) closing under adjacent walls
+    /// while keeping `outer_m` as the net interior room polygon for ceilings and area.
+    #[serde(default)]
+    pub floor_outer_m: Vec<Point2D>,
     #[serde(default)]
     pub floor_holes_m: Vec<Vec<Point2D>>,
     #[serde(default)]
