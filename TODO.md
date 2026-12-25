@@ -1,6 +1,6 @@
 # TODO / Backlog
 
-> See [docs/unified\_master\_plan.md](docs/unified_master_plan.md) for the canonical product roadmap, Free/Pro/AI tier boundaries, codebase audit, and release stages (Stages 1–6). Commercial Pro backlog items live in the sibling `estisketch-pro` repository (`estisketch-pro/TODO.md`).
+> See [docs/unified\_master\_plan.md](docs/unified_master_plan.md) for the canonical product roadmap, Free/Pro/AI tier boundaries, codebase audit, and release stages (Stages 1–8), and [docs/realtime\_code\_structural\_plan.md](docs/realtime_code_structural_plan.md) for the real-time structural sizing and IRC/IBC/NEC/IEC 60364 code guidance specification. Commercial Pro backlog items live in the sibling `estisketch-pro` repository (`estisketch-pro/TODO.md`).
 
 ## 🚀 Stage 1 — v1.0 Free Public Launch (Testing Underway)
 
@@ -64,19 +64,53 @@
 
 - [ ] Add support for brick and block walls. Should be able to do takeoffs for these *(UI flow: Wall construction/material type in `WallPropertiesWidget` and `Wall Assemblies`; Pro masonry takeoff specs live in unified `Project Build Specs & Materials`.)*
 - [ ] Benchmark critical paths and selectively migrate hot 2D geometry, snapping, and file I/O paths to Rust.
-- [ ] Expanded IRC/IBC code compliance checking (11 architectural layout checks already complete in `geometry/design_checks.py`). *(UI flow: Keep under `Tools → Check Architectural Layout...` + `Ctrl+K`; clicking an issue selects the canvas object to expose its `PropertiesDock` and Contextual Action Bar fixes.)*
+- [ ] **Real-Time Structural Sizing & Building/Electrical Code Guidance — `v2.0` (IRC, NEC, IEC 60364)** *(see [docs/realtime\_code\_structural\_plan.md](docs/realtime_code_structural_plan.md); 11 free architectural layout checks already exist in `geometry/design_checks.py`. Label all UI/exports **"Preliminary Design Guidance & Pre-Check"** with AHJ / PE-SE verification disclaimers; zero verbatim copyrighted code text; MIT/Apache-2.0/BSD dependencies only.)*
+  - **Phase C0 — `v2.0` Host Foundation (`EstiSketch` Core, MIT Free)**
+    - [ ] Upgrade headless `LayoutIssue` in `src/EstiSketch/geometry/design_checks.py` with `rule_id`, `standard`, `section_ref`, `quick_fix_hint`, `overlay_geometry`, and `category` filtering while keeping all 11 existing checks compatible.
+    - [ ] Formalize canonical `Room.room_type` metadata & trait catalog (`habitable`, `sleeping`, `wet_location`, `conditioned`, `garage`, `exterior`, `default_live_load_psf`, `ibc_occupancy`) while keeping `Room.name` / `custom_name` freeform; add backwards-compatible XML persistence in `src/EstiSketch/project_io.py`. *(UI flow: Room Type selector inside `RoomPropertiesWidget` in `PropertiesDock`, leaving Name freeform.)*
+    - [ ] Extend `src/EstiSketch/plugins/api.py` (backwards-compatible) with Live Design & Code Checker hooks: rule providers, jurisdiction profile providers, 2D/3D diagnostic overlay providers (strictly honoring `printing=True` exclusion unless Pre-Check Printout is toggled), and quick-fix action hooks.
+    - [ ] Upgrade `src/EstiSketch/Dialogs/layout_checks_dialog.py` into a non-blocking, debounced **Code & Design Inspector** dock/panel running the 11 free geometric checks live, paired with a compact status-bar issue count pill. *(UI flow: Clickable status-bar issue pill, `Tools → Check Architectural Layout...`, and `Ctrl+K`; clicking an issue selects the object to surface `PropertiesDock` and Contextual Action Bar quick fixes—no permanent main-toolbar icon.)*
+    - [ ] Add headless `pytest` coverage (`tests/test_design_checks.py`, `tests/test_plugin_host.py`, `tests/test_project_io.py`) for upgraded `LayoutIssue`, legacy XML round-trip, plugin hook fault isolation, and `printing=True` overlay suppression.
+  - **Phase C1 — `v2.0` Core Engine (Rust `estisketch_code_engine` + External Jurisdiction Profiles)**
+    - [ ] Create pure-Rust `rust/crates/estisketch_code_engine` exposed via `rust/crates/estisketch_3d_py` (PyO3 `abi3-py310`, target `< 5 ms` per edit, zero `scipy`/GTK dependency) for deterministic geometry traversal and adjacent-room boundary checks.
+    - [ ] Implement a 1D continuous-beam Direct Stiffness Method (DSM) solver (bending, shear, bearing, $L/360$ & $L/240$ deflection) using custom Rust DSM or an MIT/Apache-2.0 crate (e.g., `ricemath-beams`; **no** AGPL/GPL solvers).
+    - [ ] Build external versioned TOML/JSON Jurisdiction Profile loader & user override manager (`irc_2021.toml`, `irc_2024.toml`, `nec_2020.toml`, `nec_2023.toml`, `nec_2026.toml`, `iec_60364_base.toml`, storing user clones in `get_config_dir() / "jurisdictions/"`). *(UI flow: Profile picker inside the Code & Design Inspector header + `Settings` link for custom local amendments.)*
+    - [ ] Add `cargo test` analytical closed-form benchmarks (simple, cantilever, continuous multi-span) and `< 5 ms` timing + TOML/JSON inheritance `pytest` suites.
+  - **Phase C2 — `v2.0` Pro: Real-Time Residential IRC Structural & Architectural Guidance** *(implemented in sibling `estisketch-pro`; cross-reference `estisketch-pro/TODO.md`)*
+    - [ ] Map `Room.room_type` live loads (`30` psf sleeping, `40` psf living/kitchen/bath/decks, `50` psf garage, `10`/`20`/`30` psf attics) to `Beam`, `Column`, `Wall`, and opening headers for real-time sizing & deflection warnings tied into Pro takeoffs.
+    - [ ] Add prescriptive IRC architectural rules: bedroom/basement egress window clear opening, sill height & well checks; stair rise/run/headroom/width; habitable light/ventilation ratios; tempered glazing zones; garage-to-habitable fire-separation walls/doors feeding material takeoffs. *(UI flow: Diagnostics in Code & Design Inspector + 2D/3D overlays + one-click undo-safe fixes in `PropertiesDock` and Contextual Action Bar.)*
+    - [ ] Add headless `pytest` tests verifying live-load mapping, egress/stair/glazing/garage rules, and takeoff linkage.
+  - **Phase C3 — `v2.0` Pro: Real-Time Residential NEC & IEC 60364 Electrical Guidance** *(implemented in sibling `estisketch-pro`; cross-reference `estisketch-pro/TODO.md`)*
+    - [ ] **Stage A (Geometry & Room-Zone Driven):** NEC 210.52 wall-line traversal (breaking at doors, fireplaces, stationary appliances, floor-to-ceiling cabinets; flagging `>= 24"` segments without outlets and `> 6 ft` spacing) + kitchen countertop `12"` / `2 ft` traversal; room-zone GFCI/AFCI/Dual-Function flags using `Room.room_type` and `fixtures_catalog.py` symbols (`outlet_duplex`, `outlet_gfci`, `outlet_quad`, `outlet_240v`, `outlet_weatherproof`, `electrical_panel`, `electrical_subpanel`, `smoke_detector`, etc.); IEC 60364-7-701 bathroom wet-zone overlays (Zones 0/1/2, `60 cm` Zone 2, socket/IP warnings); auto-feed dedicated 20A circuits & GFCI/AFCI breakers into Pro electrical BOMs.
+    - [ ] **Stage B (Lightweight Residential Circuit & Panel Graph):** Optional panel-to-fixture circuit assignment, orthogonal/wall-routed wire run lengths, AWG (NEC) / mm² (IEC) conductor-to-breaker verification, voltage-drop warnings (`> 3%` branch / `> 5%` total), and residential service load estimate (NEC Art. 220 / 2026 NEC Art. 120). *(UI flow: Circuit overlay toggle inside Code & Design Inspector / `Ctrl+K`, assignments inside `FixturePropertiesWidget` in `PropertiesDock`.)*
+    - [ ] Add headless `pytest` tests covering wall breaks, countertop spacing, IEC wet zones, BOM circuit feed, voltage drop, and service load calcs.
 - [ ] Advanced roof join tools. *(UI flow: Surface inside the `Design Roof` Contextual Action Bar and `RoofPropertiesWidget` Actions row—no new top-level roof toolbar icons or right-click-only tools.)*
 - [ ] Built-in Excel (`.xlsx`) workbook preview & light editor in `estisketch-pro` (multi-tab worksheet preview with live formulas, column/sheet visibility toggles, and inline cell adjustments prior to export). *(UI flow: Open as an interactive preview/edit step from `Takeoff` / `Cost Estimate` Excel export actions + `Ctrl+K`.)*
 - [ ] Native macOS Apple Developer signing & notarization (native `.pkg` packaging & CI builds complete; signing/notarization contingent on Apple Developer enrollment).
 
+## 🏢 Stage 8 — v2.1+ / Post-v2.0 Commercial Code & Engineered Structural Add-On
+
+*Goal: Separate paid add-on extending EstiSketch's `v2.0` live code/structural framework into commercial IBC/advanced electrical engineering and async 3D structural analysis (`PyNiteFEA`, MIT base install only—no `pyvista`/`vtk`). See [docs/realtime\_code\_structural\_plan.md](docs/realtime_code_structural_plan.md). Label all outputs **"Preliminary Design Guidance & Pre-Check"** with mandatory AHJ / licensed PE-SE disclaimers; never embed verbatim ICC/NFPA/IEC text; prohibit AGPL/GPL/non-commercial solvers (`OpenSeesPy`, `Stabileo`, `Frame3DD`, `Open//Structures`, `AnaStruct`).*
+
+- **Phase C4 — IBC Commercial & Advanced Electrical Pack**
+  - [ ] Add IBC commercial & multifamily rules: occupancy groups (`A`, `B`, `E`, `M`, `R-1`/`R-2`, `S`), occupant load calculations, egress width and travel-distance pathfinding, fire-rated wall/corridor assemblies, and ADA turning/clearance overlays. *(UI flow: Registered via `plugins/api.py` into the Code & Design Inspector + toggleable 2D/3D overlays + `Ctrl+K`; no new main-toolbar icons.)*
+  - [ ] Add advanced NEC & IEC 60364 engineering checks: 3-phase feeders, conduit fill, ambient temperature & bundling derating, motor/HVAC load calculations, IEC short-circuit thermal withstand & breaker selectivity, and country-specific IEC annex packs (e.g., BS 7671, NF C 15-100). *(UI flow: Extended Jurisdiction Profile selector & feeder/panel inspector views inside the Code & Design Inspector + `PropertiesDock`.)*
+  - [ ] Add headless `pytest` and Rust unit tests covering occupant loads, egress pathfinding, fire-rating continuity, ADA clearances, 3-phase feeder/derating/conduit-fill math, and IEC selectivity.
+- **Phase C5 — Engineered 3D Structural Analysis & PE/SE Handoff**
+  - [ ] Build a headless gravity tributary-area & load-path tracer (roof → headers/walls → beams/girders → columns → footings) verifying vertical equilibrium (`sum(reactions) == sum(loads)`).
+  - [ ] Integrate **PyNite (`PyNiteFEA`, MIT license — base install only, no `pyvista`/`vtk`)** as a debounced/on-demand background Python worker thread polled safely via `GLib.timeout_add` (mirroring the `estisketch_3d_rt` job pattern) for multi-span frames, trusses, cantilevers, stacked point loads, and shear walls.
+  - [ ] Render color-coded structural utilization ratios (green/yellow/red) and shear/moment/deflection diagrams natively in EstiSketch's OpenGL 3.3 viewport (`estisketch_3d_gl`) and 2D Cairo canvas (strictly honoring `printing=True` exclusion unless Pre-Check Printout is toggled). *(UI flow: Toggle via 3D `Display` / `Framing` HUD popover, Code & Design Inspector, and `Ctrl+K`—no permanent main-toolbar clutter.)*
+  - [ ] Add a **Preliminary Engineering Pre-Check PDF Summary** (with mandatory AHJ / PE-SE disclaimers) and **structural centerline IFC export** for opening framing models in stamped-engineering tools (RISA, Enercalc, ForteWEB). *(UI flow: `File → Export` + Code & Design Inspector export menu + `Ctrl+K`.)*
+  - [ ] Add headless `pytest` verification for load-path conservation, `PyNiteFEA` analytical parity (asserting zero `pyvista`/`vtk` imports), structural centerline IFC schema smoke tests, and automated license/copyright/disclaimer checks.
+
 ## ⚪ Deferred / Out-of-Scope (Beyond v1.x 1–4 Unit Residential Guardrail)
 
-*Explicitly parked to keep EstiSketch fast, focused, and free of enterprise/civil bloat.*
+*Explicitly parked to keep EstiSketch fast, focused, and free of enterprise/civil bloat. (Note: fast 1D residential structural sizing, IRC/NEC/IEC 60364 preliminary guidance, and optional `v2.1+` `PyNiteFEA` gravity/frame pre-check + structural centerline IFC export have been promoted into Stage 7 `v2.0` and Stage 8 `v2.1+` above.)*
 
-- [ ] Structural analysis (FEA, loads, stresses), Material properties database (steel, concrete, wood), Full structural load calculations, Stress/strain analysis.
-- [ ] Energy analysis (Manual J heating/cooling loads), Circuit calculations (electrical), Pipe routing (plumbing), Duct design (HVAC).
+- [ ] Full nonlinear / seismic / shell-and-solid FEA, stamped PE/SE engineering sign-off, and full commercial steel/concrete structural design code engines (beyond `v2.0` 1D residential sizing & `v2.1+` `PyNiteFEA` preliminary gravity/frame pre-check).
+- [ ] Energy analysis (Manual J heating/cooling loads), Pipe routing (plumbing), Duct design (HVAC).
 - [ ] Site plans (property boundaries), Terrain modeling (contours, slopes), Landscaping (trees, plants, hardscape), Parking/driveways, Fencing, Pools/water features, Grading (elevation changes).
-- [ ] Heavy / proprietary CAD-BIM formats: DWG import & export, IFC import & export (BIM), SketchUp (`.skp`) import, CSV data import.
+- [ ] Heavy / proprietary CAD-BIM formats: DWG import & export, full architectural BIM IFC import & export (beyond `v2.1+` structural centerline IFC export), SketchUp (`.skp`) import, CSV data import.
 - [ ] External community forum & non-marketing video tutorials.
 
 ## 🐛 Known Bugs / FIXMEs
