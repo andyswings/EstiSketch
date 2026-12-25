@@ -42,6 +42,11 @@ def test_reset_clears_all_object_lists_in_place() -> None:
 
 def test_reset_restores_defaults_and_transient_state() -> None:
     canvas = _dirty_canvas()
+    canvas.zoom = 3.5
+    canvas.offset_x = -240.0
+    canvas.offset_y = 185.0
+    canvas.ruler_offset = 80
+    canvas.config = SimpleNamespace(DEFAULT_ZOOM_LEVEL=1.25)
     reset_canvas_content(canvas)
     assert canvas.current_wall is None
     assert canvas.drawing_wall is False
@@ -55,3 +60,7 @@ def test_reset_restores_defaults_and_transient_state() -> None:
     assert canvas.active_layer_id == canvas.layers[0].id
     assert canvas.layers[0].level_id == canvas.levels[0].id
     assert set(canvas.existing_ids) == {canvas.levels[0].id, canvas.layers[0].id}
+    assert canvas.zoom == 1.25
+    assert canvas.offset_x == 80.0
+    assert canvas.offset_y == 80.0
+    assert canvas._loaded_xml_viewport is None

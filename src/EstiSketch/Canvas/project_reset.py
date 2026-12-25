@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..components import Layer, Level
+from ..viewport_state import reset_canvas_viewport
 from .utils import generate_identifier
 
 # Every list of drawn/project objects held by the canvas. Cleared in place so any
@@ -93,3 +94,5 @@ def reset_canvas_content(canvas: Any) -> None:
     }
     canvas.plugin_extensions = {}
     canvas.plugin_xml_extensions = {}
+    canvas._loaded_xml_viewport = None
+    reset_canvas_viewport(canvas)

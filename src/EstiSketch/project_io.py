@@ -38,6 +38,12 @@ from .models.building_units import (
     BuildingUnit,
 )
 from .roof_components import Roof, RoofEdge, RoofLine
+from .viewport_state import (
+    apply_canvas_viewport,
+    normalize_viewport,
+    read_canvas_viewport,
+    reset_canvas_viewport,
+)
 
 
 def _save_obj_meta(elem, obj):
@@ -183,6 +189,13 @@ def build_project_xml_tree(
     # Save active layer ID
     active_layer_id = getattr(canvas, 'active_layer_id', '')
     root.set("active_layer_id", active_layer_id)
+
+    # Save 2D canvas viewport (zoom and pan offset in screen pixels)
+    viewport = read_canvas_viewport(canvas)
+    if viewport is not None:
+        root.set("canvas_zoom", f"{viewport.zoom:.6f}")
+        root.set("canvas_offset_x", f"{viewport.offset_x:.4f}")
+        root.set("canvas_offset_y", f"{viewport.offset_y:.4f}")
 
     # Save wall sets (each wall in a wall set includes all construction
     # details)
@@ -2200,6 +2213,27 @@ def load_project_xml_root(
             if ext_id and ext_child.text is not None:
                 restored_xml_ext[ext_id] = ext_child.text
     canvas.plugin_xml_extensions = restored_xml_ext
+
+    # Restore 2D canvas viewport (backwards-compatible with legacy files)
+    xml_vp = None
+    if (
+        "canvas_zoom" in root.attrib
+        and "canvas_offset_x" in root.attrib
+        and "canvas_offset_y" in root.attrib
+    ):
+        try:
+            xml_vp = normalize_viewport(
+                float(root.attrib["canvas_zoom"]),
+                float(root.attrib["canvas_offset_x"]),
+                float(root.attrib["canvas_offset_y"]),
+            )
+        except (ValueError, TypeError):
+            xml_vp = None
+    canvas._loaded_xml_viewport = xml_vp
+    if xml_vp is not None:
+        apply_canvas_viewport(canvas, xml_vp)
+    else:
+        reset_canvas_viewport(canvas)
 
     # Return the saved window size.
     return window_width, window_height

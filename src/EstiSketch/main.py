@@ -79,6 +79,12 @@ from .plugins import (  # noqa: E402
     set_active_plugin_manager,
 )
 from .View3D import PhotoRenderDialog, Viewport3DWidget
+from .viewport_state import (  # noqa: E402
+    apply_canvas_viewport,
+    read_canvas_viewport,
+    resolve_project_viewport_on_open,
+    save_project_viewport,
+)
 from types import SimpleNamespace
 
 DEFAULT_DEMO_REPLAY_PATH = "examples/demo_houses/simple_two_story_colonial.esk"
@@ -2938,9 +2944,30 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("response", _on_resp)
         dlg.present()
 
+    def _record_current_project_viewport(self, filepath: str | None = None) -> None:
+        """Persist the active 2D canvas zoom/pan offset for ``filepath`` (or current file)."""
+        is_demo_fn = getattr(self, "_is_demo_active", None)
+        if callable(is_demo_fn) and is_demo_fn():
+            return
+        target = filepath if filepath is not None else getattr(self, "current_filepath", None)
+        if not target:
+            return
+        canvas = getattr(self, "canvas", None)
+        vp = read_canvas_viewport(canvas) if canvas is not None else None
+        if vp is None:
+            return
+        try:
+            save_project_viewport(target, vp)
+        except OSError as exc:
+            warnings.warn(
+                f"Failed to save viewport state for '{target}': {exc}",
+                UserWarning,
+            )
+
     def _load_sample_project(self, sample: SampleProject) -> None:
         """Load ``sample`` onto the canvas without linking ``current_filepath``."""
         try:
+            self._record_current_project_viewport()
             self._stop_blender_watcher()
             self.autosave_manager.clear_session_autosave()
             open_project(self.canvas, str(sample.path))
@@ -3146,6 +3173,7 @@ class EstimatorApp(Gtk.Application):
         Removes all drawing content, resets the current file path, marks the
         project as clean, and redraws the canvas.
         """
+        self._record_current_project_viewport()
         self._stop_blender_watcher()
         self.autosave_manager.clear_session_autosave()
         reset_canvas_content(self.canvas)
@@ -3231,15 +3259,21 @@ class EstimatorApp(Gtk.Application):
             self.window.get_height(),
             path,
         )
+        self._record_current_project_viewport(path)
         self.autosave_manager.clear_session_autosave()
 
     def _load_project_from_path(self, path: str) -> None:
         """Load `.esk` or `.xml` project and synchronize 2D/3D UI state."""
+        self._record_current_project_viewport()
         self._stop_blender_watcher()
         self.autosave_manager.clear_session_autosave()
         self.current_filepath = path
         self._project_display_name = None
         open_project(self.canvas, path)
+        xml_vp = getattr(self.canvas, "_loaded_xml_viewport", None)
+        resolved_vp = resolve_project_viewport_on_open(path, xml_viewport=xml_vp)
+        if resolved_vp is not None:
+            apply_canvas_viewport(self.canvas, resolved_vp)
         self._refresh_sidebar_layers()
         self.viewport_3d.reset_for_new_project(
             getattr(self.canvas, "views_3d", {})
@@ -3548,6 +3582,7 @@ class EstimatorApp(Gtk.Application):
             self.config.WINDOW_HEIGHT = h
             self.config.WINDOW_MAXIMIZED = self.window.is_maximized()
 
+            self._record_current_project_viewport()
             self._save_settings()
         return False
 
@@ -3672,6 +3707,7 @@ class EstimatorApp(Gtk.Application):
         self._stop_blender_watcher()
         self.autosave_manager.clear_session_autosave()
         if not self._is_demo_active():
+            self._record_current_project_viewport()
             self.config.RECENT_FILES = self.recent_files
             config.save_config(self.config.__dict__)
         Gtk.Application.do_shutdown(self)
