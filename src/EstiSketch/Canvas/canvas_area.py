@@ -168,6 +168,14 @@ class CanvasArea(Gtk.DrawingArea,
         self.current_room_points = []  # Manual room drawing points
         self.current_room_preview = None  # Live preview point (snapped)
 
+        # Polygon roof drawing & direct editing state
+        self.current_roof_polygon_points = []
+        self.current_roof_polygon_preview = None
+        self.roof_polygon_draw_shape = "polygon"  # "polygon" | "rectangle"
+        self.roof_polygon_default_style = "gable"  # "gable" | "hip" | "shed"
+        self.roof_polygon_rect_start = None
+        self.dragging_roof_vertex = None
+
         # Manual floor opening state
         self.floor_openings = []
         self.current_opening_points = []
@@ -1761,7 +1769,15 @@ class CanvasArea(Gtk.DrawingArea,
                     (pt[0] + offset[0], pt[1] + offset[1])
                     for pt in getattr(roof, "outline_points", [])
                 ]
-                for attr in ("ridge_lines", "hip_lines", "valley_lines", "rake_lines", "eave_lines"):
+                if getattr(roof, "footprint_points", None):
+                    new_roof.footprint_points = [
+                        (pt[0] + offset[0], pt[1] + offset[1])
+                        for pt in roof.footprint_points
+                    ]
+                for attr in (
+                    "ridge_lines", "hip_lines", "valley_lines",
+                    "rake_lines", "eave_lines", "tie_in_lines",
+                ):
                     segs = getattr(roof, attr, [])
                     setattr(new_roof, attr, [
                         ((s[0] + offset[0], s[1] + offset[1]), (e[0] + offset[0], e[1] + offset[1]))

@@ -103,6 +103,10 @@ class Roof:
     
     # Roof outline with overhang
     outline_points: List[Tuple[float, float]] = field(default_factory=list)
+
+    # Independent bearing/plate-line polygon vertices in inches (empty for wall-marked roofs).
+    # When len >= 3, edges[i] aligns 1-to-1 with segment footprint_points[i] -> [(i + 1) % n].
+    footprint_points: List[Tuple[float, float]] = field(default_factory=list)
     
     # Extracted 3D Roof Planes for Takeoff Calculation
     # Each item is a RoofFacet or dict: {"name": str, "pitch": float, "polygon_2d": [...], "area_3d_sqft": float}
@@ -114,5 +118,10 @@ class Roof:
     def __post_init__(self) -> None:
         if not self.identifier:
             self.identifier = generate_identifier("roof")
+
+    @property
+    def is_polygon_roof(self) -> bool:
+        """Return True when the roof is defined by an independent bearing polygon."""
+        return len(self.footprint_points) >= 3
 
 

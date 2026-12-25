@@ -865,6 +865,14 @@ def build_project_xml_tree(
             pt_elem.set("x", str(pt[0]))
             pt_elem.set("y", str(pt[1]))
 
+        footprint_pts = getattr(roof, "footprint_points", None)
+        if footprint_pts:
+            fp_elem = ET.SubElement(r_elem, "FootprintPoints")
+            for pt in footprint_pts:
+                pt_elem = ET.SubElement(fp_elem, "Point")
+                pt_elem.set("x", str(pt[0]))
+                pt_elem.set("y", str(pt[1]))
+
     # Save Stairs
     stairs_elem = ET.SubElement(root, "Stairs")
     for stair in getattr(canvas, 'stairs', []):
@@ -1715,6 +1723,14 @@ def load_project_xml_root(
                 for pt_elem in outline_elem.findall("Point"):
                     outline_points.append((_get_attr_float(pt_elem, "x", 0.0), _get_attr_float(pt_elem, "y", 0.0)))
 
+            footprint_points: list[tuple[float, float]] = []
+            fp_elem = r_elem.find("FootprintPoints")
+            if fp_elem is not None:
+                for pt_elem in fp_elem.findall("Point"):
+                    footprint_points.append(
+                        (_get_attr_float(pt_elem, "x", 0.0), _get_attr_float(pt_elem, "y", 0.0))
+                    )
+
             roof = Roof(
                 identifier=identifier,
                 layer_id=layer_id,
@@ -1735,6 +1751,7 @@ def load_project_xml_root(
                 eave_lines=eave_lines,
                 tie_in_lines=tie_in_lines,
                 outline_points=outline_points,
+                footprint_points=footprint_points,
                 material=material
             )
 

@@ -155,6 +155,7 @@ class ParsedRoof:
     eave_lines: list[Line2D] = field(default_factory=list)
     tie_in_lines: list[Line2D] = field(default_factory=list)
     outline_points: list[Point2D] = field(default_factory=list)
+    footprint_points: list[Point2D] = field(default_factory=list)
     source_room_id: str = ""
 
 
@@ -905,6 +906,14 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                         (_attr_float(pt_el, "x", 0.0), _attr_float(pt_el, "y", 0.0))
                     )
 
+            footprint_pts: list[Point2D] = []
+            fp_el = r_el.find("FootprintPoints")
+            if fp_el is not None:
+                for pt_el in fp_el.findall("Point"):
+                    footprint_pts.append(
+                        (_attr_float(pt_el, "x", 0.0), _attr_float(pt_el, "y", 0.0))
+                    )
+
             roof_mat = (r_el.get("material", "asphalt_shingle") or "asphalt_shingle").lower()
             raw_eave_h = r_el.get("eave_height")
             eave_h = _attr_float(r_el, "eave_height", 0.0) if raw_eave_h is not None else None
@@ -927,6 +936,7 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                     eave_lines=_parse_lines(r_el, "EaveLines"),
                     tie_in_lines=_parse_lines(r_el, "TieInLines"),
                     outline_points=outline_pts,
+                    footprint_points=footprint_pts,
                     source_room_id=r_el.get("source_room_id", "") or "",
                 )
             )
@@ -1487,6 +1497,9 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
         outline_pts = [
             _coerce_point2d(pt) for pt in _iter_seq(getattr(roof, "outline_points", []))
         ]
+        footprint_pts = [
+            _coerce_point2d(pt) for pt in _iter_seq(getattr(roof, "footprint_points", []))
+        ]
         roof_mat = (
             _coerce_str(getattr(roof, "material", "asphalt_shingle")) or "asphalt_shingle"
         ).lower()
@@ -1511,6 +1524,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 eave_lines=_coerce_lines(getattr(roof, "eave_lines", [])),
                 tie_in_lines=_coerce_lines(getattr(roof, "tie_in_lines", [])),
                 outline_points=outline_pts,
+                footprint_points=footprint_pts,
                 source_room_id=_coerce_str(getattr(roof, "source_room_id", "")) or "",
             )
         )

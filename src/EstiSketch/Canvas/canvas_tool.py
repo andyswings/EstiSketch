@@ -30,6 +30,10 @@ class CanvasToolMixin:
         self.raw_current_end = None
         self.current_room_points = []
         self.current_room_preview = None
+        self.current_roof_polygon_points = []
+        self.current_roof_polygon_preview = None
+        self.roof_polygon_rect_start = None
+        self.dragging_roof_vertex = None
         self.drawing_roof_line = False
         self.roof_line_start = None
         self.roof_line_preview = None

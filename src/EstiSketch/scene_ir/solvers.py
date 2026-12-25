@@ -1209,6 +1209,7 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
         default_z_plate = roof_lvl.elevation + roof_lvl.height
 
     outline = _clean_polygon_pts(roof.outline_points, tol=0.25)
+    bearing_poly = _clean_polygon_pts(roof.footprint_points, tol=0.25)
     if len(outline) < 3 and bound_walls:
         xs = [c for w in bound_walls for c in (w.start[0], w.end[0])]
         ys = [c for w in bound_walls for c in (w.start[1], w.end[1])]
@@ -1219,19 +1220,34 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
             (max(xs) + oh, max(ys) + oh),
             (min(xs) - oh, max(ys) + oh),
         ]
+    elif len(outline) < 3 and len(bearing_poly) >= 3:
+        outline = list(bearing_poly)
 
     wall_poly = _order_walls_polygon(bound_walls)
-    test_poly = wall_poly if len(wall_poly) >= 3 else outline
-    test_step = 6.0 if len(wall_poly) >= 3 else max(6.0, roof.overhang + 12.0)
+    if len(wall_poly) >= 3:
+        test_poly = wall_poly
+        test_step = 6.0
+    elif len(bearing_poly) >= 3:
+        test_poly = bearing_poly
+        test_step = 6.0
+    else:
+        test_poly = outline
+        test_step = max(6.0, roof.overhang + 12.0)
     poly_cx = sum(p[0] for p in outline) / len(outline) if outline else 0.0
     poly_cy = sum(p[1] for p in outline) / len(outline) if outline else 0.0
 
     raw_eave_segs: list[Line2D] = list(roof.eave_lines)
     if not raw_eave_segs:
-        for edge in eave_edges:
-            if edge.wall_identifier in wall_by_id:
-                w = wall_by_id[edge.wall_identifier]
-                raw_eave_segs.append((w.start, w.end))
+        if len(bearing_poly) >= 3:
+            bn = len(bearing_poly)
+            for e_idx, edge in enumerate(roof.edges):
+                if edge.edge_type == "eave" and e_idx < bn:
+                    raw_eave_segs.append((bearing_poly[e_idx], bearing_poly[(e_idx + 1) % bn]))
+        else:
+            for edge in eave_edges:
+                if edge.wall_identifier in wall_by_id:
+                    w = wall_by_id[edge.wall_identifier]
+                    raw_eave_segs.append((w.start, w.end))
 
     eave_defs: list[_EavePlaneDef] = []
     pitch_run = roof.pitch_run or 12.0
@@ -1242,26 +1258,44 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
         if seg_len <= 1e-4:
             continue
         mx, my = (s[0] + e[0]) / 2.0, (s[1] + e[1]) / 2.0
+        ux, uy = dx / seg_len, dy / seg_len
 
         matched_edge: ParsedRoofEdge | None = None
         matched_wall: ParsedWall | None = None
         best_score = 1e9
-        for edge in eave_edges:
-            w = wall_by_id.get(edge.wall_identifier)
-            if w is None:
+        for e_idx, edge in enumerate(roof.edges):
+            if edge.edge_type != "eave":
                 continue
-            if w.is_curved and w.arc_center is not None and w.arc_radius is not None:
-                d_mid = abs(
-                    math.hypot(mx - w.arc_center[0], my - w.arc_center[1]) - w.arc_radius
-                )
-            else:
-                wmx = (w.start[0] + w.end[0]) / 2.0
-                wmy = (w.start[1] + w.end[1]) / 2.0
-                d_mid = math.hypot(mx - wmx, my - wmy)
-            if d_mid < best_score and d_mid <= max(24.0, w.width + roof.overhang):
-                best_score = d_mid
-                matched_edge = edge
-                matched_wall = w
+            w = wall_by_id.get(edge.wall_identifier) if edge.wall_identifier else None
+            if w is not None:
+                if w.is_curved and w.arc_center is not None and w.arc_radius is not None:
+                    d_mid = abs(
+                        math.hypot(mx - w.arc_center[0], my - w.arc_center[1]) - w.arc_radius
+                    )
+                else:
+                    wmx = (w.start[0] + w.end[0]) / 2.0
+                    wmy = (w.start[1] + w.end[1]) / 2.0
+                    d_mid = math.hypot(mx - wmx, my - wmy)
+                if d_mid < best_score and d_mid <= max(24.0, w.width + roof.overhang):
+                    best_score = d_mid
+                    matched_edge = edge
+                    matched_wall = w
+            elif len(bearing_poly) >= 3 and e_idx < len(bearing_poly):
+                ba = bearing_poly[e_idx]
+                bb = bearing_poly[(e_idx + 1) % len(bearing_poly)]
+                bdx, bdy = bb[0] - ba[0], bb[1] - ba[1]
+                blen = math.hypot(bdx, bdy)
+                if blen <= 1e-4:
+                    continue
+                bux, buy = bdx / blen, bdy / blen
+                if abs(ux * bux + uy * buy) < 0.96:
+                    continue
+                perp = abs((mx - ba[0]) * (-buy) + (my - ba[1]) * bux)
+                edge_oh = edge.overhang if edge.overhang is not None else roof.overhang
+                if perp < best_score and perp <= max(24.0, float(edge_oh) + 12.0):
+                    best_score = perp
+                    matched_edge = edge
+                    matched_wall = None
 
         p_rise = (
             matched_edge.pitch_rise
@@ -1275,7 +1309,6 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
             else (_wall_plate_z(matched_wall) if matched_wall is not None else default_z_plate)
         )
 
-        ux, uy = dx / seg_len, dy / seg_len
         n1 = (-uy, ux)
         n2 = (uy, -ux)
         in1 = _pt_in_poly_2d(mx + test_step * n1[0], my + test_step * n1[1], test_poly)
@@ -1399,15 +1432,109 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
 
     gable_infills: list[SolvedGableInfill] = []
     ridge_candidates = list(roof.ridge_lines) + synthesized_ridges
-    for edge in roof.edges:
+    bearing_normals = (
+        polygon_edge_outward_normals(bearing_poly) if len(bearing_poly) >= 3 else []
+    )
+
+    def _default_exterior_finish() -> str:
+        counts: dict[str, int] = {}
+        for pw_cand in project.walls:
+            if not pw_cand.symbolic and pw_cand.exterior_wall and pw_cand.exterior_finish:
+                counts[pw_cand.exterior_finish] = counts.get(pw_cand.exterior_finish, 0) + 1
+        if counts:
+            return max(counts, key=lambda k: counts[k])
+        return "siding"
+
+    default_ext_finish: str | None = None
+    for edge_idx, edge in enumerate(roof.edges):
         if edge.edge_type != "gable":
             continue
-        pw = wall_by_id.get(edge.wall_identifier)
-        if pw is None or abs(pw.height - pw.height_at_end) > 2.0:
+
+        pw = wall_by_id.get(edge.wall_identifier) if edge.wall_identifier else None
+        is_poly_gable = False
+        poly_wall_id = ""
+        thickness = 5.5
+        level_id_inf = roof.level_id
+        left_finish = ""
+        right_finish = ""
+        left_color: RgbColor | None = None
+        right_color: RgbColor | None = None
+        ext_finish = "siding"
+
+        if pw is not None:
+            if abs(pw.height - pw.height_at_end) > 2.0:
+                continue
+            z_base = _wall_top_max_z(pw)
+            a = pw.start
+            b = pw.end
+            thickness = pw.width
+            level_id_inf = pw.level_id
+            poly_wall_id = pw.identifier
+            left_finish = pw.left_finish
+            right_finish = pw.right_finish
+            left_color = pw.left_color
+            right_color = pw.right_color
+            ext_finish = pw.exterior_finish
+        elif len(bearing_poly) >= 3 and edge_idx < len(bearing_poly):
+            is_poly_gable = True
+            bn = len(bearing_poly)
+            a = bearing_poly[edge_idx]
+            b = bearing_poly[(edge_idx + 1) % bn]
+            out_nx, out_ny = bearing_normals[edge_idx]
+            # Orient p_start -> p_end so mesher +n normal points inward.
+            edx0, edy0 = b[0] - a[0], b[1] - a[1]
+            elen0 = math.hypot(edx0, edy0)
+            if elen0 <= 1.0:
+                continue
+            in_nx, in_ny = -out_nx, -out_ny
+            left_nx, left_ny = -edy0 / elen0, edx0 / elen0
+            if left_nx * in_nx + left_ny * in_ny < 0.0:
+                a, b = b, a
+            z_base = default_z_plate
+            poly_wall_id = f"{roof.identifier}_gable_{edge_idx}"
+            if default_ext_finish is None:
+                default_ext_finish = _default_exterior_finish()
+            ext_finish = default_ext_finish
+
+            # Match an underlying aligned wall on the same level to inherit finish/thickness.
+            e_ux, e_uy = (b[0] - a[0]) / elen0, (b[1] - a[1]) / elen0
+            best_ov = 0.0
+            for cand_w in project.walls:
+                if cand_w.symbolic or cand_w.is_curved:
+                    continue
+                cand_lvl = cand_w.level_id or roof.level_id
+                if cand_lvl != roof.level_id:
+                    continue
+                cdx = cand_w.end[0] - cand_w.start[0]
+                cdy = cand_w.end[1] - cand_w.start[1]
+                clen = math.hypot(cdx, cdy)
+                if clen <= 1.0:
+                    continue
+                if abs((cdx / clen) * e_ux + (cdy / clen) * e_uy) < 0.96:
+                    continue
+                perp = abs((cand_w.start[0] - a[0]) * (-e_uy) + (cand_w.start[1] - a[1]) * e_ux)
+                if perp > max(cand_w.width, 6.0) + 4.0:
+                    continue
+                p0 = (cand_w.start[0] - a[0]) * e_ux + (cand_w.start[1] - a[1]) * e_uy
+                p1 = (cand_w.end[0] - a[0]) * e_ux + (cand_w.end[1] - a[1]) * e_uy
+                ov = min(elen0, max(p0, p1)) - max(0.0, min(p0, p1))
+                if ov >= min(12.0, 0.35 * elen0) and ov > best_ov:
+                    best_ov = ov
+                    pw = cand_w
+            if pw is not None:
+                if abs(pw.height - pw.height_at_end) > 2.0 and _wall_top_max_z(pw) > z_base + 4.0:
+                    continue
+                thickness = pw.width
+                level_id_inf = pw.level_id
+                poly_wall_id = pw.identifier
+                left_finish = pw.left_finish
+                right_finish = pw.right_finish
+                left_color = pw.left_color
+                right_color = pw.right_color
+                ext_finish = pw.exterior_finish or ext_finish
+        else:
             continue
-        z_base = _wall_top_max_z(pw)
-        a = pw.start
-        b = pw.end
+
         w_dx = b[0] - a[0]
         w_dy = b[1] - a[1]
         w_len = math.hypot(w_dx, w_dy)
@@ -1417,7 +1544,7 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
 
         covered_by_upper = False
         for ow in project.walls:
-            if ow.symbolic or ow.identifier == pw.identifier:
+            if ow.symbolic or (pw is not None and ow.identifier == pw.identifier):
                 continue
             o_base = level_by_id.get(ow.level_id, project.levels[0]).elevation
             o_top = _wall_top_max_z(ow)
@@ -1430,8 +1557,9 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
                 continue
             if abs((odx / olen) * w_ux + (ody / olen) * w_uy) < 0.98:
                 continue
+            ow_w = pw.width if pw is not None else thickness
             perp = abs((ow.start[0] - a[0]) * (-w_uy) + (ow.start[1] - a[1]) * w_ux)
-            if perp > max(pw.width, ow.width) + 2.0:
+            if perp > max(ow_w, ow.width) + 2.0:
                 continue
             p0 = (ow.start[0] - a[0]) * w_ux + (ow.start[1] - a[1]) * w_uy
             p1 = (ow.end[0] - a[0]) * w_ux + (ow.end[1] - a[1]) * w_uy
@@ -1440,6 +1568,26 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
                 covered_by_upper = True
                 break
         if covered_by_upper:
+            continue
+
+        if is_poly_gable and roof.roof_type == "shed" and eave_defs:
+            za = max(ep.elevation_at(a[0], a[1]) for ep in eave_defs)
+            zb = max(ep.elevation_at(b[0], b[1]) for ep in eave_defs)
+            if max(za, zb) > z_base + 2.0:
+                _append_vertical_trapezoid_infills(
+                    gable_infills,
+                    p_start=a,
+                    p_end=b,
+                    z0_bot=z_base,
+                    z1_bot=z_base,
+                    z0_top=max(z_base, za),
+                    z1_top=max(z_base, zb),
+                    thickness=thickness,
+                    level_id=level_id_inf,
+                    wall_id=poly_wall_id,
+                    exterior_finish=ext_finish,
+                    color=left_color or right_color,
+                )
             continue
 
         p_peak: Point2D | None = None
@@ -1482,14 +1630,14 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
                     p_peak=p_peak,
                     z_base=z_base,
                     z_peak=z_peak,
-                    thickness=pw.width,
-                    level_id=pw.level_id,
-                    wall_id=pw.identifier,
-                    left_finish=pw.left_finish,
-                    right_finish=pw.right_finish,
-                    left_color=pw.left_color,
-                    right_color=pw.right_color,
-                    exterior_finish=pw.exterior_finish,
+                    thickness=thickness,
+                    level_id=level_id_inf,
+                    wall_id=poly_wall_id,
+                    left_finish=left_finish,
+                    right_finish=right_finish,
+                    left_color=left_color,
+                    right_color=right_color,
+                    exterior_finish=ext_finish,
                 )
             )
 
@@ -2421,17 +2569,192 @@ def _tie_in_shed_roof_facets(
     )
 
 
+def _clip_tie_in_roof_facets(
+    solved: SolvedRoofGeometry,
+    roof: ParsedRoof,
+    project: ParsedProject,
+    other_solved: list[SolvedRoofGeometry],
+) -> SolvedRoofGeometry:
+    """Clip polygon/tie-in roof facets against taller walls and intersecting higher roofs.
+
+    Prevents secondary gable, hip, or shed polygon roofs from poking through
+    abutting tie-in walls or dipping underneath an intersecting main roof plane.
+    """
+    if not solved.facets or not any(e.edge_type == "tie_in" for e in roof.edges):
+        return solved
+
+    level_by_id = {lvl.id: lvl for lvl in project.levels}
+    roof_lvl = level_by_id.get(roof.level_id, project.levels[0])
+    default_z_plate = (
+        roof_lvl.elevation + roof.eave_height
+        if roof.eave_height is not None
+        else roof_lvl.elevation + roof_lvl.height
+    )
+    facets = list(solved.facets)
+    modified = False
+
+    # A. Clip polygon roof facets against taller abutting walls on tie_in edges.
+    bearing_poly = _clean_polygon_pts(roof.footprint_points, tol=0.25)
+    if len(bearing_poly) >= 3:
+        out_normals = polygon_edge_outward_normals(bearing_poly)
+        bn = len(bearing_poly)
+        for e_idx, edge in enumerate(roof.edges):
+            if edge.edge_type != "tie_in" or e_idx >= bn:
+                continue
+            p0 = bearing_poly[e_idx]
+            p1 = bearing_poly[(e_idx + 1) % bn]
+            edx, edy = p1[0] - p0[0], p1[1] - p0[1]
+            elen = math.hypot(edx, edy)
+            if elen <= 1.0:
+                continue
+            eux, euy = edx / elen, edy / elen
+            out_nx, out_ny = out_normals[e_idx]
+            in_nx, in_ny = -out_nx, -out_ny
+
+            has_taller_wall = False
+            for pw in project.walls:
+                if pw.symbolic or pw.is_curved:
+                    continue
+                lvl = level_by_id.get(pw.level_id, project.levels[0])
+                w_top = lvl.elevation + max(pw.height, pw.height_at_end)
+                if w_top <= default_z_plate + 4.0:
+                    continue
+                wdx = pw.end[0] - pw.start[0]
+                wdy = pw.end[1] - pw.start[1]
+                wlen = math.hypot(wdx, wdy)
+                if wlen <= 1.0:
+                    continue
+                if abs((wdx / wlen) * eux + (wdy / wlen) * euy) < 0.96:
+                    continue
+                perp = abs((pw.start[0] - p0[0]) * (-euy) + (pw.start[1] - p0[1]) * eux)
+                if perp > max(pw.width, 6.0) + 4.0:
+                    continue
+                q0 = (pw.start[0] - p0[0]) * eux + (pw.start[1] - p0[1]) * euy
+                q1 = (pw.end[0] - p0[0]) * eux + (pw.end[1] - p0[1]) * euy
+                if min(elen, max(q0, q1)) - max(0.0, min(q0, q1)) >= min(12.0, 0.35 * elen):
+                    has_taller_wall = True
+                    break
+            if not has_taller_wall:
+                continue
+
+            # Orient clip line so left half-plane matches inward normal (+in_n).
+            c0 = (p0[0] + out_nx * 0.25, p0[1] + out_ny * 0.25)
+            left_nx, left_ny = -euy, eux
+            if left_nx * in_nx + left_ny * in_ny >= 0.0:
+                la, lb = c0, (c0[0] + eux, c0[1] + euy)
+            else:
+                la, lb = c0, (c0[0] - eux, c0[1] - euy)
+
+            new_facets: list[SolvedRoofFacet] = []
+            for facet in facets:
+                plane = _facet_plane_equation(facet.vertices_3d)
+                poly_2d = [(v[0], v[1]) for v in facet.vertices_3d]
+                if plane is None or len(poly_2d) < 3:
+                    new_facets.append(facet)
+                    continue
+                clipped = _clip_convex_by_line_halfplane(poly_2d, la, lb, keep_left=True)
+                if len(clipped) >= 3 and abs(_polygon_signed_area_2d(clipped)) > 1.0:
+                    if len(clipped) != len(poly_2d) or any(
+                        math.hypot(a[0] - b[0], a[1] - b[1]) > 0.25
+                        for a, b in zip(clipped, poly_2d)
+                    ):
+                        modified = True
+                    a_p, b_p, c_p = plane
+                    new_facets.append(
+                        SolvedRoofFacet(
+                            vertices_3d=[(x, y, a_p * x + b_p * y + c_p) for x, y in clipped],
+                            pitch_rise=facet.pitch_rise,
+                        )
+                    )
+                else:
+                    modified = True
+            facets = new_facets
+
+    # B. Clip non-shed tie-in facets where they pass beneath an intersecting higher main roof plane.
+    if roof.roof_type != "shed" and other_solved:
+        other_planes: list[tuple[list[Point2D], tuple[float, float, float]]] = []
+        for orf in other_solved:
+            for o_facet in orf.facets:
+                op = _facet_plane_equation(o_facet.vertices_3d)
+                opoly = _clean_polygon_pts([(v[0], v[1]) for v in o_facet.vertices_3d], tol=0.1)
+                if op is not None and len(opoly) >= 3:
+                    other_planes.append((opoly, op))
+
+        if other_planes:
+            clipped_facets: list[SolvedRoofFacet] = []
+            for facet in facets:
+                sp = _facet_plane_equation(facet.vertices_3d)
+                poly = _clean_polygon_pts([(v[0], v[1]) for v in facet.vertices_3d], tol=0.1)
+                if sp is None or len(poly) < 3:
+                    clipped_facets.append(facet)
+                    continue
+                a_s, b_s, c_s = sp
+                cur_poly = poly
+                dropped = False
+                for opoly, (a_m, b_m, c_m) in other_planes:
+                    if len(cur_poly) < 3:
+                        dropped = True
+                        break
+                    has_below_inside = False
+                    has_above_or_out = False
+                    for vx, vy in cur_poly:
+                        inside = _facet_contains_2d(vx, vy, opoly, tol_in=0.25)
+                        z_diff = (a_s * vx + b_s * vy + c_s) - (a_m * vx + b_m * vy + c_m)
+                        if inside and z_diff < -0.25:
+                            has_below_inside = True
+                        elif (not inside) or z_diff > 0.25:
+                            has_above_or_out = True
+                    if not (has_below_inside and has_above_or_out):
+                        continue
+                    da, db, dc = a_s - a_m, b_s - b_m, c_s - c_m
+                    norm2 = da * da + db * db
+                    if norm2 <= 1e-10:
+                        continue
+                    # Point on intersection line da*x + db*y + dc = 0 and direction keeping z_diff>=0.
+                    ix = -dc * da / norm2
+                    iy = -dc * db / norm2
+                    la = (ix, iy)
+                    lb = (ix + db, iy - da)
+                    res_poly = _clip_convex_by_line_halfplane(cur_poly, la, lb, keep_left=True)
+                    if len(res_poly) >= 3 and abs(_polygon_signed_area_2d(res_poly)) > 1.0:
+                        cur_poly = res_poly
+                        modified = True
+                    else:
+                        dropped = True
+                        modified = True
+                        break
+                if not dropped and len(cur_poly) >= 3:
+                    clipped_facets.append(
+                        SolvedRoofFacet(
+                            vertices_3d=[(x, y, a_s * x + b_s * y + c_s) for x, y in cur_poly],
+                            pitch_rise=facet.pitch_rise,
+                        )
+                    )
+            facets = clipped_facets
+
+    if not modified:
+        return solved
+    return SolvedRoofGeometry(
+        roof_id=solved.roof_id,
+        level_id=solved.level_id,
+        material=solved.material,
+        facets=facets,
+        gable_infills=list(solved.gable_infills),
+    )
+
+
 def solve_project_roofs_3d(project: ParsedProject) -> list[SolvedRoofGeometry]:
     """Solve all 3D roof geometries for ``project`` including conical and shed tie-ins."""
     base_solved = [solve_roof_3d(roof, project) for roof in project.roofs]
-    if len(base_solved) <= 1:
-        return base_solved
     out: list[SolvedRoofGeometry] = []
     for idx, (roof, solved) in enumerate(zip(project.roofs, base_solved)):
         others = [item for j, item in enumerate(base_solved) if j != idx]
-        tied = _tie_in_conical_roof_facets(solved, roof, project, others)
-        tied = _tie_in_shed_roof_facets(tied, roof, others)
+        tied = _tie_in_conical_roof_facets(solved, roof, project, others) if others else solved
+        tied = _tie_in_shed_roof_facets(tied, roof, others) if others else tied
+        tied = _clip_tie_in_roof_facets(tied, roof, project, others)
         out.append(tied)
+    if len(out) <= 1:
+        return out
     return _clip_main_roofs_under_shed_tie_ins(project, out)
 
 

@@ -338,11 +338,11 @@ def _append_2d_tool_commands(app: object, commands: list[CommandSpec]) -> None:
             None,
         ),
         (
-            "add_roof_line",
-            "Draw Roof Line",
+            "draw_roof_polygon",
+            "Draw Roof Polygon",
             "Shift+L",
-            "Draw manual ridge, hip, valley, or eave roof lines",
-            ("ridge", "valley", "hip"),
+            "Draw a custom polygon or rectangular roof footprint with live eaves, gables, and tie-ins",
+            ("roof", "polygon", "gable", "hip", "shed", "porch", "partial wall"),
             None,
         ),
         (

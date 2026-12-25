@@ -1235,6 +1235,22 @@ class CanvasRoofEventsMixin:
         p_rise = float(getattr(roof, "pitch_rise", 3.0) or 3.0)
         p_run = float(getattr(roof, "pitch_run", 12.0) or 12.0)
         eff_oh = float(getattr(roof, "overhang", 12.0) or 0.0)
+        if getattr(roof, "is_polygon_roof", False):
+            pts = clean_footprint_polygon(getattr(roof, "footprint_points", []) or [])
+            if len(pts) >= 3:
+                eave_idx = next(
+                    (
+                        i for i, e in enumerate(getattr(roof, "edges", []))
+                        if e.edge_type == "eave"
+                    ),
+                    int(getattr(roof, "shed_eave_edge_index", 0) or 0) % len(pts),
+                )
+                zero_edges = {
+                    i for i, e in enumerate(getattr(roof, "edges", []))
+                    if (e.overhang == 0.0) or (e.overhang is None and e.edge_type == "tie_in")
+                }
+                return pts, eave_idx, zero_edges, eff_oh
+
         src_room_id = getattr(roof, "source_room_id", "") or ""
         if src_room_id:
             room = next(
@@ -1444,7 +1460,24 @@ class CanvasRoofEventsMixin:
         new_eave_idx = (cur_eave_idx + int(step)) % n
         roof.shed_eave_edge_index = new_eave_idx
 
-        if getattr(roof, "edges", None):
+        if getattr(roof, "is_polygon_roof", False) and getattr(roof, "edges", None):
+            from ..geometry.shed_roof import polygon_edge_outward_normals
+
+            out_normals = polygon_edge_outward_normals(pts)
+            eave_in = (-out_normals[new_eave_idx][0], -out_normals[new_eave_idx][1])
+            for i, edge in enumerate(roof.edges):
+                if i >= n:
+                    break
+                if i == new_eave_idx:
+                    edge.edge_type = "eave"
+                    if edge.overhang == 0.0:
+                        edge.overhang = None
+                elif out_normals[i][0] * eave_in[0] + out_normals[i][1] * eave_in[1] > 0.5:
+                    if edge.edge_type == "eave":
+                        edge.edge_type = "gable"
+                elif edge.edge_type == "eave":
+                    edge.edge_type = "gable"
+        elif getattr(roof, "edges", None):
             from .complex_roof import order_walls_into_loop
             from ..geometry.shed_roof import polygon_edge_outward_normals
 
@@ -1507,6 +1540,34 @@ class CanvasRoofEventsMixin:
         Called automatically when a linked wall/room is modified or when roof
         pitch settings change.
         """
+        if getattr(roof, "is_polygon_roof", False):
+            from ..geometry.roof_polygon import solve_polygon_roof_2d
+
+            res = solve_polygon_roof_2d(
+                roof.footprint_points,
+                roof.edges,
+                roof_type=roof.roof_type,
+                pitch_rise=float(roof.pitch_rise),
+                pitch_run=float(roof.pitch_run or 12.0),
+                overhang=float(roof.overhang),
+                shed_eave_edge_index=int(getattr(roof, "shed_eave_edge_index", 0) or 0),
+            )
+            roof.footprint_points = list(res.footprint_points)
+            roof.edges = list(res.edges)
+            roof.roof_type = res.roof_type
+            roof.shed_eave_edge_index = res.shed_eave_edge_index
+            roof.outline_points = list(res.outline_points)
+            roof.ridge_lines = list(res.ridge_lines)
+            roof.hip_lines = list(res.hip_lines)
+            roof.valley_lines = list(res.valley_lines)
+            roof.rake_lines = list(res.rake_lines)
+            roof.eave_lines = list(res.eave_lines)
+            roof.tie_in_lines = list(res.tie_in_lines)
+            roof.roof_planes = list(res.roof_planes)
+            self._populate_auto_roof_lines(roof)
+            self.queue_draw()
+            return
+
         if getattr(roof, "roof_type", "") == "shed":
             pts, eave_idx, zero_edges, eff_overhang = self._shed_footprint_for_roof(roof)
             if len(pts) >= 3:
@@ -1940,5 +2001,556 @@ class CanvasRoofEventsMixin:
         snapped_x, snapped_y = snap_point((canvas_x, canvas_y), snap_targets, tolerance=18.0)
         self.roof_line_preview = (snapped_x, snapped_y)
         self.queue_draw()
+
+    # ─────────────────────────────────────────────────────────────────────────
+    # Polygon Roof Drawing & Direct Editing
+    # ─────────────────────────────────────────────────────────────────────────
+
+    def _populate_auto_roof_lines(self, roof: Roof) -> None:
+        """Populate ``manual_lines`` and ``solved_lines`` from a roof's solved segment lists."""
+        existing_ids = getattr(self, "existing_ids", [])
+        auto_lines: list[RoofLine] = []
+        for ltype, seg_list in (
+            ("ridge", roof.ridge_lines),
+            ("hip", roof.hip_lines),
+            ("valley", roof.valley_lines),
+            ("rake", roof.rake_lines),
+            ("eave", roof.eave_lines),
+            ("tie_in", roof.tie_in_lines),
+        ):
+            for s, e in seg_list:
+                if math.hypot(e[0] - s[0], e[1] - s[1]) <= 0.25:
+                    continue
+                line_id = self.generate_identifier("roof_line", existing_ids)
+                if isinstance(existing_ids, list):
+                    existing_ids.append(line_id)
+                elif isinstance(existing_ids, set):
+                    existing_ids.add(line_id)
+                auto_lines.append(
+                    RoofLine(
+                        identifier=line_id,
+                        start=(float(s[0]), float(s[1])),
+                        end=(float(e[0]), float(e[1])),
+                        line_type=ltype,
+                        pitch_rise=float(roof.pitch_rise),
+                        overhang=float(roof.overhang),
+                        is_auto_generated=True,
+                    )
+                )
+        roof.manual_lines = list(auto_lines)
+        roof.solved_lines = list(auto_lines)
+
+    def set_roof_polygon_draw_shape(self, shape: str) -> None:
+        """Set active draw shape for ``draw_roof_polygon`` (``polygon`` or ``rectangle``)."""
+        norm = (shape or "polygon").strip().lower()
+        if norm not in ("polygon", "rectangle"):
+            norm = "polygon"
+        self.roof_polygon_draw_shape = norm
+        self.current_roof_polygon_points = []
+        self.current_roof_polygon_preview = None
+        self.roof_polygon_rect_start = None
+        from ..Resources.tool_hints import TOOL_HINTS
+
+        hint_key = "draw_roof_polygon_rect" if norm == "rectangle" else "draw_roof_polygon"
+        if hasattr(self, "update_hint"):
+            self.update_hint(TOOL_HINTS.get(hint_key, ""))
+        if hasattr(self, "_emit_tool_state_changed"):
+            self._emit_tool_state_changed()
+        self.queue_draw()
+
+    def set_roof_polygon_default_style(self, style: str) -> None:
+        """Set default style for newly drawn polygon roofs (``gable``, ``hip``, ``shed``)."""
+        norm = (style or "gable").strip().lower()
+        if norm not in ("gable", "hip", "shed"):
+            norm = "gable"
+        self.roof_polygon_default_style = norm
+        if hasattr(self, "_emit_tool_state_changed"):
+            self._emit_tool_state_changed()
+        self.queue_draw()
+
+    def _compute_roof_polygon_snap(
+        self,
+        canvas_x: float,
+        canvas_y: float,
+        anchor: tuple[float, float] | None = None,
+    ) -> tuple[tuple[float, float], str]:
+        """Snap a roof polygon vertex (inches) to walls, beams, columns, rooms, and grid."""
+        pts = list(getattr(self, "current_roof_polygon_points", []) or [])
+        base_pt = anchor if anchor is not None else (pts[-1] if pts else (canvas_x, canvas_y))
+        base_x, base_y = float(base_pt[0]), float(base_pt[1])
+
+        candidate_points = (
+            list(self._get_candidate_points())
+            if hasattr(self, "_get_candidate_points")
+            else []
+        )
+        candidate_points.extend(pts)
+
+        # Add structural beam endpoints/midpoints and column centers so open porches snap cleanly.
+        for beam in getattr(self, "beams", []) or []:
+            if not getattr(beam, "visible", True):
+                continue
+            bs = getattr(beam, "start", None)
+            be = getattr(beam, "end", None)
+            if bs is not None and be is not None:
+                candidate_points.append((float(bs[0]), float(bs[1])))
+                candidate_points.append((float(be[0]), float(be[1])))
+                candidate_points.append(
+                    (0.5 * (float(bs[0]) + float(be[0])), 0.5 * (float(bs[1]) + float(be[1])))
+                )
+        for col in getattr(self, "columns", []) or []:
+            if not getattr(col, "visible", True):
+                continue
+            candidate_points.append((float(col.x), float(col.y)))
+        for rf in getattr(self, "roofs", []) or []:
+            if getattr(rf, "visible", True):
+                candidate_points.extend(getattr(rf, "footprint_points", []) or [])
+
+        polylines = [
+            pl for poly_set in getattr(self, "polyline_sets", []) for pl in poly_set
+        ]
+        snap_manager = getattr(self, "snap_manager", None)
+        if snap_manager is None:
+            return (float(canvas_x), float(canvas_y)), "none"
+
+        alloc = self.get_allocation() if hasattr(self, "get_allocation") else None
+        canvas_width = (alloc.width if alloc and alloc.width else 0) or self.config.WINDOW_WIDTH
+        snap_walls = self._get_snap_walls() if hasattr(self, "_get_snap_walls") else []
+        (sx, sy), snap_type = snap_manager.snap_point(
+            canvas_x,
+            canvas_y,
+            base_x,
+            base_y,
+            snap_walls,
+            getattr(self, "rooms", []),
+            current_wall=None,
+            last_wall=None,
+            in_progress_points=candidate_points,
+            canvas_width=canvas_width,
+            zoom=getattr(self, "zoom", 1.0),
+            polylines=polylines,
+        )
+        if (
+            getattr(snap_manager, "snap_enabled", False)
+            and snap_type not in (
+                "endpoint", "wall_corner", "midpoint", "wall_centerline",
+                "face_flush", "wall_edge",
+            )
+            and hasattr(self, "_apply_alignment_snapping")
+        ):
+            ax, ay, candidate = self._apply_alignment_snapping(sx, sy)
+            if candidate is not None:
+                sx, sy = ax, ay
+                if snap_type in ("none", "grid", "distance"):
+                    snap_type = "alignment"
+        return (float(sx), float(sy)), snap_type
+
+    def _handle_roof_polygon_click(self, n_press: int, x: float, y: float) -> None:
+        """Handle mouse clicks for the ``draw_roof_polygon`` tool."""
+        pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+        canvas_x, canvas_y = self.device_to_model(x, y, pixels_per_inch)
+        shape = getattr(self, "roof_polygon_draw_shape", "polygon")
+
+        if shape == "rectangle":
+            rect_start = getattr(self, "roof_polygon_rect_start", None)
+            (sx, sy), _ = self._compute_roof_polygon_snap(
+                canvas_x, canvas_y, anchor=rect_start
+            )
+            if rect_start is None:
+                self.roof_polygon_rect_start = (sx, sy)
+                self.current_roof_polygon_preview = (sx, sy)
+                self.current_roof_polygon_points = [(sx, sy)]
+                if hasattr(self, "_emit_tool_state_changed"):
+                    self._emit_tool_state_changed()
+                self.queue_draw()
+                return
+            x0, y0 = rect_start
+            if abs(sx - x0) > 2.0 and abs(sy - y0) > 2.0:
+                rect_pts = [(x0, y0), (sx, y0), (sx, sy), (x0, sy)]
+                self.roof_polygon_rect_start = None
+                self.current_roof_polygon_points = []
+                self.current_roof_polygon_preview = None
+                self.create_polygon_roof(rect_pts)
+                return
+            self.roof_polygon_rect_start = None
+            self.current_roof_polygon_points = []
+            self.current_roof_polygon_preview = None
+            self.queue_draw()
+            return
+
+        # Polygon click-by-click mode.
+        pts = list(getattr(self, "current_roof_polygon_points", []) or [])
+        (sx, sy), _ = self._compute_roof_polygon_snap(canvas_x, canvas_y)
+        from ..Resources.tool_hints import TOOL_HINTS
+
+        if n_press == 2:
+            if len(pts) >= 3:
+                self.finalize_roof_polygon()
+            return
+
+        # Clicking near the first vertex closes the polygon.
+        if len(pts) >= 3:
+            zoom_t = max(0.01, float(getattr(self, "zoom", 1.0)) * pixels_per_inch)
+            close_tol = max(12.0 / zoom_t, 3.0)
+            if math.hypot(sx - pts[0][0], sy - pts[0][1]) <= close_tol:
+                self.finalize_roof_polygon()
+                return
+
+        if not pts or math.hypot(sx - pts[-1][0], sy - pts[-1][1]) > 0.5:
+            pts.append((sx, sy))
+            self.current_roof_polygon_points = pts
+            self.current_roof_polygon_preview = (sx, sy)
+            if hasattr(self, "update_hint"):
+                self.update_hint(TOOL_HINTS.get("draw_roof_polygon_active", ""))
+            if hasattr(self, "_emit_tool_state_changed"):
+                self._emit_tool_state_changed()
+            self.queue_draw()
+
+    def _handle_roof_polygon_motion(self, x: float, y: float) -> None:
+        """Update snapped preview point while drawing a roof polygon or rectangle."""
+        pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+        canvas_x, canvas_y = self.device_to_model(x, y, pixels_per_inch)
+        rect_start = getattr(self, "roof_polygon_rect_start", None)
+        (sx, sy), _ = self._compute_roof_polygon_snap(
+            canvas_x, canvas_y, anchor=rect_start
+        )
+        self.current_roof_polygon_preview = (sx, sy)
+        self.queue_draw()
+
+    def undo_last_roof_polygon_vertex(self) -> bool:
+        """Remove the last placed corner while drawing a roof polygon."""
+        pts = list(getattr(self, "current_roof_polygon_points", []) or [])
+        if not pts:
+            return False
+        pts.pop()
+        self.current_roof_polygon_points = pts
+        if not pts:
+            self.roof_polygon_rect_start = None
+        if hasattr(self, "_emit_tool_state_changed"):
+            self._emit_tool_state_changed()
+        self.queue_draw()
+        return True
+
+    def cancel_roof_polygon_drawing(self) -> None:
+        """Cancel the in-progress roof polygon or rectangle preview."""
+        self.current_roof_polygon_points = []
+        self.current_roof_polygon_preview = None
+        self.roof_polygon_rect_start = None
+        from ..Resources.tool_hints import TOOL_HINTS
+
+        shape = getattr(self, "roof_polygon_draw_shape", "polygon")
+        hint_key = "draw_roof_polygon_rect" if shape == "rectangle" else "draw_roof_polygon"
+        if hasattr(self, "update_hint"):
+            self.update_hint(TOOL_HINTS.get(hint_key, ""))
+        if hasattr(self, "_emit_tool_state_changed"):
+            self._emit_tool_state_changed()
+        self.queue_draw()
+
+    def finalize_roof_polygon(self) -> Roof | None:
+        """Close the in-progress roof polygon and create a new ``Roof`` object."""
+        pts = list(getattr(self, "current_roof_polygon_points", []) or [])
+        self.current_roof_polygon_points = []
+        self.current_roof_polygon_preview = None
+        self.roof_polygon_rect_start = None
+        if len(pts) < 3:
+            self.queue_draw()
+            return None
+        return self.create_polygon_roof(pts)
+
+    def create_polygon_roof(
+        self,
+        points: list[tuple[float, float]],
+        *,
+        style: str | None = None,
+        pitch_rise: float | None = None,
+        pitch_run: float = 12.0,
+        overhang: float = 12.0,
+        material: str = "asphalt_shingle",
+    ) -> Roof | None:
+        """Create an independent polygon ``Roof`` from bearing/plate-line ``points`` (inches)."""
+        active_layer = (
+            self.get_layer_by_id(self.active_layer_id)
+            if hasattr(self, "get_layer_by_id")
+            else None
+        )
+        if active_layer is not None and getattr(active_layer, "locked", False):
+            if hasattr(self, "update_hint"):
+                self.update_hint("Cannot create roof: active layer is locked.")
+            return None
+
+        from ..geometry.roof_polygon import (
+            detect_bearing_height_in,
+            detect_polygon_tie_in_edges,
+            initialize_polygon_roof_edges,
+            solve_polygon_roof_2d,
+        )
+
+        clean_pts = clean_footprint_polygon(points)
+        if len(clean_pts) < 3:
+            if hasattr(self, "update_hint"):
+                self.update_hint("Roof polygon must have at least 3 valid corners.")
+            return None
+
+        chosen_style = (
+            style if style is not None else getattr(self, "roof_polygon_default_style", "gable")
+        )
+        chosen_style = (chosen_style or "gable").strip().lower()
+        if pitch_rise is None:
+            eff_pitch = 3.0 if chosen_style == "shed" else 6.0
+        else:
+            eff_pitch = float(pitch_rise)
+
+        active_level_id = ""
+        if active_layer is not None:
+            active_level_id = getattr(active_layer, "level_id", "") or ""
+        lvl_elev = self._get_level_elevation(active_level_id) if active_level_id else 0.0
+        lvl_obj = next(
+            (lv for lv in getattr(self, "levels", []) if lv.id == active_level_id),
+            None,
+        )
+        lvl_h = float(getattr(lvl_obj, "height", 96.0) or 96.0) if lvl_obj is not None else 96.0
+
+        all_walls = self.get_all_walls() if hasattr(self, "get_all_walls") else []
+        bearing_h = detect_bearing_height_in(
+            clean_pts,
+            walls=all_walls,
+            beams=getattr(self, "beams", []) or [],
+            columns=getattr(self, "columns", []) or [],
+            level_id=active_level_id or None,
+            obj_level_lookup=self._resolve_level_id_for_obj,
+            level_height_in=lvl_h,
+        )
+        tie_in_indices = detect_polygon_tie_in_edges(
+            clean_pts,
+            walls=all_walls,
+            rooms=getattr(self, "rooms", []) or [],
+            other_roofs=getattr(self, "roofs", []) or [],
+            bearing_z_in=lvl_elev + bearing_h,
+            wall_base_lookup=lambda w: self._get_level_elevation(
+                self._resolve_level_id_for_obj(w)
+            ),
+            wall_top_lookup=lambda w: max(self.get_wall_top_elevations(w)),
+        )
+        edges, shed_eave_idx = initialize_polygon_roof_edges(
+            clean_pts, style=chosen_style, tie_in_indices=tie_in_indices
+        )
+        res = solve_polygon_roof_2d(
+            clean_pts,
+            edges,
+            roof_type=chosen_style,
+            pitch_rise=eff_pitch,
+            pitch_run=float(pitch_run or 12.0),
+            overhang=float(overhang),
+            shed_eave_edge_index=shed_eave_idx,
+        )
+
+        existing_ids = getattr(self, "existing_ids", [])
+        roof_id = self.generate_identifier("roof", existing_ids)
+        if isinstance(existing_ids, list):
+            existing_ids.append(roof_id)
+        elif isinstance(existing_ids, set):
+            existing_ids.add(roof_id)
+
+        roof = Roof(
+            identifier=roof_id,
+            layer_id=self.active_layer_id,
+            edges=list(res.edges),
+            roof_type=res.roof_type,
+            pitch_rise=eff_pitch,
+            pitch_run=float(pitch_run or 12.0),
+            overhang=float(overhang),
+            eave_height=bearing_h,
+            shed_eave_edge_index=res.shed_eave_edge_index,
+            ridge_lines=list(res.ridge_lines),
+            hip_lines=list(res.hip_lines),
+            valley_lines=list(res.valley_lines),
+            rake_lines=list(res.rake_lines),
+            eave_lines=list(res.eave_lines),
+            tie_in_lines=list(res.tie_in_lines),
+            outline_points=list(res.outline_points),
+            footprint_points=list(res.footprint_points),
+            roof_planes=list(res.roof_planes),
+            material=material,
+        )
+        self._populate_auto_roof_lines(roof)
+        if not hasattr(self, "roofs"):
+            self.roofs = []
+        self.roofs.append(roof)
+        self.selected_items = [{"type": "roof", "object": roof}]
+        self.save_state()
+        if hasattr(self, "emit"):
+            self.emit("selection-changed", self.selected_items)
+            self.emit("content-changed")
+        from ..Resources.tool_hints import TOOL_HINTS
+
+        if hasattr(self, "update_hint"):
+            self.update_hint(TOOL_HINTS.get("select_roof_polygon", ""))
+        self.queue_draw()
+        return roof
+
+    def set_polygon_roof_edge_type(
+        self,
+        roof: Roof,
+        edge_idx: int,
+        edge_type: str,
+    ) -> bool:
+        """Change a polygon roof edge's role (``eave``, ``gable``, or ``tie_in``)."""
+        if roof is None or not getattr(roof, "is_polygon_roof", False):
+            return False
+        if hasattr(self, "is_object_on_locked_layer") and self.is_object_on_locked_layer(roof):
+            return False
+        norm = (edge_type or "").strip().lower()
+        if norm not in ("eave", "gable", "tie_in"):
+            return False
+        if not (0 <= edge_idx < len(roof.edges)):
+            return False
+        edge = roof.edges[edge_idx]
+        old_type = edge.edge_type
+        edge.edge_type = norm
+        if norm == "tie_in" and edge.overhang is None:
+            edge.overhang = 0.0
+        elif old_type == "tie_in" and norm != "tie_in" and edge.overhang == 0.0:
+            edge.overhang = None
+        if roof.roof_type == "shed" and norm == "eave":
+            roof.shed_eave_edge_index = edge_idx
+        self.recalculate_roof(roof, force_auto_geometry=True)
+        self.save_state()
+        if hasattr(self, "emit"):
+            self.emit("content-changed")
+            self.emit("selection-changed", self.selected_items)
+        self.queue_draw()
+        return True
+
+    def set_polygon_roof_edge_pitch(
+        self,
+        roof: Roof,
+        edge_idx: int,
+        pitch_rise: float | None,
+    ) -> bool:
+        """Set or clear per-edge pitch override (inches per pitch_run) on a polygon roof."""
+        if roof is None or not getattr(roof, "is_polygon_roof", False):
+            return False
+        if hasattr(self, "is_object_on_locked_layer") and self.is_object_on_locked_layer(roof):
+            return False
+        if not (0 <= edge_idx < len(roof.edges)):
+            return False
+        roof.edges[edge_idx].pitch_rise = None if pitch_rise is None else float(pitch_rise)
+        self.recalculate_roof(roof, force_auto_geometry=True)
+        self.save_state()
+        if hasattr(self, "emit"):
+            self.emit("content-changed")
+        self.queue_draw()
+        return True
+
+    def set_polygon_roof_edge_overhang(
+        self,
+        roof: Roof,
+        edge_idx: int,
+        overhang: float | None,
+    ) -> bool:
+        """Set or clear per-edge overhang override (inches) on a polygon roof."""
+        if roof is None or not getattr(roof, "is_polygon_roof", False):
+            return False
+        if hasattr(self, "is_object_on_locked_layer") and self.is_object_on_locked_layer(roof):
+            return False
+        if not (0 <= edge_idx < len(roof.edges)):
+            return False
+        roof.edges[edge_idx].overhang = None if overhang is None else max(0.0, float(overhang))
+        self.recalculate_roof(roof, force_auto_geometry=True)
+        self.save_state()
+        if hasattr(self, "emit"):
+            self.emit("content-changed")
+        self.queue_draw()
+        return True
+
+    def insert_polygon_roof_vertex(
+        self,
+        roof: Roof,
+        edge_idx: int,
+        point: tuple[float, float] | None = None,
+    ) -> bool:
+        """Insert a corner vertex on edge ``edge_idx`` of a polygon roof."""
+        if roof is None or not getattr(roof, "is_polygon_roof", False):
+            return False
+        if hasattr(self, "is_object_on_locked_layer") and self.is_object_on_locked_layer(roof):
+            return False
+        n = len(roof.footprint_points)
+        if not (0 <= edge_idx < n):
+            return False
+        pa = roof.footprint_points[edge_idx]
+        pb = roof.footprint_points[(edge_idx + 1) % n]
+        new_pt = (
+            (float(point[0]), float(point[1]))
+            if point is not None
+            else (0.5 * (pa[0] + pb[0]), 0.5 * (pa[1] + pb[1]))
+        )
+        src_edge = roof.edges[edge_idx]
+        new_edge = RoofEdge(
+            wall_identifier="",
+            edge_type=src_edge.edge_type,
+            pitch_rise=src_edge.pitch_rise,
+            overhang=src_edge.overhang,
+        )
+        insert_at = edge_idx + 1
+        roof.footprint_points.insert(insert_at, new_pt)
+        roof.edges.insert(insert_at, new_edge)
+        self.selected_items = [
+            {"type": "roof_vertex", "object": (roof, insert_at), "roof": roof}
+        ]
+        self.recalculate_roof(roof, force_auto_geometry=True)
+        self.save_state()
+        if hasattr(self, "emit"):
+            self.emit("selection-changed", self.selected_items)
+            self.emit("content-changed")
+        self.queue_draw()
+        return True
+
+    def delete_polygon_roof_vertex(self, roof: Roof, vertex_idx: int) -> bool:
+        """Delete corner vertex ``vertex_idx`` from a polygon roof (minimum 3 corners)."""
+        if roof is None or not getattr(roof, "is_polygon_roof", False):
+            return False
+        if hasattr(self, "is_object_on_locked_layer") and self.is_object_on_locked_layer(roof):
+            return False
+        n = len(roof.footprint_points)
+        if n <= 3 or not (0 <= vertex_idx < n):
+            return False
+        roof.footprint_points.pop(vertex_idx)
+        if vertex_idx < len(roof.edges):
+            roof.edges.pop(vertex_idx)
+        self.selected_items = [{"type": "roof", "object": roof}]
+        self.recalculate_roof(roof, force_auto_geometry=True)
+        self.save_state()
+        if hasattr(self, "emit"):
+            self.emit("selection-changed", self.selected_items)
+            self.emit("content-changed")
+        self.queue_draw()
+        return True
+
+    def convert_roof_to_polygon(self, roof: Roof) -> bool:
+        """Convert a wall-marked straight-wall roof into an independent editable polygon roof."""
+        if roof is None or getattr(roof, "is_polygon_roof", False):
+            return False
+        if hasattr(self, "is_object_on_locked_layer") and self.is_object_on_locked_layer(roof):
+            if hasattr(self, "update_hint"):
+                self.update_hint("Cannot convert roof on a locked layer.")
+            return False
+        from ..geometry.roof_polygon import convert_wall_roof_to_polygon
+
+        all_walls = self.get_all_walls() if hasattr(self, "get_all_walls") else []
+        ok = convert_wall_roof_to_polygon(roof, all_walls)
+        if not ok:
+            if hasattr(self, "update_hint"):
+                self.update_hint(
+                    "Cannot convert this roof to a polygon (curved-wall roofs stay wall-bound)."
+                )
+            return False
+        self.recalculate_roof(roof, force_auto_geometry=True)
+        self.selected_items = [{"type": "roof", "object": roof}]
+        self.save_state()
+        if hasattr(self, "emit"):
+            self.emit("selection-changed", self.selected_items)
+            self.emit("content-changed")
+        self.queue_draw()
+        return True
 
 

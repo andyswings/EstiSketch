@@ -814,7 +814,7 @@ class EstimatorApp(Gtk.Application):
             "add_text", "add_stair", "add_fixture", "add_kitchen_layout",
             "draw_cabinet_run", "add_column", "add_column_array", "add_beam", "add_railing",
             "panning", "add_dimension_chain",
-            "add_leader", "design_roof", "add_roof_line", "add_arc", "add_circle",
+            "add_leader", "design_roof", "draw_roof_polygon", "add_arc", "add_circle",
         ]
 
         self._updating_tool_buttons = False
@@ -993,8 +993,8 @@ class EstimatorApp(Gtk.Application):
         def on_add_railing_toggled(toggle_button):
             on_btn_toggled("add_railing", toggle_button, TOGGLE_BTNS)
 
-        def on_add_roof_line_toggled(toggle_button):
-            on_btn_toggled("add_roof_line", toggle_button, TOGGLE_BTNS)
+        def on_draw_roof_polygon_toggled(toggle_button):
+            on_btn_toggled("draw_roof_polygon", toggle_button, TOGGLE_BTNS)
 
         def on_add_dimension_chain_toggled(toggle_button):
             on_btn_toggled("add_dimension_chain", toggle_button, TOGGLE_BTNS)
@@ -1026,7 +1026,7 @@ class EstimatorApp(Gtk.Application):
             "add_column_array": on_add_column_array_toggled,
             "add_beam": on_add_beam_toggled,
             "add_railing": on_add_railing_toggled,
-            "add_roof_line": on_add_roof_line_toggled,
+            "draw_roof_polygon": on_draw_roof_polygon_toggled,
         }
 
         toolbar_box, self.tool_buttons, extra_buttons, self.toolset_info = toolbar.create_toolbar(
@@ -1673,14 +1673,13 @@ class EstimatorApp(Gtk.Application):
                     self.canvas.update_hint(TOOL_HINTS["add_arc"])
                     self.canvas.queue_draw()
                     return True
-                elif self.canvas.tool_mode == "add_roof_line" and getattr(self.canvas, 'drawing_roof_line', False):
-                    self.canvas.drawing_roof_line = False
-                    self.canvas.roof_line_start = None
-                    self.canvas.roof_line_preview = None
-                    from EstiSketch.Resources.tool_hints import TOOL_HINTS
-                    self.canvas.update_hint(TOOL_HINTS.get("add_roof_line", "Click to start drawing roof line (ridge/hip/valley/eave)"))
-                    self.canvas.queue_draw()
-                    return True
+                elif self.canvas.tool_mode == "draw_roof_polygon":
+                    if (
+                        getattr(self.canvas, "current_roof_polygon_points", None)
+                        or getattr(self.canvas, "roof_polygon_rect_start", None) is not None
+                    ):
+                        self.canvas.cancel_roof_polygon_drawing()
+                        return True
                 elif self.canvas.tool_mode == "add_dimension_chain" and getattr(self.canvas, 'drawing_dimension_chain', False):
                     self.canvas.drawing_dimension_chain = False
                     self.canvas.dimension_chain_points = []
@@ -1701,7 +1700,23 @@ class EstimatorApp(Gtk.Application):
                 self.on_help_clicked(None)
                 return True
             elif keyname in ("delete", "backspace"):
+                if (
+                    keyname == "backspace"
+                    and self.canvas.tool_mode == "draw_roof_polygon"
+                    and getattr(self.canvas, "current_roof_polygon_points", None)
+                ):
+                    self.canvas.undo_last_roof_polygon_vertex()
+                    return True
                 if self.canvas.selected_items:
+                    # Handle deleting a selected polygon roof vertex cleanly without deleting the roof.
+                    first_sel = self.canvas.selected_items[0]
+                    if (
+                        len(self.canvas.selected_items) == 1
+                        and first_sel.get("type") == "roof_vertex"
+                    ):
+                        r_obj, v_idx = first_sel["object"]
+                        self.canvas.delete_polygon_roof_vertex(r_obj, v_idx)
+                        return True
                     self.canvas.delete_selected()
                     self.canvas.save_state()
                     self.canvas.queue_draw()
@@ -1709,6 +1724,12 @@ class EstimatorApp(Gtk.Application):
             elif keyname == "return":
                 if self.canvas.tool_mode == "straighten_blueprint":
                     self.canvas.apply_straighten()
+                    return True
+                elif (
+                    self.canvas.tool_mode == "draw_roof_polygon"
+                    and len(getattr(self.canvas, "current_roof_polygon_points", [])) >= 3
+                ):
+                    self.canvas.finalize_roof_polygon()
                     return True
                 elif self.canvas.tool_mode == "add_dimension_chain" and getattr(self.canvas, 'drawing_dimension_chain', False):
                     self.canvas.finalize_dimension_chain()
@@ -1737,8 +1758,8 @@ class EstimatorApp(Gtk.Application):
                  self.tool_buttons["draw_cabinet_run"].set_active(True)
                  return True
             elif keyname == "l":
-                 self.tool_buttons["add_roof_line"].set_active(True)
-                 return True
+                self.tool_buttons["draw_roof_polygon"].set_active(True)
+                return True
             elif keyname == "m":
                  self.tool_buttons["add_dimension_chain"].set_active(True)
                  return True

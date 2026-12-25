@@ -204,10 +204,10 @@ def create_toolbar(
             [
                 ("design_roof", "roof", "Design Roof (Shift+R)", "Design Roof (Shift+R)"),
                 (
+                    "draw_roof_polygon",
                     "add_roof_line",
-                    "add_roof_line",
-                    "Draw Roof Line (Shift+L)",
-                    "Draw Roof Line (Shift+L)",
+                    "Draw Roof Polygon (Shift+L)",
+                    "Draw Roof Polygon (Shift+L)",
                 ),
             ],
         ),

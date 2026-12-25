@@ -112,6 +112,8 @@ class CanvasEventsMixin:
                 self.emit("selection-changed", self.selected_items)
                 self.queue_draw()
             self._last_handled_press_token = None
+        elif self.tool_mode == "draw_roof_polygon":
+            self._handle_roof_polygon_click(n_press, x, y)
         elif self.tool_mode == "add_roof_line":
             self._handle_roof_line_click(n_press, x, y)
         elif self.tool_mode == "add_polyline":
@@ -826,6 +828,8 @@ class CanvasEventsMixin:
             self._handle_beam_motion(x, y)
         elif self.tool_mode == "add_railing":
             self._handle_railing_motion(x, y)
+        elif self.tool_mode == "draw_roof_polygon":
+            self._handle_roof_polygon_motion(x, y)
         elif self.tool_mode == "add_roof_line":
             self._handle_roof_line_motion(x, y)
         elif self.tool_mode == "calibrate_blueprint":

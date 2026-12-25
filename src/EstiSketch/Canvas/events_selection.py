@@ -672,6 +672,51 @@ class CanvasSelectionMixin:
                     if selected_item:
                         break
 
+                elif item["type"] in ("roof", "roof_edge", "roof_vertex"):
+                    roof_obj = item.get("roof") if item["type"] != "roof" else item.get("object")
+                    if (
+                        roof_obj is None
+                        or not getattr(roof_obj, "is_polygon_roof", False)
+                        or self.is_object_on_locked_layer(roof_obj)
+                        or not self.is_object_on_visible_layer(roof_obj)
+                        or in_group_fn(roof_obj)
+                    ):
+                        continue
+                    fp_pts = roof_obj.footprint_points
+                    handle_hit_r = max(getattr(self, "handle_radius", 10), 12)
+                    best_v_dist = float("inf")
+                    for v_idx, pt in enumerate(fp_pts):
+                        pt_widget = ((pt[0] * T) + self.offset_x, (pt[1] * T) + self.offset_y)
+                        dist_pt = math.hypot(click_pt[0] - pt_widget[0], click_pt[1] - pt_widget[1])
+                        if dist_pt < handle_hit_r and dist_pt < best_v_dist:
+                            best_v_dist = dist_pt
+                            selected_item = {
+                                "type": "roof_vertex",
+                                "object": (roof_obj, v_idx),
+                                "roof": roof_obj,
+                            }
+                    if selected_item:
+                        break
+                    edge_hit_r = max(fixed_threshold, 10.0)
+                    best_e_dist = float("inf")
+                    n_fp = len(fp_pts)
+                    for e_idx in range(n_fp):
+                        pa = ((fp_pts[e_idx][0] * T) + self.offset_x, (fp_pts[e_idx][1] * T) + self.offset_y)
+                        pb = (
+                            (fp_pts[(e_idx + 1) % n_fp][0] * T) + self.offset_x,
+                            (fp_pts[(e_idx + 1) % n_fp][1] * T) + self.offset_y,
+                        )
+                        dist_e = self._point_to_segment_distance(click_pt, pa, pb)
+                        if dist_e < edge_hit_r and dist_e < best_e_dist:
+                            best_e_dist = dist_e
+                            selected_item = {
+                                "type": "roof_edge",
+                                "object": (roof_obj, e_idx),
+                                "roof": roof_obj,
+                            }
+                    if selected_item:
+                        break
+
                 elif item["type"] == "roof_line":
                     rline = item["object"]
                     roof_obj = item.get("roof")
@@ -1888,6 +1933,15 @@ class CanvasSelectionMixin:
     
                         self.box_selecting = False
 
+                elif item["type"] == "roof_vertex" and not getattr(self, "dragging_door_window", None) and not getattr(self, "dragging_wall", None) and not getattr(self, "dragging_vertices", None) and not getattr(self, "dragging_room", None):
+                    roof_obj, v_idx = item["object"]
+                    if not self.is_object_on_locked_layer(roof_obj) and getattr(roof_obj, "is_polygon_roof", False):
+                        if 0 <= v_idx < len(roof_obj.footprint_points):
+                            self.dragging_roof_vertex = (roof_obj, v_idx)
+                            self.drag_start_x = start_x
+                            self.drag_start_y = start_y
+                            self.box_selecting = False
+
                 elif item["type"] == "opening_vertex" and not getattr(self, "dragging_door_window", None) and not getattr(self, "dragging_wall", None) and not getattr(self, "dragging_vertices", None) and not getattr(self, "dragging_room", None):
                     selected_verts = [
                         i for i in self.selected_items
@@ -2520,6 +2574,17 @@ class CanvasSelectionMixin:
                 sync_stair_holes(self)
                 self.save_state()
                 self.emit('content-changed')
+            self.queue_draw()
+            return
+
+        if getattr(self, "dragging_roof_vertex", None):
+            r_obj, _v_idx = self.dragging_roof_vertex
+            self.dragging_roof_vertex = None
+            if moved_drag:
+                if hasattr(self, "recalculate_roof"):
+                    self.recalculate_roof(r_obj, force_auto_geometry=True)
+                self.save_state()
+                self.emit("content-changed")
             self.queue_draw()
             return
 
@@ -3231,6 +3296,12 @@ class CanvasSelectionMixin:
         selected_roofs = [
             item for item in self.selected_items
             if item.get("type") == "roof" and not is_sel_grouped(item)]
+        selected_roof_edges = [
+            item for item in self.selected_items
+            if item.get("type") == "roof_edge" and not is_sel_grouped(item)]
+        selected_roof_vertices = [
+            item for item in self.selected_items
+            if item.get("type") == "roof_vertex" and not is_sel_grouped(item)]
         selected_rooms = [
             item for item in self.selected_items
             if item.get("type") == "room" and not is_sel_grouped(item)]
@@ -3871,11 +3942,64 @@ class CanvasSelectionMixin:
                     parent_popover.popdown()))
             box.append(solve_roof_btn)
 
+        if selected_roof_edges:
+            edge_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            box.append(edge_sep)
+            r_edge_obj, r_edge_idx = selected_roof_edges[0]["object"]
+            for etype_key, etype_lbl in (
+                ("eave", "Mark Edge as Eave"),
+                ("gable", "Mark Edge as Gable"),
+                ("tie_in", "Mark Edge as Tie-In"),
+            ):
+                ebtn = Gtk.Button(label=etype_lbl)
+                ebtn.connect(
+                    "clicked",
+                    lambda _btn, r=r_edge_obj, idx=r_edge_idx, et=etype_key: (
+                        self.set_polygon_roof_edge_type(r, idx, et),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(ebtn)
+            ins_v_btn = Gtk.Button(label="Insert Vertex Here")
+            ins_v_btn.connect(
+                "clicked",
+                lambda _btn, r=r_edge_obj, idx=r_edge_idx: (
+                    self.insert_polygon_roof_vertex(r, idx),
+                    parent_popover.popdown(),
+                ),
+            )
+            box.append(ins_v_btn)
+
+        elif selected_roof_vertices:
+            rv_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            box.append(rv_sep)
+            r_vert_obj, r_vert_idx = selected_roof_vertices[0]["object"]
+            if len(getattr(r_vert_obj, "footprint_points", [])) > 3:
+                del_rv_btn = Gtk.Button(label="Delete Corner")
+                del_rv_btn.connect(
+                    "clicked",
+                    lambda _btn, r=r_vert_obj, idx=r_vert_idx: (
+                        self.delete_polygon_roof_vertex(r, idx),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(del_rv_btn)
+
         elif selected_roofs:
             roof_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
             box.append(roof_sep)
 
             sel_roof = selected_roofs[0]["object"]
+            if not getattr(sel_roof, "is_polygon_roof", False):
+                conv_btn = Gtk.Button(label="Convert to Editable Polygon")
+                conv_btn.connect(
+                    "clicked",
+                    lambda _btn, r=sel_roof: (
+                        self.convert_roof_to_polygon(r),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(conv_btn)
             if getattr(sel_roof, "roof_type", "") == "shed":
                 rot_shed_btn = Gtk.Button(label="Rotate Shed Slope Direction")
                 rot_shed_btn.connect(

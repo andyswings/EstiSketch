@@ -914,13 +914,22 @@ class CanvasDrawMixin:
                             cr.set_line_width(1.0 / self.zoom)
                             cr.stroke()
 
-                elif item["type"] == "roof":
-                    roof = item["object"]
+                elif item["type"] in ("roof", "roof_edge", "roof_vertex"):
+                    if item["type"] == "roof":
+                        roof = item["object"]
+                        sel_edge_idx = None
+                        sel_vert_idx = None
+                    elif item["type"] == "roof_edge":
+                        roof, sel_edge_idx = item["object"]
+                        sel_vert_idx = None
+                    else:
+                        roof, sel_vert_idx = item["object"]
+                        sel_edge_idx = None
+
                     if roof.outline_points:
                         cr.set_source_rgba(0.0, 0.7, 1.0, 0.6)  # Cyan highlight
                         cr.set_line_width(3.0 / self.zoom)
                         cr.set_dash([6.0 / self.zoom, 3.0 / self.zoom])
-                        
                         p0 = roof.outline_points[0]
                         cr.move_to(p0[0], p0[1])
                         for p in roof.outline_points[1:]:
@@ -928,16 +937,85 @@ class CanvasDrawMixin:
                         cr.close_path()
                         cr.stroke()
                         cr.set_dash([])
-                    
+
                     # Highlight roof lines
                     lines = getattr(roof, 'solved_lines', []) or getattr(roof, 'manual_lines', [])
                     for rl in lines:
-                        cr.set_source_rgba(0.0, 0.7, 1.0, 0.4)
-                        cr.set_line_width(4.0 / self.zoom)
+                        cr.set_source_rgba(0.0, 0.7, 1.0, 0.35)
+                        cr.set_line_width(3.5 / self.zoom)
                         cr.set_dash([])
                         cr.move_to(rl.start[0], rl.start[1])
                         cr.line_to(rl.end[0], rl.end[1])
                         cr.stroke()
+
+                    # Polygon roof direct-editing overlays (bearing edges + vertex handles)
+                    if (
+                        getattr(roof, "is_polygon_roof", False)
+                        and not getattr(self, "printing", False)
+                    ):
+                        fp = roof.footprint_points
+                        n_fp = len(fp)
+                        edge_colors = {
+                            "eave": (0.0, 0.78, 0.25, 0.95),     # Green
+                            "gable": (0.95, 0.52, 0.0, 0.95),    # Orange
+                            "tie_in": (0.90, 0.12, 0.48, 0.95),  # Pink / Magenta
+                        }
+                        for e_idx in range(n_fp):
+                            pa = fp[e_idx]
+                            pb = fp[(e_idx + 1) % n_fp]
+                            etype = (
+                                roof.edges[e_idx].edge_type
+                                if e_idx < len(roof.edges)
+                                else "eave"
+                            )
+                            if sel_edge_idx == e_idx:
+                                cr.set_source_rgba(0.0, 0.85, 1.0, 0.85)
+                                cr.set_line_width(8.0 / self.zoom)
+                                cr.move_to(pa[0], pa[1])
+                                cr.line_to(pb[0], pb[1])
+                                cr.stroke()
+                            rc, gc, bc, ac = edge_colors.get(etype, (0.5, 0.5, 0.5, 0.9))
+                            cr.set_source_rgba(rc, gc, bc, ac)
+                            cr.set_line_width(4.0 / self.zoom)
+                            cr.move_to(pa[0], pa[1])
+                            cr.line_to(pb[0], pb[1])
+                            cr.stroke()
+
+                            if sel_edge_idx == e_idx:
+                                mx = 0.5 * (pa[0] + pb[0])
+                                my = 0.5 * (pa[1] + pb[1])
+                                lbl = etype.replace("_", "-").title()
+                                cr.select_font_face("Sans", 0, 1)
+                                cr.set_font_size(11.0 / self.zoom)
+                                ext = cr.text_extents(lbl)
+                                pad = 4.0 / self.zoom
+                                cr.set_source_rgba(0.08, 0.12, 0.18, 0.88)
+                                cr.rectangle(
+                                    mx - ext.width / 2 - pad,
+                                    my - ext.height / 2 - pad,
+                                    ext.width + 2 * pad,
+                                    ext.height + 2 * pad,
+                                )
+                                cr.fill()
+                                cr.set_source_rgba(1.0, 1.0, 1.0, 1.0)
+                                cr.move_to(mx - ext.width / 2, my + ext.height / 2)
+                                cr.show_text(lbl)
+
+                        has_in_group_fn = hasattr(self, "is_object_in_group")
+                        in_group = bool(has_in_group_fn and self.is_object_in_group(roof))
+                        if not in_group:
+                            for v_idx, pt in enumerate(fp):
+                                r_h = handle_radius * (1.25 if sel_vert_idx == v_idx else 1.0)
+                                if sel_vert_idx == v_idx:
+                                    cr.set_source_rgba(0.0, 0.85, 1.0, 1.0)
+                                else:
+                                    cr.set_source_rgba(1.0, 1.0, 0.0, 1.0)
+                                cr.arc(pt[0], pt[1], r_h, 0, 2 * 3.14159)
+                                cr.fill()
+                                cr.set_source_rgba(0.0, 0.0, 0.0, 1.0)
+                                cr.arc(pt[0], pt[1], r_h, 0, 2 * 3.14159)
+                                cr.set_line_width(1.2 / self.zoom)
+                                cr.stroke()
 
                 elif item["type"] == "room":
                     room = item["object"]
@@ -3012,7 +3090,14 @@ class CanvasDrawMixin:
             
             cr.restore()
 
-        # 2. Draw live rubber-band preview when drawing custom roof line
+        # 2. Draw live rubber-band preview when drawing roof polygon / rectangle
+        if (
+            getattr(self, "tool_mode", None) == "draw_roof_polygon"
+            and not getattr(self, "printing", False)
+        ):
+            self._draw_roof_polygon_preview(cr, zoom_transform)
+
+        # 2b. Draw live rubber-band preview when drawing legacy custom roof line
         if getattr(self, 'tool_mode', None) == "add_roof_line" and getattr(self, 'drawing_roof_line', False):
             if getattr(self, 'current_roof_line_start', None) and getattr(self, 'current_roof_line_preview', None):
                 cr.save()
@@ -3184,12 +3269,111 @@ class CanvasDrawMixin:
             preview_pt = getattr(self, "roof_line_preview", None)
             if start_pt and preview_pt:
                 cr.save()
-                cr.set_source_rgba(0.9, 0.2, 0.2, 0.8)
-                cr.set_line_width(2.0)
-                cr.set_dash([6.0, 4.0])
-                cr.move_to(start_pt[0], start_pt[1])
-                cr.line_to(preview_pt[0], preview_pt[1])
+                try:
+                    cr.set_source_rgba(0.9, 0.2, 0.2, 0.8)
+                    cr.set_line_width(2.0)
+                    cr.set_dash([6.0, 4.0])
+                    cr.move_to(start_pt[0], start_pt[1])
+                    cr.line_to(preview_pt[0], preview_pt[1])
+                    cr.stroke()
+                finally:
+                    cr.restore()
+
+    def _draw_roof_polygon_preview(self, cr, zoom_transform: float) -> None:
+        """Render in-progress roof polygon or 2-click rectangle preview (model inches)."""
+        shape = getattr(self, "roof_polygon_draw_shape", "polygon")
+        preview_pt = getattr(self, "current_roof_polygon_preview", None)
+        if shape == "rectangle":
+            rect_start = getattr(self, "roof_polygon_rect_start", None)
+            if rect_start is None or preview_pt is None:
+                return
+            x0, y0 = rect_start
+            x1, y1 = preview_pt
+            pts = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            cr.save()
+            try:
+                cr.set_source_rgba(0.0, 0.65, 0.35, 0.14)
+                cr.move_to(pts[0][0], pts[0][1])
+                for pt in pts[1:]:
+                    cr.line_to(pt[0], pt[1])
+                cr.close_path()
+                cr.fill_preserve()
+                cr.set_source_rgba(0.0, 0.65, 0.35, 0.9)
+                cr.set_line_width(2.5 / zoom_transform)
+                cr.set_dash([8.0 / zoom_transform, 4.0 / zoom_transform])
                 cr.stroke()
+                cr.set_dash([])
+                # Show width x depth readout at center
+                w_in = abs(x1 - x0)
+                h_in = abs(y1 - y0)
+                if w_in > 1.0 and h_in > 1.0:
+                    lbl = f"{w_in / 12.0:.1f}' × {h_in / 12.0:.1f}'"
+                    cr.set_source_rgba(0.05, 0.25, 0.15, 0.95)
+                    cr.select_font_face("Sans", 0, 1)
+                    cr.set_font_size(12.0 / zoom_transform)
+                    ext = cr.text_extents(lbl)
+                    cr.move_to(0.5 * (x0 + x1) - ext.width / 2, 0.5 * (y0 + y1) + ext.height / 2)
+                    cr.show_text(lbl)
+            finally:
                 cr.restore()
+            return
+
+        pts = list(getattr(self, "current_roof_polygon_points", []) or [])
+        if not pts:
+            return
+        cr.save()
+        try:
+            poly = list(pts) + ([preview_pt] if preview_pt is not None else [])
+            if len(poly) >= 3:
+                cr.set_source_rgba(0.0, 0.65, 0.35, 0.12)
+                cr.move_to(poly[0][0], poly[0][1])
+                for pt in poly[1:]:
+                    cr.line_to(pt[0], pt[1])
+                cr.close_path()
+                cr.fill()
+            cr.set_source_rgba(0.0, 0.65, 0.35, 0.92)
+            cr.set_line_width(2.5 / zoom_transform)
+            cr.set_dash([8.0 / zoom_transform, 4.0 / zoom_transform])
+            cr.move_to(pts[0][0], pts[0][1])
+            for pt in pts[1:]:
+                cr.line_to(pt[0], pt[1])
+            if preview_pt is not None:
+                cr.line_to(preview_pt[0], preview_pt[1])
+            cr.stroke()
+            cr.set_dash([])
+
+            # Active edge length readout
+            if preview_pt is not None:
+                last_pt = pts[-1]
+                edge_len = math.hypot(preview_pt[0] - last_pt[0], preview_pt[1] - last_pt[1])
+                if edge_len > 1.0:
+                    lbl = f"{edge_len / 12.0:.1f}'"
+                    cr.set_source_rgba(0.05, 0.25, 0.15, 0.95)
+                    cr.select_font_face("Sans", 0, 1)
+                    cr.set_font_size(11.0 / zoom_transform)
+                    mx = 0.5 * (last_pt[0] + preview_pt[0])
+                    my = 0.5 * (last_pt[1] + preview_pt[1])
+                    cr.move_to(mx + 6.0 / zoom_transform, my - 6.0 / zoom_transform)
+                    cr.show_text(lbl)
+
+            # Vertex dots & start close ring when >= 3 points
+            r_dot = 4.5 / zoom_transform
+            for idx, pt in enumerate(pts):
+                if idx == 0 and len(pts) >= 3 and preview_pt is not None:
+                    close_tol = max(12.0 / zoom_transform, 3.0)
+                    if math.hypot(preview_pt[0] - pt[0], preview_pt[1] - pt[1]) <= close_tol:
+                        cr.set_source_rgba(0.0, 0.85, 0.35, 0.9)
+                        cr.set_line_width(2.0 / zoom_transform)
+                        cr.arc(pt[0], pt[1], r_dot * 2.2, 0, 2 * math.pi)
+                        cr.stroke()
+                cr.set_source_rgba(1.0, 1.0, 1.0, 1.0)
+                cr.arc(pt[0], pt[1], r_dot, 0, 2 * math.pi)
+                cr.fill()
+                cr.set_source_rgba(0.0, 0.55, 0.28, 1.0)
+                cr.set_line_width(1.5 / zoom_transform)
+                cr.arc(pt[0], pt[1], r_dot, 0, 2 * math.pi)
+                cr.stroke()
+        finally:
+            cr.restore()
 
 

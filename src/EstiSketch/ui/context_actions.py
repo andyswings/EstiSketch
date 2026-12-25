@@ -292,6 +292,114 @@ def _resolve_blueprint_actions(tool_mode: str, canvas: object) -> ContextBarStat
     return None
 
 
+def _resolve_draw_roof_polygon_actions(canvas: object) -> ContextBarState:
+    """Return contextual actions while drawing a polygon or rectangular roof footprint."""
+    shape = str(getattr(canvas, "roof_polygon_draw_shape", "polygon") or "polygon").lower()
+    style = str(getattr(canvas, "roof_polygon_default_style", "gable") or "gable").lower()
+    pts = list(getattr(canvas, "current_roof_polygon_points", None) or ())
+    rect_start = getattr(canvas, "roof_polygon_rect_start", None)
+    badge = "Draw Roof Rectangle" if shape == "rectangle" else "Draw Roof Polygon"
+
+    actions: list[ContextActionSpec] = [
+        ContextActionSpec(
+            action_id="roof_poly.shape_polygon",
+            label="Polygon",
+            tooltip="Click corner-by-corner to draw any roof polygon shape",
+            category="Roof",
+            active=(shape == "polygon"),
+            is_toggle=True,
+            callback=lambda: _call_if_present(
+                canvas, "set_roof_polygon_draw_shape", "polygon"
+            ),
+        ),
+        ContextActionSpec(
+            action_id="roof_poly.shape_rectangle",
+            label="Rectangle",
+            tooltip="Click two opposite corners to draw a rectangular roof footprint",
+            category="Roof",
+            active=(shape == "rectangle"),
+            is_toggle=True,
+            callback=lambda: _call_if_present(
+                canvas, "set_roof_polygon_draw_shape", "rectangle"
+            ),
+        ),
+        ContextActionSpec(
+            action_id="roof_poly.style_gable",
+            label="Gable",
+            tooltip="Initialize newly drawn roof edges as a Gable roof",
+            category="Roof",
+            active=(style == "gable"),
+            is_toggle=True,
+            separator_before=True,
+            callback=lambda: _call_if_present(
+                canvas, "set_roof_polygon_default_style", "gable"
+            ),
+        ),
+        ContextActionSpec(
+            action_id="roof_poly.style_hip",
+            label="Hip",
+            tooltip="Initialize newly drawn roof edges as a Hip roof",
+            category="Roof",
+            active=(style == "hip"),
+            is_toggle=True,
+            callback=lambda: _call_if_present(
+                canvas, "set_roof_polygon_default_style", "hip"
+            ),
+        ),
+        ContextActionSpec(
+            action_id="roof_poly.style_shed",
+            label="Shed",
+            tooltip="Initialize newly drawn roof edges as a single-pitch Shed roof",
+            category="Roof",
+            active=(style == "shed"),
+            is_toggle=True,
+            callback=lambda: _call_if_present(
+                canvas, "set_roof_polygon_default_style", "shed"
+            ),
+        ),
+    ]
+
+    if pts or rect_start is not None:
+        if shape == "polygon":
+            actions.append(
+                ContextActionSpec(
+                    action_id="roof_poly.undo_point",
+                    label="Undo Point",
+                    tooltip="Remove the last placed corner",
+                    category="Roof",
+                    shortcut="Backspace",
+                    separator_before=True,
+                    callback=lambda: _call_if_present(canvas, "undo_last_roof_polygon_vertex"),
+                )
+            )
+            actions.append(
+                ContextActionSpec(
+                    action_id="roof_poly.close",
+                    label="Close Roof",
+                    tooltip="Close the polygon and generate the roof",
+                    category="Roof",
+                    shortcut="Enter",
+                    style="suggested",
+                    enabled=len(pts) >= 3,
+                    callback=lambda: _call_if_present(canvas, "finalize_roof_polygon"),
+                )
+            )
+        actions.append(
+            ContextActionSpec(
+                action_id="roof_poly.cancel",
+                label="Cancel",
+                tooltip="Cancel the in-progress roof polygon",
+                category="Roof",
+                shortcut="Esc",
+                style="destructive",
+                separator_before=(shape == "rectangle"),
+                callback=lambda: _call_if_present(canvas, "cancel_roof_polygon_drawing"),
+            )
+        )
+
+    return ContextBarState(badge=badge, actions=tuple(actions))
+
+
 def _resolve_design_roof_actions(
     canvas: object,
     buckets: dict[str, list[dict[str, object]]],
@@ -708,6 +816,9 @@ def resolve_context_actions(
 
     buckets = _filter_ungrouped(canvas, selected_items)
 
+    if tool_mode == "draw_roof_polygon":
+        return _resolve_draw_roof_polygon_actions(canvas)
+
     if tool_mode == "design_roof":
         return _resolve_design_roof_actions(canvas, buckets)
 
@@ -732,6 +843,8 @@ def resolve_context_actions(
     selected_dimensions = buckets.get("dimension", [])
     selected_roofs = buckets.get("roof", [])
     selected_roof_lines = buckets.get("roof_line", [])
+    selected_roof_edges = buckets.get("roof_edge", [])
+    selected_roof_vertices = buckets.get("roof_vertex", [])
     selected_stairs = buckets.get("stair", [])
     selected_openings = [
         it
@@ -965,6 +1078,19 @@ def resolve_context_actions(
             if selected_roofs
             else selected_roof_lines[0].get("roof")
         )
+        if target_roof is not None and not getattr(target_roof, "is_polygon_roof", False):
+            if callable(getattr(canvas, "convert_roof_to_polygon", None)):
+                actions.append(
+                    ContextActionSpec(
+                        action_id="roof.convert_to_polygon",
+                        label="Convert to Editable Polygon",
+                        tooltip="Detach this roof from walls so corners and edges can be edited freely",
+                        category="Roof",
+                        callback=lambda r=target_roof: _call_if_present(
+                            canvas, "convert_roof_to_polygon", r
+                        ),
+                    )
+                )
         if target_roof is not None and callable(getattr(canvas, "solve_active_roof", None)):
             actions.append(
                 ContextActionSpec(
@@ -977,6 +1103,99 @@ def resolve_context_actions(
                     ),
                 )
             )
+
+    if selected_roof_edges and not selected_roofs and not selected_roof_lines:
+        r_obj, e_idx = selected_roof_edges[0]["object"]
+        cur_edges = getattr(r_obj, "edges", [])
+        cur_etype = cur_edges[e_idx].edge_type if 0 <= e_idx < len(cur_edges) else "eave"
+        edge_actions: list[ContextActionSpec] = [
+            ContextActionSpec(
+                action_id="roof_edge.eave",
+                label="Eave",
+                tooltip="Set selected roof bearing edge to Eave",
+                category="Roof",
+                active=(cur_etype == "eave"),
+                is_toggle=True,
+                callback=lambda r=r_obj, idx=e_idx: _call_if_present(
+                    canvas, "set_polygon_roof_edge_type", r, idx, "eave"
+                ),
+            ),
+            ContextActionSpec(
+                action_id="roof_edge.gable",
+                label="Gable",
+                tooltip="Set selected roof bearing edge to Gable",
+                category="Roof",
+                active=(cur_etype == "gable"),
+                is_toggle=True,
+                callback=lambda r=r_obj, idx=e_idx: _call_if_present(
+                    canvas, "set_polygon_roof_edge_type", r, idx, "gable"
+                ),
+            ),
+            ContextActionSpec(
+                action_id="roof_edge.tie_in",
+                label="Tie-In",
+                tooltip="Set selected roof bearing edge to Tie-In (0\" overhang default)",
+                category="Roof",
+                active=(cur_etype == "tie_in"),
+                is_toggle=True,
+                callback=lambda r=r_obj, idx=e_idx: _call_if_present(
+                    canvas, "set_polygon_roof_edge_type", r, idx, "tie_in"
+                ),
+            ),
+            ContextActionSpec(
+                action_id="roof_edge.insert_vertex",
+                label="Insert Vertex",
+                tooltip="Split this bearing edge by inserting a corner vertex at its midpoint",
+                category="Roof",
+                separator_before=True,
+                callback=lambda r=r_obj, idx=e_idx: _call_if_present(
+                    canvas, "insert_polygon_roof_vertex", r, idx
+                ),
+            ),
+        ]
+        if getattr(r_obj, "roof_type", "") == "shed":
+            edge_actions.extend((
+                ContextActionSpec(
+                    action_id="roof.rotate_shed",
+                    label="Rotate Slope",
+                    tooltip="Rotate shed roof slope direction",
+                    category="Roof",
+                    callback=lambda r=r_obj: _call_if_present(
+                        canvas, "rotate_shed_roof_direction", r
+                    ),
+                ),
+                ContextActionSpec(
+                    action_id="roof.flip_shed",
+                    label="Flip Slope",
+                    tooltip="Flip shed roof slope to the opposite direction",
+                    category="Roof",
+                    callback=lambda r=r_obj: _call_if_present(
+                        canvas, "flip_shed_roof_direction", r
+                    ),
+                ),
+            ))
+        badge_lbl = f"Roof Edge #{e_idx + 1} · {cur_etype.replace('_', '-').title()}"
+        return ContextBarState(badge=badge_lbl, actions=tuple(edge_actions))
+
+    if selected_roof_vertices and not selected_roofs and not selected_roof_lines:
+        r_obj, v_idx = selected_roof_vertices[0]["object"]
+        can_del = len(getattr(r_obj, "footprint_points", [])) > 3
+        return ContextBarState(
+            badge=f"Roof Corner #{v_idx + 1}",
+            actions=(
+                ContextActionSpec(
+                    action_id="roof_vertex.delete",
+                    label="Delete Corner",
+                    tooltip="Remove this corner vertex from the roof polygon",
+                    category="Roof",
+                    style="destructive",
+                    enabled=can_del,
+                    callback=lambda r=r_obj, idx=v_idx: _call_if_present(
+                        canvas, "delete_polygon_roof_vertex", r, idx
+                    ),
+                ),
+            ),
+        )
 
     if selected_stairs:
         any_disabled = any(

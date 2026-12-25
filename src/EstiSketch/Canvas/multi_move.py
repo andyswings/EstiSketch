@@ -82,6 +82,9 @@ def _capture_roof_state(roof: Any) -> dict[str, Any]:
         "outline_points": [
             (float(p[0]), float(p[1])) for p in getattr(roof, "outline_points", [])
         ],
+        "footprint_points": [
+            (float(p[0]), float(p[1])) for p in getattr(roof, "footprint_points", [])
+        ],
         "lists": {
             attr: [
                 ((float(s[0]), float(s[1])), (float(e[0]), float(e[1])))
@@ -376,6 +379,10 @@ def apply_multi_drag_delta(
         roof.outline_points = [
             (p[0] + dx, p[1] + dy) for p in state["outline_points"]
         ]
+        if state["footprint_points"]:
+            roof.footprint_points = [
+                (p[0] + dx, p[1] + dy) for p in state["footprint_points"]
+            ]
         for attr, orig_segs in state["lists"].items():
             setattr(
                 roof,

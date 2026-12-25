@@ -341,10 +341,9 @@ class RoofPropertiesWidget(Gtk.Box):
         self.pitch_mode_row.append(self.pitch_mode_combo)
         box.append(self.pitch_mode_row)
 
-        # Shed / Porch Roof Controls (visible when roof_type == "shed")
-        self.shed_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        # Bearing / Eave Height (available for polygon roofs, shed roofs, and overrides)
         eave_h_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        eave_h_row.append(Gtk.Label(label="Eave Height:"))
+        eave_h_row.append(Gtk.Label(label="Bearing / Eave Height:"))
         self.eave_height_spin = Gtk.SpinButton.new_with_range(24.0, 360.0, 1.0)
         self.eave_height_spin.connect("value-changed", self.on_eave_height_changed)
         eave_h_row.append(self.eave_height_spin)
@@ -360,7 +359,10 @@ class RoofPropertiesWidget(Gtk.Box):
             label=eave_h_unit_lbl,
             label_template="{unit}",
         )
-        self.shed_box.append(eave_h_row)
+        box.append(eave_h_row)
+
+        # Shed / Porch Roof Controls (visible when roof_type == "shed")
+        self.shed_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
 
         shed_dir_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.rotate_shed_btn = Gtk.Button(label="Rotate Slope")
@@ -485,10 +487,76 @@ class RoofPropertiesWidget(Gtk.Box):
         self.solve_btn.connect("clicked", self.on_solve_clicked)
         box.append(self.solve_btn)
 
+        # Convert wall-marked roof to editable independent polygon roof
+        self.convert_poly_btn = Gtk.Button(label="Convert to Editable Polygon")
+        self.convert_poly_btn.connect("clicked", self.on_convert_to_polygon_clicked)
+        self.convert_poly_btn.set_visible(False)
+        box.append(self.convert_poly_btn)
+
         # Summary Info Label
         self.summary_label = Gtk.Label(label="No solved lines yet.")
         self.summary_label.set_wrap(True)
         box.append(self.summary_label)
+
+        # Selected Bearing Edge Sub-Frame (visible when a polygon roof edge is selected)
+        self._selected_edge: tuple[object, int] | None = None
+        self.edge_frame = Gtk.Frame(label="Selected Edge")
+        edge_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        edge_box.set_margin_top(6)
+        edge_box.set_margin_bottom(6)
+        edge_box.set_margin_start(6)
+        edge_box.set_margin_end(6)
+
+        etype_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        etype_row.append(Gtk.Label(label="Edge Type:"))
+        self.edge_type_combo = Gtk.ComboBoxText()
+        self.edge_type_combo.append("eave", "Eave")
+        self.edge_type_combo.append("gable", "Gable")
+        self.edge_type_combo.append("tie_in", "Tie-In")
+        self.edge_type_combo.connect("changed", self.on_edge_type_changed)
+        etype_row.append(self.edge_type_combo)
+        edge_box.append(etype_row)
+
+        epitch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        epitch_row.append(Gtk.Label(label="Edge Pitch:"))
+        self.edge_pitch_spin = Gtk.SpinButton.new_with_range(0.5, 24.0, 0.5)
+        self.edge_pitch_spin.connect("value-changed", self.on_edge_pitch_changed)
+        epitch_row.append(self.edge_pitch_spin)
+        epitch_lbl = Gtk.Label(label="/12")
+        epitch_row.append(epitch_lbl)
+        self._edge_pitch_adapter = PitchSpinAdapter(
+            self.edge_pitch_spin,
+            0.5,
+            24.0,
+            0.5,
+            1,
+            label=epitch_lbl,
+            imperial_label="/12",
+            metric_label="°",
+        )
+        edge_box.append(epitch_row)
+
+        eoh_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        eoh_row.append(Gtk.Label(label="Edge Overhang:"))
+        self.edge_overhang_spin = Gtk.SpinButton.new_with_range(0.0, 100.0, 1.0)
+        self.edge_overhang_spin.connect("value-changed", self.on_edge_overhang_changed)
+        eoh_row.append(self.edge_overhang_spin)
+        eoh_unit_lbl = Gtk.Label(label="in")
+        eoh_row.append(eoh_unit_lbl)
+        self._edge_overhang_adapter = LengthSpinAdapter(
+            self.edge_overhang_spin,
+            0.0,
+            100.0,
+            1.0,
+            0,
+            label=eoh_unit_lbl,
+            label_template="{unit}",
+        )
+        edge_box.append(eoh_row)
+
+        self.edge_frame.set_child(edge_box)
+        self.edge_frame.set_visible(False)
+        self.append(self.edge_frame)
 
         # Roof Slopes & Facets Frame
         self.slopes_frame = Gtk.Frame(label="Roof Slopes & Pitches")
@@ -815,10 +883,47 @@ class RoofPropertiesWidget(Gtk.Box):
         if changed:
             self.refresh_slopes_list(self.current_roofs[0])
 
+    def on_convert_to_polygon_clicked(self, _btn: Gtk.Button) -> None:
+        if not self.current_roofs or not hasattr(self, "canvas") or not self.canvas:
+            return
+        self.canvas.convert_roof_to_polygon(self.current_roofs[0])
+
+    def on_edge_type_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or self._selected_edge is None:
+            return
+        canvas = getattr(self, "canvas", None)
+        if canvas is None:
+            return
+        roof, idx = self._selected_edge
+        etype = combo.get_active_id()
+        if etype:
+            canvas.set_polygon_roof_edge_type(roof, idx, etype)
+
+    def on_edge_pitch_changed(self, _spin: Gtk.SpinButton) -> None:
+        if self._block_updates or self._selected_edge is None:
+            return
+        canvas = getattr(self, "canvas", None)
+        if canvas is None:
+            return
+        roof, idx = self._selected_edge
+        run = float(getattr(roof, "pitch_run", 12.0) or 12.0)
+        canvas.set_polygon_roof_edge_pitch(roof, idx, self._edge_pitch_adapter.read_rise(run))
+
+    def on_edge_overhang_changed(self, _spin: Gtk.SpinButton) -> None:
+        if self._block_updates or self._selected_edge is None:
+            return
+        canvas = getattr(self, "canvas", None)
+        if canvas is None:
+            return
+        roof, idx = self._selected_edge
+        canvas.set_polygon_roof_edge_overhang(
+            roof, idx, self._edge_overhang_adapter.read_inches()
+        )
+
     def emit_property_changed(self):
         _notify_canvas_changed(getattr(self, "canvas", None))
 
-    def set_roof(self, roofs, roof_lines=None):
+    def set_roof(self, roofs, roof_lines=None, selected_edge=None):
         self._block_updates = True
         first = None
         try:
@@ -853,12 +958,14 @@ class RoofPropertiesWidget(Gtk.Box):
                 self.pitch_run_combo.set_active(0)  # Default 12
 
             is_shed = (getattr(first, "roof_type", "") == "shed")
+            is_poly = bool(getattr(first, "is_polygon_roof", False))
+            self.convert_poly_btn.set_visible(not is_poly)
+            eave_h = getattr(first, "eave_height", None)
+            self._eave_height_adapter.set_inches(float(eave_h if eave_h is not None else 96.0))
             self.pitch_mode_row.set_visible(not is_shed)
             self.shed_box.set_visible(is_shed)
             if is_shed:
                 self.asym_box.set_visible(False)
-                eave_h = getattr(first, "eave_height", None)
-                self._eave_height_adapter.set_inches(float(eave_h if eave_h is not None else 96.0))
                 linked = self._linked_shed_room(first)
                 if linked is not None:
                     ctype = normalize_ceiling_type(getattr(linked, "ceiling_type", "none"))
@@ -920,6 +1027,37 @@ class RoofPropertiesWidget(Gtk.Box):
                 )
             else:
                 self.summary_label.set_text("Click Solve to compute roof topology.")
+
+            # Update selected polygon edge sub-frame
+            self._selected_edge = None
+            if (
+                selected_edge is not None
+                and getattr(selected_edge[0], "is_polygon_roof", False)
+            ):
+                s_roof, s_idx = selected_edge
+                if 0 <= s_idx < len(getattr(s_roof, "edges", [])):
+                    self._selected_edge = (s_roof, s_idx)
+                    edge = s_roof.edges[s_idx]
+                    self.edge_frame.set_label(f"Selected Edge #{s_idx + 1}")
+                    self.edge_type_combo.set_active_id(edge.edge_type)
+                    s_run = float(getattr(s_roof, "pitch_run", 12.0) or 12.0)
+                    ep = (
+                        float(edge.pitch_rise)
+                        if edge.pitch_rise is not None
+                        else float(s_roof.pitch_rise)
+                    )
+                    self._edge_pitch_adapter.set_rise(ep, s_run)
+                    eoh = (
+                        float(edge.overhang)
+                        if edge.overhang is not None
+                        else (0.0 if edge.edge_type == "tie_in" else float(s_roof.overhang))
+                    )
+                    self._edge_overhang_adapter.set_inches(eoh)
+                    self.edge_frame.set_visible(True)
+                else:
+                    self.edge_frame.set_visible(False)
+            else:
+                self.edge_frame.set_visible(False)
         finally:
             self._block_updates = False
 
@@ -939,6 +1077,8 @@ class RoofPropertiesWidget(Gtk.Box):
             self._eave_height_adapter.refresh_units()
             self._shed_ceiling_height_adapter.refresh_units()
             self._overhang_adapter.refresh_units()
+            self._edge_pitch_adapter.refresh_units(run=run)
+            self._edge_overhang_adapter.refresh_units()
             self.line_widget.refresh_unit_labels()
         finally:
             self._block_updates = was_blocked
@@ -5844,6 +5984,10 @@ class PropertiesDock(Gtk.Box):
                 polyline_items.append(item)
             elif item_type == "roof":
                 roof_items.append(item)
+            elif item_type in ("roof_edge", "roof_vertex"):
+                r_obj = item.get("roof")
+                if r_obj is not None and r_obj not in [r["object"] for r in roof_items]:
+                    roof_items.append({"type": "roof", "object": r_obj})
             elif item_type == "roof_line":
                 roof_line_items.append(item)
                 if item.get("roof") and item["roof"] not in [r["object"] for r in roof_items]:
@@ -5955,7 +6099,15 @@ class PropertiesDock(Gtk.Box):
         if type_counts["roof"]:
             selected_roofs = [item["object"] for item in roof_items]
             selected_roof_lines = [item["object"] for item in roof_line_items]
-            self.roof_page.set_roof(selected_roofs, roof_lines=selected_roof_lines)
+            selected_edge = next(
+                (it["object"] for it in selected_items if it.get("type") == "roof_edge"),
+                None,
+            )
+            self.roof_page.set_roof(
+                selected_roofs,
+                roof_lines=selected_roof_lines,
+                selected_edge=selected_edge,
+            )
         if type_counts["stair"]:
             self.stair_page.set_stairs([item["object"] for item in stair_items])
         if type_counts["room"]:

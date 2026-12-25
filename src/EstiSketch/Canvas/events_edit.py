@@ -1538,6 +1538,22 @@ class EditEventsMixin:
             self.queue_draw()
             return
 
+        # Handle polygon roof corner vertex dragging
+        if getattr(self, "dragging_roof_vertex", None):
+            roof_obj, v_idx = self.dragging_roof_vertex
+            if getattr(roof_obj, "is_polygon_roof", False) and 0 <= v_idx < len(roof_obj.footprint_points):
+                pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+                cur_dev_x = (self.drag_start_x if hasattr(self, "drag_start_x") else 0.0) + offset_x
+                cur_dev_y = (self.drag_start_y if hasattr(self, "drag_start_y") else 0.0) + offset_y
+                new_x, new_y = self.device_to_model(cur_dev_x, cur_dev_y, pixels_per_inch)
+                if hasattr(self, "_compute_roof_polygon_snap"):
+                    (new_x, new_y), _ = self._compute_roof_polygon_snap(new_x, new_y)
+                roof_obj.footprint_points[v_idx] = (new_x, new_y)
+                if hasattr(self, "recalculate_roof"):
+                    self.recalculate_roof(roof_obj, force_auto_geometry=True)
+                self.queue_draw()
+            return
+
         # Handle roof line endpoint editing
         if getattr(
                 self,
