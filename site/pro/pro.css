@@ -44,6 +44,10 @@
   max-width: 575px;
 }
 
+.pro-hero-prereq {
+  margin: 0 0 22px;
+}
+
 /* Standalone Framed Pro Banner */
 .pro-showcase-wrap {
   padding-top: 52px;
@@ -325,6 +329,11 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 18px;
+}
+
+.install-step-card--required {
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(14, 34, 62, 0.92);
 }
 
 .install-step-num {

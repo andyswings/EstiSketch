@@ -249,6 +249,10 @@
     btn.addEventListener("click", () => openProModal("guide"));
   });
 
+  document.querySelectorAll("[data-close-pro-modal]").forEach((el) => {
+    el.addEventListener("click", () => closeProModal());
+  });
+
   document.querySelectorAll("[data-pro-checkout]").forEach((link) => {
     const liveUrl = ESTISKETCH_PRO_CHECKOUT.checkoutUrl;
     link.setAttribute("href", liveUrl);
