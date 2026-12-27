@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 from typing import Callable, Sequence
 import weakref
 
@@ -482,11 +483,20 @@ class WelcomePanel(Gtk.Window):
         _ctrl: Gtk.EventControllerKey,
         keyval: int,
         _keycode: int,
-        _state: Gdk.ModifierType,
+        state: Gdk.ModifierType,
     ) -> bool:
         if keyval == Gdk.KEY_Escape:
             self.close()
             return True
+        primary = bool(state & Gdk.ModifierType.CONTROL_MASK) or (
+            sys.platform == "darwin" and bool(state & Gdk.ModifierType.META_MASK)
+        )
+        if primary and keyval in (Gdk.KEY_q, Gdk.KEY_Q):
+            app = self.get_application()
+            if app is not None:
+                self.close()
+                app.activate_action("quit", None)
+                return True
         return False
 
     def _restore_parent_focus(self) -> bool:

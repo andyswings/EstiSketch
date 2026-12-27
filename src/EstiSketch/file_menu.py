@@ -168,6 +168,47 @@ def build_app_menu_model() -> Gio.Menu:
     return menu_model
 
 
+def build_macos_menubar() -> Gio.Menu:
+    """Build a minimal native macOS global menubar model for ``Gtk.Application.set_menubar()``.
+
+    Exposes standard App Menu (About, Settings, Quit), File, and Help entries wired
+    to application actions so macOS Quartz integrates ``⌘Q`` and top-menu Quit cleanly.
+    """
+    menubar = Gio.Menu()
+
+    app_menu = Gio.Menu()
+    app_prefs = Gio.Menu()
+    app_prefs.append("About EstiSketch", "app.about")
+    app_prefs.append("Settings...", "app.settings")
+    app_menu.append_section(None, app_prefs)
+    app_quit = Gio.Menu()
+    app_quit.append("Quit EstiSketch", "app.quit")
+    app_menu.append_section(None, app_quit)
+    menubar.append_submenu("EstiSketch", app_menu)
+
+    file_menu = Gio.Menu()
+    file_docs = Gio.Menu()
+    file_docs.append("New", "app.new")
+    file_docs.append("Open...", "app.open")
+    file_docs.append("Save", "app.save")
+    file_docs.append("Save As...", "app.save_as")
+    file_menu.append_section(None, file_docs)
+    file_print = Gio.Menu()
+    file_print.append("Print...", "app.print")
+    file_menu.append_section(None, file_print)
+    menubar.append_submenu("File", file_menu)
+
+    help_menu = Gio.Menu()
+    help_items = Gio.Menu()
+    help_items.append("Help Center", "app.help")
+    help_items.append("Video Tutorials", "app.video_tutorials")
+    help_items.append("Check for Updates...", "app.check_updates")
+    help_menu.append_section(None, help_items)
+    menubar.append_submenu("Help", help_menu)
+
+    return menubar
+
+
 def refresh_file_menu(
     menu_button: Gtk.MenuButton,
     plugin_items: Sequence[MenuItemSpec] = (),

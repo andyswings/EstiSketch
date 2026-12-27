@@ -22,6 +22,7 @@ from .sh3d_exporter import export_sh3d  # noqa: E402
 from .sh3d_importer import apply_sh3d_import_to_canvas, import_sh3d  # noqa: E402
 from .file_menu import (  # noqa: E402
     HeaderMenus,
+    build_macos_menubar,
     create_header_menus,
     refresh_header_menus,
 )
@@ -237,6 +238,8 @@ class EstimatorApp(Gtk.Application):
         self._mcp_dialog: Optional[Gtk.Window] = None
         self._command_palette: Optional[CommandPaletteDialog] = None
         self._command_palette_recent: list[str] = []
+        self._close_dialog: Optional[Gtk.Window] = None
+        self._shutting_down: bool = False
 
     def do_startup(self) -> None:
         """
@@ -421,10 +424,19 @@ class EstimatorApp(Gtk.Application):
         save_as.connect("activate", lambda a, p: self.show_save_as_dialog())
         self.add_action(save_as)
 
-        # Exit action
+        # Exit / Quit actions (app.quit integrates with macOS Quartz native menu & Cmd+Q)
         exit_action = Gio.SimpleAction.new("exit", None)
         exit_action.connect("activate", self.on_exit)
         self.add_action(exit_action)
+
+        quit_action = Gio.SimpleAction.new("quit", None)
+        quit_action.connect("activate", self.on_exit)
+        self.add_action(quit_action)
+
+        self.set_accels_for_action("app.quit", ["<Primary>q"])
+        self.set_accels_for_action("app.settings", ["<Primary>comma"])
+        if sys.platform == "darwin":
+            self.set_menubar(build_macos_menubar())
 
         # Load CSS for status indicator and layers panel
         css_provider = Gtk.CssProvider()
@@ -549,6 +561,8 @@ class EstimatorApp(Gtk.Application):
             application=self,
             title=self.config.WINDOW_TITLE,
         )
+        if sys.platform == "darwin":
+            self.window.set_show_menubar(True)
         self._update_window_title()
         self.window.set_default_size(
             self.config.WINDOW_WIDTH,
@@ -1222,6 +1236,7 @@ class EstimatorApp(Gtk.Application):
         self.canvas.save_state = save_state_mark_dirty
         self.update_dirty_state(False)
         self.window.connect("close-request", self.on_close_request)
+        self.window.connect("destroy", self._on_main_window_destroyed)
 
         self._configure_autosave_timer()
         self.configure_mcp_server()
@@ -1509,7 +1524,9 @@ class EstimatorApp(Gtk.Application):
         otherwise returns False.
         """
         keyname = (Gdk.keyval_name(keyval) or "").lower()
-        ctrl_pressed = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        ctrl_pressed = bool(state & Gdk.ModifierType.CONTROL_MASK) or (
+            sys.platform == "darwin" and bool(state & Gdk.ModifierType.META_MASK)
+        )
         shift_pressed = bool(state & Gdk.ModifierType.SHIFT_MASK)
         alt_pressed = bool(state & Gdk.ModifierType.ALT_MASK)
 
@@ -1839,6 +1856,9 @@ class EstimatorApp(Gtk.Application):
                 return True
             elif keyname == "k" and not alt_pressed:
                 self.open_command_palette()
+                return True
+            elif keyname == "q":
+                self.on_exit(None, None)
                 return True
 
         if ctrl_pressed and shift_pressed:
@@ -3633,8 +3653,82 @@ class EstimatorApp(Gtk.Application):
         self.config.RECENT_FILES = self.recent_files
         config.save_config(self.config.__dict__)
 
+    def _close_secondary_windows(self) -> None:
+        """Close or destroy open secondary dialogs/windows so ``Gtk.Application`` exits cleanly."""
+        tracked_attrs = (
+            "_welcome_panel",
+            "_help_window",
+            "_summary_window",
+            "_building_units_window",
+            "_wall_cleanup_window",
+            "_addon_manager_dialog",
+            "_update_dialog",
+            "_sample_projects_dialog",
+            "_mcp_dialog",
+            "_command_palette",
+            "_splash",
+            "_close_dialog",
+            "_settings_dialog",
+            "_about_dialog",
+            "_bug_report_dialog",
+            "_photo_render_dialog",
+            "_layout_checks_window",
+        )
+        main_win = getattr(self, "window", None)
+        seen: set[int] = set()
+        candidates: list[object] = []
+        for attr in tracked_attrs:
+            w = getattr(self, attr, None)
+            if w is not None and w is not main_win and id(w) not in seen:
+                seen.add(id(w))
+                candidates.append(w)
+
+        get_windows = getattr(self, "get_windows", None)
+        if callable(get_windows):
+            try:
+                for w in list(get_windows()):
+                    if w is not None and w is not main_win and id(w) not in seen:
+                        seen.add(id(w))
+                        candidates.append(w)
+            except (AttributeError, RuntimeError):
+                pass
+
+        for w in candidates:
+            try:
+                close_fn = getattr(w, "close", None)
+                if callable(close_fn):
+                    close_fn()
+                destroy_fn = getattr(w, "destroy", None)
+                if callable(destroy_fn):
+                    destroy_fn()
+            except (AttributeError, RuntimeError):
+                pass
+
+    def _on_main_window_destroyed(self, _window: object = None) -> None:
+        """Tear down secondary windows and terminate the application once (idempotent)."""
+        if getattr(self, "_shutting_down", False):
+            return
+        self._shutting_down = True
+        self._close_secondary_windows()
+        quit_fn = getattr(self, "quit", None)
+        if callable(quit_fn):
+            quit_fn()
+
     def on_exit(self, action: Gio.SimpleAction | None, parameter: object = None) -> None:
-        """Handle exit action by requesting a clean GTK4 window close."""
+        """Handle exit/quit action by dismissing transient overlays and closing the main window."""
+        for attr in ("_welcome_panel", "_command_palette"):
+            overlay = getattr(self, attr, None)
+            if overlay is None:
+                continue
+            try:
+                get_vis = getattr(overlay, "get_visible", None)
+                if not callable(get_vis) or get_vis():
+                    close_fn = getattr(overlay, "close", None)
+                    if callable(close_fn):
+                        close_fn()
+            except (AttributeError, RuntimeError):
+                pass
+
         win = getattr(self, "window", None)
         if win is not None:
             win.close()
@@ -3655,6 +3749,16 @@ class EstimatorApp(Gtk.Application):
             if ctrl is not None and hasattr(ctrl, "abort"):
                 ctrl.abort()
             return False
+
+        existing_dlg = getattr(self, "_close_dialog", None)
+        if existing_dlg is not None:
+            try:
+                if existing_dlg.get_visible():
+                    existing_dlg.present()
+                    return True
+            except (AttributeError, RuntimeError):
+                pass
+            self._close_dialog = None
 
         try:
             self.on_window_destroy(self)
@@ -3679,6 +3783,12 @@ class EstimatorApp(Gtk.Application):
             "Save", Gtk.ResponseType.ACCEPT
         )
 
+        def _clear_close_dlg(_d: Gtk.Window) -> bool:
+            self._close_dialog = None
+            return False
+
+        self._close_dialog = dlg
+        dlg.connect("close-request", _clear_close_dlg)
         dlg.connect("response", self.on_close_response)
         dlg.present()
 
@@ -3832,6 +3942,7 @@ class EstimatorApp(Gtk.Application):
         saves the current project and closes the window, Cancel keeps the
         window open, and Discard closes the window without saving.
         """
+        self._close_dialog = None
         dialog.destroy()
         if response == Gtk.ResponseType.ACCEPT:  # Save
             if self.current_filepath:

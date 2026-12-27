@@ -11,7 +11,7 @@ import gi
 import pytest
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from EstiSketch import config  # noqa: E402
 from EstiSketch.Canvas import canvas_area  # noqa: E402
@@ -25,7 +25,7 @@ from EstiSketch.components import (  # noqa: E402
     is_ground_floor_level,
     is_layer_on_ground_floor,
 )
-from EstiSketch.file_menu import create_header_menus  # noqa: E402
+from EstiSketch.file_menu import build_macos_menubar, create_header_menus  # noqa: E402
 from EstiSketch.main import EstimatorApp, format_window_title  # noqa: E402
 from EstiSketch.scene_ir import build_scene_ir_from_canvas  # noqa: E402
 from EstiSketch.version import (  # noqa: E402
@@ -268,3 +268,133 @@ def test_app_menu_exit_calls_window_close() -> None:
     fake_no_win = SimpleNamespace(window=None, quit=lambda: quit_calls.append(True))
     EstimatorApp.on_exit(fake_no_win, None, None)  # type: ignore[arg-type]
     assert quit_calls == [True]
+
+
+def test_build_macos_menubar_exposes_quit_and_standard_actions() -> None:
+    """Native macOS menubar exposes app.quit and core application actions."""
+    menubar = build_macos_menubar()
+    actions = _extract_menu_actions(menubar)
+    for expected in (
+        "app.quit",
+        "app.about",
+        "app.settings",
+        "app.new",
+        "app.open",
+        "app.save",
+        "app.save_as",
+        "app.print",
+        "app.help",
+    ):
+        assert expected in actions, f"Missing '{expected}' in macOS menubar"
+
+
+def test_on_key_pressed_quits_on_ctrl_q_and_macos_cmd_q(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """on_key_pressed triggers on_exit for Ctrl+Q everywhere and Cmd+Q on macOS."""
+    from EstiSketch import main as main_mod
+
+    exits: list[bool] = []
+    fake_app = SimpleNamespace(
+        canvas=SimpleNamespace(tool_mode="pointer"),
+        plugin_context=None,
+        on_exit=lambda _a, _p: exits.append(True),
+    )
+
+    assert (
+        EstimatorApp.on_key_pressed(
+            fake_app,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+            Gdk.KEY_q,
+            0,
+            Gdk.ModifierType.CONTROL_MASK,
+        )
+        is True
+    )
+    assert exits == [True]
+
+    monkeypatch.setattr(main_mod.sys, "platform", "darwin")
+    assert (
+        EstimatorApp.on_key_pressed(
+            fake_app,  # type: ignore[arg-type]
+            None,  # type: ignore[arg-type]
+            Gdk.KEY_q,
+            0,
+            Gdk.ModifierType.META_MASK,
+        )
+        is True
+    )
+    assert exits == [True, True]
+
+
+def test_on_exit_dismisses_welcome_panel_before_closing_main_window() -> None:
+    """on_exit closes an open visible WelcomePanel before closing the main window."""
+    events: list[str] = []
+    fake_welcome = SimpleNamespace(
+        get_visible=lambda: True,
+        close=lambda: events.append("welcome.close"),
+    )
+    fake_win = SimpleNamespace(close=lambda: events.append("window.close"))
+    fake_app = SimpleNamespace(
+        _welcome_panel=fake_welcome,
+        _command_palette=None,
+        window=fake_win,
+        quit=lambda: events.append("app.quit"),
+    )
+
+    EstimatorApp.on_exit(fake_app, None, None)  # type: ignore[arg-type]
+    assert events == ["welcome.close", "window.close"]
+
+
+def test_main_window_destroyed_closes_secondary_windows_and_quits_once() -> None:
+    """_on_main_window_destroyed closes remaining secondary windows and calls quit() once."""
+    events: list[str] = []
+    fake_main = SimpleNamespace(close=lambda: events.append("main.close"))
+    fake_help = SimpleNamespace(
+        close=lambda: events.append("help.close"),
+        destroy=lambda: events.append("help.destroy"),
+    )
+    fake_other = SimpleNamespace(
+        close=lambda: events.append("other.close"),
+        destroy=lambda: events.append("other.destroy"),
+    )
+    fake_app = SimpleNamespace(
+        _shutting_down=False,
+        _help_window=fake_help,
+        window=fake_main,
+        get_windows=lambda: [fake_main, fake_help, fake_other],
+        quit=lambda: events.append("app.quit"),
+    )
+    fake_app._close_secondary_windows = (
+        lambda: EstimatorApp._close_secondary_windows(fake_app)  # type: ignore[arg-type]
+    )
+
+    EstimatorApp._on_main_window_destroyed(fake_app)  # type: ignore[arg-type]
+    EstimatorApp._on_main_window_destroyed(fake_app)  # type: ignore[arg-type]
+
+    assert events == [
+        "help.close",
+        "help.destroy",
+        "other.close",
+        "other.destroy",
+        "app.quit",
+    ]
+
+
+def test_on_close_request_reuses_existing_unsaved_dialog() -> None:
+    """Repeated close/quit requests while dirty present the existing dialog instead of stacking."""
+    presented: list[bool] = []
+    existing_dlg = SimpleNamespace(
+        get_visible=lambda: True,
+        present=lambda: presented.append(True),
+    )
+    fake_app = SimpleNamespace(
+        _is_demo_active=lambda: False,
+        _close_dialog=existing_dlg,
+        is_dirty=True,
+        on_window_destroy=lambda _w: None,
+    )
+
+    blocked = EstimatorApp.on_close_request(fake_app, None)  # type: ignore[arg-type]
+    assert blocked is True
+    assert presented == [True]
