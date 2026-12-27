@@ -958,29 +958,35 @@ estisketch</pre>
                   href="https://github.com/andyswings/EstiSketch/issues" target="_blank" rel="noopener">GitHub
                   Issues</a>.</p>
             </div>
-            <p>Native macOS installers (<code>.pkg</code>) built with Conda Constructor for Apple Silicon
-              (<code>arm64</code> &mdash; M1/M2/M3/M4) and Intel (<code>x86_64</code>) Macs, bundling GTK4 and the
-              native OpenGL 3.3 3D viewport. <em>Not sure which Mac you have?</em> Check via the Apple menu
-              (<code>&#63743;</code>) &rarr; <strong>About This Mac</strong>.
+            <p>Native macOS installers (<code>.pkg</code>) built with Conda Constructor, bundling GTK4 and the native
+              OpenGL 3.3 3D viewport. Download the <strong>Universal (<code>.pkg</code>)</strong> installer for both
+              Apple Silicon (M1/M2/M3/M4) and Intel Macs, or pick a smaller architecture-specific package
+              (<strong>Apple Silicon <code>arm64</code></strong> or <strong>Intel <code>x86_64</code></strong>).
+              <em>Not sure which Mac you have?</em> Check via the Apple menu (<code>&#63743;</code>) &rarr;
+              <strong>About This Mac</strong>.
             </p>
             <div class="code-block">
-              <pre id="cmd-macos">open EstiSketch-1.2.1-MacOSX-arm64.pkg</pre>
+              <pre id="cmd-macos">open EstiSketch-1.2.1-MacOSX-universal.pkg</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-macos">Copy</button>
             </div>
             <div class="hero-cta-row">
               <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases/latest" target="_blank"
-                rel="noopener" data-release-asset="macos-arm64"
-                data-base-label="Download macOS Apple Silicon (.pkg)">Download macOS Apple Silicon (.pkg)</a>
+                rel="noopener" data-release-asset="macos-universal"
+                data-base-label="Download macOS Universal (.pkg)">Download macOS Universal (.pkg)</a>
+              <a class="btn btn-secondary" href="https://github.com/andyswings/EstiSketch/releases/latest"
+                target="_blank" rel="noopener" data-release-asset="macos-arm64"
+                data-base-label="Download Apple Silicon Only (.pkg)">Download Apple Silicon Only (.pkg)</a>
               <a class="btn btn-secondary" href="https://github.com/andyswings/EstiSketch/releases/latest"
                 target="_blank" rel="noopener" data-release-asset="macos-x86_64"
-                data-base-label="Download macOS Intel (.pkg)">Download macOS Intel (.pkg)</a>
+                data-base-label="Download Intel Only (.pkg)">Download Intel Only (.pkg)</a>
             </div>
             <div class="install-guide-box">
               <h4>macOS Installation Instructions (Allowing an Unsigned Package)</h4>
               <ol class="install-guide-steps">
-                <li><strong>Download the matching <code>.pkg</code> for your Mac:</strong> Choose <strong>Apple Silicon
-                    (<code>arm64</code>)</strong> for M1/M2/M3/M4 Macs, or <strong>Intel
-                    (<code>x86_64</code>)</strong> for Intel-based Macs.</li>
+                <li><strong>Download the <code>.pkg</code> for your Mac:</strong> Choose the <strong>Universal
+                    (<code>.pkg</code>)</strong> package (automatically installs the native version for either Mac), or
+                  pick the smaller <strong>Apple Silicon (<code>arm64</code>)</strong> or <strong>Intel
+                    (<code>x86_64</code>)</strong> package.</li>
                 <li><strong>Open the downloaded <code>.pkg</code> file:</strong> Double-click the <code>.pkg</code> in
                   Finder (or run the <code>open</code> command above). Because the installer is not signed with an Apple
                   Developer certificate, macOS Gatekeeper will block it and display a security warning. Click

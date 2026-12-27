@@ -15,11 +15,13 @@ from dataclasses import asdict, dataclass, field
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import xml.etree.ElementTree as ET
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -194,6 +196,7 @@ def check_packaging_manifests(repo_root: Path = REPO_ROOT) -> list[str]:
         "packaging/build_pyinstaller_appimage.sh",
         "packaging/build_windows_installer.ps1",
         "packaging/build_macos_installer.sh",
+        "packaging/build_macos_universal_pkg.py",
         "packaging/make_icns.py",
         "rust/Cargo.toml",
         "rust/crates/estisketch_3d_rt/Cargo.toml",
@@ -1152,6 +1155,112 @@ def verify_windows_installer(
     return errors
 
 
+def verify_macos_universal_distribution(expanded_dir: Path) -> list[str]:
+    """Validate an expanded universal macOS Distribution `.pkg` directory."""
+    errors: list[str] = []
+    dist_path = expanded_dir / "Distribution"
+    if not dist_path.is_file():
+        return [f"Expanded universal .pkg is missing Distribution: {dist_path}"]
+
+    try:
+        root = ET.parse(dist_path).getroot()
+    except ET.ParseError as exc:
+        return [f"Invalid Distribution XML in {dist_path}: {exc}"]
+
+    options_el = root.find("options")
+    host_archs = set()
+    if options_el is not None:
+        raw_archs = options_el.attrib.get("hostArchitectures", "")
+        host_archs = {tok.strip() for tok in raw_archs.split(",") if tok.strip()}
+    for required_arch in ("arm64", "x86_64"):
+        if required_arch not in host_archs:
+            errors.append(
+                f"Universal Distribution <options hostArchitectures> is missing '{required_arch}'"
+            )
+
+    scripts_text = "\n".join(el.text or "" for el in root.findall("script"))
+    if "estisketch_is_arm64" not in scripts_text:
+        errors.append("Universal Distribution <script> is missing 'estisketch_is_arm64'")
+
+    choice_ids = {
+        el.attrib.get("id", "").strip()
+        for el in root.findall("choice")
+        if el.attrib.get("id", "").strip()
+    }
+    outline_choices: list[str] = []
+    outline_el = root.find("choices-outline")
+    if outline_el is not None:
+        outline_choices = [
+            el.attrib.get("choice", "").strip()
+            for el in outline_el.iter("line")
+            if el.attrib.get("choice", "").strip()
+        ]
+    if not any(cid.endswith("__arm64") for cid in outline_choices):
+        errors.append("Universal Distribution <choices-outline> is missing __arm64 choices")
+    if not any(cid.endswith("__x86_64") for cid in outline_choices):
+        errors.append("Universal Distribution <choices-outline> is missing __x86_64 choices")
+    for cid in outline_choices:
+        if cid not in choice_ids:
+            errors.append(
+                f"Universal Distribution <choices-outline> references missing choice '{cid}'"
+            )
+
+    arm64_targets: list[str] = []
+    x86_64_targets: list[str] = []
+    seen_pkg_ids: set[str] = set()
+    arm64_pkg_ids: set[str] = set()
+    x86_64_pkg_ids: set[str] = set()
+
+    for ref_el in root.findall("pkg-ref"):
+        raw_target = (ref_el.text or "").strip()
+        if not raw_target.startswith("#"):
+            continue
+        target_name = urllib.parse.unquote(raw_target[1:])
+        if target_name.startswith("./"):
+            target_name = target_name[2:]
+        ref_id = ref_el.attrib.get("id", "").strip()
+
+        if target_name.startswith("arm64__") and target_name.endswith(".pkg"):
+            arm64_targets.append(target_name)
+        elif target_name.startswith("x86_64__") and target_name.endswith(".pkg"):
+            x86_64_targets.append(target_name)
+
+        comp_dir = expanded_dir / target_name
+        if not comp_dir.is_dir():
+            errors.append(f"Universal .pkg missing referenced component dir: {target_name}")
+            continue
+        pkg_info = comp_dir / "PackageInfo"
+        if not pkg_info.is_file():
+            errors.append(f"Component dir missing PackageInfo: {target_name}")
+            continue
+        try:
+            comp_id = ET.parse(pkg_info).getroot().attrib.get("identifier", "").strip()
+        except ET.ParseError as exc:
+            errors.append(f"Invalid PackageInfo XML in {target_name}: {exc}")
+            continue
+        if comp_id != ref_id:
+            errors.append(
+                f"PackageInfo identifier '{comp_id}' in {target_name} "
+                f"does not match <pkg-ref id='{ref_id}'>"
+            )
+        if comp_id in seen_pkg_ids:
+            errors.append(f"Duplicate PackageInfo identifier across components: '{comp_id}'")
+        seen_pkg_ids.add(comp_id)
+        if comp_id.endswith(".arm64"):
+            arm64_pkg_ids.add(comp_id)
+        elif comp_id.endswith(".x86_64"):
+            x86_64_pkg_ids.add(comp_id)
+
+    if not arm64_targets:
+        errors.append("Universal Distribution is missing arm64__*.pkg <pkg-ref> targets")
+    if not x86_64_targets:
+        errors.append("Universal Distribution is missing x86_64__*.pkg <pkg-ref> targets")
+    if arm64_pkg_ids & x86_64_pkg_ids:
+        errors.append("arm64 and x86_64 PackageInfo identifiers are not disjoint")
+
+    return errors
+
+
 def verify_macos_installer(
     pkg_path: Path,
     expected_version: str,
@@ -1180,6 +1289,8 @@ def verify_macos_installer(
                 )
             elif not (expanded_dir / "Distribution").is_file():
                 errors.append("Expanded .pkg is missing Distribution metadata")
+            elif "universal" in pkg_path.name.lower():
+                errors.extend(verify_macos_universal_distribution(expanded_dir))
 
     if run_install_test and sys.platform == "darwin":
         inst = _run_cmd(
@@ -1204,13 +1315,18 @@ def verify_macos_installer(
             errors.append(
                 f"Installed macOS --version failed: rc={ver.returncode} out={ver.stdout!r}"
             )
+        expected_arch = platform.machine()
         smoke = _run_cmd(
             [
                 str(py_bin),
                 "-c",
                 (
+                    "import platform; "
                     "from pathlib import Path; "
                     "from EstiSketch import native_3d, sample_projects; "
+                    f"assert platform.machine() == {expected_arch!r}, "
+                    "f'Expected native arch "
+                    f"{expected_arch}, got {{platform.machine()}}'; "
                     "assert native_3d.is_native_3d_available(), "
                     "native_3d.native_3d_load_error(); "
                     "p = Path(native_3d.__file__).parent / 'assets_3d' / 'manifest.json'; "
@@ -1336,6 +1452,7 @@ def run_preflight(
                     "packaging/build_deb.py",
                     "packaging/build_flatpak.py",
                     "packaging/build_native_3d.py",
+                    "packaging/build_macos_universal_pkg.py",
                     "packaging/patch_constructor_upgrade.py",
                     "packaging/make_icns.py",
                     "src/EstiSketch/bug_report.py",

@@ -68,7 +68,7 @@ Download the latest installers for Linux, Windows, and macOS at [www.estisketch.
   estisketch
   ```
 - **Windows (`.exe`):** Run the Conda `constructor` installer (`EstiSketch-1.2.1-Windows-x86_64.exe`).
-- **macOS (`.pkg`):** Run the Conda `constructor` installer for Apple Silicon (`EstiSketch-1.2.1-MacOSX-arm64.pkg`) or Intel (`EstiSketch-1.2.1-MacOSX-x86_64.pkg`). (Unsigned builds: Control-click and choose **Open** on first launch if Gatekeeper prompts.)
+- **macOS (`.pkg`, experimental):** Run the combined Universal Conda `constructor` installer (`EstiSketch-1.2.1-MacOSX-universal.pkg`) for both Apple Silicon and Intel Macs, or choose the smaller separate Apple Silicon (`EstiSketch-1.2.1-MacOSX-arm64.pkg`) or Intel (`EstiSketch-1.2.1-MacOSX-x86_64.pkg`) installer. (Unsigned builds: after attempting to open the `.pkg`, go to **System Settings -> Privacy & Security -> Open Anyway**.)
 
 ### Run or Build from Source
 
@@ -102,6 +102,7 @@ Download the latest installers for Linux, Windows, and macOS at [www.estisketch.
 - **Linux Flatpak:** `python3 packaging/build_flatpak.py` -> `dist/EstiSketch-1.2.1-x86_64.flatpak`
 - **Windows `.exe` (on Windows with Conda + `conda-build` + `constructor`):** `powershell -ExecutionPolicy Bypass -File packaging/build_windows_installer.ps1`
 - **macOS `.pkg` (on macOS with Conda + `conda-build` + `constructor`):** `bash packaging/build_macos_installer.sh`
+- **macOS Universal `.pkg` (on macOS, combining both arch `.pkg` files):** `python3 packaging/build_macos_universal_pkg.py --arm64 dist/EstiSketch-1.2.1-MacOSX-arm64.pkg --x86-64 dist/EstiSketch-1.2.1-MacOSX-x86_64.pkg --output dist/EstiSketch-1.2.1-MacOSX-universal.pkg`
 
 ## Contributing
 Contributions are welcome!

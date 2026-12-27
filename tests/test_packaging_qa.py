@@ -550,6 +550,8 @@ def test_release_workflow_automation_config() -> None:
         "build-snap",
         "build-windows",
         "build-macos",
+        "build-macos-universal",
+        "verify-macos-universal-intel",
     ]
     assert release_job["if"] == "needs.prepare.outputs.should_release == 'true'"
 
@@ -1207,3 +1209,239 @@ def test_native_3d_rt_runtime_smoke() -> None:
 
     qa = _load_qa_module()
     assert qa.check_native_3d_rt_runtime(REPO_ROOT) == []
+
+
+def _make_synthetic_expanded_macos_pkg(root: Path, version: str = "1.2.1") -> Path:
+    """Create a realistic expanded Conda Constructor `.pkg` tree for unit tests."""
+    root.mkdir(parents=True, exist_ok=True)
+    res_dir = root / "Resources"
+    res_dir.mkdir(exist_ok=True)
+    (res_dir / "welcome.html").write_text("<html><body>Welcome</body></html>", encoding="utf-8")
+
+    for comp_name, ident in (
+        ("prepare_installation.pkg", "io.github.andyswings.EstiSketch.prepare"),
+        ("run_installation.pkg", "io.github.andyswings.EstiSketch.install"),
+        ("shortcuts.pkg", "io.github.andyswings.EstiSketch.shortcuts"),
+    ):
+        comp_dir = root / comp_name
+        comp_dir.mkdir(exist_ok=True)
+        (comp_dir / "PackageInfo").write_text(
+            f'<?xml version="1.0" encoding="utf-8"?>'
+            f'<pkg-info identifier="{ident}" version="{version}"/>',
+            encoding="utf-8",
+        )
+
+    dist_xml = f"""<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>EstiSketch {version}</title>
+    <options customize="allow" require-scripts="false"/>
+    <welcome file="welcome.html"/>
+    <choices-outline>
+        <line choice="prepare_installation"/>
+        <line choice="run_installation"/>
+        <line choice="shortcuts"/>
+    </choices-outline>
+    <choice id="prepare_installation" visible="false">
+        <pkg-ref id="io.github.andyswings.EstiSketch.prepare"/>
+    </choice>
+    <choice id="run_installation" visible="false">
+        <pkg-ref id="io.github.andyswings.EstiSketch.install"/>
+    </choice>
+    <choice id="shortcuts" visible="true" start_selected="true"
+            enabled="choices['run_installation'].selected">
+        <pkg-ref id="io.github.andyswings.EstiSketch.shortcuts"/>
+    </choice>
+    <pkg-ref id="io.github.andyswings.EstiSketch.prepare"
+             version="{version}">#prepare_installation.pkg</pkg-ref>
+    <pkg-ref id="io.github.andyswings.EstiSketch.install"
+             version="{version}">#run_installation.pkg</pkg-ref>
+    <pkg-ref id="io.github.andyswings.EstiSketch.shortcuts"
+             version="{version}">#shortcuts.pkg</pkg-ref>
+</installer-gui-script>
+"""
+    (root / "Distribution").write_text(dist_xml, encoding="utf-8")
+    return root
+
+
+def _load_universal_pkg_module() -> object:
+    """Import packaging/build_macos_universal_pkg.py cleanly for testing."""
+    mod_path = REPO_ROOT / "packaging" / "build_macos_universal_pkg.py"
+    spec = importlib.util.spec_from_file_location("build_macos_universal_pkg", mod_path)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_merge_expanded_macos_pkgs_universal_distribution(tmp_path: Path) -> None:
+    """Verify merging arm64 and x86_64 expanded pkgs produces a valid universal Distribution."""
+    import xml.etree.ElementTree as ET
+
+    qa = _load_qa_module()
+    univ = _load_universal_pkg_module()
+
+    arm64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "arm64")
+    x86_64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "x86_64")
+    merged_dir = tmp_path / "merged"
+
+    dist_path = univ.merge_expanded_macos_pkgs(arm64_dir, x86_64_dir, merged_dir)
+    assert dist_path.is_file()
+    assert qa.verify_macos_universal_distribution(merged_dir) == []
+    assert (merged_dir / "Resources" / "welcome.html").is_file()
+
+    root = ET.parse(dist_path).getroot()
+    options_el = root.find("options")
+    assert options_el is not None
+    assert options_el.attrib["hostArchitectures"] == "arm64,x86_64"
+
+    scripts = "\n".join(el.text or "" for el in root.findall("script"))
+    assert "estisketch_is_arm64" in scripts
+
+    for arch in ("arm64", "x86_64"):
+        for comp in ("prepare_installation.pkg", "run_installation.pkg", "shortcuts.pkg"):
+            comp_dir = merged_dir / f"{arch}__{comp}"
+            assert comp_dir.is_dir()
+            ident = ET.parse(comp_dir / "PackageInfo").getroot().attrib["identifier"]
+            assert ident.endswith(f".{arch}")
+
+    choices = {el.attrib["id"]: el for el in root.findall("choice")}
+    arm_guard = "estisketch_is_arm64()"
+    x64_guard = "!estisketch_is_arm64()"
+
+    # Mandatory hidden choices get both selected and start_selected guarded.
+    assert choices["run_installation__arm64"].attrib["visible"] == "false"
+    assert choices["run_installation__arm64"].attrib["selected"] == arm_guard
+    assert choices["run_installation__arm64"].attrib["start_selected"] == arm_guard
+    assert choices["run_installation__x86_64"].attrib["visible"] == "false"
+    assert choices["run_installation__x86_64"].attrib["selected"] == x64_guard
+    assert choices["run_installation__x86_64"].attrib["start_selected"] == x64_guard
+
+    # Optional customizable choices keep start_selected guarded and rewrite choices['...'] refs.
+    arm_sc = choices["shortcuts__arm64"]
+    x64_sc = choices["shortcuts__x86_64"]
+    assert arm_sc.attrib["visible"] == arm_guard
+    assert "selected" not in arm_sc.attrib
+    assert arm_sc.attrib["start_selected"] == arm_guard
+    assert "choices['run_installation__arm64'].selected" in arm_sc.attrib["enabled"]
+    assert arm_guard in arm_sc.attrib["enabled"]
+
+    assert x64_sc.attrib["visible"] == x64_guard
+    assert "selected" not in x64_sc.attrib
+    assert x64_sc.attrib["start_selected"] == x64_guard
+    assert "choices['run_installation__x86_64'].selected" in x64_sc.attrib["enabled"]
+    assert x64_guard in x64_sc.attrib["enabled"]
+
+
+def test_verify_macos_universal_distribution_catches_errors(tmp_path: Path) -> None:
+    """Detect missing hostArchitectures, missing component dirs, and PackageInfo mismatches."""
+    import xml.etree.ElementTree as ET
+
+    qa = _load_qa_module()
+    univ = _load_universal_pkg_module()
+
+    arm64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "arm64")
+    x86_64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "x86_64")
+    merged_dir = tmp_path / "merged"
+    univ.merge_expanded_macos_pkgs(arm64_dir, x86_64_dir, merged_dir)
+
+    # 1. Missing x86_64 in hostArchitectures
+    dist_path = merged_dir / "Distribution"
+    tree = ET.parse(dist_path)
+    root = tree.getroot()
+    options_el = root.find("options")
+    assert options_el is not None
+    options_el.attrib["hostArchitectures"] = "arm64"
+    tree.write(dist_path, encoding="utf-8", xml_declaration=True)
+    errs = qa.verify_macos_universal_distribution(merged_dir)
+    assert any("x86_64" in err for err in errs)
+
+    # Restore hostArchitectures and break PackageInfo identifier
+    options_el.attrib["hostArchitectures"] = "arm64,x86_64"
+    tree.write(dist_path, encoding="utf-8", xml_declaration=True)
+    bad_info = merged_dir / "arm64__shortcuts.pkg" / "PackageInfo"
+    info_tree = ET.parse(bad_info)
+    info_tree.getroot().attrib["identifier"] = "io.github.andyswings.wrong"
+    info_tree.write(bad_info, encoding="utf-8", xml_declaration=True)
+    errs = qa.verify_macos_universal_distribution(merged_dir)
+    assert any("does not match" in err for err in errs)
+
+    # Delete a referenced component dir
+    shutil.rmtree(merged_dir / "x86_64__run_installation.pkg")
+    errs = qa.verify_macos_universal_distribution(merged_dir)
+    assert any("missing referenced component dir" in err for err in errs)
+
+
+def test_verify_macos_installer_runs_universal_checks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """verify_macos_installer invokes universal Distribution checks when name has 'universal'."""
+    import xml.etree.ElementTree as ET
+
+    qa = _load_qa_module()
+    univ = _load_universal_pkg_module()
+
+    arm64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "arm64")
+    x86_64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "x86_64")
+    good_merged = tmp_path / "good_merged"
+    univ.merge_expanded_macos_pkgs(arm64_dir, x86_64_dir, good_merged)
+
+    bad_merged = tmp_path / "bad_merged"
+    shutil.copytree(good_merged, bad_merged)
+    bad_dist = bad_merged / "Distribution"
+    bad_tree = ET.parse(bad_dist)
+    opts = bad_tree.getroot().find("options")
+    assert opts is not None
+    opts.attrib["hostArchitectures"] = "arm64"
+    bad_tree.write(bad_dist, encoding="utf-8", xml_declaration=True)
+
+    pkg_path = tmp_path / "EstiSketch-1.2.1-MacOSX-universal.pkg"
+    pkg_path.write_bytes(b"x" * 1_200_000)
+
+    monkeypatch.setattr(
+        shutil,
+        "which",
+        lambda name: "/usr/sbin/pkgutil" if name == "pkgutil" else None,
+    )
+
+    source_dir = {"current": good_merged}
+
+    def _fake_run_cmd(
+        cmd: list[str],
+        *,
+        cwd: Path = qa.REPO_ROOT,
+        env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        assert cmd[0] == "pkgutil" and cmd[1] == "--expand"
+        shutil.copytree(source_dir["current"], Path(cmd[3]), dirs_exist_ok=True)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
+    assert qa.verify_macos_installer(pkg_path, "1.2.1") == []
+
+    source_dir["current"] = bad_merged
+    errs = qa.verify_macos_installer(pkg_path, "1.2.1")
+    assert any("x86_64" in err for err in errs)
+
+
+def test_release_workflow_builds_universal_and_separate_macos_pkgs() -> None:
+    """CI workflow must retain arm64/x86_64 .pkg jobs and add universal build + Intel verify."""
+    wf_text = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    for token in (
+        "build-macos:",
+        "os: macos-15",
+        "arch: arm64",
+        "os: macos-15-intel",
+        "arch: x86_64",
+        "build-macos-universal:",
+        "verify-macos-universal-intel:",
+        "packaging/build_macos_universal_pkg.py",
+        "macos-installer-universal",
+        "--install-test-macos",
+    ):
+        assert token in wf_text, f"Missing '{token}' in .github/workflows/release.yml"
+
+    release_section = wf_text.split("\n  release:\n", 1)[1]
+    for needed in ("build-macos", "build-macos-universal", "verify-macos-universal-intel"):
+        assert needed in release_section, f"release job needs missing '{needed}'"

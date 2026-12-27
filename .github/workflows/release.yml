@@ -460,9 +460,95 @@ jobs:
           path: dist/*.pkg
           if-no-files-found: error
 
+  build-macos-universal:
+    runs-on: macos-15
+    needs: [prepare, build-macos]
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Download arm64 macOS installer
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-installer-arm64
+          path: macos-pkgs/arm64
+
+      - name: Download x86_64 macOS installer
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-installer-x86_64
+          path: macos-pkgs/x86_64
+
+      - name: Build combined universal macOS .pkg installer
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          ARM64_PKG="$(ls macos-pkgs/arm64/*.pkg | head -n 1)"
+          X64_PKG="$(ls macos-pkgs/x86_64/*.pkg | head -n 1)"
+          test -f "$ARM64_PKG"
+          test -f "$X64_PKG"
+          OUT_PKG="dist/EstiSketch-${VERSION}-MacOSX-universal.pkg"
+          python3 packaging/build_macos_universal_pkg.py \
+            --arm64 "$ARM64_PKG" \
+            --x86-64 "$X64_PKG" \
+            --output "$OUT_PKG"
+          ls -lh "$OUT_PKG"
+
+      - name: Verify universal macOS installer on Apple Silicon
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 packaging/qa_packaging.py \
+            --verify-macos "dist/EstiSketch-${VERSION}-MacOSX-universal.pkg" \
+            --install-test-macos
+
+      - name: Upload universal macOS installer artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: macos-installer-universal
+          path: dist/*.pkg
+          if-no-files-found: error
+
+  verify-macos-universal-intel:
+    runs-on: macos-15-intel
+    needs: [prepare, build-macos-universal]
+    defaults:
+      run:
+        shell: bash -el {0}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Download universal macOS installer
+        uses: actions/download-artifact@v8
+        with:
+          name: macos-installer-universal
+          path: dist
+
+      - name: Verify universal macOS installer on Intel
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 packaging/qa_packaging.py \
+            --verify-macos "dist/EstiSketch-${VERSION}-MacOSX-universal.pkg" \
+            --install-test-macos
+
   release:
     runs-on: ubuntu-latest
-    needs: [prepare, build-deb, build-appimage, build-flatpak, build-snap, build-windows, build-macos]
+    needs:
+      - prepare
+      - build-deb
+      - build-appimage
+      - build-flatpak
+      - build-snap
+      - build-windows
+      - build-macos
+      - build-macos-universal
+      - verify-macos-universal-intel
     if: needs.prepare.outputs.should_release == 'true'
     steps:
       - name: Checkout repository

@@ -327,6 +327,12 @@
         cmdId: "cmd-win",
         buildCmd: (name) => name,
       },
+      "macos-universal": {
+        ext: ".pkg",
+        archPattern: /universal/i,
+        cmdId: "cmd-macos",
+        buildCmd: (name) => `open ${name}`,
+      },
       "macos-arm64": {
         ext: ".pkg",
         archPattern: /(?:arm64|aarch64)/i,
@@ -373,6 +379,10 @@
           ? release.html_url
           : null;
 
+      const hasUniversalMac = Boolean(
+        pickAsset(release.assets, ASSET_SPECS["macos-universal"].ext, ASSET_SPECS["macos-universal"].archPattern)
+      );
+
       releaseButtons.forEach((btn) => {
         const key = btn.getAttribute("data-release-asset");
         const spec = key ? ASSET_SPECS[key] : null;
@@ -389,9 +399,13 @@
           btn.textContent = versionLabel ? `${baseLabel} (${versionLabel})` : baseLabel;
 
           if (spec.cmdId && spec.buildCmd) {
-            const cmdEl = document.getElementById(spec.cmdId);
-            if (cmdEl) {
-              cmdEl.textContent = spec.buildCmd(asset.name);
+            // Prefer the universal macOS command when available; fall back to arm64 on older releases.
+            const skipMacCmd = key === "macos-arm64" && hasUniversalMac;
+            if (!skipMacCmd) {
+              const cmdEl = document.getElementById(spec.cmdId);
+              if (cmdEl) {
+                cmdEl.textContent = spec.buildCmd(asset.name);
+              }
             }
           }
         } else if (releasePageUrl) {
