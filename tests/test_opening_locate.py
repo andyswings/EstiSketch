@@ -90,7 +90,7 @@ def test_all_tools_have_hints():
         "pointer", "panning", "draw_walls", "draw_rooms",
         "add_doors", "add_windows", "add_stair", "add_polyline",
         "add_dimension", "add_dimension_chain", "add_leader",
-        "add_text", "add_circle", "add_arc", "design_roof", "add_roof_line",
+        "add_text", "add_circle", "add_arc", "design_roof", "draw_roof_polygon",
     ]
     for tool in all_tools:
         assert tool in TOOL_HINTS and TOOL_HINTS[tool], f"Missing hint for {tool}"

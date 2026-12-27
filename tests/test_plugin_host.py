@@ -407,7 +407,7 @@ def test_toolbar_flyout_group_headers_and_featured_tooltip_hints() -> None:
 
     roof_tip = tool_buttons["design_roof"].get_tooltip_text() or ""
     assert "Click \u25be for more:" in roof_tip
-    assert "Draw Roof Line" in roof_tip
+    assert "Draw Roof Polygon" in roof_tip
 
     dim_tip = tool_buttons["add_dimension"].get_tooltip_text() or ""
     assert "Click \u25be for more:" in dim_tip
