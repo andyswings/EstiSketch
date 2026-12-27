@@ -1,5 +1,25 @@
 # EstiSketch Release Notes
 
+## Version 1.2.2
+**Date:** 2026-12-27
+
+### New Features & Improvements
+- **Polygon Roof Drawing & Direct Editing:** Added polygon roof drawing and direct vertex/edge editing (`geometry/roof_polygon.py`), integrated with the 3D roof solver, `PropertiesDock`, and Contextual Action Bar.
+- **Custom Tile Shower Fixture:** Added a configurable custom tile shower fixture with tiled walls, curbs, and recessed niches.
+- **2D Canvas Viewport Persistence:** Saved and restored 2D canvas zoom/pan viewport state across project sessions.
+
+### Bug Fixes
+- **Baseboard Rendering:** Updated baseboard rendering to respect floor-level door cuts and ignore windows.
+- **Wall Geometry, UI State & Single-Instance Fixes:** Resolved known bugs across wall separation, zoom-scaled wall hit targets, `Esc` wall-chain cleanup, 3D centered walls and bottom-view floor closure, sticky cabinet tool mode, remembered dialog tabs, and single-instance sub-windows.
+
+### Packaging & Website
+- Added combined Universal macOS `.pkg` packaging (`packaging/build_macos_universal_pkg.py`) wrapping both Apple Silicon (`arm64`) and Intel (`x86_64`) native payloads, built and verified in CI in addition to the separate per-architecture `.pkg` installers.
+- Marked macOS `.pkg` installers as experimental on the website and added step-by-step unsigned Gatekeeper installation instructions (**System Settings → Privacy & Security → Open Anyway**).
+- Clarified across `site/index.html` and `site/pro/index.html` that EstiSketch Pro is an add-on only and requires installing EstiSketch Free first.
+- Bumped release version to `1.2.2` across `src/EstiSketch/version.py`, `conda-recipe/meta.yaml`, `construct.yaml`, `pixi.toml`, `snap/snapcraft.yaml`, Flatpak AppStream metainfo, `README.md`, `site/index.html`, `site/pro/index.html`, `site/pro/latest.json`, and tests.
+
+---
+
 ## Version 1.2.1
 **Date:** 2026-12-24
 

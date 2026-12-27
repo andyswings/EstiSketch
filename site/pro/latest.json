@@ -1,27 +1,28 @@
 {
-  "version": "1.2.1",
-  "name": "EstiSketch Pro 1.2.1",
-  "published_at": "2026-12-24",
+  "version": "1.2.2",
+  "name": "EstiSketch Pro 1.2.2",
+  "published_at": "2026-12-27",
   "prerelease": false,
-  "summary": "EstiSketch Pro 1.2.1 improves host version compatibility gating, adds friendly upgrade prompts on older EstiSketch releases, makes LightingPresetSpec imports lazy, and stabilizes public release mirror publishing.",
+  "summary": "EstiSketch Pro 1.2.2 adds polygon roof and custom tile shower takeoffs, the Customer Bid Generator with reference photos and improved PDF pagination/caching, a Takeoff Scope panel, a persistent Cost Estimation KPI totals bar, fractional unit checking, scheduled waste skipping, and remembered dialog tabs.",
   "highlights": [
-    "Stamps min_estisketch_version into addon_manifest.json and PluginMetadata for clean [Update Required] host gating",
-    "Shows a friendly Update EstiSketch dialog on legacy hosts instead of raw Python errors",
-    "Filters unsupported optional host spec fields for backwards compatibility across EstiSketch 1.2.x",
-    "Lazy LightingPresetSpec import unblocks Render Studio and Printing modules on older hosts",
-    "Fixes public releases repository initialization and release notes mirroring in CI"
+    "Adds polygon roof takeoff and measurement support paired with EstiSketch 1.2.2 polygon roofs",
+    "Adds custom tile shower takeoff engine and plumbing support",
+    "Adds Customer Bid Generator with reference photos, proposal gallery, stack sidebar UI, and KeepTogether PDF pagination/caching",
+    "Adds Takeoff Scope panel, preserves scroll/focus in takeoff tables, and adds a persistent KPI totals bar to Cost Estimation",
+    "Adds fractional unit checking and skips global waste on scheduled items in the pricing engine",
+    "Remembers last-used dialog tabs and enforces single-instance Pro sub-windows"
   ],
-  "download_url": "https://github.com/andyswings/estisketch-pro/releases/tag/v1.2.1",
-  "release_notes_url": "https://github.com/andyswings/estisketch-pro/releases/tag/v1.2.1",
+  "download_url": "https://github.com/andyswings/estisketch-pro/releases/tag/v1.2.2",
+  "release_notes_url": "https://github.com/andyswings/estisketch-pro/releases/tag/v1.2.2",
   "purchase_url": "https://buy.polar.sh/polar_cl_vbEHaK0oLmD6wX477gnQyITgw0X777Sz1K1FB339FGu",
   "min_estisketch_version": "1.2.0",
   "downloads": {
     "universal": {
-      "url": "https://github.com/andyswings/estisketch-pro/releases/download/v1.2.1/estisketch-pro-1.2.1-addon.zip",
+      "url": "https://github.com/andyswings/estisketch-pro/releases/download/v1.2.2/estisketch-pro-1.2.2-addon.zip",
       "sha256": ""
     },
     "macos": {
-      "url": "https://github.com/andyswings/estisketch-pro/releases/download/v1.2.1/estisketch-pro-1.2.1-macos-universal2.zip",
+      "url": "https://github.com/andyswings/estisketch-pro/releases/download/v1.2.2/estisketch-pro-1.2.2-macos-universal2.zip",
       "sha256": ""
     }
   }
