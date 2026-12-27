@@ -9,6 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
+from .window_utils import present_child_window  # noqa: E402
 from ..geometry.design_checks import LayoutIssue, validate_project_layout_detailed  # noqa: E402
 
 
@@ -230,5 +231,5 @@ def show_layout_checks_dialog(
 ) -> LayoutChecksDialog:
     """Create and present the non-modal architectural layout checks window."""
     dlg = LayoutChecksDialog(parent, canvas, on_navigate=on_navigate)
-    dlg.present()
+    present_child_window(dlg, parent)
     return dlg

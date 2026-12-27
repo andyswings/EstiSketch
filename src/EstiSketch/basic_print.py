@@ -14,6 +14,7 @@ from typing import Any
 import cairo
 
 from .Canvas.export_bounds import Bounds, _print_state, content_bounds
+from .Dialogs.window_utils import present_child_window
 
 _LETTER_PORTRAIT_PT: tuple[float, float] = (612.0, 792.0)  # 8.5 x 11 in at 72 pt/in
 
@@ -333,5 +334,5 @@ def show_basic_print_dialog(
 
     print_btn.connect("clicked", _on_print)
     pdf_btn.connect("clicked", _on_export_pdf)
-    win.present()
+    present_child_window(win, parent_win)
     return win

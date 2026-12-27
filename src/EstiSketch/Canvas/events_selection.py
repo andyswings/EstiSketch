@@ -1,5 +1,6 @@
 import math
-from typing import Any, List, Dict, Tuple, Optional
+import sys
+from typing import Any, Callable, List, Dict, Tuple, Optional
 from gi.repository import Gtk, Gdk
 from ..components import is_layer_on_ground_floor
 from ..measurement_utils import is_metric, major_unit_inches
@@ -4293,6 +4294,91 @@ class CanvasSelectionMixin:
         # Show the popover
         parent_popover.popup()
 
+    def _present_context_submenu(
+        self,
+        widget: Gtk.Widget,
+        parent_popover: Gtk.Popover,
+        title: str,
+        build_buttons: Callable[[Callable[[], None]], List[Gtk.Widget]],
+        *,
+        position: Optional[Gtk.PositionType] = None,
+    ) -> Optional[Gtk.Popover]:
+        """Display a right-click submenu safely across Linux/Windows and macOS.
+
+        On macOS, creating a nested child ``Gtk.Popover`` inside an open popover
+        triggers Quartz focus-out auto-dismiss. Instead, swap the parent popover's
+        child in place with a Back button to return to the root context menu.
+        """
+        if sys.platform == "darwin":
+            orig_child = parent_popover.get_child()
+            sub_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            for setter in (
+                sub_box.set_margin_top,
+                sub_box.set_margin_bottom,
+                sub_box.set_margin_start,
+                sub_box.set_margin_end,
+            ):
+                setter(6)
+
+            back_btn = Gtk.Button(label="\u2190 Back")
+            back_btn.add_css_class("flat")
+
+            def _go_back(_b: Gtk.Button) -> None:
+                if orig_child is not None:
+                    parent_popover.set_child(orig_child)
+
+            back_btn.connect("clicked", _go_back)
+            sub_box.append(back_btn)
+
+            if title:
+                lbl = Gtk.Label(label=f"<b>{title}</b>", use_markup=True)
+                sub_box.append(lbl)
+
+            for btn in build_buttons(parent_popover.popdown):
+                sub_box.append(btn)
+
+            parent_popover.set_child(sub_box)
+            return None
+
+        popover = Gtk.Popover()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for setter in (
+            box.set_margin_top,
+            box.set_margin_bottom,
+            box.set_margin_start,
+            box.set_margin_end,
+        ):
+            setter(6)
+        popover.set_child(box)
+
+        if title:
+            lbl = Gtk.Label(label=f"<b>{title}</b>", use_markup=True)
+            box.append(lbl)
+
+        def _close_both() -> None:
+            popover.popdown()
+            parent_popover.popdown()
+
+        for btn in build_buttons(_close_both):
+            box.append(btn)
+
+        popover.set_parent(widget)
+        if position is not None:
+            popover.set_position(position)
+        allocation = widget.get_allocation()
+        rect = Gdk.Rectangle()
+        rect.x = allocation.width
+        rect.y = (
+            allocation.height // 2
+            if position == Gtk.PositionType.RIGHT
+            else allocation.height
+        )
+        rect.width = 1
+        rect.height = 1
+        popover.set_pointing_to(rect)
+        popover.popup()
+        return popover
+
     def show_change_door_type_submenu(
             self,
             widget: Gtk.Widget,
@@ -4301,9 +4387,8 @@ class CanvasSelectionMixin:
         """
         Display a submenu popover for changing the type of selected doors.
 
-        This method creates a popover menu anchored to the provided widget, listing all available door types.
-        When a door type button is clicked, the selected doors are updated to the new type and both the submenu
-        and parent popover are closed.
+        This method creates a submenu listing all available door types (swapping
+        in place on macOS to avoid nested Quartz popover bugs).
 
         Args:
             widget: The Gtk widget to anchor the submenu popover to.
@@ -4313,16 +4398,6 @@ class CanvasSelectionMixin:
         Returns:
             None
         """
-        popover = Gtk.Popover()
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        box.set_margin_top(6)
-        box.set_margin_bottom(6)
-        box.set_margin_start(6)
-        box.set_margin_end(6)
-        popover.set_child(box)
-
-        # Add a button for each door type
         door_types = [
             "single",
             "double",
@@ -4331,40 +4406,32 @@ class CanvasSelectionMixin:
             "pocket",
             "bi-fold",
             "double bi-fold",
-            "garage"]
-        for dt in door_types:
-            btn = Gtk.Button(label=dt)
-            btn.connect(
-                "clicked",
-                lambda btn,
-                dt=dt: self.on_change_door_type_selected(
-                    dt,
-                    selected_doors,
-                    popover,
-                    parent_popover))
-            box.append(btn)
+            "garage",
+        ]
 
-        # Set the popover's parent to the "Change Door Type" button (widget)
-        popover.set_parent(widget)
+        def _build(close_fn: Callable[[], None]) -> List[Gtk.Widget]:
+            buttons: List[Gtk.Widget] = []
+            for dt in door_types:
+                btn = Gtk.Button(label=dt)
 
-        # Position the popover relative to the button
-        allocation = widget.get_allocation()
-        rect = Gdk.Rectangle()
-        rect.x = allocation.width  # Relative to the button’s left edge
-        rect.y = allocation.height  # Below the button
-        rect.width = 1
-        rect.height = 1
+                def _clicked(_b: Gtk.Button, chosen: str = dt) -> None:
+                    for door_item in selected_doors:
+                        _wall, door, _ratio = door_item["object"]
+                        door.door_type = chosen
+                    self.queue_draw()
+                    close_fn()
 
-        popover.set_pointing_to(rect)
+                btn.connect("clicked", _clicked)
+                buttons.append(btn)
+            return buttons
 
-        # Show the popover
-        popover.popup()
+        self._present_context_submenu(widget, parent_popover, "", _build)
 
     def on_change_door_type_selected(
             self,
             new_type: str,
             selected_doors: list,
-            popover: Gtk.Popover,
+            popover: Optional[Gtk.Popover],
             parent_popover: Gtk.Popover) -> None:
         """
         Handle selection of a new door type from the submenu.
@@ -4374,7 +4441,7 @@ class CanvasSelectionMixin:
         Args:
             new_type (str): The new door type to apply.
             selected_doors (list): List of selected door items to update.
-            popover (Gtk.Popover): The submenu popover to close.
+            popover (Gtk.Popover | None): The submenu popover to close.
             parent_popover (Gtk.Popover): The parent popover to close.
 
         Returns:
@@ -4384,7 +4451,8 @@ class CanvasSelectionMixin:
             wall, door, ratio = door_item["object"]
             door.door_type = new_type
         self.queue_draw()
-        popover.popdown()  # Hide the sub-menu popover
+        if popover is not None:
+            popover.popdown()  # Hide the sub-menu popover
         parent_popover.popdown()  # Hide the parent right-click popover
 
     def same_selection(self, a, b):
@@ -4416,9 +4484,8 @@ class CanvasSelectionMixin:
         """
         Display a submenu popover for changing the type of selected windows.
 
-        This method creates a popover menu anchored to the provided widget, listing all available window types.
-        When a window type button is clicked, the selected windows are updated to the new type and both the submenu
-        and parent popover are closed.
+        This method creates a submenu listing all available window types (swapping
+        in place on macOS to avoid nested Quartz popover bugs).
 
         Args:
             widget (Gtk.Widget): The widget to anchor the submenu popover to.
@@ -4428,52 +4495,31 @@ class CanvasSelectionMixin:
         Returns:
             None
         """
-        # Create a popover to serve as the sub-menu
-        popover = Gtk.Popover()
-
-        # Create a vertical box to hold the menu items
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        box.set_margin_top(6)
-        box.set_margin_bottom(6)
-        box.set_margin_start(6)
-        box.set_margin_end(6)
-        popover.set_child(box)
-
-        # Add a button for each door type
         window_types = ["sliding", "fixed", "double-hung"]
-        for dt in window_types:
-            btn = Gtk.Button(label=dt)
-            btn.connect(
-                "clicked",
-                lambda btn,
-                dt=dt: self.on_change_window_type_selected(
-                    dt,
-                    selected_windows,
-                    popover,
-                    parent_popover))
-            box.append(btn)
 
-        # Set the popover's parent to the "Change Door Type" button (widget)
-        popover.set_parent(widget)
+        def _build(close_fn: Callable[[], None]) -> List[Gtk.Widget]:
+            buttons: List[Gtk.Widget] = []
+            for wt in window_types:
+                btn = Gtk.Button(label=wt)
 
-        # Position the popover relative to the button
-        allocation = widget.get_allocation()
-        rect = Gdk.Rectangle()
-        rect.x = allocation.width  # Relative to the button’s left edge
-        rect.y = allocation.height  # Below the button
-        rect.width = 1
-        rect.height = 1
+                def _clicked(_b: Gtk.Button, chosen: str = wt) -> None:
+                    for win_item in selected_windows:
+                        _wall, win, _ratio = win_item["object"]
+                        win.window_type = chosen
+                    self.queue_draw()
+                    close_fn()
 
-        popover.set_pointing_to(rect)
+                btn.connect("clicked", _clicked)
+                buttons.append(btn)
+            return buttons
 
-        # Show the popover
-        popover.popup()
+        self._present_context_submenu(widget, parent_popover, "", _build)
 
     def on_change_window_type_selected(
             self,
             new_type: str,
             selected_windows: list,
-            popover: Gtk.Popover,
+            popover: Optional[Gtk.Popover],
             parent_popover: Gtk.Popover) -> None:
         """
         Handle selection of a new window type from the submenu.
@@ -4483,7 +4529,7 @@ class CanvasSelectionMixin:
         Args:
             new_type (str): The new window type to apply.
             selected_windows (list): List of selected window items to update.
-            popover (Gtk.Popover): The submenu popover to close.
+            popover (Gtk.Popover | None): The submenu popover to close.
             parent_popover (Gtk.Popover): The parent popover to close.
 
         Returns:
@@ -4493,7 +4539,8 @@ class CanvasSelectionMixin:
             wall, window, ratio = window_item["object"]
             window.window_type = new_type
         self.queue_draw()
-        popover.popdown()  # Hide the sub-menu popover
+        if popover is not None:
+            popover.popdown()  # Hide the sub-menu popover
         parent_popover.popdown()  # Hide the parent right-click popover
 
     def toggle_polyline_style(
@@ -4534,36 +4581,27 @@ class CanvasSelectionMixin:
 
     def show_move_to_layer_submenu(self, widget, parent_popover):
         """Show submenu to move selected objects to a different layer."""
-        popover = Gtk.Popover()
-        popover.set_parent(widget)
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        popover.set_child(box)
+        def _build(close_fn: Callable[[], None]) -> List[Gtk.Widget]:
+            buttons: List[Gtk.Widget] = []
+            for layer in self.layers:
+                layer_name = layer.name
+                if layer.id == self.active_layer_id:
+                    layer_name += " (Active)"
+                btn = Gtk.Button(label=layer_name)
 
-        label = Gtk.Label(label="<b>Select Layer</b>", use_markup=True)
-        box.append(label)
+                def _clicked(_b: Gtk.Button, lid: str = layer.id) -> None:
+                    self._apply_move_to_layer(lid)
+                    close_fn()
 
-        # Sort layers by ID or name?
-        # Using existing order in self.layers
-        for layer in self.layers:
-            layer_name = layer.name
-            if layer.id == self.active_layer_id:
-                layer_name += " (Active)"
+                btn.connect("clicked", _clicked)
+                buttons.append(btn)
+            return buttons
 
-            btn = Gtk.Button(label=layer_name)
-            btn.connect(
-                "clicked",
-                lambda b,
-                lid=layer.id: self.on_move_to_layer_selected(
-                    lid,
-                    popover,
-                    parent_popover))
-            box.append(btn)
+        self._present_context_submenu(widget, parent_popover, "Select Layer", _build)
 
-        popover.popup()
-
-    def on_move_to_layer_selected(self, layer_id, popover, parent_popover):
-        """Handle layer selection from submenu."""
+    def _apply_move_to_layer(self, layer_id: str) -> None:
+        """Move currently selected objects to ``layer_id``."""
         changed = False
         for item in self.selected_items:
             otype = item.get("type")
@@ -4580,16 +4618,19 @@ class CanvasSelectionMixin:
                 if isinstance(obj, tuple) and len(obj) >= 1:
                     real_obj = obj[0]
 
-            if hasattr(real_obj, 'layer_id'):
-                if real_obj.layer_id != layer_id:
-                    real_obj.layer_id = layer_id
-                    changed = True
+            if hasattr(real_obj, "layer_id") and real_obj.layer_id != layer_id:
+                real_obj.layer_id = layer_id
+                changed = True
 
         if changed:
             self.save_state()
             self.queue_draw()
 
-        popover.popdown()
+    def on_move_to_layer_selected(self, layer_id, popover, parent_popover):
+        """Handle layer selection from submenu."""
+        self._apply_move_to_layer(layer_id)
+        if popover is not None:
+            popover.popdown()
         parent_popover.popdown()
 
     def set_ext_int(
@@ -5245,34 +5286,29 @@ class CanvasSelectionMixin:
         parent_popover: Gtk.Popover,
     ) -> None:
         """Display a submenu popover listing stacked objects at the right-click point."""
-        popover = Gtk.Popover()
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        for setter in (box.set_margin_top, box.set_margin_bottom, box.set_margin_start, box.set_margin_end):
-            setter(6)
-        popover.set_child(box)
 
-        def _pick(cand: Dict[str, Any]) -> None:
-            self.selected_items = [cand]
-            self.emit("selection-changed", self.selected_items)
-            self.queue_draw()
-            popover.popdown()
-            parent_popover.popdown()
+        def _build(close_fn: Callable[[], None]) -> List[Gtk.Widget]:
+            buttons: List[Gtk.Widget] = []
+            for cand in candidates:
+                btn = Gtk.Button(label=self._format_selectable_item_label(cand))
 
-        for cand in candidates:
-            btn = Gtk.Button(label=self._format_selectable_item_label(cand))
-            btn.connect("clicked", lambda _b, c=cand: _pick(c))
-            box.append(btn)
+                def _pick(_b: Gtk.Button, c: Dict[str, Any] = cand) -> None:
+                    self.selected_items = [c]
+                    self.emit("selection-changed", self.selected_items)
+                    self.queue_draw()
+                    close_fn()
 
-        popover.set_parent(widget)
-        popover.set_position(Gtk.PositionType.RIGHT)
-        allocation = widget.get_allocation()
-        rect = Gdk.Rectangle()
-        rect.x = allocation.width
-        rect.y = 0
-        rect.width = 1
-        rect.height = max(1, allocation.height)
-        popover.set_pointing_to(rect)
-        popover.popup()
+                btn.connect("clicked", _pick)
+                buttons.append(btn)
+            return buttons
+
+        self._present_context_submenu(
+            widget,
+            parent_popover,
+            "Select Object",
+            _build,
+            position=Gtk.PositionType.RIGHT,
+        )
 
     def cycle_selection_at_mouse(self):
         """

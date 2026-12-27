@@ -20,6 +20,7 @@ from ..fixtures_catalog import (  # noqa: E402
 from ..material_library import get_all_materials  # noqa: E402
 from .file_dialogs import open_file_dialog  # noqa: E402
 from .material_importer import MaterialImporterDialog  # noqa: E402
+from .window_utils import present_child_window  # noqa: E402
 
 _UNIT_OPTIONS: tuple[tuple[str, str, float | None], ...] = (
     ("meters", "Meters (1.0)", 1.0),
@@ -409,7 +410,7 @@ class AssetImportDialog(Gtk.Window):
 
     def _on_open_material_importer(self, _btn: Gtk.Button) -> None:
         dlg = MaterialImporterDialog(self, on_imported=lambda _m: self._rebuild_slot_rows())
-        dlg.present()
+        present_child_window(dlg, self)
 
     def _on_import_clicked(self, _btn: Gtk.Button) -> None:
         if not self._source_path or not Path(self._source_path).is_file():

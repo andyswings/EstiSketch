@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import sys
 from typing import Sequence
 
 import gi
@@ -54,8 +55,20 @@ def _partition_plugin_items(
 
 def build_file_menu_model(
     plugin_items: Sequence[MenuItemSpec] = (),
+    *,
+    flatten_submenus: bool | None = None,
 ) -> Gio.Menu:
-    """Build the ``File`` menu model (documents, save/print, Import, Export)."""
+    """Build the ``File`` menu model (documents, save/print, Import, Export).
+
+    Args:
+        plugin_items: Registered plugin menu items to merge into matching sections.
+        flatten_submenus: When ``True``, emit ``Import`` and ``Export`` as flat titled
+            sections instead of nested submenus (workaround for GTK4 Quartz popover
+            submenu issues). Defaults to ``True`` on macOS, ``False`` elsewhere.
+    """
+    if flatten_submenus is None:
+        flatten_submenus = sys.platform == "darwin"
+
     by_section = _partition_plugin_items(plugin_items)
     menu_model = Gio.Menu()
 
@@ -97,10 +110,14 @@ def build_file_menu_model(
     for spec in by_section["export"]:
         export_sub.append(spec.label, f"app.{spec.action_name}")
 
-    io_sec = Gio.Menu()
-    io_sec.append_submenu("Import", import_sub)
-    io_sec.append_submenu("Export", export_sub)
-    menu_model.append_section(None, io_sec)
+    if flatten_submenus:
+        menu_model.append_section("Import", import_sub)
+        menu_model.append_section("Export", export_sub)
+    else:
+        io_sec = Gio.Menu()
+        io_sec.append_submenu("Import", import_sub)
+        io_sec.append_submenu("Export", export_sub)
+        menu_model.append_section(None, io_sec)
     return menu_model
 
 
@@ -168,17 +185,21 @@ def build_app_menu_model() -> Gio.Menu:
     return menu_model
 
 
-def build_macos_menubar() -> Gio.Menu:
-    """Build a minimal native macOS global menubar model for ``Gtk.Application.set_menubar()``.
+def build_macos_menubar(
+    plugin_items: Sequence[MenuItemSpec] = (),
+) -> Gio.Menu:
+    """Build the native macOS global menubar model for ``Gtk.Application.set_menubar()``.
 
-    Exposes standard App Menu (About, Settings, Quit), File, and Help entries wired
-    to application actions so macOS Quartz integrates ``⌘Q`` and top-menu Quit cleanly.
+    Exposes native App Menu (About, Add-on Manager, Settings, Quit), File (including
+    Import/Export submenus), Tools (including plugin sections), and Help entries so
+    macOS Quartz handles nested menus and ``⌘Q`` cleanly through Cocoa ``NSMenu``.
     """
     menubar = Gio.Menu()
 
     app_menu = Gio.Menu()
     app_prefs = Gio.Menu()
     app_prefs.append("About EstiSketch", "app.about")
+    app_prefs.append("Add-on Manager...", "app.addon_manager")
     app_prefs.append("Settings...", "app.settings")
     app_menu.append_section(None, app_prefs)
     app_quit = Gio.Menu()
@@ -186,22 +207,18 @@ def build_macos_menubar() -> Gio.Menu:
     app_menu.append_section(None, app_quit)
     menubar.append_submenu("EstiSketch", app_menu)
 
-    file_menu = Gio.Menu()
-    file_docs = Gio.Menu()
-    file_docs.append("New", "app.new")
-    file_docs.append("Open...", "app.open")
-    file_docs.append("Save", "app.save")
-    file_docs.append("Save As...", "app.save_as")
-    file_menu.append_section(None, file_docs)
-    file_print = Gio.Menu()
-    file_print.append("Print...", "app.print")
-    file_menu.append_section(None, file_print)
+    file_menu = build_file_menu_model(plugin_items=plugin_items, flatten_submenus=False)
     menubar.append_submenu("File", file_menu)
+
+    tools_menu = build_tools_menu_model(plugin_items=plugin_items)
+    menubar.append_submenu("Tools", tools_menu)
 
     help_menu = Gio.Menu()
     help_items = Gio.Menu()
+    help_items.append("Welcome Panel", "app.welcome_panel")
     help_items.append("Help Center", "app.help")
     help_items.append("Video Tutorials", "app.video_tutorials")
+    help_items.append("Report a Bug...", "app.report_bug")
     help_items.append("Check for Updates...", "app.check_updates")
     help_menu.append_section(None, help_items)
     menubar.append_submenu("Help", help_menu)

@@ -398,3 +398,177 @@ def test_on_close_request_reuses_existing_unsaved_dialog() -> None:
     blocked = EstimatorApp.on_close_request(fake_app, None)  # type: ignore[arg-type]
     assert blocked is True
     assert presented == [True]
+
+
+def test_file_menu_flattens_import_export_submenus_on_macos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """macOS File popover flattens Import/Export sections to avoid nested Quartz submenus."""
+    from EstiSketch import file_menu as fm
+
+    def _has_submenu_link(menu: Gio.MenuModel) -> bool:
+        for i in range(menu.get_n_items()):
+            sub = menu.get_item_link(i, Gio.MENU_LINK_SUBMENU)
+            if sub is not None:
+                return True
+            sec = menu.get_item_link(i, Gio.MENU_LINK_SECTION)
+            if sec is not None and _has_submenu_link(sec):
+                return True
+        return False
+
+    monkeypatch.setattr(fm.sys, "platform", "darwin")
+    mac_model = fm.build_file_menu_model()
+    assert not _has_submenu_link(mac_model)
+    mac_actions = _extract_menu_actions(mac_model)
+    for expected in ("app.import_blueprint", "app.import_sh3d", "app.export_glb", "app.render_photo"):
+        assert expected in mac_actions
+
+    monkeypatch.setattr(fm.sys, "platform", "linux")
+    linux_model = fm.build_file_menu_model()
+    assert _has_submenu_link(linux_model)
+
+
+def test_build_macos_menubar_includes_import_export_and_tools() -> None:
+    """Native macOS menubar exposes Import, Export, Tools, and plugin items."""
+    from EstiSketch.plugins.api import MenuItemSpec
+
+    plugin_items = [
+        MenuItemSpec(
+            label="Custom Import...",
+            action_name="custom_import",
+            callback=lambda *_a: None,
+            section="file_import",
+        ),
+        MenuItemSpec(
+            label="Custom Tool...",
+            action_name="custom_tool",
+            callback=lambda *_a: None,
+            section="tools",
+        ),
+    ]
+    menubar = build_macos_menubar(plugin_items=plugin_items)
+    actions = _extract_menu_actions(menubar)
+    for expected in (
+        "app.quit",
+        "app.addon_manager",
+        "app.import_blueprint",
+        "app.export_glb",
+        "app.command_palette",
+        "app.project_summary",
+        "app.settings",
+        "app.custom_import",
+        "app.custom_tool",
+    ):
+        assert expected in actions, f"Missing '{expected}' in macOS menubar"
+
+
+def test_present_child_window_macos_attaches_app_and_clears_transient_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On macOS, present_child_window clears transient_for, attaches app, and re-raises on idle."""
+    from EstiSketch.Dialogs import window_utils as wu
+
+    app = Gtk.Application()
+    idle_cbs: list[object] = []
+    monkeypatch.setattr(wu.GLib, "idle_add", lambda fn: (idle_cbs.append(fn), 1)[1])
+
+    def _make_fake_win(initial_app: object = None, initial_transient: object = None) -> object:
+        state = {
+            "app": initial_app,
+            "transient": initial_transient,
+            "modal": None,
+            "visible": False,
+            "presented": 0,
+        }
+
+        def _present() -> None:
+            state["presented"] = int(state["presented"]) + 1  # type: ignore[arg-type]
+
+        return SimpleNamespace(
+            state=state,
+            get_application=lambda: state["app"],
+            set_application=lambda a: state.__setitem__("app", a),
+            get_transient_for=lambda: state["transient"],
+            set_transient_for=lambda p: state.__setitem__("transient", p),
+            set_modal=lambda m: state.__setitem__("modal", m),
+            get_visible=lambda: bool(state["visible"]),
+            set_visible=lambda v: state.__setitem__("visible", bool(v)),
+            present=_present,
+        )
+
+    parent = _make_fake_win(initial_app=app)
+    child_mac = _make_fake_win(initial_transient=parent)
+    monkeypatch.setattr(wu.sys, "platform", "darwin")
+    wu.present_child_window(child_mac, parent, modal=False)  # type: ignore[arg-type]
+    assert child_mac.state["app"] is app
+    assert child_mac.state["transient"] is None
+    assert child_mac.state["modal"] is False
+    assert child_mac.state["visible"] is True
+    assert child_mac.state["presented"] == 1
+    assert len(idle_cbs) == 1
+    assert idle_cbs[0]() is False  # type: ignore[operator]
+    assert child_mac.state["presented"] == 2
+
+    child_linux = _make_fake_win()
+    monkeypatch.setattr(wu.sys, "platform", "linux")
+    wu.present_child_window(child_linux, parent)  # type: ignore[arg-type]
+    assert child_linux.state["app"] is app
+    assert child_linux.state["transient"] is parent
+    assert child_linux.state["presented"] == 1
+
+
+def test_defer_after_popover_defers_on_macos_and_runs_sync_elsewhere(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """defer_after_popover runs immediately on Linux and via GLib.idle_add on macOS."""
+    from EstiSketch.Dialogs import window_utils as wu
+
+    calls: list[str] = []
+    idle_cbs: list[object] = []
+    monkeypatch.setattr(wu.GLib, "idle_add", lambda fn: (idle_cbs.append(fn), 1)[1])
+
+    monkeypatch.setattr(wu.sys, "platform", "linux")
+    wu.defer_after_popover(lambda v: calls.append(v), "sync")
+    assert calls == ["sync"]
+    assert idle_cbs == []
+
+    monkeypatch.setattr(wu.sys, "platform", "darwin")
+    wu.defer_after_popover(lambda v: calls.append(v), "deferred")
+    assert calls == ["sync"]
+    assert len(idle_cbs) == 1
+    assert idle_cbs[0]() is False  # type: ignore[operator]
+    assert calls == ["sync", "deferred"]
+
+
+def test_context_submenu_swaps_in_place_on_macos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On macOS, right-click submenus swap parent_popover child in place with a Back button."""
+    _require_gtk_display()
+    from EstiSketch.Canvas import events_selection as es
+
+    monkeypatch.setattr(es.sys, "platform", "darwin")
+    canvas = es.CanvasSelectionMixin()
+    parent_popover = Gtk.Popover()
+    root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    anchor_btn = Gtk.Button(label="Change Door Type \u25b8")
+    root_box.append(anchor_btn)
+    parent_popover.set_child(root_box)
+
+    picked: list[str] = []
+
+    def _build(close_fn: object) -> list[Gtk.Widget]:
+        b = Gtk.Button(label="Single")
+        b.connect("clicked", lambda _btn: (picked.append("single"), close_fn()))  # type: ignore[operator]
+        return [b]
+
+    res = canvas._present_context_submenu(anchor_btn, parent_popover, "Door Type", _build)
+    assert res is None
+    sub_box = parent_popover.get_child()
+    assert sub_box is not root_box
+    back_btn = sub_box.get_first_child()  # type: ignore[union-attr]
+    assert isinstance(back_btn, Gtk.Button)
+    assert "Back" in (back_btn.get_label() or "")
+
+    back_btn.emit("clicked")
+    assert parent_popover.get_child() is root_box

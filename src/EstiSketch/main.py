@@ -32,6 +32,7 @@ from .Dialogs import help_dialog
 from .Dialogs import settings_ui
 from .Dialogs.addon_manager_dialog import AddonManagerDialog  # noqa: E402
 from .Dialogs.url_launcher import open_external_url  # noqa: E402
+from .Dialogs.window_utils import defer_after_popover, present_child_window  # noqa: E402
 from .Dialogs.splash_screen import SplashScreen  # noqa: E402
 from .Dialogs.welcome_panel import WelcomePanel  # noqa: E402
 from .welcome_content import WelcomeTemplateItem  # noqa: E402
@@ -241,6 +242,17 @@ class EstimatorApp(Gtk.Application):
         self._close_dialog: Optional[Gtk.Window] = None
         self._shutting_down: bool = False
 
+    def _connect_app_action(
+        self,
+        action: Gio.SimpleAction,
+        handler: Callable[..., object],
+    ) -> None:
+        """Connect a ``Gio.SimpleAction``, deferring execution after popovers on macOS."""
+        action.connect(
+            "activate",
+            lambda a, p, fn=handler: defer_after_popover(fn, a, p),
+        )
+
     def do_startup(self) -> None:
         """
         Perform application startup initialization.
@@ -256,129 +268,130 @@ class EstimatorApp(Gtk.Application):
 
         # Add an action to clear canvas and start a new drawing
         new_action = Gio.SimpleAction.new("new")
-        new_action.connect("activate", self.on_new)
+        self._connect_app_action(new_action, self.on_new)
         self.add_action(new_action)
 
         # Global searchable Command Palette (Ctrl+K)
         command_palette_action = Gio.SimpleAction.new("command_palette", None)
-        command_palette_action.connect("activate", self.open_command_palette)
+        self._connect_app_action(command_palette_action, self.open_command_palette)
         self.add_action(command_palette_action)
 
         # Print / export PDF
         print_action = Gio.SimpleAction.new("print", None)
-        print_action.connect("activate", lambda a, p: self.on_print())
+        self._connect_app_action(print_action, lambda a, p: self.on_print())
         self.add_action(print_action)
 
         # Export 2D / 3D image (PNG / JPG)
         export_image_action = Gio.SimpleAction.new("export_image", None)
-        export_image_action.connect("activate", self.on_export_image)
+        self._connect_app_action(export_image_action, self.on_export_image)
         self.add_action(export_image_action)
 
         # Open 3D in Blender / Home Builder 5
         open_blender_action = Gio.SimpleAction.new("open_in_blender", None)
-        open_blender_action.connect("activate", self.on_open_in_blender)
+        self._connect_app_action(open_blender_action, self.on_open_in_blender)
         self.add_action(open_blender_action)
 
         # Render preview ray-traced 3D image
         render_photo_action = Gio.SimpleAction.new("render_photo", None)
-        render_photo_action.connect("activate", self.on_render_photo)
+        self._connect_app_action(render_photo_action, self.on_render_photo)
         self.add_action(render_photo_action)
 
         # Export 3D .glb
         export_glb_action = Gio.SimpleAction.new("export_glb", None)
-        export_glb_action.connect("activate", self.on_export_glb)
+        self._connect_app_action(export_glb_action, self.on_export_glb)
         self.add_action(export_glb_action)
 
         # Import 3D fixture / model (.obj / .glb / .gltf)
         import_asset_action = Gio.SimpleAction.new("import_3d_asset", None)
-        import_asset_action.connect("activate", self.on_import_3d_asset)
+        self._connect_app_action(import_asset_action, self.on_import_3d_asset)
         self.add_action(import_asset_action)
 
         # Import PBR material / texture (.png / .jpg / .mtl)
         import_mat_action = Gio.SimpleAction.new("import_material", None)
-        import_mat_action.connect("activate", self.on_import_material)
+        self._connect_app_action(import_mat_action, self.on_import_material)
         self.add_action(import_mat_action)
 
         # Open project
         open_action = Gio.SimpleAction.new("open", None)
-        open_action.connect("activate", lambda a, p: self.show_open_dialog())
+        self._connect_app_action(open_action, lambda a, p: self.show_open_dialog())
         self.add_action(open_action)
 
         # Add an action for opening settings dialog
         settings_action = Gio.SimpleAction.new("settings")
-        settings_action.connect("activate", self.on_settings_clicked)
+        self._connect_app_action(settings_action, self.on_settings_clicked)
         self.add_action(settings_action)
 
         # Open Add-on Manager dialog
         addon_mgr_action = Gio.SimpleAction.new("addon_manager", None)
-        addon_mgr_action.connect("activate", self.on_addon_manager_clicked)
+        self._connect_app_action(addon_mgr_action, self.on_addon_manager_clicked)
         self.add_action(addon_mgr_action)
 
         # Help Center window
         help_action = Gio.SimpleAction.new("help", None)
-        help_action.connect("activate", lambda _a, _p: self.on_help_clicked(None))
+        self._connect_app_action(help_action, lambda _a, _p: self.on_help_clicked(None))
         self.add_action(help_action)
 
         # Online YouTube video tutorials
         video_tutorials_action = Gio.SimpleAction.new("video_tutorials", None)
-        video_tutorials_action.connect(
-            "activate", lambda _a, _p: self.on_video_tutorials_clicked()
+        self._connect_app_action(
+            video_tutorials_action,
+            lambda _a, _p: self.on_video_tutorials_clicked(),
         )
         self.add_action(video_tutorials_action)
 
         # Startup Welcome Panel
         welcome_action = Gio.SimpleAction.new("welcome_panel", None)
-        welcome_action.connect("activate", self.on_welcome_panel_clicked)
+        self._connect_app_action(welcome_action, self.on_welcome_panel_clicked)
         self.add_action(welcome_action)
 
         # In-app bug reporter
         report_bug_action = Gio.SimpleAction.new("report_bug", None)
-        report_bug_action.connect("activate", self.on_report_bug)
+        self._connect_app_action(report_bug_action, self.on_report_bug)
         self.add_action(report_bug_action)
 
         # Manual release update check
         check_updates_action = Gio.SimpleAction.new("check_updates", None)
-        check_updates_action.connect("activate", self.on_check_updates)
+        self._connect_app_action(check_updates_action, self.on_check_updates)
         self.add_action(check_updates_action)
 
         # About EstiSketch dialog
         about_action = Gio.SimpleAction.new("about", None)
-        about_action.connect("activate", self.on_about_clicked)
+        self._connect_app_action(about_action, self.on_about_clicked)
         self.add_action(about_action)
 
         # Open EstiSketch website
         website_action = Gio.SimpleAction.new("open_website", None)
-        website_action.connect("activate", self.on_open_website)
+        self._connect_app_action(website_action, self.on_open_website)
         self.add_action(website_action)
 
         # Architectural layout checks
         layout_checks_action = Gio.SimpleAction.new("layout_checks", None)
-        layout_checks_action.connect("activate", self.on_layout_checks)
+        self._connect_app_action(layout_checks_action, self.on_layout_checks)
         self.add_action(layout_checks_action)
 
         # Clean up & auto-heal walls
         wall_cleanup_action = Gio.SimpleAction.new("wall_cleanup", None)
-        wall_cleanup_action.connect("activate", self.on_wall_cleanup)
+        self._connect_app_action(wall_cleanup_action, self.on_wall_cleanup)
         self.add_action(wall_cleanup_action)
 
         # Local MCP Server control & snippet dialog
         mcp_action = Gio.SimpleAction.new("mcp_server", None)
-        mcp_action.connect("activate", self.on_mcp_server)
+        self._connect_app_action(mcp_action, self.on_mcp_server)
         self.add_action(mcp_action)
 
         # Basic Project Summary window
         summary_action = Gio.SimpleAction.new("project_summary", None)
-        summary_action.connect("activate", self.on_project_summary)
+        self._connect_app_action(summary_action, self.on_project_summary)
         self.add_action(summary_action)
 
         # Building Units (Multi-Family) window
         units_action = Gio.SimpleAction.new("building_units", None)
-        units_action.connect("activate", self.on_building_units)
+        self._connect_app_action(units_action, self.on_building_units)
         self.add_action(units_action)
 
         # Open recent project
         recent_action = Gio.SimpleAction.new("open_recent", None)
-        recent_action.connect("activate", self.on_open_recent)
+        self._connect_app_action(recent_action, self.on_open_recent)
         self.add_action(recent_action)
 
         # Open built-in sample project
@@ -386,51 +399,51 @@ class EstimatorApp(Gtk.Application):
             "open_sample_project",
             GLib.VariantType.new("s"),
         )
-        open_sample_action.connect("activate", self.on_open_sample_project)
+        self._connect_app_action(open_sample_action, self.on_open_sample_project)
         self.add_action(open_sample_action)
 
         # Open Example Projects Gallery
         browse_examples_action = Gio.SimpleAction.new("browse_examples", None)
-        browse_examples_action.connect("activate", self.on_browse_examples)
+        self._connect_app_action(browse_examples_action, self.on_browse_examples)
         self.add_action(browse_examples_action)
 
         # Clear recent files
         clear_recent_action = Gio.SimpleAction.new("clear_recent", None)
-        clear_recent_action.connect("activate", self.on_clear_recent)
+        self._connect_app_action(clear_recent_action, self.on_clear_recent)
         self.add_action(clear_recent_action)
 
         # Add an action for importing SH3D files.
         import_action = Gio.SimpleAction.new("import_sh3d", None)
-        import_action.connect("activate", self.on_import_sh3d)
+        self._connect_app_action(import_action, self.on_import_sh3d)
         self.add_action(import_action)
 
         # Export project as Sweet Home 3D (.sh3d)
         export_sh3d_action = Gio.SimpleAction.new("export_sh3d", None)
-        export_sh3d_action.connect("activate", self.on_export_sh3d)
+        self._connect_app_action(export_sh3d_action, self.on_export_sh3d)
         self.add_action(export_sh3d_action)
 
         # Import a blueprint image as a drawing underlay.
         import_bp_action = Gio.SimpleAction.new("import_blueprint", None)
-        import_bp_action.connect("activate", self.on_import_blueprint)
+        self._connect_app_action(import_bp_action, self.on_import_blueprint)
         self.add_action(import_bp_action)
 
         # Save project
         save_action = Gio.SimpleAction.new("save", None)
-        save_action.connect("activate", lambda a, p: self.show_save_dialog())
+        self._connect_app_action(save_action, lambda a, p: self.show_save_dialog())
         self.add_action(save_action)
 
         # Save project as
         save_as = Gio.SimpleAction.new("save_as", None)
-        save_as.connect("activate", lambda a, p: self.show_save_as_dialog())
+        self._connect_app_action(save_as, lambda a, p: self.show_save_as_dialog())
         self.add_action(save_as)
 
         # Exit / Quit actions (app.quit integrates with macOS Quartz native menu & Cmd+Q)
         exit_action = Gio.SimpleAction.new("exit", None)
-        exit_action.connect("activate", self.on_exit)
+        self._connect_app_action(exit_action, self.on_exit)
         self.add_action(exit_action)
 
         quit_action = Gio.SimpleAction.new("quit", None)
-        quit_action.connect("activate", self.on_exit)
+        self._connect_app_action(quit_action, self.on_exit)
         self.add_action(quit_action)
 
         self.set_accels_for_action("app.quit", ["<Primary>q"])
@@ -602,9 +615,11 @@ class EstimatorApp(Gtk.Application):
             return
         for menu_spec in self.plugin_context.menu_items:
             plugin_action = Gio.SimpleAction.new(menu_spec.action_name, None)
-            plugin_action.connect("activate", menu_spec.callback)
+            self._connect_app_action(plugin_action, menu_spec.callback)
             self.add_action(plugin_action)
             self._plugin_action_names.append(menu_spec.action_name)
+        if sys.platform == "darwin":
+            self.set_menubar(build_macos_menubar(plugin_items=self.plugin_context.menu_items))
 
     def _init_plugins(self) -> None:
         """Instantiate the plugin manager and load enabled user/package add-ons."""
@@ -966,7 +981,7 @@ class EstimatorApp(Gtk.Application):
                 self._fixture_browser_win.select_category_and_symbol(
                     category_id, symbol
                 )
-            self._fixture_browser_win.present()
+            present_child_window(self._fixture_browser_win, self.window)
 
         def open_kitchen_layout_dialog() -> None:
             from EstiSketch.Dialogs.fixture_browser import KitchenLayoutDialog
@@ -980,7 +995,7 @@ class EstimatorApp(Gtk.Application):
                     "close-request",
                     lambda _w: (setattr(self, "_kitchen_layout_win", None), False)[1],
                 )
-            self._kitchen_layout_win.present()
+            present_child_window(self._kitchen_layout_win, self.window)
 
         def on_add_fixture_toggled(toggle_button):
             on_btn_toggled("add_fixture", toggle_button, TOGGLE_BTNS)
@@ -1918,7 +1933,7 @@ class EstimatorApp(Gtk.Application):
         palette.connect("close-request", _on_palette_closed)
         palette.connect("destroy", lambda *_a: _on_palette_closed())
         self._command_palette = palette
-        palette.present()
+        present_child_window(palette, self.window)
         return palette
 
     def on_zoom_in_clicked(self, button: Gtk.Button) -> None:
@@ -2187,7 +2202,7 @@ class EstimatorApp(Gtk.Application):
             secondary_text=message,
         )
         dlg.connect("response", lambda d, _r: d.destroy())
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def on_import_3d_asset(
         self, action: Gio.SimpleAction, parameter: object
@@ -2205,7 +2220,7 @@ class EstimatorApp(Gtk.Application):
             initial_path=initial_path,
             on_imported=self._on_fixture_asset_imported,
         )
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def on_import_material(
         self, action: Gio.SimpleAction, parameter: object
@@ -2221,7 +2236,7 @@ class EstimatorApp(Gtk.Application):
             self.window,
             on_imported=self._on_material_presets_imported,
         )
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def _on_fixture_asset_imported(self, symbol_type: str) -> None:
         """Refresh dock combos, browser, and 3D viewport after importing a fixture."""
@@ -2370,7 +2385,7 @@ class EstimatorApp(Gtk.Application):
             secondary_text=msg,
         )
         dlg.connect("response", lambda d, _r: d.destroy())
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def _on_status_task_pill_clicked(self, _btn: Gtk.Button) -> None:
         cb = self._status_task_pill_cb
@@ -2453,7 +2468,7 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("close-request", _clear_render)
         dlg.connect("destroy", lambda *_a: _clear_render())
         self._photo_render_dialog = dlg
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def apply_external_plan(
         self,
@@ -2503,7 +2518,7 @@ class EstimatorApp(Gtk.Application):
                 _do_load()
 
         dlg.connect("response", _on_resp)
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def on_layout_checks(self, action: object, parameter: object) -> None:
         """Open or focus the non-modal architectural layout checks window."""
@@ -2585,7 +2600,7 @@ class EstimatorApp(Gtk.Application):
         dialog.connect("destroy", lambda *_a: _clear_settings())
         dialog.connect("response", self.on_settings_response)
         self._settings_dialog = dialog
-        dialog.present()
+        present_child_window(dialog, self.window)
 
     def on_settings_response(self, dialog: Gtk.Dialog, response: Gtk.ResponseType) -> None:
         """
@@ -2708,7 +2723,7 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("close-request", _clear_addon_ref)
         dlg.connect("destroy", lambda *_a: _clear_addon_ref())
         self._addon_manager_dialog = dlg
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def on_open_website(self, *_args: object) -> None:
         """Open the EstiSketch website in the user's default browser."""
@@ -2730,7 +2745,7 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("close-request", _clear_about)
         dlg.connect("destroy", lambda *_a: _clear_about())
         self._about_dialog = dlg
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def on_check_updates(self, *_args: object) -> None:
         """Handle Help -> Check for Updates... menu action."""
@@ -2807,7 +2822,7 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("close-request", _clear_update_ref)
         dlg.connect("destroy", lambda *_a: _clear_update_ref())
         self._update_dialog = dlg
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def _skip_update_version(self, version_str: str) -> None:
         """Persist a skipped release version so automatic checks do not re-prompt."""
@@ -2868,7 +2883,7 @@ class EstimatorApp(Gtk.Application):
         panel.connect("close-request", _clear_welcome_ref)
         panel.connect("destroy", lambda *_a: _clear_welcome_ref())
         self._welcome_panel = panel
-        panel.present()
+        present_child_window(panel, self.window)
         return panel
 
     def _set_show_welcome_on_startup(self, enabled: bool) -> None:
@@ -2925,7 +2940,7 @@ class EstimatorApp(Gtk.Application):
                 self._load_project_from_path(path)
 
         dlg.connect("response", _on_resp)
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def on_video_tutorials_clicked(self, *_args: object) -> None:
         """Open online video tutorials or fall back to in-app Starter Tutorials."""
@@ -2969,7 +2984,7 @@ class EstimatorApp(Gtk.Application):
         win.connect("close-request", _clear_help)
         win.connect("destroy", lambda *_a: _clear_help())
         self._help_window = win
-        win.present()
+        present_child_window(win, self.window)
 
     def on_report_bug(self, *_args: object) -> None:
         """Open or focus the In-App Bug Reporter dialog with current-view capture."""
@@ -2997,7 +3012,7 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("close-request", _clear_bug)
         dlg.connect("destroy", lambda *_a: _clear_bug())
         self._bug_report_dialog = dlg
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def open_bug_report_for_crash(self, report: CrashReport) -> None:
         """Open the Bug Reporter dialog pre-filled with details from ``report``."""
@@ -3023,7 +3038,7 @@ class EstimatorApp(Gtk.Application):
             initial_description=default_desc,
             initial_crash_log=report.traceback_text,
         )
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def show_crash_dialog(self, report: CrashReport) -> None:
         """Schedule a modal crash prompt dialog on the GTK main thread."""
@@ -3047,7 +3062,7 @@ class EstimatorApp(Gtk.Application):
                 return False
 
             dlg.connect("close-request", _clear_flag)
-            dlg.present()
+            present_child_window(dlg, self.window)
             return False
 
         GLib.idle_add(_present)
@@ -3070,7 +3085,7 @@ class EstimatorApp(Gtk.Application):
         dlg.connect("close-request", _clear_ref)
         dlg.connect("destroy", lambda *_a: _clear_ref())
         self._sample_projects_dialog = dlg
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def on_open_sample_project(
         self, action: Gio.SimpleAction, parameter: GLib.Variant | None
@@ -3118,7 +3133,7 @@ class EstimatorApp(Gtk.Application):
                 self._load_sample_project(sample)
 
         dlg.connect("response", _on_resp)
-        dlg.present()
+        present_child_window(dlg, self.window)
 
     def _record_current_project_viewport(self, filepath: str | None = None) -> None:
         """Persist the active 2D canvas zoom/pan offset for ``filepath`` (or current file)."""
@@ -3321,7 +3336,7 @@ class EstimatorApp(Gtk.Application):
                 "Discard", Gtk.ResponseType.NO
             )
             dlg.connect("response", self.on_new_response)
-            dlg.present()
+            present_child_window(dlg, self.window)
         else:
             # If not dirty, clear the canvas immediately
             self.clear_canvas_and_reset()
@@ -3790,7 +3805,7 @@ class EstimatorApp(Gtk.Application):
         self._close_dialog = dlg
         dlg.connect("close-request", _clear_close_dlg)
         dlg.connect("response", self.on_close_response)
-        dlg.present()
+        present_child_window(dlg, self.window)
 
         return True
 
@@ -3931,7 +3946,7 @@ class EstimatorApp(Gtk.Application):
             "Discard", Gtk.ResponseType.NO
         )
         dlg.connect("response", self.on_quit_response, self)
-        dlg.present()
+        present_child_window(dlg, self.window)
         return True
 
     def on_close_response(self, dialog: Gtk.MessageDialog, response: Gtk.ResponseType) -> None:
