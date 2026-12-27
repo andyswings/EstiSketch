@@ -30,6 +30,7 @@ from ..plugins.manager import PluginManager, PluginRecord, get_user_plugins_dir 
 from ..version import DOWNLOAD_PAGE_URL, WEBSITE_URL, __version__  # noqa: E402
 from ._tab_memory import bind_stack_tab_memory  # noqa: E402
 from .url_launcher import open_external_url  # noqa: E402
+from .window_utils import release_file_dialog, retain_file_dialog  # noqa: E402
 
 
 def present_host_upgrade_dialog(
@@ -653,6 +654,7 @@ class AddonManagerDialog(Gtk.Window):
 
     def _on_install_folder_clicked(self, _button: Gtk.Button) -> None:
         dialog = Gtk.FileDialog(title="Select Add-on Folder")
+        retain_file_dialog(dialog)
         dialog.select_folder(self, None, self._on_folder_selected)
 
     def _restore_parent_focus(self) -> bool:
@@ -678,6 +680,8 @@ class AddonManagerDialog(Gtk.Window):
             folder = dialog.select_folder_finish(result)
         except GLib.Error:
             return
+        finally:
+            release_file_dialog(dialog)
         path_str = folder.get_path() if folder is not None else None
         if path_str:
             GLib.idle_add(self._run_deferred_local_install, Path(path_str))
@@ -691,6 +695,8 @@ class AddonManagerDialog(Gtk.Window):
         filters = Gio.ListStore.new(Gtk.FileFilter)
         filters.append(flt)
         dialog.set_filters(filters)
+        dialog.set_default_filter(flt)
+        retain_file_dialog(dialog)
         dialog.open(self, None, self._on_file_selected)
 
     def _on_file_selected(
@@ -702,6 +708,8 @@ class AddonManagerDialog(Gtk.Window):
             gfile = dialog.open_finish(result)
         except GLib.Error:
             return
+        finally:
+            release_file_dialog(dialog)
         path_str = gfile.get_path() if gfile is not None else None
         if path_str:
             GLib.idle_add(self._run_deferred_local_install, Path(path_str))

@@ -10,6 +10,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, Gtk  # noqa: E402
 
+from .window_utils import release_file_dialog, retain_file_dialog  # noqa: E402
 from ..Canvas.export_bounds import _ExportCanvas  # noqa: E402
 from ..image_export import (  # noqa: E402
     Snapshot3DSource,
@@ -239,6 +240,8 @@ def show_image_export_dialog(
                 picked = file_dlg.save_finish(result)
             except Exception:
                 return
+            finally:
+                release_file_dialog(file_dlg)
             if picked is None:
                 return
             out_path = picked.get_path()
@@ -275,6 +278,7 @@ def show_image_export_dialog(
             except (OSError, RuntimeError, ValueError) as exc:
                 _show_error("Unable to Export Image", str(exc))
 
+        retain_file_dialog(dlg)
         dlg.save(parent, None, _on_save_done, None)
 
     def _on_response(dlg: Gtk.Dialog, response: Gtk.ResponseType) -> None:

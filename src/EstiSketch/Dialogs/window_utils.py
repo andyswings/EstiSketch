@@ -23,6 +23,22 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
+_ACTIVE_FILE_DIALOGS: set[object] = set()
+
+
+def retain_file_dialog(dialog: object) -> None:
+    """Keep a strong Python reference to an active async ``Gtk.FileDialog``.
+
+    Prevents premature garbage collection on macOS/PyGObject before the native
+    panel finishes and invokes its completion callback.
+    """
+    _ACTIVE_FILE_DIALOGS.add(dialog)
+
+
+def release_file_dialog(dialog: object) -> None:
+    """Release a previously retained ``Gtk.FileDialog`` once its callback completes."""
+    _ACTIVE_FILE_DIALOGS.discard(dialog)
+
 
 def is_macos() -> bool:
     """Return ``True`` when running on macOS (``sys.platform == 'darwin'``)."""

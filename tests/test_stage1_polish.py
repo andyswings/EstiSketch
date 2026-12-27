@@ -572,3 +572,142 @@ def test_context_submenu_swaps_in_place_on_macos(
 
     back_btn.emit("clicked")
     assert parent_popover.get_child() is root_box
+
+
+def test_macos_header_menus_use_button_popovers_and_activate_actions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On macOS, header menus use plain Gtk.Popover + Gtk.Button rows that fire GActions."""
+    _require_gtk_display()
+    from EstiSketch import file_menu as fm
+    from EstiSketch.Dialogs import window_utils as wu
+    from EstiSketch.plugins.api import MenuItemSpec
+
+    idle_cbs: list[object] = []
+    monkeypatch.setattr(wu.GLib, "idle_add", lambda fn: (idle_cbs.append(fn), 1)[1])
+    monkeypatch.setattr(fm.sys, "platform", "darwin")
+    monkeypatch.setattr(wu.sys, "platform", "darwin")
+
+    app = Gtk.Application()
+    app.register(None)
+    fired: list[str] = []
+    for name in ("new", "save", "settings", "custom_tool", "reloaded_tool"):
+        action = Gio.SimpleAction.new(name, None)
+        action.connect("activate", lambda _a, _p, n=name: fired.append(n))
+        app.add_action(action)
+
+    plugin_item = MenuItemSpec(
+        label="Custom Tool...",
+        action_name="custom_tool",
+        callback=lambda *_a: None,
+        section="tools",
+    )
+    menus = fm.create_header_menus(app, plugin_items=[plugin_item])
+
+    for btn in (menus.file_button, menus.tools_button, menus.app_button):
+        pop = btn.get_popover()
+        assert isinstance(pop, Gtk.Popover)
+        assert not isinstance(pop, Gtk.PopoverMenu)
+        assert isinstance(pop.get_menu_model(), Gio.Menu)  # type: ignore[attr-defined]
+
+    file_pop = menus.file_button.get_popover()
+    tools_pop = menus.tools_button.get_popover()
+    app_pop = menus.app_button.get_popover()
+    file_pop._action_buttons["app.new"].emit("clicked")  # type: ignore[union-attr]
+    file_pop._action_buttons["app.save"].emit("clicked")  # type: ignore[union-attr]
+    tools_pop._action_buttons["app.custom_tool"].emit("clicked")  # type: ignore[union-attr]
+    app_pop._action_buttons["app.settings"].emit("clicked")  # type: ignore[union-attr]
+
+    assert fired == []
+    assert len(idle_cbs) == 4
+    while idle_cbs:
+        cb = idle_cbs.pop(0)
+        assert cb() is False  # type: ignore[operator]
+    assert fired == ["new", "save", "custom_tool", "settings"]
+
+    reloaded_item = MenuItemSpec(
+        label="Reloaded Tool...",
+        action_name="reloaded_tool",
+        callback=lambda *_a: None,
+        section="tools",
+    )
+    fm.refresh_header_menus(menus, plugin_items=[reloaded_item])
+    tools_pop = menus.tools_button.get_popover()
+    assert not isinstance(tools_pop, Gtk.PopoverMenu)
+    tools_pop._action_buttons["app.reloaded_tool"].emit("clicked")  # type: ignore[union-attr]
+    while idle_cbs:
+        cb = idle_cbs.pop(0)
+        assert cb() is False  # type: ignore[operator]
+    assert fired[-1] == "reloaded_tool"
+
+    monkeypatch.setattr(fm.sys, "platform", "linux")
+    linux_menus = fm.create_header_menus(app)
+    for btn in (linux_menus.file_button, linux_menus.tools_button, linux_menus.app_button):
+        assert isinstance(btn.get_popover(), Gtk.PopoverMenu)
+
+
+def test_file_dialog_retain_and_release_lifecycle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """retain_file_dialog/release_file_dialog hold active dialogs until callbacks finish."""
+    from EstiSketch.Dialogs import file_dialogs as fd
+    from EstiSketch.Dialogs import window_utils as wu
+
+    wu._ACTIVE_FILE_DIALOGS.clear()
+    sentinel = object()
+    wu.retain_file_dialog(sentinel)
+    assert sentinel in wu._ACTIVE_FILE_DIALOGS
+    wu.release_file_dialog(sentinel)
+    assert sentinel not in wu._ACTIVE_FILE_DIALOGS
+    # Idempotent release
+    wu.release_file_dialog(sentinel)
+
+    captured: dict[str, object] = {}
+
+    class _FakeFileDialog:
+        def __init__(self, *, should_fail: bool = False) -> None:
+            self._should_fail = should_fail
+
+        def set_title(self, _title: str) -> None:
+            pass
+
+        def set_modal(self, _modal: bool) -> None:
+            pass
+
+        def set_initial_folder(self, _folder: object) -> None:
+            pass
+
+        def set_filters(self, _store: object) -> None:
+            pass
+
+        def set_default_filter(self, _flt: object) -> None:
+            pass
+
+        def open(self, _parent: object, _cancellable: object, cb: object, ud: object) -> None:
+            captured["cb"] = cb
+            captured["ud"] = ud
+            captured["dlg"] = self
+
+        def open_finish(self, _result: object) -> object:
+            if self._should_fail:
+                raise GLib.Error("cancelled")
+            return SimpleNamespace(get_path=lambda: "/tmp/example.esk")
+
+    picked: list[str] = []
+    monkeypatch.setattr(fd.Gtk, "FileDialog", SimpleNamespace(new=lambda: _FakeFileDialog()))
+    dlg_ok = fd._open_via_native_file_dialog(None, "Open", [], picked.append)
+    assert dlg_ok in wu._ACTIVE_FILE_DIALOGS
+    captured["cb"](dlg_ok, None, captured["ud"])  # type: ignore[operator]
+    assert dlg_ok not in wu._ACTIVE_FILE_DIALOGS
+    assert picked == ["/tmp/example.esk"]
+
+    monkeypatch.setattr(
+        fd.Gtk,
+        "FileDialog",
+        SimpleNamespace(new=lambda: _FakeFileDialog(should_fail=True)),
+    )
+    dlg_err = fd._open_via_native_file_dialog(None, "Open", [], picked.append)
+    assert dlg_err in wu._ACTIVE_FILE_DIALOGS
+    captured["cb"](dlg_err, None, captured["ud"])  # type: ignore[operator]
+    assert dlg_err not in wu._ACTIVE_FILE_DIALOGS
+    assert picked == ["/tmp/example.esk"]

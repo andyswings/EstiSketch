@@ -10,8 +10,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gio", "2.0")
-from gi.repository import Gio, Gtk  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
+from .Dialogs.window_utils import defer_after_popover  # noqa: E402
 from .plugins.api import MenuItemSpec  # noqa: E402
 
 
@@ -23,6 +24,127 @@ class HeaderMenus:
     file_button: Gtk.MenuButton
     tools_button: Gtk.MenuButton
     app_button: Gtk.MenuButton
+    app: Gtk.Application | None = None
+
+
+class _ButtonMenuPopover(Gtk.Popover):
+    """Plain ``Gtk.Popover`` containing ``Gtk.Button`` rows for macOS Quartz reliability.
+
+    On GTK4's macOS backend, ``Gtk.PopoverMenu`` can drop clicks before activating
+    ``GAction`` items. Building explicit buttons that call ``popdown()`` and defer
+    action activation via ``defer_after_popover()`` avoids Quartz popover grab bugs
+    while exposing ``get_menu_model()`` for callers that inspect the menu structure.
+    """
+
+    def __init__(
+        self,
+        menu_model: Gio.Menu,
+        *,
+        app: Gtk.Application | None = None,
+    ) -> None:
+        super().__init__()
+        self._menu_model = menu_model
+        self._app = app
+        self._action_buttons: dict[str, Gtk.Button] = {}
+
+        self.set_has_arrow(True)
+        self.set_autohide(True)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.set_margin_top(6)
+        box.set_margin_bottom(6)
+        box.set_margin_start(6)
+        box.set_margin_end(6)
+        self._populate_box(box, menu_model)
+
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scrolled.set_propagate_natural_width(True)
+        scrolled.set_propagate_natural_height(True)
+        scrolled.set_max_content_height(520)
+        scrolled.set_child(box)
+        self.set_child(scrolled)
+
+    def get_menu_model(self) -> Gio.Menu:
+        """Return the backing ``Gio.Menu`` model."""
+        return self._menu_model
+
+    def _populate_box(self, box: Gtk.Box, model: Gio.MenuModel) -> None:
+        """Recursively append section headings, separators, and action buttons."""
+        for idx in range(model.get_n_items()):
+            section = model.get_item_link(idx, Gio.MENU_LINK_SECTION)
+            submenu = model.get_item_link(idx, Gio.MENU_LINK_SUBMENU)
+            linked = section if section is not None else submenu
+            if linked is not None:
+                if box.get_first_child() is not None:
+                    box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+                lbl_var = model.get_item_attribute_value(idx, "label", None)
+                if lbl_var is not None:
+                    heading_text = lbl_var.get_string()
+                    if heading_text:
+                        heading = Gtk.Label(label=heading_text, xalign=0.0)
+                        heading.add_css_class("dim-label")
+                        heading.add_css_class("caption-heading")
+                        heading.set_margin_start(8)
+                        heading.set_margin_top(4)
+                        heading.set_margin_bottom(2)
+                        box.append(heading)
+                self._populate_box(box, linked)
+                continue
+
+            lbl_var = model.get_item_attribute_value(idx, "label", None)
+            action_var = model.get_item_attribute_value(idx, "action", None)
+            if lbl_var is None or action_var is None:
+                continue
+            label_text = lbl_var.get_string()
+            action_name = action_var.get_string()
+            target_var = model.get_item_attribute_value(idx, "target", None)
+
+            btn = Gtk.Button()
+            btn.add_css_class("flat")
+            btn.set_hexpand(True)
+            row_label = Gtk.Label(label=label_text, xalign=0.0)
+            row_label.set_hexpand(True)
+            btn.set_child(row_label)
+            btn.connect("clicked", self._on_item_clicked, action_name, target_var)
+            self._action_buttons[action_name] = btn
+            box.append(btn)
+
+    def _on_item_clicked(
+        self,
+        _button: Gtk.Button,
+        action_name: str,
+        target: GLib.Variant | None,
+    ) -> None:
+        """Close the popover and activate the target action after Quartz teardown."""
+        self.popdown()
+        defer_after_popover(self._activate_menu_action, action_name, target)
+
+    def _activate_menu_action(
+        self,
+        action_name: str,
+        target: GLib.Variant | None,
+    ) -> None:
+        """Dispatch ``app.*`` actions on the ``Gtk.Application`` or fall back to widget."""
+        target_app = self._app or Gio.Application.get_default()
+        if all((
+            action_name.startswith("app."),
+            target_app is not None,
+            hasattr(target_app, "activate_action"),
+        )):
+            target_app.activate_action(action_name[4:], target)
+            return
+        self.activate_action(action_name, target)
+
+
+def _create_menu_popover(
+    menu_model: Gio.Menu,
+    app: Gtk.Application | None = None,
+) -> Gtk.Popover:
+    """Create a menu popover using explicit buttons on macOS and ``PopoverMenu`` elsewhere."""
+    if sys.platform == "darwin":
+        return _ButtonMenuPopover(menu_model, app=app)
+    return Gtk.PopoverMenu.new_from_model(menu_model)
 
 
 _SECTION_ALIASES: dict[str, str] = {
@@ -229,10 +351,12 @@ def build_macos_menubar(
 def refresh_file_menu(
     menu_button: Gtk.MenuButton,
     plugin_items: Sequence[MenuItemSpec] = (),
+    *,
+    app: Gtk.Application | None = None,
 ) -> None:
     """Rebuild and attach the File popover menu on an existing ``Gtk.MenuButton``."""
     menu_model = build_file_menu_model(plugin_items=plugin_items)
-    menu_button.set_popover(Gtk.PopoverMenu.new_from_model(menu_model))
+    menu_button.set_popover(_create_menu_popover(menu_model, app=app))
 
 
 def refresh_header_menus(
@@ -240,9 +364,9 @@ def refresh_header_menus(
     plugin_items: Sequence[MenuItemSpec] = (),
 ) -> None:
     """Rebuild File and Tools popovers in place for plugin hot-reload."""
-    refresh_file_menu(menus.file_button, plugin_items=plugin_items)
+    refresh_file_menu(menus.file_button, plugin_items=plugin_items, app=menus.app)
     tools_model = build_tools_menu_model(plugin_items=plugin_items)
-    menus.tools_button.set_popover(Gtk.PopoverMenu.new_from_model(tools_model))
+    menus.tools_button.set_popover(_create_menu_popover(tools_model, app=menus.app))
 
 
 def create_header_menus(
@@ -260,7 +384,7 @@ def create_header_menus(
     app_btn.set_icon_name("open-menu-symbolic")
     app_btn.set_tooltip_text("Application Menu")
     app_btn.add_css_class("flat")
-    app_btn.set_popover(Gtk.PopoverMenu.new_from_model(build_app_menu_model()))
+    app_btn.set_popover(_create_menu_popover(build_app_menu_model(), app=app))
 
     start_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
     start_box.append(file_btn)
@@ -271,6 +395,7 @@ def create_header_menus(
         file_button=file_btn,
         tools_button=tools_btn,
         app_button=app_btn,
+        app=app,
     )
     refresh_header_menus(menus, plugin_items=plugin_items)
     return menus

@@ -32,7 +32,12 @@ from .Dialogs import help_dialog
 from .Dialogs import settings_ui
 from .Dialogs.addon_manager_dialog import AddonManagerDialog  # noqa: E402
 from .Dialogs.url_launcher import open_external_url  # noqa: E402
-from .Dialogs.window_utils import defer_after_popover, present_child_window  # noqa: E402
+from .Dialogs.window_utils import (  # noqa: E402
+    defer_after_popover,
+    present_child_window,
+    release_file_dialog,
+    retain_file_dialog,
+)
 from .Dialogs.splash_screen import SplashScreen  # noqa: E402
 from .Dialogs.welcome_panel import WelcomePanel  # noqa: E402
 from .welcome_content import WelcomeTemplateItem  # noqa: E402
@@ -267,7 +272,7 @@ class EstimatorApp(Gtk.Application):
         Gtk.Application.do_startup(self)
 
         # Add an action to clear canvas and start a new drawing
-        new_action = Gio.SimpleAction.new("new")
+        new_action = Gio.SimpleAction.new("new", None)
         self._connect_app_action(new_action, self.on_new)
         self.add_action(new_action)
 
@@ -317,7 +322,7 @@ class EstimatorApp(Gtk.Application):
         self.add_action(open_action)
 
         # Add an action for opening settings dialog
-        settings_action = Gio.SimpleAction.new("settings")
+        settings_action = Gio.SimpleAction.new("settings", None)
         self._connect_app_action(settings_action, self.on_settings_clicked)
         self.add_action(settings_action)
 
@@ -2112,6 +2117,7 @@ class EstimatorApp(Gtk.Application):
         dlg.set_filters(filter_store)
         dlg.set_default_filter(glb_filter)
 
+        retain_file_dialog(dlg)
         dlg.save(self.window, cancellable, self._on_export_glb_done, None)
         return dlg
 
@@ -2170,6 +2176,8 @@ class EstimatorApp(Gtk.Application):
             file = obj.save_finish(result)
         except Exception:
             return
+        finally:
+            release_file_dialog(obj)
         if not file:
             return
         path = file.get_path()
@@ -3263,6 +3271,7 @@ class EstimatorApp(Gtk.Application):
         store.append(sh3d_filter)
         dlg.set_filters(store)
         dlg.set_default_filter(sh3d_filter)
+        retain_file_dialog(dlg)
         dlg.save(self.window, None, self._on_export_sh3d_done, None)
 
     def _on_export_sh3d_done(
@@ -3272,6 +3281,8 @@ class EstimatorApp(Gtk.Application):
             file = obj.save_finish(result)
         except Exception:
             return
+        finally:
+            release_file_dialog(obj)
         if not file:
             return
         path = file.get_path()
@@ -3510,6 +3521,7 @@ class EstimatorApp(Gtk.Application):
         dlg.set_modal(True)
         dlg.set_initial_name(f"project{self._default_project_extension()}")
         self._configure_project_filters(dlg, opening=False)
+        retain_file_dialog(dlg)
         dlg.save(
             self.window,
             None,
@@ -3531,6 +3543,8 @@ class EstimatorApp(Gtk.Application):
             file = obj.save_finish(result)
         except Exception:
             return
+        finally:
+            release_file_dialog(obj)
         if not file:
             return
         path = file.get_path()
@@ -3558,6 +3572,7 @@ class EstimatorApp(Gtk.Application):
         else:
             dlg.set_initial_name(f"project{ext}")
         self._configure_project_filters(dlg, opening=False)
+        retain_file_dialog(dlg)
         dlg.save(self.window, None, self.on_file_dialog_save_as_done, None)
 
     def on_file_dialog_save_as_done(
@@ -3571,6 +3586,8 @@ class EstimatorApp(Gtk.Application):
             file = obj.save_finish(result)
         except Exception:
             return
+        finally:
+            release_file_dialog(obj)
         if not file:
             return
         path = file.get_path()
