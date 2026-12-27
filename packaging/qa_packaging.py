@@ -1167,16 +1167,31 @@ def verify_macos_universal_distribution(expanded_dir: Path) -> list[str]:
     except ET.ParseError as exc:
         return [f"Invalid Distribution XML in {dist_path}: {exc}"]
 
-    options_el = root.find("options")
-    host_archs = set()
-    if options_el is not None:
-        raw_archs = options_el.attrib.get("hostArchitectures", "")
-        host_archs = {tok.strip() for tok in raw_archs.split(",") if tok.strip()}
-    for required_arch in ("arm64", "x86_64"):
-        if required_arch not in host_archs:
+    options_els = root.findall("options")
+    if not options_els:
+        errors.append("Universal Distribution is missing <options> element")
+    elif len(options_els) > 1:
+        errors.append(
+            f"Universal Distribution must have exactly one <options> element "
+            f"(found {len(options_els)}; duplicate tags can override hostArchitectures)"
+        )
+
+    arch_bearing_els = [el for el in options_els if "hostArchitectures" in el.attrib]
+    if not arch_bearing_els:
+        for required_arch in ("arm64", "x86_64"):
             errors.append(
                 f"Universal Distribution <options hostArchitectures> is missing '{required_arch}'"
             )
+    else:
+        for el in arch_bearing_els:
+            raw_archs = el.attrib.get("hostArchitectures", "")
+            host_archs = {tok.strip() for tok in raw_archs.split(",") if tok.strip()}
+            for required_arch in ("arm64", "x86_64"):
+                if required_arch not in host_archs:
+                    errors.append(
+                        f"Universal Distribution <options hostArchitectures> "
+                        f"is missing '{required_arch}'"
+                    )
 
     scripts_text = "\n".join(el.text or "" for el in root.findall("script"))
     if "estisketch_is_arm64" not in scripts_text:

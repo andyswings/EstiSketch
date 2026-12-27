@@ -268,8 +268,17 @@ def merge_expanded_macos_pkgs(
         for elem in list(merged_root.findall(tag)):
             merged_root.remove(elem)
 
-    options_el = merged_root.find("options")
-    if options_el is None:
+    existing_options = list(merged_root.findall("options"))
+    if existing_options:
+        options_el = existing_options[0]
+        for extra_el in existing_options[1:]:
+            for attr_key, attr_val in extra_el.attrib.items():
+                if attr_key == "hostArchitectures":
+                    continue
+                if not options_el.attrib.get(attr_key):
+                    options_el.attrib[attr_key] = attr_val
+            merged_root.remove(extra_el)
+    else:
         options_el = ET.Element("options")
         merged_root.insert(0, options_el)
     options_el.attrib["hostArchitectures"] = "arm64,x86_64"

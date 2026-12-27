@@ -1211,7 +1211,12 @@ def test_native_3d_rt_runtime_smoke() -> None:
     assert qa.check_native_3d_rt_runtime(REPO_ROOT) == []
 
 
-def _make_synthetic_expanded_macos_pkg(root: Path, version: str = "1.2.2") -> Path:
+def _make_synthetic_expanded_macos_pkg(
+    root: Path,
+    version: str = "1.2.2",
+    *,
+    arch: str = "arm64",
+) -> Path:
     """Create a realistic expanded Conda Constructor `.pkg` tree for unit tests."""
     root.mkdir(parents=True, exist_ok=True)
     res_dir = root / "Resources"
@@ -1234,7 +1239,7 @@ def _make_synthetic_expanded_macos_pkg(root: Path, version: str = "1.2.2") -> Pa
     dist_xml = f"""<?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
     <title>EstiSketch {version}</title>
-    <options customize="allow" require-scripts="false"/>
+    <options customize="allow" customLocation="/" require-scripts="false"/>
     <welcome file="welcome.html"/>
     <choices-outline>
         <line choice="prepare_installation"/>
@@ -1257,6 +1262,7 @@ def _make_synthetic_expanded_macos_pkg(root: Path, version: str = "1.2.2") -> Pa
              version="{version}">#run_installation.pkg</pkg-ref>
     <pkg-ref id="io.github.andyswings.EstiSketch.shortcuts"
              version="{version}">#shortcuts.pkg</pkg-ref>
+    <options hostArchitectures="{arch}"/>
 </installer-gui-script>
 """
     (root / "Distribution").write_text(dist_xml, encoding="utf-8")
@@ -1281,8 +1287,8 @@ def test_merge_expanded_macos_pkgs_universal_distribution(tmp_path: Path) -> Non
     qa = _load_qa_module()
     univ = _load_universal_pkg_module()
 
-    arm64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "arm64")
-    x86_64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "x86_64")
+    arm64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "arm64", arch="arm64")
+    x86_64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "x86_64", arch="x86_64")
     merged_dir = tmp_path / "merged"
 
     dist_path = univ.merge_expanded_macos_pkgs(arm64_dir, x86_64_dir, merged_dir)
@@ -1291,9 +1297,12 @@ def test_merge_expanded_macos_pkgs_universal_distribution(tmp_path: Path) -> Non
     assert (merged_dir / "Resources" / "welcome.html").is_file()
 
     root = ET.parse(dist_path).getroot()
-    options_el = root.find("options")
-    assert options_el is not None
+    options_els = root.findall("options")
+    assert len(options_els) == 1
+    options_el = options_els[0]
     assert options_el.attrib["hostArchitectures"] == "arm64,x86_64"
+    assert options_el.attrib["customize"] == "allow"
+    assert options_el.attrib["customLocation"] == "/"
 
     scripts = "\n".join(el.text or "" for el in root.findall("script"))
     assert "estisketch_is_arm64" in scripts
@@ -1340,15 +1349,23 @@ def test_verify_macos_universal_distribution_catches_errors(tmp_path: Path) -> N
     qa = _load_qa_module()
     univ = _load_universal_pkg_module()
 
-    arm64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "arm64")
-    x86_64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "x86_64")
+    arm64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "arm64", arch="arm64")
+    x86_64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "x86_64", arch="x86_64")
     merged_dir = tmp_path / "merged"
     univ.merge_expanded_macos_pkgs(arm64_dir, x86_64_dir, merged_dir)
 
-    # 1. Missing x86_64 in hostArchitectures
+    # 1. Stray duplicate <options hostArchitectures="arm64"/> (matches Constructor quirk)
     dist_path = merged_dir / "Distribution"
     tree = ET.parse(dist_path)
     root = tree.getroot()
+    stray_opts = ET.SubElement(root, "options", hostArchitectures="arm64")
+    tree.write(dist_path, encoding="utf-8", xml_declaration=True)
+    errs = qa.verify_macos_universal_distribution(merged_dir)
+    assert any("exactly one <options>" in err for err in errs)
+    assert any("x86_64" in err for err in errs)
+    root.remove(stray_opts)
+
+    # 2. Missing x86_64 in hostArchitectures
     options_el = root.find("options")
     assert options_el is not None
     options_el.attrib["hostArchitectures"] = "arm64"
@@ -1382,8 +1399,8 @@ def test_verify_macos_installer_runs_universal_checks(
     qa = _load_qa_module()
     univ = _load_universal_pkg_module()
 
-    arm64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "arm64")
-    x86_64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "x86_64")
+    arm64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "arm64", arch="arm64")
+    x86_64_dir = _make_synthetic_expanded_macos_pkg(tmp_path / "x86_64", arch="x86_64")
     good_merged = tmp_path / "good_merged"
     univ.merge_expanded_macos_pkgs(arm64_dir, x86_64_dir, good_merged)
 
