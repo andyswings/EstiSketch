@@ -57,6 +57,19 @@
 - [ ] Dormer drawing capability (popup/shed dormers and standard gable/hip dormers) *(Free)*. *(UI flow: Add under the `Roof Tools` toolbar flyout with dormer style/placement controls in the Contextual Action Bar and geometry/pitch editing in `PropertiesDock`.)*
 - [ ] Add option to display or hide object names in the plan. *(UI flow: Toggle in `Settings → General & Canvas`, 2D View options, and `Ctrl+K`, pairing with the inline Name field in `PropertiesDock`.)*
 - [ ] Add dark mode *(see Stage 5 Dark mode toggle & UI/canvas Themes)*
+- [ ] **Full 3D Drawing Capability (Unified 2D/3D Building Tools & Live 3D Ghost Previews)** *(UI flow: Unified main top toolbar drives all building creation tools in both 2D and 3D while `Select | Orbit | Paint | Walk` stay in the 3D HUD; Left-click draws/places, Right-drag orbits, Middle/Shift+Right-drag pans, Scroll zooms, `Esc`/Double-click finishes chains; clicking 2D-only annotations/shapes in pure 3D shows a non-intrusive HUD banner with a one-click `Switch to Split View` button.)*
+  - **Phase 1 — Foundation, Core Structure, Roofs & 3D Handles**
+    - [ ] Native Rust 3D ghost mesh & toggleable working-plane grid rendering in `estisketch_3d_core`, `estisketch_3d_gl` (OpenGL 3.3 + CPU software fallback parity), and `estisketch_3d_py` (3D-to-2D projection & ghost preview FFI), plus empty-plan default ground grid and origin-lock compensation so the scene never jumps while drawing first walls.
+    - [ ] Headless `src/EstiSketch/View3D/draw_controller.py` + `Viewport3DWidget` non-targeting Cairo screen-space drafting overlay (snap markers, orthogonal guides, live cursor-adjacent length/angle/elevation pill, and handle grips), syncing the working-plane Z elevation with `canvas.active_level_id` and the 3D `Floors` level slicer.
+    - [ ] Full 2D precision parity in 3D: reuse 2D snapping (wall endpoints, corners, edges, T-junctions, orthogonal/angle increments, grid, face-flush) plus live keyboard length entry (e.g., `12' 6"` / `3.5m` + `Enter`) mid-draw.
+    - [ ] Core structure & opening creation in 3D: **Draw Walls** (straight & curved, corner joining & T-junction splits matching 2D), **Draw Rooms**, **Add Floor Opening**, **Add Doors** (wall-face raycast at floor level), and **Add Windows** (wall-face raycast at default sill height, or hold `Alt` for exact cursor Z height).
+    - [ ] Native 3D roof workflows: **Design Roof** (click 3D walls to mark/cycle Eave/Gable with color-coded 3D edge highlights + floating Generate Roof action bar) and **Draw Roof Polygon** (auto-elevates 3D working grid to active level's top-of-wall plate height with live 3D roof ghost).
+    - [ ] Expanded 3D `Select` mode editing: `Delete`/`Backspace` to remove any selected unlocked 3D object with undo & 2D/3D sync, plus draggable 3D handles for wall endpoints, room vertices, and roof polygon corners.
+    - [ ] Add Rust (`cargo fmt`/`clippy`/`test`) and headless + GTK4 `pytest` coverage (`tests/test_view_3d_drawing.py`).
+  - **Phase 2 — Interior, Circulation & Structural Elements in 3D**
+    - [ ] Interior & circulation creation in 3D: **Add Stairs** (floor working plane with live 3D stair ghost), **Place Fixture / Electrical / HVAC** (floor & wall-face raycast with standard mount height + hold `Alt` for exact cursor Z height on walls), **Draw Cabinet Run** (wall face-flush + keyboard length entry), and **Kitchen & Bath Layout**.
+    - [ ] Structural creation in 3D: **Place Column / Post**, **Column Array** (along room/porch edges), **Draw Beam** (previewed & placed at plate/header height with keyboard length entry), and **Draw Railing** (previewed & placed at floor height with keyboard length entry).
+    - [ ] Add full headless and GTK4 `pytest` coverage for all Phase 2 3D drawing tools.
 
 ## ⚡ Stage 7 — v2.0 Paid / Major Platform Upgrades
 
