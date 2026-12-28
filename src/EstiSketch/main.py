@@ -67,6 +67,7 @@ from .guided_tour import should_auto_start_tour  # noqa: E402
 from .ui.guided_tour_overlay import GuidedTourOverlay  # noqa: E402
 from .ui.command_registry import build_command_catalog  # noqa: E402
 from .ui.context_action_bar import ContextActionBar  # noqa: E402
+from .ui.icons import ensure_icon_theme_registered  # noqa: E402
 from .mcp import LocalMcpHttpServer, McpSession, build_mcp_server  # noqa: E402
 from . import blender_bridge
 from .blender_bridge.live_delta import DeltaWatcher, apply_live_delta
@@ -614,8 +615,7 @@ class EstimatorApp(Gtk.Application):
             _icon_texture = Gdk.Texture.new_from_file(icon_file)
             display = Gdk.Display.get_default()
             if display is not None:
-                icon_theme = Gtk.IconTheme.get_for_display(display)
-                icon_theme.add_search_path(os.path.join(os.path.dirname(__file__), "Icons"))
+                ensure_icon_theme_registered(display)
             self.window.set_icon_name("estisketch")
             Gtk.Window.set_default_icon_name("estisketch")
         self._base_app_title: str = str(
@@ -723,10 +723,7 @@ class EstimatorApp(Gtk.Application):
             icon_name = branding.app_icon_name.strip() or "estisketch"
 
         if icon_name == "estisketch" and display is not None:
-            free_icons_dir = os.path.join(os.path.dirname(__file__), "Icons")
-            icon_theme = Gtk.IconTheme.get_for_display(display)
-            if free_icons_dir not in set(icon_theme.get_search_path() or ()):
-                icon_theme.add_search_path(free_icons_dir)
+            ensure_icon_theme_registered(display)
         win.set_icon_name(icon_name)
         Gtk.Window.set_default_icon_name(icon_name)
 

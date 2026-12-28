@@ -29,6 +29,7 @@ from ..measurement_utils import (  # noqa: E402
     linear_unit_label,
 )
 from ..models.building_units import assign_unit, unit_id_of  # noqa: E402
+from ..ui.icons import create_ui_icon, ensure_icon_theme_registered
 from ..ui.properties_panel import bind_roof_overhang, bind_plane_pitch
 from ..Canvas.floor_patterns import FLOOR_PATTERNS
 from ..components import (
@@ -5647,13 +5648,18 @@ class PropertiesDock(Gtk.Box):
         self.config = config
         self._on_activate_tool = on_activate_tool
 
-        ensure_properties_chrome_css(self.get_display() or Gdk.Display.get_default())
-        self.connect(
-            "realize",
-            lambda _w: ensure_properties_chrome_css(self.get_display()),
-        )
+        display = self.get_display() or Gdk.Display.get_default()
+        ensure_properties_chrome_css(display)
+        ensure_icon_theme_registered(display)
 
-        # Go up one level from Dialogs to root, then into Icons
+        def _on_dock_realize(widget: Gtk.Widget) -> None:
+            realized_display = widget.get_display()
+            ensure_properties_chrome_css(realized_display)
+            ensure_icon_theme_registered(realized_display)
+
+        self.connect("realize", _on_dock_realize)
+
+        # Kept for internal signature compatibility with _register_tab_pill/_make_tab_button.
         icon_dir = os.path.join(
             os.path.dirname(
                 os.path.dirname(__file__)),
@@ -5670,10 +5676,8 @@ class PropertiesDock(Gtk.Box):
         # Add toggle button at the top
         self.toggle_button = Gtk.Button()
         self.toggle_button.add_css_class("flat")
-        self.toggle_open_image = Gtk.Image.new_from_file(
-            os.path.join(icon_dir, "right_panel_open.png"))
-        self.toggle_close_image = Gtk.Image.new_from_file(
-            os.path.join(icon_dir, "right_panel_close.png"))
+        self.toggle_open_image = create_ui_icon("right_panel_open", pixel_size=20)
+        self.toggle_close_image = create_ui_icon("right_panel_close", pixel_size=20)
         self.toggle_button.set_child(self.toggle_open_image)
         self.toggle_button.set_tooltip_text("Toggle Sidebar")
         self.toggle_button.connect('clicked', self._on_toggle_sidebar)
@@ -5973,8 +5977,7 @@ class PropertiesDock(Gtk.Box):
         btn.add_css_class("props-type-pill")
 
         pill_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-        image = Gtk.Image.new_from_file(os.path.join(icon_dir, f"{icon_name}.png"))
-        image.set_pixel_size(16)
+        image = create_ui_icon(icon_name, pixel_size=16)
         pill_box.append(image)
 
         lbl = Gtk.Label(label=short_label or name.replace("_", " ").title())

@@ -13,6 +13,11 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 
 from .Dialogs.window_utils import defer_after_popover  # noqa: E402
 from .plugins.api import ToolbarButtonSpec  # noqa: E402
+from .ui.icons import (  # noqa: E402
+    create_icon_from_path,
+    create_ui_icon,
+    ensure_icon_theme_registered,
+)
 
 _FLYOUT_CSS = """
 .toolbar-flyout-header {
@@ -77,25 +82,27 @@ def create_toolbar(
     if callbacks is None:
         callbacks = {}
     tb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-    _ensure_flyout_css(tb.get_display() or Gdk.Display.get_default())
-    tb.connect("realize", lambda w: _ensure_flyout_css(w.get_display()))
-    tool_buttons: dict[str, Gtk.Widget] = {}
+    display = tb.get_display() or Gdk.Display.get_default()
+    _ensure_flyout_css(display)
+    ensure_icon_theme_registered(display)
 
-    icon_dir = os.path.join(os.path.dirname(__file__), "Icons")
+    def _on_toolbar_realize(widget: Gtk.Widget) -> None:
+        realized_display = widget.get_display()
+        _ensure_flyout_css(realized_display)
+        ensure_icon_theme_registered(realized_display)
+
+    tb.connect("realize", _on_toolbar_realize)
+    tool_buttons: dict[str, Gtk.Widget] = {}
 
     def create_icon_button(icon_name: str, tooltip: str) -> Gtk.Button:
         button = Gtk.Button()
-        image = Gtk.Image.new_from_file(os.path.join(icon_dir, f"{icon_name}.png"))
-        image.set_pixel_size(24)
-        button.set_child(image)
+        button.set_child(create_ui_icon(icon_name, pixel_size=24))
         button.set_tooltip_text(tooltip)
         return button
 
     def create_icon_toggle_button(icon_name: str, tooltip: str) -> Gtk.ToggleButton:
         button = Gtk.ToggleButton()
-        image = Gtk.Image.new_from_file(os.path.join(icon_dir, f"{icon_name}.png"))
-        image.set_pixel_size(24)
-        button.set_child(image)
+        button.set_child(create_ui_icon(icon_name, pixel_size=24))
         button.set_tooltip_text(tooltip)
         return button
 
@@ -331,9 +338,7 @@ def create_toolbar(
 
         for tool_key, icon_name, _tip, menu_label in items:
             row_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            img = Gtk.Image.new_from_file(os.path.join(icon_dir, f"{icon_name}.png"))
-            img.set_pixel_size(20)
-            row_box.append(img)
+            row_box.append(create_ui_icon(icon_name, pixel_size=20))
             lbl = Gtk.Label(label=menu_label)
             lbl.set_xalign(0.0)
             row_box.append(lbl)
@@ -419,8 +424,7 @@ def create_toolbar(
         for spec in ordered_plugins:
             button = Gtk.Button()
             if spec.icon_path and os.path.isfile(spec.icon_path):
-                image = Gtk.Image.new_from_file(spec.icon_path)
-                image.set_pixel_size(24)
+                image = create_icon_from_path(spec.icon_path, pixel_size=24)
                 button.set_child(image)
             elif spec.icon_name:
                 image = Gtk.Image.new_from_icon_name(spec.icon_name)
