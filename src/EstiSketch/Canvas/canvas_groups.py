@@ -854,6 +854,7 @@ class CanvasGroupMixin:
             ])
         elif type_name == "roof":
             pts.extend(getattr(obj, "outline_points", []))
+            pts.extend(getattr(obj, "footprint_points", []))
             for attr in ("manual_lines", "solved_lines"):
                 for rl in getattr(obj, attr, []):
                     pts.extend([rl.start, rl.end])
@@ -1011,6 +1012,8 @@ class CanvasGroupMixin:
             obj.start_point = (obj.start_point[0] + dx, obj.start_point[1] + dy)
         elif type_name == "roof":
             obj.outline_points = [(p[0] + dx, p[1] + dy) for p in getattr(obj, "outline_points", [])]
+            if getattr(obj, "footprint_points", None):
+                obj.footprint_points = [(p[0] + dx, p[1] + dy) for p in obj.footprint_points]
             for attr in ("ridge_lines", "hip_lines", "valley_lines", "rake_lines", "eave_lines", "tie_in_lines"):
                 segs = getattr(obj, attr, [])
                 setattr(
@@ -1135,6 +1138,11 @@ class CanvasGroupMixin:
                 _rotate_point(p, cx, cy, cos_a, sin_a)
                 for p in getattr(obj, "outline_points", [])
             ]
+            if getattr(obj, "footprint_points", None):
+                obj.footprint_points = [
+                    _rotate_point(p, cx, cy, cos_a, sin_a)
+                    for p in obj.footprint_points
+                ]
             for attr in ("ridge_lines", "hip_lines", "valley_lines", "rake_lines", "eave_lines", "tie_in_lines"):
                 segs = getattr(obj, attr, [])
                 setattr(
@@ -1332,6 +1340,11 @@ class CanvasGroupMixin:
                 _scale_point(p, cx, cy, scale_x, scale_y)
                 for p in getattr(obj, "outline_points", [])
             ]
+            if getattr(obj, "footprint_points", None):
+                obj.footprint_points = [
+                    _scale_point(p, cx, cy, scale_x, scale_y)
+                    for p in obj.footprint_points
+                ]
             for attr in (
                 "ridge_lines",
                 "hip_lines",

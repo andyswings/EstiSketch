@@ -1,12 +1,13 @@
 # EstiSketch Unified Master Plan & Monetization Roadmap
 
-_Last updated: 2026-11-29_
+_Last updated: 2026-12-25_
 
 This document consolidates EstiSketch's commercial strategy, codebase audit, technical architecture plans, and feature backlog into one canonical execution roadmap:
 
 - [EstiSketch_Execution_Plan_&_Monetization_Roadmap.docx](EstiSketch_Execution_Plan_&_Monetization_Roadmap.docx) — commercial positioning, pricing, Free/Pro/AI tiers, and platform strategy
 - [3d_asset_library_plan.md](3d_asset_library_plan.md) — Phases A1–A5 asset pipeline, `manifest.json` v2, `.glb`/`.obj` Import Wizard, and `.esk-pack` ecosystem
 - [native_3d_architecture.md](native_3d_architecture.md) — Rust + OpenGL 3.3 engine, `.esk` archive, and Blender sync (Phases 0–6 complete)
+- [realtime_code_structural_plan.md](realtime_code_structural_plan.md) — Phases C0–C5 real-time structural sizing and IRC/IBC/NEC/IEC 60364 preliminary guidance (`v2.0` & `v2.1+`)
 - [blender_standalone_plan.md](blender_standalone_plan.md) — zero-addon Blender integration (complete)
 - [sh3d_2d_parity.md](sh3d_2d_parity.md) & [sh3d_parity_plan.md](sh3d_parity_plan.md) — Sweet Home 3D 2D parity (Phases 1–7 complete)
 - [../TODO.md](../TODO.md) — live release-stage backlog and completed changelog
@@ -74,8 +75,8 @@ This document consolidates EstiSketch's commercial strategy, codebase audit, tec
 - **Tile Layouts:** 2D/3D floor tile patterns exist (`Canvas/floor_patterns.py`) -> *needs backsplash and wall tile layouts (Stage 5)*.
 - **Volume Calculations (`TakeoffEngine/foundation.py`, `room_holes.py`):** Slab & thickened-edge concrete exist -> *needs footer concrete and excavation/cut-fill volumes (Stage 5)*.
 - **Sheet Management, Title Blocks & Drawing Numbering (`Printing/print_settings.py`, `print_renderer.py`):** Per-level/tiled sheets, `sheet_prefix` (`A-1`), `R#C#`, and editable title block exist -> *needs multi-view layouts, templates/logos, revision tracking, and custom numbering (Stage 5)*.
-- **Header Autocalculation (`TakeoffEngine/wall_framing.py`):** Span-table sizing exists -> *needs structural load-driven sizing controls (Stage 6)*.
-- **Code Compliance Checking (`geometry/design_checks.py`):** 11 architectural layout checks exist -> *needs expanded IRC/IBC code checks (Stage 6)*.
+- **Header Autocalculation (`TakeoffEngine/wall_framing.py`):** Span-table sizing exists -> *needs structural load-driven sizing controls in Stage 7 (`v2.0`, see [realtime_code_structural_plan.md](realtime_code_structural_plan.md))*.
+- **Code Compliance Checking (`geometry/design_checks.py`):** 11 architectural layout checks exist -> *promoted to Stage 7 (`v2.0` host foundation + Pro IRC/NEC/IEC 60364 real-time guidance) and Stage 8 (`v2.1+` Commercial IBC/advanced electrical/`PyNiteFEA` add-on; see [realtime_code_structural_plan.md](realtime_code_structural_plan.md))*.
 
 ---
 
@@ -112,6 +113,7 @@ Several Pro-tier modules were prototyped inside `src/EstiSketch/` before the ope
 | **Interoperability & Outputs** | Sweet Home 3D (`.sh3d`) import & export, 2D/3D PNG/JPG image export, `.glb` 3D export. | Scaled multi-page/tiled PDF & SVG plan sets, DXF CAD export/import, native Excel (`.xlsx`) & CSV BOM, formal Door/Window/Material schedules with plan tags (`D1`/`W1`). | Standard Pro exports supported. |
 | **Estimating & Takeoffs** | Basic Room sq ft, Wall linear feet, and Perimeter summaries (+ on-canvas Room Tags). | Full automated material takeoffs with lumber-waste cut-list optimization, Cost/Labor/Markup pricing engine, and combined multi-unit takeoffs. | Standard Pro takeoffs supported. |
 | **AI & Automation** | Not included. | **Local AI Mode (0 credits, 100% private):** In-app guided installer for Ollama / `llama.cpp` + multi-option AI/parametric Floor Plan Generator. | **Hosted Cloud AI (pay-as-you-go credits):** Serverless parametric/AI floor plan & workflow generation for light laptops without a local GPU. |
+| **Preliminary Code & Structural Guidance (`v2.0+`)** | `v2.0`: Live Code & Design Inspector running 11 free geometric layout checks + `Room.room_type` metadata & plugin hooks. | `v2.0` (Stage 7): Fast 1D IRC structural sizing, prescriptive IRC checks, NEC & IEC 60364 Stage A/B guidance, external TOML/JSON Jurisdiction Profiles. | `v2.1+` (Stage 8 separate add-on): IBC commercial/multifamily rules, 3-phase NEC/IEC engineering, `PyNiteFEA` 3D structural solver & centerline IFC export. |
 | **Updates & Upgrades** | Free ongoing v1.x updates. | Free v1.x minor point releases (`v1.1`, `v1.2`, `v1.3`); 30–40% loyalty discount on `v2.0` major upgrade. | Pay-as-you-go credit balance. |
 
 ---
@@ -187,21 +189,27 @@ Several Pro-tier modules were prototyped inside `src/EstiSketch/` before the ope
   - **Codebase Cleanup:** Split oversized monoliths (`Dialogs/properties_dock.py`, `Canvas/events_selection.py`, `Canvas/canvas_draw.py`) and unify legacy roof solver wrappers (`Canvas/roof_solver.py` vs `geometry/roof_solver.py`).
 - **Exit Criteria:** Users can import arbitrary `.glb`/`.obj` models without Blender and install `.esk-pack` libraries; all tests pass cleanly after UI/canvas modularization.
 
-### Stage 6 — `v2.0` Paid Major Upgrade *(30–40% Loyalty Discount for v1.x Owners)*
-- **Goal:** Foundational architectural & performance leap justifying a paid major version upgrade.
+### Stage 6–7 — `v2.0` Paid Major Upgrade *(30–40% Loyalty Discount for v1.x Owners)*
+- **Goal:** Foundational architectural, performance, and real-time residential code/structural guidance leap justifying a paid major version upgrade (see [realtime_code_structural_plan.md](realtime_code_structural_plan.md) Phases C0–C3).
 - **Scope:**
+  - Free `v2.0` host upgrades (`Stage 6`): Multi-language support, dormer drawing, object-name visibility toggle, dark mode, plus **Phase C0** host foundations (upgraded `LayoutIssue`, canonical `Room.room_type` traits, Plugin Live Design & Code Checker Hook API, debounced live runner, non-blocking Code & Design Inspector + status-bar issue pill).
   - Benchmark critical paths and selectively migrate hot 2D geometry, snapping, and file I/O paths to Rust.
-  - Multi-layer structural framing assemblies.
-  - Structural load-driven header & beam autocalculation.
-  - Expanded IRC/IBC building code compliance checking.
-  - Interior artificial 3D lighting (fixtures, switches, emissive/point lights) & advanced roof join tools.
-  - Optional native macOS packaging & notarization (contingent on Windows Pro revenue).
+  - Brick/block masonry wall support & takeoffs; multi-layer structural framing assemblies; structural load-driven header & beam autocalculation.
+  - **Phase C1–C3 (Rust `estisketch_code_engine` + External TOML/JSON Jurisdiction Profiles + `estisketch-pro`):** Real-time 1D continuous-beam DSM sizing (`< 5 ms`, zero `scipy`/AGPL deps), prescriptive IRC architectural & fire-separation rules, NEC 210.52 / GFCI / AFCI / IEC 60364-7-701 wet-zone guidance (Stage A), and optional lightweight residential circuit/panel graph with voltage-drop & service load estimates (Stage B).
+  - Advanced roof join tools, built-in Excel (`.xlsx`) preview/editor in `estisketch-pro`, and native macOS signing/notarization (contingent on Apple Developer enrollment).
+
+### Stage 8 — `v2.1+` / Post-`v2.0` Commercial Code & Engineered Structural Add-On *(Separate Paid Add-On)*
+- **Goal:** Extend `v2.0`'s plugin code-checker framework for light-commercial/multifamily projects and PE/SE handoff without bloating `EstiSketch` Core or residential `estisketch-pro` (see [realtime_code_structural_plan.md](realtime_code_structural_plan.md) Phases C4–C5).
+- **Scope:**
+  - **Phase C4 (IBC Commercial & Advanced Electrical Pack):** IBC occupancy groups (`A`, `B`, `E`, `M`, `R-1`/`R-2`, `S`), occupant loads, egress width & travel-distance pathfinding, fire-rated walls/corridors, ADA turning/clearance overlays, 3-phase NEC/IEC feeders, conduit fill, derating, motor/HVAC loads, IEC short-circuit selectivity, and national IEC annex packs (e.g., BS 7671, NF C 15-100).
+  - **Phase C5 (Engineered 3D Structural Analysis & PE/SE Handoff):** Gravity tributary load-path tracer, async `PyNiteFEA` (MIT, base install only—no `pyvista`/`vtk`) background worker, native OpenGL 3.3 / 2D Cairo utilization & SFD/BMD/deflection overlays, preliminary engineering pre-check PDF summary, and structural centerline IFC export (RISA / Enercalc / ForteWEB).
+- **Strict Guardrails:** MIT/Apache-2.0/BSD dependencies only (prohibiting `OpenSeesPy`, `Stabileo`, `Frame3DD`, `Open//Structures`, `AnaStruct`), zero verbatim ICC/NFPA/IEC text or copyrighted tables, and mandatory **"Preliminary Design Guidance & Pre-Check"** + AHJ / PE-SE disclaimers across all UI and exports.
 
 ---
 
 ## 6. Deferred / Out-of-Scope Backlog (Guardrail Enforcement)
 
-The following items are intentionally parked outside `v1.x`–`v2.0` residential wood-frame scope:
-- **Heavy Engineering & MEP Design:** FEA structural stress/strain analysis, steel/concrete engineering property tables, full structural load calculations, Manual J HVAC energy loads & duct design, plumbing pipe routing, electrical circuit load calculations.
+The following items remain intentionally parked outside EstiSketch's residential wood-frame and preliminary pre-check scope *(fast 1D residential sizing, IRC/NEC/IEC 60364 preliminary guidance, and optional `v2.1+` `PyNiteFEA` gravity/frame pre-check + structural centerline IFC export are promoted into Stages 7–8 above)*:
+- **Heavy Engineering & MEP Design:** Full nonlinear/seismic/shell-and-solid FEA, stamped PE/SE engineering sign-off, full commercial steel/concrete design code engines, Manual J HVAC energy loads & duct design, and plumbing pipe routing.
 - **Site / Civil / Landscape:** Property boundary site plans, terrain contour/slope modeling, grading, landscaping, parking/driveways, fencing, pools/water features.
-- **Heavy / Proprietary Formats & External:** AutoCAD binary DWG import/export, BIM IFC import/export, SketchUp `.skp` import, generic CSV data import, external community forum, and non-marketing video tutorials.
+- **Heavy / Proprietary Formats & External:** AutoCAD binary DWG import/export, full architectural BIM IFC import/export (beyond `v2.1+` structural centerline IFC export), SketchUp `.skp` import, generic CSV data import, external community forum, and non-marketing video tutorials.

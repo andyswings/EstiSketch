@@ -20,6 +20,7 @@ from ..update_checker import (  # noqa: E402
 )
 from ..version import DOWNLOAD_PAGE_URL, RELEASES_PAGE_URL  # noqa: E402
 from .url_launcher import open_external_url  # noqa: E402
+from .window_utils import present_child_window  # noqa: E402
 
 
 class UpdateNotificationDialog(Gtk.Window):
@@ -197,5 +198,5 @@ def show_update_status_dialog(
     footer.append(ok_btn)
     root.append(footer)
 
-    dlg.present()
+    present_child_window(dlg, parent)
     return dlg

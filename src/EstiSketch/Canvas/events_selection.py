@@ -1,5 +1,6 @@
 import math
-from typing import Any, List, Dict, Tuple, Optional
+import sys
+from typing import Any, Callable, List, Dict, Tuple, Optional
 from gi.repository import Gtk, Gdk
 from ..components import is_layer_on_ground_floor
 from ..measurement_utils import is_metric, major_unit_inches
@@ -7,6 +8,76 @@ from .door_window_renderer import get_point_on_wall, get_wall_direction
 
 
 class CanvasSelectionMixin:
+    def _hit_test_wall_widget(
+        self,
+        click_pt: Tuple[float, float],
+        wall: Any,
+        scale_t: float,
+        fixed_threshold: float,
+    ) -> Optional[float]:
+        """Return centerline pixel distance if ``click_pt`` hits ``wall``, else ``None``.
+
+        Scales the hit zone with the rendered wall width (``wall.width * scale_t``)
+        while preserving ``fixed_threshold`` pixels as a minimum pick target when
+        zoomed far out.
+        """
+        start_widget = (
+            (wall.start[0] * scale_t) + self.offset_x,
+            (wall.start[1] * scale_t) + self.offset_y,
+        )
+        end_widget = (
+            (wall.end[0] * scale_t) + self.offset_x,
+            (wall.end[1] * scale_t) + self.offset_y,
+        )
+        wall_width_in = float(getattr(wall, "width", 5.5) or 5.5)
+        half_wall_px = 0.5 * wall_width_in * scale_t
+        eff_threshold = max(fixed_threshold, half_wall_px)
+
+        if (
+            getattr(wall, "is_curved", False)
+            and getattr(wall, "arc_center", None)
+            and getattr(wall, "arc_radius", None)
+        ):
+            center_widget = (
+                (wall.arc_center[0] * scale_t) + self.offset_x,
+                (wall.arc_center[1] * scale_t) + self.offset_y,
+            )
+            radius_widget = wall.arc_radius * scale_t
+            start_angle = math.atan2(
+                start_widget[1] - center_widget[1],
+                start_widget[0] - center_widget[0],
+            )
+            end_angle = math.atan2(
+                end_widget[1] - center_widget[1],
+                end_widget[0] - center_widget[0],
+            )
+            dist_arc = self.distance_point_to_arc(
+                click_pt, center_widget, radius_widget, start_angle, end_angle
+            )
+            return dist_arc if dist_arc < eff_threshold else None
+
+        dist_seg = self.distance_point_to_segment(
+            click_pt, start_widget, end_widget
+        )
+        if dist_seg < fixed_threshold:
+            return dist_seg
+
+        dx = end_widget[0] - start_widget[0]
+        dy = end_widget[1] - start_widget[1]
+        seg_len = math.hypot(dx, dy)
+        if seg_len > 1e-6:
+            ux = dx / seg_len
+            uy = dy / seg_len
+            vx = click_pt[0] - start_widget[0]
+            vy = click_pt[1] - start_widget[1]
+            along = vx * ux + vy * uy
+            perp = abs(-vx * uy + vy * ux)
+            if perp <= half_wall_px and -half_wall_px <= along <= seg_len + half_wall_px:
+                return dist_seg
+        elif dist_seg <= half_wall_px:
+            return dist_seg
+        return None
+
     # State attributes mixed in from CanvasArea
     zoom: float
     offset_x: float
@@ -602,6 +673,51 @@ class CanvasSelectionMixin:
                     if selected_item:
                         break
 
+                elif item["type"] in ("roof", "roof_edge", "roof_vertex"):
+                    roof_obj = item.get("roof") if item["type"] != "roof" else item.get("object")
+                    if (
+                        roof_obj is None
+                        or not getattr(roof_obj, "is_polygon_roof", False)
+                        or self.is_object_on_locked_layer(roof_obj)
+                        or not self.is_object_on_visible_layer(roof_obj)
+                        or in_group_fn(roof_obj)
+                    ):
+                        continue
+                    fp_pts = roof_obj.footprint_points
+                    handle_hit_r = max(getattr(self, "handle_radius", 10), 12)
+                    best_v_dist = float("inf")
+                    for v_idx, pt in enumerate(fp_pts):
+                        pt_widget = ((pt[0] * T) + self.offset_x, (pt[1] * T) + self.offset_y)
+                        dist_pt = math.hypot(click_pt[0] - pt_widget[0], click_pt[1] - pt_widget[1])
+                        if dist_pt < handle_hit_r and dist_pt < best_v_dist:
+                            best_v_dist = dist_pt
+                            selected_item = {
+                                "type": "roof_vertex",
+                                "object": (roof_obj, v_idx),
+                                "roof": roof_obj,
+                            }
+                    if selected_item:
+                        break
+                    edge_hit_r = max(fixed_threshold, 10.0)
+                    best_e_dist = float("inf")
+                    n_fp = len(fp_pts)
+                    for e_idx in range(n_fp):
+                        pa = ((fp_pts[e_idx][0] * T) + self.offset_x, (fp_pts[e_idx][1] * T) + self.offset_y)
+                        pb = (
+                            (fp_pts[(e_idx + 1) % n_fp][0] * T) + self.offset_x,
+                            (fp_pts[(e_idx + 1) % n_fp][1] * T) + self.offset_y,
+                        )
+                        dist_e = self._point_to_segment_distance(click_pt, pa, pb)
+                        if dist_e < edge_hit_r and dist_e < best_e_dist:
+                            best_e_dist = dist_e
+                            selected_item = {
+                                "type": "roof_edge",
+                                "object": (roof_obj, e_idx),
+                                "roof": roof_obj,
+                            }
+                    if selected_item:
+                        break
+
                 elif item["type"] == "roof_line":
                     rline = item["object"]
                     roof_obj = item.get("roof")
@@ -683,55 +799,12 @@ class CanvasSelectionMixin:
                     if self.is_object_on_locked_layer(
                             wall) or not self.is_object_on_visible_layer(wall):
                         continue
-                    start_widget = (
-                        (wall.start[0] * T) + self.offset_x,
-                        (wall.start[1] * T) + self.offset_y
+                    hit_dist = self._hit_test_wall_widget(
+                        click_pt, wall, T, fixed_threshold
                     )
-                    end_widget = (
-                        (wall.end[0] * T) + self.offset_x,
-                        (wall.end[1] * T) + self.offset_y
-                    )
-                    dist_start = math.hypot(click_pt[0] - start_widget[0],
-                                            click_pt[1] - start_widget[1])
-                    dist_end = math.hypot(click_pt[0] - end_widget[0],
-                                          click_pt[1] - end_widget[1])
-                    if dist_start < fixed_threshold and dist_start < best_dist:
-                        best_dist = dist_start
+                    if hit_dist is not None and hit_dist < best_dist:
+                        best_dist = hit_dist
                         selected_item = {"type": "wall", "object": wall}
-                    if dist_end < fixed_threshold and dist_end < best_dist:
-                        best_dist = dist_end
-                        selected_item = {"type": "wall", "object": wall}
-                    
-                    # Check distance to wall path (straight or curved)
-                    if wall.is_curved and wall.arc_center and wall.arc_radius:
-                        # Curved wall - check distance to arc
-                        # Convert center to widget coordinates
-                        center_widget = (
-                            (wall.arc_center[0] * T) + self.offset_x,
-                            (wall.arc_center[1] * T) + self.offset_y
-                        )
-                        radius_widget = wall.arc_radius * T
-                        
-                        # Calculate angles in widget space
-                        start_angle = math.atan2(start_widget[1] - center_widget[1], 
-                                                start_widget[0] - center_widget[0])
-                        end_angle = math.atan2(end_widget[1] - center_widget[1],
-                                              end_widget[0] - center_widget[0])
-                        
-                        dist_arc = self.distance_point_to_arc(
-                            click_pt, center_widget, radius_widget, start_angle, end_angle
-                        )
-                        
-                        if dist_arc < fixed_threshold and dist_arc < best_dist:
-                            best_dist = dist_arc
-                            selected_item = {"type": "wall", "object": wall}
-                    else:
-                        # Straight wall - use line segment distance
-                        dist_seg = self.distance_point_to_segment(
-                            click_pt, start_widget, end_widget)
-                        if dist_seg < fixed_threshold and dist_seg < best_dist:
-                            best_dist = dist_seg
-                            selected_item = {"type": "wall", "object": wall}
 
         for opening in getattr(self, "floor_openings", []):
             if self.is_object_on_locked_layer(opening) or not self.is_object_on_visible_layer(opening):
@@ -1658,31 +1731,27 @@ class CanvasSelectionMixin:
                         self.wall_drag_start_model = self.device_to_model(
                             start_x, start_y, pixels_per_inch)
     
-                        # Find all walls connected to this wall's endpoints
+                        # Find walls connected to this wall's endpoints strictly within the
+                        # same wall set so separated walls do not pull each other.
                         connected_start = []
                         connected_end = []
                         tol = getattr(self.config, "JOINT_SNAP_TOLERANCE", 0.25)
-    
-                        for wall_set in self.wall_sets:
-                            for w in wall_set:
-                                if w is not wall:  # Don't include the dragged wall itself
-                                    # Check if other wall's start connects to
-                                    # dragged wall's start
-                                    if self._points_close(
-                                            w.start, wall.start, tol):
-                                        connected_start.append((w, "start"))
-                                    # Check if other wall's end connects to dragged
-                                    # wall's start
-                                    if self._points_close(w.end, wall.start, tol):
-                                        connected_start.append((w, "end"))
-                                    # Check if other wall's start connects to
-                                    # dragged wall's end
-                                    if self._points_close(w.start, wall.end, tol):
-                                        connected_end.append((w, "start"))
-                                    # Check if other wall's end connects to dragged
-                                    # wall's end
-                                    if self._points_close(w.end, wall.end, tol):
-                                        connected_end.append((w, "end"))
+                        owner_set = (
+                            self._wall_set_containing(wall)
+                            if hasattr(self, "_wall_set_containing")
+                            else [wall]
+                        )
+
+                        for w in owner_set:
+                            if w is not wall:  # Don't include the dragged wall itself
+                                if self._points_close(w.start, wall.start, tol):
+                                    connected_start.append((w, "start"))
+                                if self._points_close(w.end, wall.start, tol):
+                                    connected_start.append((w, "end"))
+                                if self._points_close(w.start, wall.end, tol):
+                                    connected_end.append((w, "start"))
+                                if self._points_close(w.end, wall.end, tol):
+                                    connected_end.append((w, "end"))
     
                         self.wall_drag_connected_start = connected_start
                         self.wall_drag_connected_end = connected_end
@@ -1864,6 +1933,15 @@ class CanvasSelectionMixin:
                             start_x, start_y, pixels_per_inch)
     
                         self.box_selecting = False
+
+                elif item["type"] == "roof_vertex" and not getattr(self, "dragging_door_window", None) and not getattr(self, "dragging_wall", None) and not getattr(self, "dragging_vertices", None) and not getattr(self, "dragging_room", None):
+                    roof_obj, v_idx = item["object"]
+                    if not self.is_object_on_locked_layer(roof_obj) and getattr(roof_obj, "is_polygon_roof", False):
+                        if 0 <= v_idx < len(roof_obj.footprint_points):
+                            self.dragging_roof_vertex = (roof_obj, v_idx)
+                            self.drag_start_x = start_x
+                            self.drag_start_y = start_y
+                            self.box_selecting = False
 
                 elif item["type"] == "opening_vertex" and not getattr(self, "dragging_door_window", None) and not getattr(self, "dragging_wall", None) and not getattr(self, "dragging_vertices", None) and not getattr(self, "dragging_room", None):
                     selected_verts = [
@@ -2497,6 +2575,17 @@ class CanvasSelectionMixin:
                 sync_stair_holes(self)
                 self.save_state()
                 self.emit('content-changed')
+            self.queue_draw()
+            return
+
+        if getattr(self, "dragging_roof_vertex", None):
+            r_obj, _v_idx = self.dragging_roof_vertex
+            self.dragging_roof_vertex = None
+            if moved_drag:
+                if hasattr(self, "recalculate_roof"):
+                    self.recalculate_roof(r_obj, force_auto_geometry=True)
+                self.save_state()
+                self.emit("content-changed")
             self.queue_draw()
             return
 
@@ -3208,6 +3297,12 @@ class CanvasSelectionMixin:
         selected_roofs = [
             item for item in self.selected_items
             if item.get("type") == "roof" and not is_sel_grouped(item)]
+        selected_roof_edges = [
+            item for item in self.selected_items
+            if item.get("type") == "roof_edge" and not is_sel_grouped(item)]
+        selected_roof_vertices = [
+            item for item in self.selected_items
+            if item.get("type") == "roof_vertex" and not is_sel_grouped(item)]
         selected_rooms = [
             item for item in self.selected_items
             if item.get("type") == "room" and not is_sel_grouped(item)]
@@ -3848,11 +3943,64 @@ class CanvasSelectionMixin:
                     parent_popover.popdown()))
             box.append(solve_roof_btn)
 
+        if selected_roof_edges:
+            edge_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            box.append(edge_sep)
+            r_edge_obj, r_edge_idx = selected_roof_edges[0]["object"]
+            for etype_key, etype_lbl in (
+                ("eave", "Mark Edge as Eave"),
+                ("gable", "Mark Edge as Gable"),
+                ("tie_in", "Mark Edge as Tie-In"),
+            ):
+                ebtn = Gtk.Button(label=etype_lbl)
+                ebtn.connect(
+                    "clicked",
+                    lambda _btn, r=r_edge_obj, idx=r_edge_idx, et=etype_key: (
+                        self.set_polygon_roof_edge_type(r, idx, et),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(ebtn)
+            ins_v_btn = Gtk.Button(label="Insert Vertex Here")
+            ins_v_btn.connect(
+                "clicked",
+                lambda _btn, r=r_edge_obj, idx=r_edge_idx: (
+                    self.insert_polygon_roof_vertex(r, idx),
+                    parent_popover.popdown(),
+                ),
+            )
+            box.append(ins_v_btn)
+
+        elif selected_roof_vertices:
+            rv_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
+            box.append(rv_sep)
+            r_vert_obj, r_vert_idx = selected_roof_vertices[0]["object"]
+            if len(getattr(r_vert_obj, "footprint_points", [])) > 3:
+                del_rv_btn = Gtk.Button(label="Delete Corner")
+                del_rv_btn.connect(
+                    "clicked",
+                    lambda _btn, r=r_vert_obj, idx=r_vert_idx: (
+                        self.delete_polygon_roof_vertex(r, idx),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(del_rv_btn)
+
         elif selected_roofs:
             roof_sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
             box.append(roof_sep)
 
             sel_roof = selected_roofs[0]["object"]
+            if not getattr(sel_roof, "is_polygon_roof", False):
+                conv_btn = Gtk.Button(label="Convert to Editable Polygon")
+                conv_btn.connect(
+                    "clicked",
+                    lambda _btn, r=sel_roof: (
+                        self.convert_roof_to_polygon(r),
+                        parent_popover.popdown(),
+                    ),
+                )
+                box.append(conv_btn)
             if getattr(sel_roof, "roof_type", "") == "shed":
                 rot_shed_btn = Gtk.Button(label="Rotate Shed Slope Direction")
                 rot_shed_btn.connect(
@@ -4146,6 +4294,91 @@ class CanvasSelectionMixin:
         # Show the popover
         parent_popover.popup()
 
+    def _present_context_submenu(
+        self,
+        widget: Gtk.Widget,
+        parent_popover: Gtk.Popover,
+        title: str,
+        build_buttons: Callable[[Callable[[], None]], List[Gtk.Widget]],
+        *,
+        position: Optional[Gtk.PositionType] = None,
+    ) -> Optional[Gtk.Popover]:
+        """Display a right-click submenu safely across Linux/Windows and macOS.
+
+        On macOS, creating a nested child ``Gtk.Popover`` inside an open popover
+        triggers Quartz focus-out auto-dismiss. Instead, swap the parent popover's
+        child in place with a Back button to return to the root context menu.
+        """
+        if sys.platform == "darwin":
+            orig_child = parent_popover.get_child()
+            sub_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            for setter in (
+                sub_box.set_margin_top,
+                sub_box.set_margin_bottom,
+                sub_box.set_margin_start,
+                sub_box.set_margin_end,
+            ):
+                setter(6)
+
+            back_btn = Gtk.Button(label="\u2190 Back")
+            back_btn.add_css_class("flat")
+
+            def _go_back(_b: Gtk.Button) -> None:
+                if orig_child is not None:
+                    parent_popover.set_child(orig_child)
+
+            back_btn.connect("clicked", _go_back)
+            sub_box.append(back_btn)
+
+            if title:
+                lbl = Gtk.Label(label=f"<b>{title}</b>", use_markup=True)
+                sub_box.append(lbl)
+
+            for btn in build_buttons(parent_popover.popdown):
+                sub_box.append(btn)
+
+            parent_popover.set_child(sub_box)
+            return None
+
+        popover = Gtk.Popover()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for setter in (
+            box.set_margin_top,
+            box.set_margin_bottom,
+            box.set_margin_start,
+            box.set_margin_end,
+        ):
+            setter(6)
+        popover.set_child(box)
+
+        if title:
+            lbl = Gtk.Label(label=f"<b>{title}</b>", use_markup=True)
+            box.append(lbl)
+
+        def _close_both() -> None:
+            popover.popdown()
+            parent_popover.popdown()
+
+        for btn in build_buttons(_close_both):
+            box.append(btn)
+
+        popover.set_parent(widget)
+        if position is not None:
+            popover.set_position(position)
+        allocation = widget.get_allocation()
+        rect = Gdk.Rectangle()
+        rect.x = allocation.width
+        rect.y = (
+            allocation.height // 2
+            if position == Gtk.PositionType.RIGHT
+            else allocation.height
+        )
+        rect.width = 1
+        rect.height = 1
+        popover.set_pointing_to(rect)
+        popover.popup()
+        return popover
+
     def show_change_door_type_submenu(
             self,
             widget: Gtk.Widget,
@@ -4154,9 +4387,8 @@ class CanvasSelectionMixin:
         """
         Display a submenu popover for changing the type of selected doors.
 
-        This method creates a popover menu anchored to the provided widget, listing all available door types.
-        When a door type button is clicked, the selected doors are updated to the new type and both the submenu
-        and parent popover are closed.
+        This method creates a submenu listing all available door types (swapping
+        in place on macOS to avoid nested Quartz popover bugs).
 
         Args:
             widget: The Gtk widget to anchor the submenu popover to.
@@ -4166,16 +4398,6 @@ class CanvasSelectionMixin:
         Returns:
             None
         """
-        popover = Gtk.Popover()
-
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        box.set_margin_top(6)
-        box.set_margin_bottom(6)
-        box.set_margin_start(6)
-        box.set_margin_end(6)
-        popover.set_child(box)
-
-        # Add a button for each door type
         door_types = [
             "single",
             "double",
@@ -4184,40 +4406,32 @@ class CanvasSelectionMixin:
             "pocket",
             "bi-fold",
             "double bi-fold",
-            "garage"]
-        for dt in door_types:
-            btn = Gtk.Button(label=dt)
-            btn.connect(
-                "clicked",
-                lambda btn,
-                dt=dt: self.on_change_door_type_selected(
-                    dt,
-                    selected_doors,
-                    popover,
-                    parent_popover))
-            box.append(btn)
+            "garage",
+        ]
 
-        # Set the popover's parent to the "Change Door Type" button (widget)
-        popover.set_parent(widget)
+        def _build(close_fn: Callable[[], None]) -> List[Gtk.Widget]:
+            buttons: List[Gtk.Widget] = []
+            for dt in door_types:
+                btn = Gtk.Button(label=dt)
 
-        # Position the popover relative to the button
-        allocation = widget.get_allocation()
-        rect = Gdk.Rectangle()
-        rect.x = allocation.width  # Relative to the button’s left edge
-        rect.y = allocation.height  # Below the button
-        rect.width = 1
-        rect.height = 1
+                def _clicked(_b: Gtk.Button, chosen: str = dt) -> None:
+                    for door_item in selected_doors:
+                        _wall, door, _ratio = door_item["object"]
+                        door.door_type = chosen
+                    self.queue_draw()
+                    close_fn()
 
-        popover.set_pointing_to(rect)
+                btn.connect("clicked", _clicked)
+                buttons.append(btn)
+            return buttons
 
-        # Show the popover
-        popover.popup()
+        self._present_context_submenu(widget, parent_popover, "", _build)
 
     def on_change_door_type_selected(
             self,
             new_type: str,
             selected_doors: list,
-            popover: Gtk.Popover,
+            popover: Optional[Gtk.Popover],
             parent_popover: Gtk.Popover) -> None:
         """
         Handle selection of a new door type from the submenu.
@@ -4227,7 +4441,7 @@ class CanvasSelectionMixin:
         Args:
             new_type (str): The new door type to apply.
             selected_doors (list): List of selected door items to update.
-            popover (Gtk.Popover): The submenu popover to close.
+            popover (Gtk.Popover | None): The submenu popover to close.
             parent_popover (Gtk.Popover): The parent popover to close.
 
         Returns:
@@ -4237,7 +4451,8 @@ class CanvasSelectionMixin:
             wall, door, ratio = door_item["object"]
             door.door_type = new_type
         self.queue_draw()
-        popover.popdown()  # Hide the sub-menu popover
+        if popover is not None:
+            popover.popdown()  # Hide the sub-menu popover
         parent_popover.popdown()  # Hide the parent right-click popover
 
     def same_selection(self, a, b):
@@ -4269,9 +4484,8 @@ class CanvasSelectionMixin:
         """
         Display a submenu popover for changing the type of selected windows.
 
-        This method creates a popover menu anchored to the provided widget, listing all available window types.
-        When a window type button is clicked, the selected windows are updated to the new type and both the submenu
-        and parent popover are closed.
+        This method creates a submenu listing all available window types (swapping
+        in place on macOS to avoid nested Quartz popover bugs).
 
         Args:
             widget (Gtk.Widget): The widget to anchor the submenu popover to.
@@ -4281,52 +4495,31 @@ class CanvasSelectionMixin:
         Returns:
             None
         """
-        # Create a popover to serve as the sub-menu
-        popover = Gtk.Popover()
-
-        # Create a vertical box to hold the menu items
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        box.set_margin_top(6)
-        box.set_margin_bottom(6)
-        box.set_margin_start(6)
-        box.set_margin_end(6)
-        popover.set_child(box)
-
-        # Add a button for each door type
         window_types = ["sliding", "fixed", "double-hung"]
-        for dt in window_types:
-            btn = Gtk.Button(label=dt)
-            btn.connect(
-                "clicked",
-                lambda btn,
-                dt=dt: self.on_change_window_type_selected(
-                    dt,
-                    selected_windows,
-                    popover,
-                    parent_popover))
-            box.append(btn)
 
-        # Set the popover's parent to the "Change Door Type" button (widget)
-        popover.set_parent(widget)
+        def _build(close_fn: Callable[[], None]) -> List[Gtk.Widget]:
+            buttons: List[Gtk.Widget] = []
+            for wt in window_types:
+                btn = Gtk.Button(label=wt)
 
-        # Position the popover relative to the button
-        allocation = widget.get_allocation()
-        rect = Gdk.Rectangle()
-        rect.x = allocation.width  # Relative to the button’s left edge
-        rect.y = allocation.height  # Below the button
-        rect.width = 1
-        rect.height = 1
+                def _clicked(_b: Gtk.Button, chosen: str = wt) -> None:
+                    for win_item in selected_windows:
+                        _wall, win, _ratio = win_item["object"]
+                        win.window_type = chosen
+                    self.queue_draw()
+                    close_fn()
 
-        popover.set_pointing_to(rect)
+                btn.connect("clicked", _clicked)
+                buttons.append(btn)
+            return buttons
 
-        # Show the popover
-        popover.popup()
+        self._present_context_submenu(widget, parent_popover, "", _build)
 
     def on_change_window_type_selected(
             self,
             new_type: str,
             selected_windows: list,
-            popover: Gtk.Popover,
+            popover: Optional[Gtk.Popover],
             parent_popover: Gtk.Popover) -> None:
         """
         Handle selection of a new window type from the submenu.
@@ -4336,7 +4529,7 @@ class CanvasSelectionMixin:
         Args:
             new_type (str): The new window type to apply.
             selected_windows (list): List of selected window items to update.
-            popover (Gtk.Popover): The submenu popover to close.
+            popover (Gtk.Popover | None): The submenu popover to close.
             parent_popover (Gtk.Popover): The parent popover to close.
 
         Returns:
@@ -4346,7 +4539,8 @@ class CanvasSelectionMixin:
             wall, window, ratio = window_item["object"]
             window.window_type = new_type
         self.queue_draw()
-        popover.popdown()  # Hide the sub-menu popover
+        if popover is not None:
+            popover.popdown()  # Hide the sub-menu popover
         parent_popover.popdown()  # Hide the parent right-click popover
 
     def toggle_polyline_style(
@@ -4387,36 +4581,27 @@ class CanvasSelectionMixin:
 
     def show_move_to_layer_submenu(self, widget, parent_popover):
         """Show submenu to move selected objects to a different layer."""
-        popover = Gtk.Popover()
-        popover.set_parent(widget)
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        popover.set_child(box)
+        def _build(close_fn: Callable[[], None]) -> List[Gtk.Widget]:
+            buttons: List[Gtk.Widget] = []
+            for layer in self.layers:
+                layer_name = layer.name
+                if layer.id == self.active_layer_id:
+                    layer_name += " (Active)"
+                btn = Gtk.Button(label=layer_name)
 
-        label = Gtk.Label(label="<b>Select Layer</b>", use_markup=True)
-        box.append(label)
+                def _clicked(_b: Gtk.Button, lid: str = layer.id) -> None:
+                    self._apply_move_to_layer(lid)
+                    close_fn()
 
-        # Sort layers by ID or name?
-        # Using existing order in self.layers
-        for layer in self.layers:
-            layer_name = layer.name
-            if layer.id == self.active_layer_id:
-                layer_name += " (Active)"
+                btn.connect("clicked", _clicked)
+                buttons.append(btn)
+            return buttons
 
-            btn = Gtk.Button(label=layer_name)
-            btn.connect(
-                "clicked",
-                lambda b,
-                lid=layer.id: self.on_move_to_layer_selected(
-                    lid,
-                    popover,
-                    parent_popover))
-            box.append(btn)
+        self._present_context_submenu(widget, parent_popover, "Select Layer", _build)
 
-        popover.popup()
-
-    def on_move_to_layer_selected(self, layer_id, popover, parent_popover):
-        """Handle layer selection from submenu."""
+    def _apply_move_to_layer(self, layer_id: str) -> None:
+        """Move currently selected objects to ``layer_id``."""
         changed = False
         for item in self.selected_items:
             otype = item.get("type")
@@ -4433,16 +4618,19 @@ class CanvasSelectionMixin:
                 if isinstance(obj, tuple) and len(obj) >= 1:
                     real_obj = obj[0]
 
-            if hasattr(real_obj, 'layer_id'):
-                if real_obj.layer_id != layer_id:
-                    real_obj.layer_id = layer_id
-                    changed = True
+            if hasattr(real_obj, "layer_id") and real_obj.layer_id != layer_id:
+                real_obj.layer_id = layer_id
+                changed = True
 
         if changed:
             self.save_state()
             self.queue_draw()
 
-        popover.popdown()
+    def on_move_to_layer_selected(self, layer_id, popover, parent_popover):
+        """Handle layer selection from submenu."""
+        self._apply_move_to_layer(layer_id)
+        if popover is not None:
+            popover.popdown()
         parent_popover.popdown()
 
     def set_ext_int(
@@ -4927,19 +5115,7 @@ class CanvasSelectionMixin:
             for wall in wall_set:
                 if self.is_object_on_locked_layer(wall) or not self.is_object_on_visible_layer(wall):
                     continue
-                start_widget = ((wall.start[0] * T) + self.offset_x, (wall.start[1] * T) + self.offset_y)
-                end_widget = ((wall.end[0] * T) + self.offset_x, (wall.end[1] * T) + self.offset_y)
-                hit_wall = False
-                if getattr(wall, "is_curved", False) and getattr(wall, "arc_center", None) and getattr(wall, "arc_radius", None):
-                    center_widget = ((wall.arc_center[0] * T) + self.offset_x, (wall.arc_center[1] * T) + self.offset_y)
-                    radius_widget = wall.arc_radius * T
-                    start_ang = math.atan2(start_widget[1] - center_widget[1], start_widget[0] - center_widget[0])
-                    end_ang = math.atan2(end_widget[1] - center_widget[1], end_widget[0] - center_widget[0])
-                    if self.distance_point_to_arc(click_pt, center_widget, radius_widget, start_ang, end_ang) < fixed_threshold:
-                        hit_wall = True
-                elif self.distance_point_to_segment(click_pt, start_widget, end_widget) < fixed_threshold:
-                    hit_wall = True
-                if hit_wall:
+                if self._hit_test_wall_widget(click_pt, wall, T, fixed_threshold) is not None:
                     _add_candidate({"type": "wall", "object": wall})
 
         # 6. Floor Opening corners & Floor Openings
@@ -5110,34 +5286,29 @@ class CanvasSelectionMixin:
         parent_popover: Gtk.Popover,
     ) -> None:
         """Display a submenu popover listing stacked objects at the right-click point."""
-        popover = Gtk.Popover()
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        for setter in (box.set_margin_top, box.set_margin_bottom, box.set_margin_start, box.set_margin_end):
-            setter(6)
-        popover.set_child(box)
 
-        def _pick(cand: Dict[str, Any]) -> None:
-            self.selected_items = [cand]
-            self.emit("selection-changed", self.selected_items)
-            self.queue_draw()
-            popover.popdown()
-            parent_popover.popdown()
+        def _build(close_fn: Callable[[], None]) -> List[Gtk.Widget]:
+            buttons: List[Gtk.Widget] = []
+            for cand in candidates:
+                btn = Gtk.Button(label=self._format_selectable_item_label(cand))
 
-        for cand in candidates:
-            btn = Gtk.Button(label=self._format_selectable_item_label(cand))
-            btn.connect("clicked", lambda _b, c=cand: _pick(c))
-            box.append(btn)
+                def _pick(_b: Gtk.Button, c: Dict[str, Any] = cand) -> None:
+                    self.selected_items = [c]
+                    self.emit("selection-changed", self.selected_items)
+                    self.queue_draw()
+                    close_fn()
 
-        popover.set_parent(widget)
-        popover.set_position(Gtk.PositionType.RIGHT)
-        allocation = widget.get_allocation()
-        rect = Gdk.Rectangle()
-        rect.x = allocation.width
-        rect.y = 0
-        rect.width = 1
-        rect.height = max(1, allocation.height)
-        popover.set_pointing_to(rect)
-        popover.popup()
+                btn.connect("clicked", _pick)
+                buttons.append(btn)
+            return buttons
+
+        self._present_context_submenu(
+            widget,
+            parent_popover,
+            "Select Object",
+            _build,
+            position=Gtk.PositionType.RIGHT,
+        )
 
     def cycle_selection_at_mouse(self):
         """

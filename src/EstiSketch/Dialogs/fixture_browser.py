@@ -19,6 +19,7 @@ from ..fixtures_catalog import (  # noqa: E402
     generate_kitchen_or_vanity_layout,
 )
 from ..measurement_utils import format_metric, is_metric  # noqa: E402
+from ._tab_memory import bind_stack_tab_memory  # noqa: E402
 
 
 def _load_fixture_pref_list(key: str) -> list[str]:
@@ -181,6 +182,10 @@ class FixtureBrowserDialog(Gtk.Window):
         self.view_stack.add_named(list_scroll, "list")
 
         self.view_stack.set_visible_child_name("grid")
+        restored_view = bind_stack_tab_memory(self.view_stack, "estisketch.fixture_browser")
+        if restored_view == "list":
+            self._view_mode = "list"
+            self.list_view_btn.set_active(True)
         root.append(self.view_stack)
 
         # Action footer
@@ -451,6 +456,23 @@ class FixtureBrowserDialog(Gtk.Window):
         finally:
             self._populating = False
 
+    def select_category_and_symbol(
+        self,
+        category_id: str | None = None,
+        symbol: str | None = None,
+    ) -> None:
+        """Select a category filter and highlight ``symbol`` in the browser list."""
+        prev_populating = self._populating
+        self._populating = True
+        try:
+            if category_id:
+                self.cat_combo.set_active_id(category_id)
+            if symbol:
+                self.selected_symbol = symbol
+        finally:
+            self._populating = prev_populating
+        self._populate_list()
+
     def _activate_selected_in_canvas(self) -> None:
         if not self._populating and self.canvas is not None:
             self.canvas.active_fixture_type = self.selected_symbol
@@ -500,11 +522,12 @@ class FixtureBrowserDialog(Gtk.Window):
 class KitchenLayoutDialog(Gtk.Window):
     """Configuration dialog for parametric Kitchen and Bath Vanity layout presets."""
 
-    def __init__(self, parent, canvas, on_configured=None):
+    def __init__(self, parent, canvas, on_configured=None, on_open_single_browser=None):
         super().__init__(title="Kitchen & Vanity Layout Generator", transient_for=parent)
         self.set_default_size(430, 560)
         self.canvas = canvas
         self.on_configured = on_configured
+        self.on_open_single_browser = on_open_single_browser
         self._block_live_sync = True
 
         existing_cfg = getattr(canvas, "pending_layout_config", None) or {}
@@ -688,15 +711,17 @@ class KitchenLayoutDialog(Gtk.Window):
     def _switch_to_single_browser(self) -> None:
         parent = self.get_transient_for()
         canvas = self.canvas
+        callback = self.on_open_single_browser
         self.close()
         if canvas is not None:
             canvas.active_fixture_type = "base_cabinet"
             if hasattr(canvas, "set_tool_mode"):
                 canvas.set_tool_mode("add_fixture")
+        if callable(callback):
+            callback("kitchen_cabinet", "base_cabinet")
+            return
         dlg = FixtureBrowserDialog(parent, canvas)
-        dlg.cat_combo.set_active_id("kitchen_cabinet")
-        dlg.selected_symbol = "base_cabinet"
-        dlg._populate_list()
+        dlg.select_category_and_symbol("kitchen_cabinet", "base_cabinet")
         dlg.present()
 
     def get_config(self) -> dict:

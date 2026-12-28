@@ -26,6 +26,7 @@ from ..version import (  # noqa: E402
     YOUTUBE_CHANNEL_URL,
     __version__,
 )
+from ._tab_memory import bind_stack_tab_memory  # noqa: E402
 from .url_launcher import open_external_url  # noqa: E402
 
 
@@ -718,5 +719,18 @@ def create_help_dialog(
     key_ctrl.connect("key-pressed", _on_key)
     window.add_controller(key_ctrl)
 
+    def _apply_initial_or_saved(page_id: str) -> None:
+        nonlocal last_selected_page
+        last_selected_page = page_id
+        _select_page(page_id)
+
     _select_page(last_selected_page)
+    bind_stack_tab_memory(
+        stack,
+        "estisketch.help",
+        explicit_page=initial_page,
+        ignore_names=("search",),
+        apply_page=_apply_initial_or_saved,
+    )
+    window.select_page = _apply_initial_or_saved  # type: ignore[attr-defined]
     return window

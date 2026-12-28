@@ -112,6 +112,8 @@ class CanvasEventsMixin:
                 self.emit("selection-changed", self.selected_items)
                 self.queue_draw()
             self._last_handled_press_token = None
+        elif self.tool_mode == "draw_roof_polygon":
+            self._handle_roof_polygon_click(n_press, x, y)
         elif self.tool_mode == "add_roof_line":
             self._handle_roof_line_click(n_press, x, y)
         elif self.tool_mode == "add_polyline":
@@ -323,17 +325,21 @@ class CanvasEventsMixin:
                         # Original joint position in model space
                         self.joint_drag_origin = pt
 
-                        # Find ALL endpoints that share this joint (within
-                        # tolerance)
+                        # Find connected endpoints strictly within the same wall set so
+                        # separated walls do not pull each other by proximity.
                         connected = []
                         tol = getattr(
                             self.config, "JOINT_SNAP_TOLERANCE", 0.25)
-                        for wall_set in self.wall_sets:
-                            for w in wall_set:
-                                if self._points_close(w.start, pt, tol):
-                                    connected.append((w, "start"))
-                                if self._points_close(w.end, pt, tol):
-                                    connected.append((w, "end"))
+                        owner_set = (
+                            self._wall_set_containing(wall)
+                            if hasattr(self, "_wall_set_containing")
+                            else [wall]
+                        )
+                        for w in owner_set:
+                            if self._points_close(w.start, pt, tol):
+                                connected.append((w, "start"))
+                            if self._points_close(w.end, pt, tol):
+                                connected.append((w, "end"))
                         self.connected_endpoints = connected
 
                         # Store sagitta for curved walls to maintain arc direction during drag
@@ -822,6 +828,8 @@ class CanvasEventsMixin:
             self._handle_beam_motion(x, y)
         elif self.tool_mode == "add_railing":
             self._handle_railing_motion(x, y)
+        elif self.tool_mode == "draw_roof_polygon":
+            self._handle_roof_polygon_motion(x, y)
         elif self.tool_mode == "add_roof_line":
             self._handle_roof_line_motion(x, y)
         elif self.tool_mode == "calibrate_blueprint":

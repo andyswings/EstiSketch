@@ -26,6 +26,16 @@ class EditEventsMixin:
     ) -> bool:
         """Return True once pointer movement exceeds the click-vs-drag threshold."""
         return math.hypot(offset_x, offset_y) > DRAG_THRESHOLD_PX
+    def _wall_set_containing(self, wall: object) -> list[object]:
+        """Return the wall chain/set containing ``wall``, or ``[wall]`` if standalone."""
+        for ws in getattr(self, "wall_sets", []) or []:
+            if any(w is wall for w in ws):
+                return ws
+        active_walls = getattr(self, "walls", None)
+        if active_walls and any(w is wall for w in active_walls):
+            return active_walls
+        return [wall]
+
     def join_selected_walls(self, popover: Gtk.Popover | None = None) -> None:
         """
         Join the wall sets that contain the selected walls.
@@ -63,6 +73,7 @@ class EditEventsMixin:
 
         # Cleanup
         self.selected_items = []
+        self.save_state()
         self.emit('selection-changed', self.selected_items)
         self.emit('content-changed')
         self.queue_draw()
@@ -99,8 +110,11 @@ class EditEventsMixin:
         - Remaining unselected walls in affected sets are also regrouped.
         - Other unaffected sets remain unchanged.
         """
-        selected_walls = [item["object"]
-                          for item in self.selected_items if item["type"] == "wall"]
+        selected_walls = [
+            item["object"]
+            for item in self.selected_items
+            if item["type"] == "wall" and not self.is_object_on_locked_layer(item["object"])
+        ]
         if not selected_walls:
             return
 
@@ -133,8 +147,9 @@ class EditEventsMixin:
         # Combine everything
         self.wall_sets = walls_to_keep_as_is + new_selected_sets + new_remaining_sets
 
-        # Clear selection and redraw
+        # Clear selection, record undo snapshot, and redraw
         self.selected_items = []
+        self.save_state()
         self.emit('selection-changed', self.selected_items)
         self.emit('content-changed')
         self.queue_draw()
@@ -1521,6 +1536,22 @@ class EditEventsMixin:
                 self.editing_polyline.end = (new_x, new_y)
 
             self.queue_draw()
+            return
+
+        # Handle polygon roof corner vertex dragging
+        if getattr(self, "dragging_roof_vertex", None):
+            roof_obj, v_idx = self.dragging_roof_vertex
+            if getattr(roof_obj, "is_polygon_roof", False) and 0 <= v_idx < len(roof_obj.footprint_points):
+                pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+                cur_dev_x = (self.drag_start_x if hasattr(self, "drag_start_x") else 0.0) + offset_x
+                cur_dev_y = (self.drag_start_y if hasattr(self, "drag_start_y") else 0.0) + offset_y
+                new_x, new_y = self.device_to_model(cur_dev_x, cur_dev_y, pixels_per_inch)
+                if hasattr(self, "_compute_roof_polygon_snap"):
+                    (new_x, new_y), _ = self._compute_roof_polygon_snap(new_x, new_y)
+                roof_obj.footprint_points[v_idx] = (new_x, new_y)
+                if hasattr(self, "recalculate_roof"):
+                    self.recalculate_roof(roof_obj, force_auto_geometry=True)
+                self.queue_draw()
             return
 
         # Handle roof line endpoint editing

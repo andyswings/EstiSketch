@@ -272,7 +272,7 @@ HELP_TOPICS: tuple[HelpTopic, ...] = (
         ),
         related_tools=(
             "add_stair", "add_column", "add_column_array", "add_beam",
-            "add_railing", "design_roof", "add_roof_line",
+            "add_railing", "design_roof", "draw_roof_polygon",
         ),
         sections=(
             HelpSection(
@@ -728,13 +728,17 @@ TOOL_GUIDES: tuple[ToolGuideEntry, ...] = (
         notes="Right-click selected perimeter walls to toggle Gable vs. Eave before generating.",
     ),
     ToolGuideEntry(
-        tool_id="add_roof_line",
-        name="Draw Roof Line",
+        tool_id="draw_roof_polygon",
+        name="Draw Roof Polygon",
         toolset="Roof",
         shortcut="Shift+L",
-        idle_hint=TOOL_HINTS["add_roof_line"],
-        active_hint=TOOL_HINTS["add_roof_line_active"],
-        notes="Draw manual ridge, hip, valley, or eave lines and adjust pitch in Properties.",
+        idle_hint=TOOL_HINTS["draw_roof_polygon"],
+        active_hint=TOOL_HINTS["draw_roof_polygon_active"],
+        notes=(
+            "Trace the bearing/plate line (or toggle Rectangle mode) to create a roof over "
+            "partial walls, open porches, or freestanding structures. Click any edge after "
+            "placement to switch between Eave, Gable, and Tie-In."
+        ),
     ),
     ToolGuideEntry(
         tool_id="calibrate_blueprint",
@@ -961,7 +965,7 @@ _TOOL_TO_TOPIC: dict[str, str] = {
     "add_beam": "stairs_and_roofs",
     "add_railing": "stairs_and_roofs",
     "design_roof": "stairs_and_roofs",
-    "add_roof_line": "stairs_and_roofs",
+    "draw_roof_polygon": "stairs_and_roofs",
     "add_fixture": "fixtures_and_kitchens",
     "add_kitchen_layout": "fixtures_and_kitchens",
     "draw_cabinet_run": "fixtures_and_kitchens",

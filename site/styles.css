@@ -1075,6 +1075,167 @@ a:hover {
   color: var(--text-muted);
 }
 
+/* Add-on Prerequisite Banners & Pills */
+.addon-prereq-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 20px 24px;
+  margin-bottom: 26px;
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.14), rgba(16, 32, 58, 0.94));
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  border-left: 4px solid var(--amber);
+}
+
+.addon-prereq-copy {
+  flex: 1 1 360px;
+}
+
+.addon-prereq-copy .feature-tag {
+  margin-bottom: 8px;
+}
+
+.addon-prereq-copy h3 {
+  margin: 0 0 6px;
+  font-size: 1.08rem;
+  color: #ffffff;
+}
+
+.addon-prereq-copy p {
+  margin: 0;
+  font-size: 0.92rem;
+  color: #e2e8f0;
+}
+
+.addon-prereq-copy code {
+  background: rgba(4, 9, 20, 0.9);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 0.84rem;
+  color: #fde68a;
+}
+
+.pro-prereq-pill {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  text-align: left;
+  margin-bottom: 14px;
+}
+
+.pro-prereq-pill strong {
+  color: #ffffff;
+}
+
+.pro-prereq-pill a {
+  color: var(--cyan);
+  text-decoration: underline;
+}
+
+.pro-prereq-pill code {
+  background: rgba(4, 9, 20, 0.9);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  color: #fde68a;
+}
+
+.pro-pricing-box .pro-prereq-pill {
+  margin-bottom: 2px;
+}
+
+.tab-badge-exp {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  vertical-align: middle;
+  background: var(--amber-soft);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+
+.experimental-notice {
+  padding: 14px 18px;
+  margin-bottom: 18px;
+  border-radius: var(--radius-sm);
+  background: rgba(245, 158, 11, 0.11);
+  border: 1px solid rgba(245, 158, 11, 0.48);
+  border-left: 4px solid var(--amber);
+  color: #e2e8f0;
+  font-size: 0.91rem;
+}
+
+.experimental-notice .feature-tag {
+  margin-bottom: 0;
+}
+
+.experimental-notice p {
+  margin: 6px 0 0;
+  color: #e2e8f0;
+}
+
+.experimental-notice code {
+  background: rgba(4, 9, 20, 0.9);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.84rem;
+  color: #fde68a;
+}
+
+.install-guide-box {
+  margin-top: 20px;
+  padding: 20px 22px;
+  border-radius: var(--radius-sm);
+  background: rgba(4, 9, 20, 0.78);
+  border: 1px solid var(--border-strong);
+}
+
+.install-guide-box h4 {
+  margin: 0 0 12px;
+  font-size: 1rem;
+  color: #ffffff;
+}
+
+.install-guide-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: #dbeafe;
+  font-size: 0.91rem;
+}
+
+.install-guide-steps code {
+  background: rgba(16, 32, 58, 0.9);
+  border: 1px solid var(--border);
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 0.84rem;
+  color: var(--cyan);
+}
+
+.install-guide-note {
+  margin: 14px 0 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
 /* Download & Install */
 .install-box {
   background: var(--bg-card);
@@ -1333,5 +1494,9 @@ a:hover {
   }
   .section {
     padding: 56px 0;
+  }
+  .addon-prereq-banner {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }

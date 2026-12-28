@@ -8,6 +8,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
 from EstiSketch import config  # noqa: E402
+from EstiSketch.Dialogs.window_utils import present_child_window  # noqa: E402
 from EstiSketch.mcp.transports import (  # noqa: E402
     build_client_config_snippet,
     generate_auth_token,
@@ -204,5 +205,5 @@ def show_mcp_dialog(parent: Gtk.Window | None, app: object) -> Gtk.Window:
 
     win.connect("close-request", _on_close_request)
     _refresh_view()
-    win.present()
+    present_child_window(win, parent)
     return win

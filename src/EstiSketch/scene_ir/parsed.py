@@ -155,6 +155,7 @@ class ParsedRoof:
     eave_lines: list[Line2D] = field(default_factory=list)
     tie_in_lines: list[Line2D] = field(default_factory=list)
     outline_points: list[Point2D] = field(default_factory=list)
+    footprint_points: list[Point2D] = field(default_factory=list)
     source_room_id: str = ""
 
 
@@ -297,6 +298,7 @@ class ParsedFixture:
     countertop_color: RgbColor | None = None
     material_overrides: dict[str, dict[str, object]] = field(default_factory=dict)
     custom_glb_path: str = ""
+    shower_specs: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass
@@ -401,6 +403,19 @@ class ParsedProject:
     skipped_openings: list[str] = field(default_factory=list)
     unit_colors: dict[str, RgbColor] = field(default_factory=dict)
     show_unit_overlay: bool = False
+
+
+def _parse_material_overrides_json_or_dict(raw: object) -> dict[str, object]:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if isinstance(raw, str) and raw.strip():
+        try:
+            loaded = json.loads(raw)
+            if isinstance(loaded, dict):
+                return dict(loaded)
+        except ValueError:
+            return {}
+    return {}
 
 
 def _parse_material_overrides_json(raw: object) -> dict[str, dict[str, object]]:
@@ -891,6 +906,14 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                         (_attr_float(pt_el, "x", 0.0), _attr_float(pt_el, "y", 0.0))
                     )
 
+            footprint_pts: list[Point2D] = []
+            fp_el = r_el.find("FootprintPoints")
+            if fp_el is not None:
+                for pt_el in fp_el.findall("Point"):
+                    footprint_pts.append(
+                        (_attr_float(pt_el, "x", 0.0), _attr_float(pt_el, "y", 0.0))
+                    )
+
             roof_mat = (r_el.get("material", "asphalt_shingle") or "asphalt_shingle").lower()
             raw_eave_h = r_el.get("eave_height")
             eave_h = _attr_float(r_el, "eave_height", 0.0) if raw_eave_h is not None else None
@@ -913,6 +936,7 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                     eave_lines=_parse_lines(r_el, "EaveLines"),
                     tie_in_lines=_parse_lines(r_el, "TieInLines"),
                     outline_points=outline_pts,
+                    footprint_points=footprint_pts,
                     source_room_id=r_el.get("source_room_id", "") or "",
                 )
             )
@@ -1030,6 +1054,9 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                         f_el.get("material_overrides_json", "")
                     ),
                     custom_glb_path=f_el.get("custom_glb_path", "") or "",
+                    shower_specs=_parse_material_overrides_json_or_dict(
+                        f_el.get("shower_specs_json", "")
+                    ),
                 )
             )
 
@@ -1470,6 +1497,9 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
         outline_pts = [
             _coerce_point2d(pt) for pt in _iter_seq(getattr(roof, "outline_points", []))
         ]
+        footprint_pts = [
+            _coerce_point2d(pt) for pt in _iter_seq(getattr(roof, "footprint_points", []))
+        ]
         roof_mat = (
             _coerce_str(getattr(roof, "material", "asphalt_shingle")) or "asphalt_shingle"
         ).lower()
@@ -1494,6 +1524,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 eave_lines=_coerce_lines(getattr(roof, "eave_lines", [])),
                 tie_in_lines=_coerce_lines(getattr(roof, "tie_in_lines", [])),
                 outline_points=outline_pts,
+                footprint_points=footprint_pts,
                 source_room_id=_coerce_str(getattr(roof, "source_room_id", "")) or "",
             )
         )
@@ -1609,6 +1640,9 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                     getattr(fx, "material_overrides", None)
                 ),
                 custom_glb_path=_coerce_str(getattr(fx, "custom_glb_path", "")),
+                shower_specs=_parse_material_overrides_json_or_dict(
+                    getattr(fx, "shower_specs", None)
+                ),
             )
         )
 

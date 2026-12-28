@@ -14,6 +14,11 @@ from typing import Any
 import cairo
 
 from .Canvas.export_bounds import Bounds, _print_state, content_bounds
+from .Dialogs.window_utils import (
+    present_child_window,
+    release_file_dialog,
+    retain_file_dialog,
+)
 
 _LETTER_PORTRAIT_PT: tuple[float, float] = (612.0, 792.0)  # 8.5 x 11 in at 72 pt/in
 
@@ -310,6 +315,8 @@ def show_basic_print_dialog(
                 gfile = file_dlg.save_finish(result)
             except GLib.Error:
                 return
+            finally:
+                release_file_dialog(file_dlg)
             if gfile is None:
                 return
             path = gfile.get_path()
@@ -329,9 +336,10 @@ def show_basic_print_dialog(
             except Exception as exc:
                 status_lbl.set_text(f"Export failed: {exc}")
 
+        retain_file_dialog(dlg)
         dlg.save(win, None, _on_done)
 
     print_btn.connect("clicked", _on_print)
     pdf_btn.connect("clicked", _on_export_pdf)
-    win.present()
+    present_child_window(win, parent_win)
     return win

@@ -12,6 +12,8 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gio, Gtk  # noqa: E402
 
+from .window_utils import release_file_dialog, retain_file_dialog  # noqa: E402
+
 
 def find_activatable_file_views(root: Gtk.Widget) -> list[Gtk.Widget]:
     """Return nested ``ColumnView`` or ``GridView`` widgets inside a GTK4 chooser."""
@@ -74,10 +76,13 @@ def _open_via_native_file_dialog(
             gfile = obj.open_finish(result)
         except Exception:
             return
+        finally:
+            release_file_dialog(obj)
         path = gfile.get_path() if gfile is not None else None
         if path:
             on_selected(path)
 
+    retain_file_dialog(dlg)
     dlg.open(parent, None, _on_done, None)
     return dlg
 

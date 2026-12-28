@@ -82,6 +82,9 @@ def _capture_roof_state(roof: Any) -> dict[str, Any]:
         "outline_points": [
             (float(p[0]), float(p[1])) for p in getattr(roof, "outline_points", [])
         ],
+        "footprint_points": [
+            (float(p[0]), float(p[1])) for p in getattr(roof, "footprint_points", [])
+        ],
         "lists": {
             attr: [
                 ((float(s[0]), float(s[1])), (float(e[0]), float(e[1])))
@@ -267,25 +270,28 @@ def capture_multi_drag_snapshot(
         elif itype == "roof":
             snap.roofs.append((obj, _capture_roof_state(obj)))
 
-    # Collect unselected unlocked wall endpoints touching any moved wall's endpoints so
-    # adjoining walls rubber-band smoothly rather than tearing open wall corners.
+    # Collect unselected unlocked wall endpoints touching any moved wall's endpoints
+    # within the same wall set so adjoining walls rubber-band smoothly without
+    # reconnecting walls that were explicitly separated.
     if snap.walls:
-        moving_pts: list[Point] = []
-        for _w, orig_s, orig_e, _orig_ac in snap.walls:
-            moving_pts.append(orig_s)
-            moving_pts.append(orig_e)
-
         seen_conn: set[tuple[int, str]] = set()
         all_wall_groups = list(getattr(canvas, "wall_sets", []))
         if getattr(canvas, "walls", None):
             all_wall_groups.append(canvas.walls)
         for wall_set in all_wall_groups:
+            group_moving_pts: list[Point] = []
+            for moved_w, orig_s, orig_e, _orig_ac in snap.walls:
+                if any(w is moved_w for w in wall_set):
+                    group_moving_pts.append(orig_s)
+                    group_moving_pts.append(orig_e)
+            if not group_moving_pts:
+                continue
             for other in wall_set:
                 if id(other) in selected_wall_ids or _is_locked(canvas, other):
                     continue
                 for ep_name in ("start", "end"):
                     pt = getattr(other, ep_name)
-                    if any(_pt_close(pt, mp, joint_tol) for mp in moving_pts):
+                    if any(_pt_close(pt, mp, joint_tol) for mp in group_moving_pts):
                         key = (id(other), ep_name)
                         if key not in seen_conn:
                             seen_conn.add(key)
@@ -373,6 +379,10 @@ def apply_multi_drag_delta(
         roof.outline_points = [
             (p[0] + dx, p[1] + dy) for p in state["outline_points"]
         ]
+        if state["footprint_points"]:
+            roof.footprint_points = [
+                (p[0] + dx, p[1] + dy) for p in state["footprint_points"]
+            ]
         for attr, orig_segs in state["lists"].items():
             setattr(
                 roof,

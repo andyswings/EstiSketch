@@ -60,6 +60,18 @@
   </requires>
 
   <releases>
+    <release version="1.2.2" date="2026-12-27">
+      <description>
+        <p>
+          EstiSketch 1.2.2 adds polygon roof drawing and direct editing, a
+          custom tile shower fixture (configurable walls, curbs, and niches),
+          2D canvas viewport state persistence, baseboard door-cut and
+          wall-geometry/UI bug fixes, and experimental combined Universal macOS
+          .pkg support (Apple Silicon and Intel) alongside separate arch
+          packages.
+        </p>
+      </description>
+    </release>
     <release version="1.2.1" date="2026-12-24">
       <description>
         <p>

@@ -38,6 +38,12 @@ from .models.building_units import (
     BuildingUnit,
 )
 from .roof_components import Roof, RoofEdge, RoofLine
+from .viewport_state import (
+    apply_canvas_viewport,
+    normalize_viewport,
+    read_canvas_viewport,
+    reset_canvas_viewport,
+)
 
 
 def _save_obj_meta(elem, obj):
@@ -183,6 +189,13 @@ def build_project_xml_tree(
     # Save active layer ID
     active_layer_id = getattr(canvas, 'active_layer_id', '')
     root.set("active_layer_id", active_layer_id)
+
+    # Save 2D canvas viewport (zoom and pan offset in screen pixels)
+    viewport = read_canvas_viewport(canvas)
+    if viewport is not None:
+        root.set("canvas_zoom", f"{viewport.zoom:.6f}")
+        root.set("canvas_offset_x", f"{viewport.offset_x:.4f}")
+        root.set("canvas_offset_y", f"{viewport.offset_y:.4f}")
 
     # Save wall sets (each wall in a wall set includes all construction
     # details)
@@ -407,6 +420,16 @@ def build_project_xml_tree(
         custom_glb = str(getattr(fx, "custom_glb_path", "") or "").strip()
         if custom_glb:
             fx_elem.set("custom_glb_path", custom_glb)
+        raw_shower_specs = getattr(fx, "shower_specs", None)
+        if getattr(fx, "symbol_type", "") == "custom_tile_shower" or (
+            isinstance(raw_shower_specs, dict) and raw_shower_specs
+        ):
+            from .fixtures_catalog import normalize_shower_specs
+
+            fx_elem.set(
+                "shower_specs_json",
+                json.dumps(normalize_shower_specs(raw_shower_specs), sort_keys=True),
+            )
 
     # Save Columns / Posts & Symmetry Constraints
     columns_elem = ET.SubElement(root, "Columns")
@@ -841,6 +864,14 @@ def build_project_xml_tree(
             pt_elem = ET.SubElement(outline_elem, "Point")
             pt_elem.set("x", str(pt[0]))
             pt_elem.set("y", str(pt[1]))
+
+        footprint_pts = getattr(roof, "footprint_points", None)
+        if footprint_pts:
+            fp_elem = ET.SubElement(r_elem, "FootprintPoints")
+            for pt in footprint_pts:
+                pt_elem = ET.SubElement(fp_elem, "Point")
+                pt_elem.set("x", str(pt[0]))
+                pt_elem.set("y", str(pt[1]))
 
     # Save Stairs
     stairs_elem = ET.SubElement(root, "Stairs")
@@ -1692,6 +1723,14 @@ def load_project_xml_root(
                 for pt_elem in outline_elem.findall("Point"):
                     outline_points.append((_get_attr_float(pt_elem, "x", 0.0), _get_attr_float(pt_elem, "y", 0.0)))
 
+            footprint_points: list[tuple[float, float]] = []
+            fp_elem = r_elem.find("FootprintPoints")
+            if fp_elem is not None:
+                for pt_elem in fp_elem.findall("Point"):
+                    footprint_points.append(
+                        (_get_attr_float(pt_elem, "x", 0.0), _get_attr_float(pt_elem, "y", 0.0))
+                    )
+
             roof = Roof(
                 identifier=identifier,
                 layer_id=layer_id,
@@ -1712,6 +1751,7 @@ def load_project_xml_root(
                 eave_lines=eave_lines,
                 tie_in_lines=tie_in_lines,
                 outline_points=outline_points,
+                footprint_points=footprint_points,
                 material=material
             )
 
@@ -1898,6 +1938,15 @@ def load_project_xml_root(
                         }
                 except ValueError:
                     parsed_mat_ov = {}
+            raw_shower_json = fx_elem.get("shower_specs_json", "")
+            parsed_shower_specs = None
+            if raw_shower_json:
+                try:
+                    loaded_ss = json.loads(raw_shower_json)
+                    if isinstance(loaded_ss, dict):
+                        parsed_shower_specs = loaded_ss
+                except ValueError:
+                    parsed_shower_specs = None
             fx = Fixture(
                 symbol_type=fx_elem.get("symbol_type", "base_cabinet"),
                 x=_get_attr_float(fx_elem, "x", 0.0),
@@ -1922,6 +1971,7 @@ def load_project_xml_root(
                 layer_id=fx_elem.get("layer_id", "") or "",
                 material_overrides=parsed_mat_ov,
                 custom_glb_path=fx_elem.get("custom_glb_path", "") or "",
+                shower_specs=parsed_shower_specs,
             )
             _load_obj_meta(fx_elem, fx)
             canvas.fixtures.append(fx)
@@ -2180,6 +2230,27 @@ def load_project_xml_root(
             if ext_id and ext_child.text is not None:
                 restored_xml_ext[ext_id] = ext_child.text
     canvas.plugin_xml_extensions = restored_xml_ext
+
+    # Restore 2D canvas viewport (backwards-compatible with legacy files)
+    xml_vp = None
+    if (
+        "canvas_zoom" in root.attrib
+        and "canvas_offset_x" in root.attrib
+        and "canvas_offset_y" in root.attrib
+    ):
+        try:
+            xml_vp = normalize_viewport(
+                float(root.attrib["canvas_zoom"]),
+                float(root.attrib["canvas_offset_x"]),
+                float(root.attrib["canvas_offset_y"]),
+            )
+        except (ValueError, TypeError):
+            xml_vp = None
+    canvas._loaded_xml_viewport = xml_vp
+    if xml_vp is not None:
+        apply_canvas_viewport(canvas, xml_vp)
+    else:
+        reset_canvas_viewport(canvas)
 
     # Return the saved window size.
     return window_width, window_height

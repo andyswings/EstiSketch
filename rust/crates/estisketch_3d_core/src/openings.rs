@@ -34,7 +34,6 @@ fn compute_opening_dims(
         return None;
     }
     let d = delta / seg_len;
-    let n = Vec2::new(-d.y, d.x);
     let rot_z = d.y.atan2(d.x);
 
     let w = (opening.width_m as f32).max(0.18);
@@ -42,7 +41,7 @@ fn compute_opening_dims(
     let depth = (opening.depth_m as f32).max(0.06);
     let x_start = opening.x_local_m as f32;
     let z0 = z_base + opening.z_local_m as f32;
-    let origin_xy = p0 + d * (x_start + w * 0.5) + n * (depth * 0.5);
+    let origin_xy = p0 + d * (x_start + w * 0.5);
     Some(OpeningDims {
         origin: Vec3::new(origin_xy.x, origin_xy.y, z0),
         rot_z,

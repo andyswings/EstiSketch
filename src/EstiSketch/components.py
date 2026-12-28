@@ -366,8 +366,9 @@ class Fixture:
         comment: str = "",
         material_overrides: Optional[Dict[str, Dict[str, object]]] = None,
         custom_glb_path: str = "",
+        shower_specs: Optional[Dict[str, object]] = None,
     ):
-        from .fixtures_catalog import get_fixture_spec
+        from .fixtures_catalog import get_fixture_spec, normalize_shower_specs
 
         spec = get_fixture_spec(symbol_type)
         self.identifier = identifier if identifier else generate_identifier("fixture")
@@ -405,6 +406,12 @@ class Fixture:
             dict(material_overrides) if isinstance(material_overrides, dict) else {}
         )
         self.custom_glb_path: str = str(custom_glb_path or "")
+        if symbol_type == "custom_tile_shower" or (
+            isinstance(shower_specs, dict) and shower_specs
+        ):
+            self.shower_specs: Dict[str, object] = normalize_shower_specs(shower_specs)
+        else:
+            self.shower_specs = {}
 
     @property
     def is_upper(self) -> bool:

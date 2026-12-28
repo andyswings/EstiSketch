@@ -9,6 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
+from .window_utils import present_child_window  # noqa: E402
 from ..geometry.wall_cleanup import (  # noqa: E402
     WallCleanupIssue,
     WallCleanupOptions,
@@ -306,5 +307,5 @@ def show_wall_cleanup_dialog(
 ) -> WallCleanupDialog:
     """Create and present the non-modal Wall Cleanup & Auto-Heal window."""
     dlg = WallCleanupDialog(parent, canvas, on_changed=on_changed)
-    dlg.present()
+    present_child_window(dlg, parent)
     return dlg

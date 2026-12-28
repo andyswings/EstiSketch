@@ -18,6 +18,7 @@ from ..measurement_utils import (  # noqa: E402
     is_metric,
     sqft_to_display_area,
 )
+from .window_utils import present_child_window  # noqa: E402
 from ..models.building_units import compute_multi_unit_takeoff  # noqa: E402
 
 
@@ -379,5 +380,5 @@ def show_summary_dialog(
     )
     win.add_controller(key_ctrl)
 
-    win.present()
+    present_child_window(win, parent)
     return win

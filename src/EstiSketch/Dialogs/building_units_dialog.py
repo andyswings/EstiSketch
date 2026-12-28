@@ -7,6 +7,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
+from .window_utils import present_child_window  # noqa: E402
 from ..measurement_utils import format_length_compact  # noqa: E402
 from ..models.building_units import (  # noqa: E402
     MAX_BUILDING_UNITS,
@@ -561,5 +562,5 @@ def show_building_units_dialog(
     )
     win.add_controller(key_ctrl)
 
-    win.present()
+    present_child_window(win, parent)
     return win

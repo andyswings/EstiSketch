@@ -302,6 +302,139 @@ def _draw_pass_base(
         cr.stroke()
         cr.arc(-2.0, -2.0, 2.0, 0.0, 2.0 * math.pi)
         cr.stroke()
+    elif sym == "custom_tile_shower":
+        from ..fixtures_catalog import normalize_shower_specs
+
+        ss = normalize_shower_specs(getattr(fixture, "shower_specs", None))
+        tiled_walls = int(ss["tiled_walls"])
+        curb_type = str(ss["curb_type"])
+        drain_type = str(ss["drain_type"])
+        glass_enc = str(ss["glass_enclosure"])
+        niche_count = int(ss["niche_count"])
+        has_bench = bool(ss["has_bench"])
+
+        cr.save()
+        try:
+            # Base footprint & subtle tile grid
+            cr.set_source_rgba(0.93, 0.96, 0.97, opacity)
+            cr.rectangle(-hw, -hd, w, d)
+            cr.fill_preserve()
+            cr.set_source_rgba(0.16, 0.18, 0.22, opacity)
+            cr.set_line_width(lw)
+            cr.stroke()
+
+            cr.save()
+            try:
+                cr.rectangle(-hw + 1.0, -hd + 1.0, max(1.0, w - 2.0), max(1.0, d - 2.0))
+                cr.clip()
+                grid_step = max(4.0, min(8.0, min(w, d) / 6.0))
+                cr.set_source_rgba(0.62, 0.69, 0.74, opacity * 0.55)
+                cr.set_line_width(max(0.35, thin_lw * 0.6))
+                gx = -hw + grid_step
+                while gx < hw:
+                    cr.move_to(gx, -hd)
+                    cr.line_to(gx, hd)
+                    gx += grid_step
+                gy = -hd + grid_step
+                while gy < hd:
+                    cr.move_to(-hw, gy)
+                    cr.line_to(hw, gy)
+                    gy += grid_step
+                cr.stroke()
+            finally:
+                cr.restore()
+
+            # Drain & floor slope diagonals
+            cr.set_source_rgba(0.28, 0.34, 0.40, opacity * 0.85)
+            cr.set_line_width(thin_lw)
+            if drain_type == "linear":
+                bar_y = -hd + min(5.0, d * 0.16)
+                bar_hw = max(4.0, hw - 4.0)
+                cr.set_source_rgba(0.22, 0.26, 0.30, opacity)
+                cr.rectangle(-bar_hw, bar_y - 1.1, bar_hw * 2.0, 2.2)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.12, 0.14, 0.18, opacity)
+                cr.stroke()
+            else:
+                cr.move_to(-hw + 2.5, -hd + 2.5)
+                cr.line_to(hw - 2.5, hd - 2.5)
+                cr.move_to(hw - 2.5, -hd + 2.5)
+                cr.line_to(-hw + 2.5, hd - 2.5)
+                cr.stroke()
+                cr.set_source_rgba(0.95, 0.96, 0.97, opacity)
+                cr.arc(0.0, 0.0, 2.2, 0.0, 2.0 * math.pi)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.16, 0.18, 0.22, opacity)
+                cr.stroke()
+
+            # Built-in tiled bench on left end (-hw)
+            if has_bench:
+                bw = min(16.0, w * 0.34)
+                cr.set_source_rgba(0.84, 0.88, 0.90, opacity)
+                cr.rectangle(-hw + 1.5, -hd + 1.5, bw, max(4.0, d - 3.0))
+                cr.fill_preserve()
+                cr.set_source_rgba(0.22, 0.27, 0.33, opacity)
+                cr.set_line_width(thin_lw)
+                cr.stroke()
+
+            # Thick tiled-wall bars (-hd back, -hw left if >=2, +hw right if >=3)
+            wt = 2.0
+            cr.set_source_rgba(0.24, 0.30, 0.36, opacity)
+            cr.rectangle(-hw, -hd, w, wt)
+            if tiled_walls >= 2:
+                cr.rectangle(-hw, -hd, wt, d)
+            if tiled_walls >= 3:
+                cr.rectangle(hw - wt, -hd, wt, d)
+            cr.fill()
+
+            # Recessed niche ticks on back wall (-hd)
+            if niche_count > 0:
+                n_w = min(10.0, (w * 0.55) / max(1, niche_count))
+                gap = max(2.0, (w * 0.20) / (niche_count + 1))
+                total_nw = niche_count * n_w + (niche_count - 1) * gap
+                nx = -total_nw * 0.5
+                cr.set_source_rgba(0.95, 0.98, 1.0, opacity)
+                cr.set_line_width(thin_lw)
+                for _ in range(niche_count):
+                    cr.rectangle(nx, -hd + 0.3, n_w, 2.4)
+                    cr.fill_preserve()
+                    cr.set_source_rgba(0.16, 0.22, 0.28, opacity)
+                    cr.stroke()
+                    cr.set_source_rgba(0.95, 0.98, 1.0, opacity)
+                    nx += n_w + gap
+
+            # Curb double-line / curbless dashed threshold on open edge(s)
+            cr.set_line_width(thin_lw)
+            if curb_type == "curbless":
+                cr.set_dash([3.0, 2.5])
+                cr.set_source_rgba(0.26, 0.34, 0.42, opacity * 0.9)
+            else:
+                cr.set_dash([])
+                cr.set_source_rgba(0.20, 0.24, 0.28, opacity)
+            cr.move_to(-hw, hd - 2.2)
+            cr.line_to(hw, hd - 2.2)
+            if tiled_walls <= 2:
+                cr.move_to(hw - 2.2, -hd)
+                cr.line_to(hw - 2.2, hd)
+            if tiled_walls <= 1:
+                cr.move_to(-hw + 2.2, -hd)
+                cr.line_to(-hw + 2.2, hd)
+            cr.stroke()
+            cr.set_dash([])
+
+            # Translucent blue glass enclosure line on open front (and open right for 2-wall)
+            if glass_enc != "none":
+                cr.set_source_rgba(0.22, 0.56, 0.78, opacity * 0.9)
+                cr.set_line_width(max(1.0, thin_lw * 1.4))
+                front_x1 = (hw * 0.15) if glass_enc == "fixed_panel" else hw
+                cr.move_to(-hw + wt, hd - 0.9)
+                cr.line_to(front_x1, hd - 0.9)
+                if tiled_walls == 2:
+                    cr.move_to(hw - 0.9, -hd + wt)
+                    cr.line_to(hw - 0.9, hd - 0.9)
+                cr.stroke()
+        finally:
+            cr.restore()
     elif sym in ("pedestal_sink", "utility_sink"):
         cr.set_source_rgba(r, g, b, opacity)
         _rounded_rect(cr, -hw, -hd, w, d, 3.0 if sym == "pedestal_sink" else 1.0)

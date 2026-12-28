@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..components import Layer, Level
+from ..viewport_state import reset_canvas_viewport
 from .utils import generate_identifier
 
 # Every list of drawn/project objects held by the canvas. Cleared in place so any
@@ -18,11 +19,13 @@ CONTENT_LIST_ATTRS: tuple[str, ...] = (
     "floor_openings", "groups", "building_units",
     "blueprints", "selected_items", "clipboard", "undo_stack", "redo_stack",
     "current_room_points", "current_opening_points", "dimension_chain_points",
+    "current_roof_polygon_points",
 )
 
 # In-progress drawing state that must not survive into a new project.
 TRANSIENT_NONE_ATTRS: tuple[str, ...] = (
     "current_wall", "current_room_preview", "current_opening_preview",
+    "current_roof_polygon_preview", "roof_polygon_rect_start", "dragging_roof_vertex",
     "current_polyline_start", "current_polyline_preview", "wall_curve_point",
     "dimension_start", "dimension_end", "dimension_offset_preview",
     "dimension_chain_offset", "dimension_chain_preview_point", "leader_tip",
@@ -93,3 +96,5 @@ def reset_canvas_content(canvas: Any) -> None:
     }
     canvas.plugin_extensions = {}
     canvas.plugin_xml_extensions = {}
+    canvas._loaded_xml_viewport = None
+    reset_canvas_viewport(canvas)

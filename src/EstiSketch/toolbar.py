@@ -11,6 +11,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
+from .Dialogs.window_utils import defer_after_popover  # noqa: E402
 from .plugins.api import ToolbarButtonSpec  # noqa: E402
 
 _FLYOUT_CSS = """
@@ -204,10 +205,10 @@ def create_toolbar(
             [
                 ("design_roof", "roof", "Design Roof (Shift+R)", "Design Roof (Shift+R)"),
                 (
+                    "draw_roof_polygon",
                     "add_roof_line",
-                    "add_roof_line",
-                    "Draw Roof Line (Shift+L)",
-                    "Draw Roof Line (Shift+L)",
+                    "Draw Roof Polygon (Shift+L)",
+                    "Draw Roof Polygon (Shift+L)",
                 ),
             ],
         ),
@@ -347,11 +348,15 @@ def create_toolbar(
             ) -> None:
                 popover.popdown()
                 _show_featured(k)
-                target_btn = tool_buttons[k]
-                if not target_btn.get_active():
-                    target_btn.set_active(True)
-                elif reopen_callbacks and k in reopen_callbacks:
-                    reopen_callbacks[k]()
+
+                def _activate_tool() -> None:
+                    target_btn = tool_buttons[k]
+                    if not target_btn.get_active():
+                        target_btn.set_active(True)
+                    elif reopen_callbacks and k in reopen_callbacks:
+                        reopen_callbacks[k]()
+
+                defer_after_popover(_activate_tool)
 
             row_btn.connect("clicked", _on_row_clicked)
             pop_box.append(row_btn)

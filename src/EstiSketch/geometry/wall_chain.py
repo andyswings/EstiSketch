@@ -200,3 +200,64 @@ def opening_chain_overlaps(
     if not overlaps:
         return [(host_wall, width_in)]
     return overlaps
+
+
+def opening_chain_cut_intervals(
+    host_wall: Any,
+    ratio: float,
+    opening_width: float,
+    candidates: Iterable[Any],
+) -> list[tuple[Any, float, float]]:
+    """Return per-wall station cut intervals ``(wall, t0, t1)`` in inches for an opening.
+
+    Projects the opening span centered at ``ratio`` along straight ``host_wall`` onto
+    every member of its collinear wall chain, returning each overlapped wall's cut
+    interval measured in inches from ``member.start`` toward ``member.end``.
+
+    Args:
+        host_wall: Host wall holding ``(host_wall, opening, ratio)``.
+        ratio: Normalized centre position along ``host_wall`` (0 = start, 1 = end).
+        opening_width: Opening clear width in inches.
+        candidates: Candidate walls on the same level that may continue ``host_wall``.
+
+    Returns:
+        List of ``(wall, t0_in, t1_in)`` tuples with ``0.0 <= t0_in < t1_in <= len(wall)``.
+        Returns ``[]`` for curved or degenerate walls, or non-positive widths.
+    """
+    width_in = float(opening_width)
+    length = _length(host_wall)
+    if not _is_straight(host_wall) or length < 1e-6 or width_in <= 0.0:
+        return []
+
+    ux = (host_wall.end[0] - host_wall.start[0]) / length
+    uy = (host_wall.end[1] - host_wall.start[1]) / length
+    ox, oy = host_wall.start
+    centre = float(ratio) * length
+    half = width_in / 2.0
+    op_lo = centre - half
+    op_hi = centre + half
+
+    cuts: list[tuple[Any, float, float]] = []
+    for member in collinear_chain(host_wall, candidates):
+        member_len = _length(member)
+        if member_len < 1e-6:
+            continue
+        p_s = (member.start[0] - ox) * ux + (member.start[1] - oy) * uy
+        p_e = (member.end[0] - ox) * ux + (member.end[1] - oy) * uy
+        w_lo = min(p_s, p_e)
+        w_hi = max(p_s, p_e)
+        ov_lo = max(op_lo, w_lo)
+        ov_hi = min(op_hi, w_hi)
+        if ov_hi - ov_lo <= 1e-4:
+            continue
+        if p_e >= p_s:
+            t0 = ov_lo - p_s
+            t1 = ov_hi - p_s
+        else:
+            t0 = p_s - ov_hi
+            t1 = p_s - ov_lo
+        t0 = max(0.0, min(member_len, t0))
+        t1 = max(0.0, min(member_len, t1))
+        if t1 - t0 > 1e-4:
+            cuts.append((member, t0, t1))
+    return cuts

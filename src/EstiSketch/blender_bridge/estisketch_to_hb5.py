@@ -1568,6 +1568,7 @@ _PLUMBING_MECHANICAL_SYMBOLS = {
     "bathtub",
     "shower_square",
     "shower_corner",
+    "custom_tile_shower",
     "pedestal_sink",
     "utility_sink",
     "water_heater",
@@ -2097,12 +2098,37 @@ def _build_plumbing_mechanical_mesh(
         _bm_add_box(bm, -hw, -hd + wall_t, wall_t, -hw + wall_t, hd - wall_t, h_m, mat_index=0)
         _bm_add_box(bm, hw - wall_t, -hd + wall_t, wall_t, hw, hd - wall_t, h_m, mat_index=0)
         _bm_add_box(bm, -hw + 0.01, -0.02, h_m, -hw + 0.14, 0.02, h_m + 0.06, mat_index=1)
-    elif sym in ("shower_square", "shower_corner"):
+    elif sym in ("shower_square", "shower_corner", "custom_tile_shower"):
         mats = [porcelain, glass, chrome]
         curb_h = 4.0 * INCH_TO_M
         curb_w = 2.5 * INCH_TO_M
         gt = 0.4 * INCH_TO_M
-        if sym == "shower_corner":
+        if sym == "custom_tile_shower":
+            from ..fixtures_catalog import normalize_shower_specs
+
+            ss = normalize_shower_specs(getattr(fx, "shower_specs", None))
+            tiled_walls = int(ss["tiled_walls"])
+            curb_type = str(ss["curb_type"])
+            glass_enc = str(ss["glass_enclosure"])
+            wall_t = 1.5 * INCH_TO_M
+            pan_h = 1.5 * INCH_TO_M
+            _bm_add_box(bm, -hw, -hd, 0.0, hw, hd, pan_h, mat_index=0)
+            if curb_type == "curbed":
+                _bm_add_box(bm, -hw, -hd, pan_h, hw, -hd + curb_w, curb_h, mat_index=0)
+            _bm_add_box(bm, -hw, hd - wall_t, 0.0, hw, hd, h_m, mat_index=0)
+            if tiled_walls >= 2:
+                _bm_add_box(bm, -hw, -hd, 0.0, -hw + wall_t, hd, h_m, mat_index=0)
+            if tiled_walls >= 3:
+                _bm_add_box(bm, hw - wall_t, -hd, 0.0, hw, hd, h_m, mat_index=0)
+            if bool(ss["has_bench"]):
+                bench_w = min(16.0 * INCH_TO_M, w_m * 0.35)
+                _bm_add_box(bm, -hw + wall_t, -hd, pan_h, -hw + wall_t + bench_w, hd - wall_t, 18.0 * INCH_TO_M, mat_index=0)
+            if glass_enc != "none":
+                gx1 = -hw + w_m * 0.55 if glass_enc == "fixed_panel" else hw
+                _bm_add_box(bm, -hw, -hd, curb_h if curb_type == "curbed" else pan_h, gx1, -hd + gt, h_m, mat_index=1)
+                if tiled_walls == 2:
+                    _bm_add_box(bm, hw - gt, -hd, curb_h if curb_type == "curbed" else pan_h, hw, hd, h_m, mat_index=1)
+        elif sym == "shower_corner":
             chamf = min(w_m, d_m) * 0.42
             # Back at +Y (+hd) and Left (-hw), front-right chamfered corner at (+hw, -hd)
             pts = [(-hw, hd), (hw, hd), (hw, -hd + chamf), (hw - chamf, -hd), (-hw, -hd)]

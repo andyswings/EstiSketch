@@ -35,6 +35,129 @@ MOUNT_SURFACES = [
     "countertop",
 ]
 
+SHOWER_PAN_TYPES: Tuple[Tuple[str, str], ...] = (
+    ("foam_kit", "Foam Pan Kit"),
+    ("mud_bed", "Mud Bed + PVC Liner"),
+    ("acrylic_base", "Acrylic / Solid Base"),
+)
+
+SHOWER_WATERPROOFING_SYSTEMS: Tuple[Tuple[str, str], ...] = (
+    ("sheet_membrane", "Sheet Membrane"),
+    ("liquid_membrane", "Liquid Membrane"),
+    ("foam_board", "Waterproof Foam Board"),
+)
+
+SHOWER_CURB_TYPES: Tuple[Tuple[str, str], ...] = (
+    ("curbed", "Curbed"),
+    ("curbless", "Curbless (Zero-Entry)"),
+)
+
+SHOWER_DRAIN_TYPES: Tuple[Tuple[str, str], ...] = (
+    ("center", "Center Drain"),
+    ("linear", "Linear Trench Drain"),
+)
+
+SHOWER_GLASS_ENCLOSURES: Tuple[Tuple[str, str], ...] = (
+    ("frameless_hinged", "Frameless Hinged Door"),
+    ("sliding_bypass", "Sliding Bypass"),
+    ("fixed_panel", "Fixed Walk-In Panel"),
+    ("none", "None / Open"),
+)
+
+SHOWER_WALL_TILE_TYPES: Tuple[Tuple[str, str], ...] = (
+    ("porcelain", "Porcelain"),
+    ("ceramic", "Ceramic"),
+    ("natural_stone", "Natural Stone"),
+    ("glass_mosaic", "Glass Mosaic"),
+)
+
+SHOWER_FLOOR_TILE_TYPES: Tuple[Tuple[str, str], ...] = (
+    ("mosaic_porcelain", "Porcelain Mosaic"),
+    ("pebble_stone", "Pebble / Natural Stone"),
+    ("ceramic_mosaic", "Ceramic Mosaic"),
+)
+
+SHOWER_TILED_WALL_CHOICES: Tuple[Tuple[str, str], ...] = (
+    ("3", "3-Wall Alcove"),
+    ("2", "2-Wall Corner"),
+    ("1", "1-Wall Walk-In"),
+)
+
+DEFAULT_SHOWER_SPECS: Dict[str, object] = {
+    "tiled_walls": 3,
+    "tile_height_in": 84.0,
+    "tile_ceiling": False,
+    "pan_type": "foam_kit",
+    "waterproofing_system": "sheet_membrane",
+    "curb_type": "curbed",
+    "drain_type": "center",
+    "glass_enclosure": "frameless_hinged",
+    "niche_count": 1,
+    "has_bench": False,
+    "bench_width_in": 0.0,
+    "wall_tile_type": "porcelain",
+    "floor_tile_type": "mosaic_porcelain",
+}
+
+_VALID_PAN_TYPES = {k for k, _ in SHOWER_PAN_TYPES}
+_VALID_WP_SYSTEMS = {k for k, _ in SHOWER_WATERPROOFING_SYSTEMS}
+_VALID_CURB_TYPES = {k for k, _ in SHOWER_CURB_TYPES}
+_VALID_DRAIN_TYPES = {k for k, _ in SHOWER_DRAIN_TYPES}
+_VALID_GLASS_TYPES = {k for k, _ in SHOWER_GLASS_ENCLOSURES}
+_VALID_WALL_TILES = {k for k, _ in SHOWER_WALL_TILE_TYPES}
+_VALID_FLOOR_TILES = {k for k, _ in SHOWER_FLOOR_TILE_TYPES}
+
+
+def normalize_shower_specs(raw: object) -> Dict[str, object]:
+    """Validate and fill defaults for a ``custom_tile_shower`` specification dict.
+
+    Dimensional fields are in **inches** (`tile_height_in` clamped to ``36..120``,
+    ``bench_width_in >= 0`` where ``0.0`` means auto-span shower depth).
+    """
+    src = raw if isinstance(raw, dict) else {}
+
+    def _choice(key: str, valid: set[str], default: str) -> str:
+        val = str(src.get(key, default) or default).strip().lower()
+        return val if val in valid else default
+
+    def _int_clamped(key: str, lo: int, hi: int, default: int) -> int:
+        val = src.get(key, default)
+        if isinstance(val, bool):
+            return default
+        try:
+            return max(lo, min(hi, int(val)))
+        except (TypeError, ValueError):
+            return default
+
+    def _float_clamped(key: str, lo: float, hi: float, default: float) -> float:
+        val = src.get(key, default)
+        if isinstance(val, bool):
+            return default
+        try:
+            f = float(val)
+        except (TypeError, ValueError):
+            return default
+        return max(lo, min(hi, f))
+
+    return {
+        "tiled_walls": _int_clamped("tiled_walls", 1, 3, 3),
+        "tile_height_in": _float_clamped("tile_height_in", 36.0, 120.0, 84.0),
+        "tile_ceiling": bool(src.get("tile_ceiling", False)),
+        "pan_type": _choice("pan_type", _VALID_PAN_TYPES, "foam_kit"),
+        "waterproofing_system": _choice(
+            "waterproofing_system", _VALID_WP_SYSTEMS, "sheet_membrane"
+        ),
+        "curb_type": _choice("curb_type", _VALID_CURB_TYPES, "curbed"),
+        "drain_type": _choice("drain_type", _VALID_DRAIN_TYPES, "center"),
+        "glass_enclosure": _choice("glass_enclosure", _VALID_GLASS_TYPES, "frameless_hinged"),
+        "niche_count": _int_clamped("niche_count", 0, 4, 1),
+        "has_bench": bool(src.get("has_bench", False)),
+        "bench_width_in": _float_clamped("bench_width_in", 0.0, 120.0, 0.0),
+        "wall_tile_type": _choice("wall_tile_type", _VALID_WALL_TILES, "porcelain"),
+        "floor_tile_type": _choice("floor_tile_type", _VALID_FLOOR_TILES, "mosaic_porcelain"),
+    }
+
+
 FIXTURE_CATEGORIES = [
     ("kitchen_cabinet", "Kitchen Cabinets"),
     ("bathroom_vanity", "Bath Vanities"),
@@ -247,6 +370,28 @@ FIXTURE_CATALOG: Dict[str, Dict] = {
         "countertop_overhang": 0.0,
         "is_upper": False,
         "short_tag": "SHWR",
+    },
+    "custom_tile_shower": {
+        "label": "Custom Tile Shower",
+        "category": "bathroom_fixture",
+        "width": 60.0,
+        "depth": 36.0,
+        "height": 84.0,
+        "elevation": 0.0,
+        "mount_surface": "auto",
+        "has_countertop": False,
+        "countertop_overhang": 0.0,
+        "is_upper": False,
+        "short_tag": "TSHW",
+        "tags": [
+            "bathroom fixture",
+            "custom tile shower",
+            "walk-in shower",
+            "tile",
+            "kerdi",
+            "shower pan",
+        ],
+        "recolor_slots": ["Body", "Trim", "Glass", "Hardware"],
     },
     "pedestal_sink": {
         "label": "Pedestal / Lavatory Sink",

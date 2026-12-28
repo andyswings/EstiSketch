@@ -113,6 +113,10 @@ class CanvasStateMixin:
         self.circles = restored.get("circles", [])
         self.arcs = restored.get("arcs", [])
         self.roofs = restored.get("roofs", [])
+        self.current_roof_polygon_points = []
+        self.current_roof_polygon_preview = None
+        self.roof_polygon_rect_start = None
+        self.dragging_roof_vertex = None
         self.stairs = restored.get("stairs", [])
         self.blueprints = restored.get("blueprints", [])
         self.dimension_chains = restored.get("dimension_chains", [])

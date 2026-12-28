@@ -1664,6 +1664,7 @@ mod tests {
             countertop_color: None,
             material_overrides: HashMap::new(),
             custom_glb_path: None,
+            shower_specs: None,
         };
         state
             .load_scene(SceneIR {
@@ -1716,6 +1717,7 @@ mod tests {
             countertop_color: None,
             material_overrides: HashMap::new(),
             custom_glb_path: None,
+            shower_specs: None,
         };
         assert!(lib.instantiate_fixture_parts(&fx).is_none());
     }
@@ -1770,6 +1772,7 @@ mod tests {
             countertop_color: None,
             material_overrides: HashMap::new(),
             custom_glb_path: None,
+            shower_specs: None,
         };
         let cab_fx = FixtureIR {
             id: "fx_cab".into(),
@@ -1790,6 +1793,7 @@ mod tests {
             countertop_color: None,
             material_overrides: HashMap::new(),
             custom_glb_path: None,
+            shower_specs: None,
         };
 
         let mut state = SceneState::new();
@@ -1937,6 +1941,7 @@ mod tests {
             countertop_color: None,
             material_overrides: HashMap::new(),
             custom_glb_path: None,
+            shower_specs: None,
         };
         assert!(lib.instantiate_fixture_parts(&fx).is_none());
 
@@ -2041,6 +2046,7 @@ f 5 6 7 8
             countertop_color: None,
             material_overrides: overrides,
             custom_glb_path: Some(glb_out.to_string_lossy().into_owned()),
+            shower_specs: None,
         };
         let mut lib = AssetLibrary::default();
         let parts = lib
@@ -2080,6 +2086,7 @@ f 5 6 7 8
             countertop_color: None,
             material_overrides: HashMap::new(),
             custom_glb_path: None,
+            shower_specs: None,
         };
         if let Ok(mut lib) = AssetLibrary::load_from_dir(&root) {
             if let Some(parts) = lib.instantiate_fixture_parts(&fx) {

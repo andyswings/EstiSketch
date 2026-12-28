@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 from typing import Callable, Sequence
 import weakref
 
@@ -14,6 +15,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 from ..plugins.api import BrandingSpec, WelcomeTemplateSpec  # noqa: E402
 from ..version import VIDEO_TUTORIALS_URL, WEBSITE_URL, __version__  # noqa: E402
 from .url_launcher import open_external_url  # noqa: E402
+from .window_utils import defer_after_popover, is_macos, present_child_window  # noqa: E402
 from ..welcome_content import (  # noqa: E402
     RecentProjectItem,
     ReleaseInfo,
@@ -361,8 +363,8 @@ class WelcomePanel(Gtk.Window):
         """
         super().__init__(
             application=application,
-            transient_for=parent,
-            modal=True,
+            transient_for=None if is_macos() else parent,
+            modal=not is_macos(),
         )
         self._parent_window: Gtk.Window | None = parent
         self._suppress_parent_refocus: bool = False
@@ -395,7 +397,7 @@ class WelcomePanel(Gtk.Window):
         )
 
         self.set_title(f"Welcome — {self._resolved_branding.app_title}")
-        self.set_decorated(False)
+        self.set_decorated(is_macos())
         self.set_resizable(True)
         self.set_default_size(self._geometry.width, self._geometry.height)
         self.add_css_class("welcome-window")
@@ -482,11 +484,20 @@ class WelcomePanel(Gtk.Window):
         _ctrl: Gtk.EventControllerKey,
         keyval: int,
         _keycode: int,
-        _state: Gdk.ModifierType,
+        state: Gdk.ModifierType,
     ) -> bool:
         if keyval == Gdk.KEY_Escape:
             self.close()
             return True
+        primary = bool(state & Gdk.ModifierType.CONTROL_MASK) or (
+            sys.platform == "darwin" and bool(state & Gdk.ModifierType.META_MASK)
+        )
+        if primary and keyval in (Gdk.KEY_q, Gdk.KEY_Q):
+            app = self.get_application()
+            if app is not None:
+                self.close()
+                app.activate_action("quit", None)
+                return True
         return False
 
     def _restore_parent_focus(self) -> bool:
@@ -509,7 +520,7 @@ class WelcomePanel(Gtk.Window):
             self._suppress_parent_refocus = True
         self.close()
         if callable(callback):
-            callback()
+            defer_after_popover(callback)
 
     def _build_hero_banner(self) -> Gtk.Widget:
         """Build the unobstructed top hero artwork with a subtle close button."""
@@ -1002,4 +1013,4 @@ class WelcomePanel(Gtk.Window):
 
         notes_win.connect("close-request", _on_notes_close)
         notes_win.set_child(vbox)
-        notes_win.present()
+        present_child_window(notes_win, self)
