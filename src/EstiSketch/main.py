@@ -17,7 +17,7 @@ from .measurement_utils import UNIT_SYSTEMS, set_unit_system  # noqa: E402
 from .autosave import AutoSaveManager, RecoveryEntry  # noqa: E402
 from .crash_handler import CrashHandler, CrashReport  # noqa: E402
 from .project_io import save_project, open_project
-from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
+from .sample_projects import SampleProject, discover_sample_projects, find_sample_by_id  # noqa: E402
 from .sh3d_exporter import export_sh3d  # noqa: E402
 from .sh3d_importer import apply_sh3d_import_to_canvas, import_sh3d  # noqa: E402
 from .file_menu import (  # noqa: E402
@@ -63,6 +63,8 @@ from .components import CustomAsset
 from . import toolbar
 from . import config
 from .ui.command_palette import CommandPaletteDialog  # noqa: E402
+from .guided_tour import should_auto_start_tour  # noqa: E402
+from .ui.guided_tour_overlay import GuidedTourOverlay  # noqa: E402
 from .ui.command_registry import build_command_catalog  # noqa: E402
 from .ui.context_action_bar import ContextActionBar  # noqa: E402
 from .mcp import LocalMcpHttpServer, McpSession, build_mcp_server  # noqa: E402
@@ -232,6 +234,8 @@ class EstimatorApp(Gtk.Application):
         self._building_units_window: Optional[Gtk.Window] = None
         self._wall_cleanup_window: Optional[Gtk.Window] = None
         self._welcome_panel: Optional[WelcomePanel] = None
+        self._guided_tour: Optional[GuidedTourOverlay] = None
+        self._welcome_dismiss_outcome: str = "closed"
         self._addon_manager_dialog: Optional[AddonManagerDialog] = None
         self._update_dialog: Optional[Gtk.Window] = None
         self._sample_projects_dialog: Optional[SampleProjectsDialog] = None
@@ -348,6 +352,11 @@ class EstimatorApp(Gtk.Application):
         welcome_action = Gio.SimpleAction.new("welcome_panel", None)
         self._connect_app_action(welcome_action, self.on_welcome_panel_clicked)
         self.add_action(welcome_action)
+
+        # Interactive first-run Guided Tour
+        guided_tour_action = Gio.SimpleAction.new("guided_tour", None)
+        self._connect_app_action(guided_tour_action, self.on_guided_tour_clicked)
+        self.add_action(guided_tour_action)
 
         # In-app bug reporter
         report_bug_action = Gio.SimpleAction.new("report_bug", None)
@@ -606,7 +615,9 @@ class EstimatorApp(Gtk.Application):
         )
 
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.window.set_child(vbox)
+        self.window_overlay = Gtk.Overlay()
+        self.window_overlay.set_child(vbox)
+        self.window.set_child(self.window_overlay)
         state["vbox"] = vbox
 
         self.canvas = canvas_area.create_canvas_area(self.config)
@@ -1448,7 +1459,12 @@ class EstimatorApp(Gtk.Application):
             return False
         self._present_pending_crash_report()
         if bool(getattr(self.config, "SHOW_WELCOME_PANEL", True)):
-            self.show_welcome_panel()
+            self.show_welcome_panel(from_startup=True)
+        elif should_auto_start_tour(
+            bool(getattr(self.config, "SHOW_GUIDED_TOUR_ON_STARTUP", True)),
+            "no_welcome",
+        ):
+            GLib.idle_add(lambda: (self.start_guided_tour(), False)[1])
         self._schedule_startup_update_check()
         return False
 
@@ -2084,6 +2100,8 @@ class EstimatorApp(Gtk.Application):
             if alloc_w > 100:
                 self.workspace_paned.set_position(alloc_w // 2)
             self.viewport_3d.mark_dirty()
+        if self._guided_tour is not None:
+            self._guided_tour.notify_view_mode(self.view_mode)
 
     def on_export_glb(self, action: Gio.SimpleAction, parameter: object) -> None:
         """Handle File -> Export 3D Model (.glb) action."""
@@ -2852,11 +2870,158 @@ class EstimatorApp(Gtk.Application):
         """Handle Help -> Welcome Panel action."""
         self.show_welcome_panel()
 
-    def show_welcome_panel(self) -> Optional[WelcomePanel]:
+    def on_guided_tour_clicked(self, *_args: object) -> None:
+        """Handle Help -> Guided Tour and Command Palette launch."""
+        self.start_guided_tour()
+
+    def _set_show_guided_tour_on_startup(self, enabled: bool) -> None:
+        """Persist the Guided Tour startup visibility preference."""
+        self.config.SHOW_GUIDED_TOUR_ON_STARTUP = bool(enabled)
+        try:
+            config.save_config(self.config.__dict__)
+        except OSError as exc:
+            warnings.warn(f"Unable to save Guided Tour setting: {exc}", UserWarning)
+
+    def _resolve_guided_tour_target(self, target_key: str) -> Optional[Gtk.Widget]:
+        """Resolve a symbolic Guided Tour target key to its live GTK4 widget."""
+        if target_key == "canvas":
+            return getattr(self, "canvas", None)
+        if target_key == "draw_walls":
+            return getattr(self, "tool_buttons", {}).get("draw_walls")
+        if target_key == "draw_rooms":
+            return getattr(self, "tool_buttons", {}).get("draw_rooms")
+        if target_key == "add_doors":
+            return getattr(self, "tool_buttons", {}).get("add_doors")
+        if target_key == "flyout_interior":
+            groups = getattr(self, "toolset_info", {}).get("flyout_groups", {})
+            interior = groups.get("interior", {}) if isinstance(groups, dict) else {}
+            container = interior.get("container") if isinstance(interior, dict) else None
+            if container is not None:
+                return container
+            return getattr(self, "tool_buttons", {}).get("add_fixture")
+        if target_key == "properties_dock":
+            return getattr(self, "properties_dock", None)
+        if target_key == "view_mode_3d":
+            return getattr(self, "_view_mode_buttons", {}).get("3d")
+        if target_key == "save_and_help":
+            return getattr(self, "tool_buttons", {}).get("save")
+        return None
+
+    def _ensure_guided_tour_target_visible(self, target_key: str) -> None:
+        """Expand collapsed docks before anchoring a Guided Tour step to them."""
+        if target_key != "properties_dock":
+            return
+        dock = getattr(self, "properties_dock", None)
+        if dock is None:
+            return
+        paned = getattr(dock, "content_paned", None)
+        toggle = getattr(dock, "toggle_button", None)
+        toggle_fn = getattr(dock, "_on_toggle_sidebar", None)
+        if paned is not None and not paned.get_visible() and callable(toggle_fn):
+            toggle_fn(toggle)
+
+    def _handle_guided_tour_helper_action(self, action_id: str) -> None:
+        """Run optional 'Activate ...' helper buttons inside Guided Tour cards."""
+        if action_id.startswith("tool:"):
+            tool_key = action_id.split(":", 1)[1]
+            if getattr(self, "view_mode", "2d") == "3d":
+                btn_2d = getattr(self, "_view_mode_buttons", {}).get("2d")
+                if btn_2d is not None:
+                    btn_2d.set_active(True)
+                else:
+                    self.set_view_mode("2d")
+            tool_btn = getattr(self, "tool_buttons", {}).get(tool_key)
+            if tool_btn is not None and hasattr(tool_btn, "set_active"):
+                tool_btn.set_active(True)
+        elif action_id == "view:3d":
+            btn_3d = getattr(self, "_view_mode_buttons", {}).get("3d")
+            if btn_3d is not None:
+                btn_3d.set_active(True)
+            else:
+                self.set_view_mode("3d")
+
+    def _open_guided_tour_sample_house(self) -> None:
+        """Open a starter sample house from the final step of the Guided Tour."""
+        preferred_id = "demo_houses/2 Bed 1.5 Bath 1200 sq ft"
+        if find_sample_by_id(preferred_id) is not None:
+            self.open_sample_project(preferred_id)
+            return
+        samples = discover_sample_projects()
+        if samples:
+            self.open_sample_project(samples[0].sample_id)
+            return
+        self.on_browse_examples()
+
+    def start_guided_tour(self) -> Optional[GuidedTourOverlay]:
+        """Start (or restart) the interactive beginner Guided Tour from Step 1."""
+        overlay = getattr(self, "window_overlay", None)
+        if overlay is None:
+            return None
+
+        if self._welcome_panel is not None and self._welcome_panel.get_visible():
+            self._welcome_panel.dismiss_reason = "guided_tour"
+            self._welcome_dismiss_outcome = "guided_tour"
+            self._welcome_panel.close()
+
+        if self._guided_tour is None:
+            def _on_complete() -> None:
+                self._set_show_guided_tour_on_startup(False)
+                lbl = getattr(self, "status_label", None)
+                if lbl is not None:
+                    lbl.set_text(
+                        "Guided Tour complete! Restart anytime from Help -> Guided Tour"
+                    )
+
+            def _on_skip() -> None:
+                self._set_show_guided_tour_on_startup(False)
+                lbl = getattr(self, "status_label", None)
+                if lbl is not None:
+                    lbl.set_text(
+                        "Tour skipped \u2014 restart anytime from Help -> Guided Tour"
+                    )
+
+            self._guided_tour = GuidedTourOverlay(
+                overlay,
+                canvas=getattr(self, "canvas", None),
+                resolve_target=self._resolve_guided_tour_target,
+                ensure_target_visible=self._ensure_guided_tour_target_visible,
+                get_view_mode=lambda: getattr(self, "view_mode", "2d"),
+                on_helper_action=self._handle_guided_tour_helper_action,
+                on_complete=_on_complete,
+                on_skip=_on_skip,
+                on_open_sample=self._open_guided_tour_sample_house,
+                on_video_tutorials=self.on_video_tutorials_clicked,
+            )
+
+        self._guided_tour.start()
+        return self._guided_tour
+
+    def show_welcome_panel(self, *, from_startup: bool = False) -> Optional[WelcomePanel]:
         """Show or focus the startup Welcome Panel styled with active branding."""
         if self._welcome_panel is not None:
             self._welcome_panel.present()
             return self._welcome_panel
+
+        outcome_holder = ["closed"]
+        self._welcome_dismiss_outcome = "closed"
+
+        def _wrap_outcome(outcome: str, fn: Callable[[], None]) -> Callable[[], None]:
+            def _run() -> None:
+                outcome_holder[0] = outcome
+                self._welcome_dismiss_outcome = outcome
+                fn()
+
+            return _run
+
+        def _wrap_recent(path: str) -> None:
+            outcome_holder[0] = "open_recent"
+            self._welcome_dismiss_outcome = "open_recent"
+            self.open_recent_project_path(path)
+
+        def _wrap_template(item: WelcomeTemplateItem) -> None:
+            outcome_holder[0] = "sample"
+            self._welcome_dismiss_outcome = "sample"
+            self._on_welcome_template_selected(item)
 
         plugin_templates = (
             self.plugin_context.welcome_templates
@@ -2869,23 +3034,39 @@ class EstimatorApp(Gtk.Application):
             recent_files=self.recent_files,
             plugin_templates=plugin_templates,
             show_on_startup=bool(getattr(self.config, "SHOW_WELCOME_PANEL", True)),
-            on_new_plan=lambda: self.on_new(None, None),
-            on_open_plan=self.show_open_dialog,
-            on_open_recent=self.open_recent_project_path,
-            on_import_blueprint=lambda: self.on_import_blueprint(None, None),
-            on_import_sh3d=lambda: self.on_import_sh3d(None, None),
-            on_select_template=self._on_welcome_template_selected,
-            on_browse_examples=self.on_browse_examples,
-            on_video_tutorials=self.on_video_tutorials_clicked,
-            on_help_center=lambda: self.on_help_clicked(None),
-            on_about=self.on_about_clicked,
-            on_visit_website=self.on_open_website,
+            on_new_plan=_wrap_outcome("new_plan", lambda: self.on_new(None, None)),
+            on_open_plan=_wrap_outcome("open_file", self.show_open_dialog),
+            on_open_recent=_wrap_recent,
+            on_import_blueprint=_wrap_outcome(
+                "import_blueprint", lambda: self.on_import_blueprint(None, None)
+            ),
+            on_import_sh3d=_wrap_outcome(
+                "import_sh3d", lambda: self.on_import_sh3d(None, None)
+            ),
+            on_select_template=_wrap_template,
+            on_browse_examples=_wrap_outcome("open_file", self.on_browse_examples),
+            on_guided_tour=_wrap_outcome("guided_tour", self.on_guided_tour_clicked),
+            on_video_tutorials=_wrap_outcome("video_tutorials", self.on_video_tutorials_clicked),
+            on_help_center=_wrap_outcome("help_center", lambda: self.on_help_clicked(None)),
+            on_about=_wrap_outcome("about", self.on_about_clicked),
+            on_visit_website=_wrap_outcome("website", self.on_open_website),
             on_toggle_show_on_startup=self._set_show_welcome_on_startup,
         )
+
+        auto_tour_triggered = [False]
 
         def _clear_welcome_ref(*_args: object) -> bool:
             if self._welcome_panel is panel:
                 self._welcome_panel = None
+            if from_startup and not auto_tour_triggered[0]:
+                auto_tour_triggered[0] = True
+                reason = getattr(panel, "dismiss_reason", outcome_holder[0])
+                self._welcome_dismiss_outcome = str(reason)
+                if should_auto_start_tour(
+                    bool(getattr(self.config, "SHOW_GUIDED_TOUR_ON_STARTUP", True)),
+                    str(reason),
+                ):
+                    GLib.idle_add(lambda: (self.start_guided_tour(), False)[1])
             return False
 
         panel.connect("close-request", _clear_welcome_ref)
@@ -3687,6 +3868,14 @@ class EstimatorApp(Gtk.Application):
 
     def _close_secondary_windows(self) -> None:
         """Close or destroy open secondary dialogs/windows so ``Gtk.Application`` exits cleanly."""
+        tour = getattr(self, "_guided_tour", None)
+        if tour is not None:
+            try:
+                tour.cleanup()
+            except (AttributeError, RuntimeError):
+                pass
+            self._guided_tour = None
+
         tracked_attrs = (
             "_welcome_panel",
             "_help_window",

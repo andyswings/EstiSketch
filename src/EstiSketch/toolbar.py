@@ -370,6 +370,7 @@ def create_toolbar(
             "title": group_title,
             "keys": group_keys,
             "featured": default_key,
+            "container": split_box,
             "menu_button": menu_btn,
             "popover": popover,
             "header_label": header_lbl,

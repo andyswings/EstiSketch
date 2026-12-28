@@ -1056,6 +1056,15 @@ def _append_file_io_and_dialog_commands(app: object, commands: list[CommandSpec]
             lambda: _call_if_present(app, "on_video_tutorials_clicked"),
         ),
         (
+            "help.guided_tour",
+            "Start Guided Tour",
+            "Help",
+            "",
+            "Launch the step-by-step interactive beginner walkthrough",
+            ("tutorial", "onboarding", "walkthrough", "first run", "learn", "beginner", "guide"),
+            lambda: _call_if_present(app, "on_guided_tour_clicked"),
+        ),
+        (
             "help.website",
             "Visit estisketch.com",
             "Help",

@@ -293,6 +293,7 @@ def build_app_menu_model() -> Gio.Menu:
 
     help_sec = Gio.Menu()
     help_sec.append("Welcome Panel", "app.welcome_panel")
+    help_sec.append("Guided Tour", "app.guided_tour")
     help_sec.append("Help Center", "app.help")
     help_sec.append("Video Tutorials", "app.video_tutorials")
     help_sec.append("Visit estisketch.com", "app.open_website")
@@ -338,6 +339,7 @@ def build_macos_menubar(
     help_menu = Gio.Menu()
     help_items = Gio.Menu()
     help_items.append("Welcome Panel", "app.welcome_panel")
+    help_items.append("Guided Tour", "app.guided_tour")
     help_items.append("Help Center", "app.help")
     help_items.append("Video Tutorials", "app.video_tutorials")
     help_items.append("Report a Bug...", "app.report_bug")

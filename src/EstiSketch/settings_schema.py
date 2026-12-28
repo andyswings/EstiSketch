@@ -152,6 +152,15 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         ),
                     ),
                     SettingField(
+                        key="SHOW_GUIDED_TOUR_ON_STARTUP",
+                        label="Show Guided Tour on startup",
+                        kind="bool",
+                        tooltip=(
+                            "Automatically start the beginner Guided Tour on startup "
+                            "when opening a blank plan or sample project."
+                        ),
+                    ),
+                    SettingField(
                         key="CHECK_FOR_UPDATES",
                         label="Check for updates on startup",
                         kind="bool",
