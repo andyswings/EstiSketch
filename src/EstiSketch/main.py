@@ -464,6 +464,10 @@ class EstimatorApp(Gtk.Application):
         self._connect_app_action(quit_action, self.on_exit)
         self.add_action(quit_action)
 
+        dark_mode_action = Gio.SimpleAction.new("toggle_dark_mode", None)
+        self._connect_app_action(dark_mode_action, lambda _a, _p: self.toggle_dark_mode())
+        self.add_action(dark_mode_action)
+
         self.set_accels_for_action("app.quit", ["<Primary>q"])
         self.set_accels_for_action("app.settings", ["<Primary>comma"])
         if sys.platform == "darwin":
@@ -1224,6 +1228,23 @@ class EstimatorApp(Gtk.Application):
         self.units_dropdown.connect("notify::selected", self._on_quick_units_changed)
         self._sync_units_dropdown()
 
+        self._style_2d_ids: tuple[str, ...] = (
+            "standard",
+            "sketch",
+            "blueprint",
+            "presentation",
+        )
+        self._syncing_style_2d_dropdown = False
+        self.style_2d_dropdown = Gtk.DropDown.new_from_strings(
+            ["2D: Standard", "2D: Sketch", "2D: Blueprint", "2D: Presentation"]
+        )
+        self.style_2d_dropdown.add_css_class("flat")
+        self.style_2d_dropdown.set_tooltip_text(
+            "2D rendering style (also in Settings -> General & Canvas)"
+        )
+        self.style_2d_dropdown.connect("notify::selected", self._on_quick_style_2d_changed)
+        self._sync_2d_style_dropdown()
+
         self.version_label = Gtk.Label(label=f"v{__version__}")
         self.version_label.add_css_class("dim-label")
         self.version_label.set_tooltip_text(f"EstiSketch {__version__}")
@@ -1245,12 +1266,15 @@ class EstimatorApp(Gtk.Application):
 
         status_end_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         status_end_box.append(self.status_task_pill)
+        status_end_box.append(self.style_2d_dropdown)
         status_end_box.append(self.units_dropdown)
         status_end_box.append(self.version_label)
         status_box.set_end_widget(status_end_box)
 
         self.canvas.connect("status-update", self.on_status_update)
         self.canvas.connect("config-changed", lambda _c: self._sync_units_dropdown())
+        self.canvas.connect("config-changed", lambda _c: self._sync_2d_style_dropdown())
+        self.apply_theme_from_config()
 
     def _finalize_workspace(self, _state: dict[str, object]) -> None:
         """Connect shortcuts, dirty state tracking, close handler, and autosave."""
@@ -1320,6 +1344,102 @@ class EstimatorApp(Gtk.Application):
         if not (0 <= idx < len(UNIT_SYSTEMS)):
             return
         self.set_measurement_units(UNIT_SYSTEMS[idx])
+
+    def _sync_2d_style_dropdown(self) -> None:
+        """Synchronize the status-bar 2D style picker with ``config.RENDER_STYLE_2D``."""
+        dropdown = getattr(self, "style_2d_dropdown", None)
+        if dropdown is None:
+            return
+        ids = getattr(self, "_style_2d_ids", ("standard", "sketch", "blueprint", "presentation"))
+        current = str(getattr(self.config, "RENDER_STYLE_2D", "standard") or "standard").lower()
+        idx = ids.index(current) if current in ids else 0
+        self._syncing_style_2d_dropdown = True
+        try:
+            if int(dropdown.get_selected()) != idx:
+                dropdown.set_selected(idx)
+        finally:
+            self._syncing_style_2d_dropdown = False
+
+    def _on_quick_style_2d_changed(
+        self, dropdown: Gtk.DropDown, _pspec: object
+    ) -> None:
+        if getattr(self, "_syncing_style_2d_dropdown", False):
+            return
+        ids = getattr(self, "_style_2d_ids", ("standard", "sketch", "blueprint", "presentation"))
+        idx = int(dropdown.get_selected())
+        if 0 <= idx < len(ids):
+            self.set_2d_render_style(ids[idx])
+
+    def apply_theme_from_config(self) -> None:
+        """Apply ``UI_THEME`` to GTK settings and refresh 2D canvas theme state."""
+        ui_theme = str(getattr(self.config, "UI_THEME", "system") or "system").lower()
+        gtk_settings = Gtk.Settings.get_default()
+        if gtk_settings is not None:
+            if ui_theme == "dark":
+                gtk_settings.set_property("gtk-application-prefer-dark-theme", True)
+                self.canvas._system_dark_mode = True
+            elif ui_theme == "light":
+                gtk_settings.set_property("gtk-application-prefer-dark-theme", False)
+                self.canvas._system_dark_mode = False
+            else:
+                try:
+                    self.canvas._system_dark_mode = bool(
+                        gtk_settings.get_property("gtk-application-prefer-dark-theme")
+                    )
+                except (TypeError, ValueError):
+                    self.canvas._system_dark_mode = False
+        self._sync_2d_style_dropdown()
+        if hasattr(self, "canvas") and self.canvas is not None:
+            self.canvas.queue_draw()
+
+    def set_ui_theme(self, theme_id: str) -> None:
+        """Set ``UI_THEME`` (``system``, ``light``, or ``dark``), persist, and apply."""
+        norm = str(theme_id or "system").strip().lower()
+        if norm not in ("system", "light", "dark"):
+            return
+        self.config.UI_THEME = norm
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.apply_theme_from_config()
+        self.canvas.emit("config-changed")
+
+    def toggle_dark_mode(self) -> None:
+        """Toggle quickly between Light and Dark UI/canvas theme modes."""
+        cur = str(getattr(self.config, "UI_THEME", "system") or "system").lower()
+        if cur == "dark":
+            self.set_ui_theme("light")
+        else:
+            self.set_ui_theme("dark")
+
+    def set_2d_render_style(self, style_id: str) -> None:
+        """Switch active 2D rendering style and sync config, status bar, and canvas."""
+        norm = str(style_id or "standard").strip().lower()
+        if norm not in ("standard", "sketch", "blueprint", "presentation"):
+            return
+        self.config.RENDER_STYLE_2D = norm
+        self._sync_2d_style_dropdown()
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+        self.canvas.queue_draw()
+
+    def toggle_color_by_layer(self) -> None:
+        """Toggle ``COLOR_BY_LAYER`` mode across canvas, LayersPanel, and config."""
+        self.config.COLOR_BY_LAYER = not bool(getattr(self.config, "COLOR_BY_LAYER", False))
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+        self.canvas.queue_draw()
+
+    def toggle_line_weights(self) -> None:
+        """Toggle ``SHOW_LINE_WEIGHTS`` on-screen display and redraw 2D canvas."""
+        self.config.SHOW_LINE_WEIGHTS = not bool(
+            getattr(self.config, "SHOW_LINE_WEIGHTS", True)
+        )
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+        self.canvas.queue_draw()
 
     def on_toolset_changed(self, dropdown: Gtk.DropDown, pspec: GObject.ParamSpec) -> None:
         """
@@ -2107,6 +2227,8 @@ class EstimatorApp(Gtk.Application):
             self.viewport_3d.mark_dirty()
         if self._guided_tour is not None:
             self._guided_tour.notify_view_mode(self.view_mode)
+        if hasattr(self, "style_2d_dropdown"):
+            self.style_2d_dropdown.set_visible(norm != "3d")
 
     def on_export_glb(self, action: Gio.SimpleAction, parameter: object) -> None:
         """Handle File -> Export 3D Model (.glb) action."""
@@ -2711,6 +2833,7 @@ class EstimatorApp(Gtk.Application):
                 self.config.RECENT_FILES = self.recent_files
             config.save_config(self.config.__dict__)
             self._sync_units_dropdown()
+            self.apply_theme_from_config()
             self._configure_autosave_timer()
             self.configure_mcp_server()
         dialog.destroy()

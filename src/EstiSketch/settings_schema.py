@@ -178,6 +178,62 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                 ),
             ),
             SettingGroup(
+                title="Appearance & 2D Style",
+                fields=(
+                    SettingField(
+                        key="UI_THEME",
+                        label="UI theme",
+                        kind="choice",
+                        tooltip="Follow system light/dark appearance or force Light/Dark mode.",
+                        choices=(
+                            ("system", "System Default"),
+                            ("light", "Light"),
+                            ("dark", "Dark"),
+                        ),
+                    ),
+                    SettingField(
+                        key="CANVAS_THEME",
+                        label="2D canvas theme",
+                        kind="choice",
+                        tooltip="Background color scheme for the 2D drafting board.",
+                        choices=(
+                            ("auto", "Match UI Theme"),
+                            ("light", "Classic Light Paper"),
+                            ("dark", "Dark Drafting Board"),
+                            ("warm_paper", "Warm Vellum Paper"),
+                            ("blueprint_board", "Blueprint Board"),
+                        ),
+                    ),
+                    SettingField(
+                        key="RENDER_STYLE_2D",
+                        label="2D rendering style",
+                        kind="choice",
+                        tooltip="Visual drafting style for the 2D floor plan view.",
+                        choices=(
+                            ("standard", "Standard"),
+                            ("sketch", "Sketch"),
+                            ("blueprint", "Blueprint"),
+                            ("presentation", "Presentation"),
+                        ),
+                    ),
+                    SettingField(
+                        key="COLOR_BY_LAYER",
+                        label="Color objects by layer",
+                        kind="bool",
+                        tooltip="Draw 2D objects using their assigned layer color.",
+                    ),
+                    SettingField(
+                        key="SHOW_LINE_WEIGHTS",
+                        label="Show line weights on screen",
+                        kind="bool",
+                        tooltip=(
+                            "Render object and layer line weight overrides on the 2D canvas "
+                            "(disable for uniform thin drafting lines)."
+                        ),
+                    ),
+                ),
+            ),
+            SettingGroup(
                 title="Canvas & Scale",
                 fields=(
                     SettingField(

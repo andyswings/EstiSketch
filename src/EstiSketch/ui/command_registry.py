@@ -490,6 +490,85 @@ def _append_view_and_3d_commands(app: object, commands: list[CommandSpec]) -> No
             )
         )
 
+    # 2D Visual Polish, Themes & Layer Color / Line Weight toggles
+    appearance_defs: tuple[tuple[str, str, str, tuple[str, ...], Callable[[], None]], ...] = (
+        (
+            "view.toggle_dark_mode",
+            "Toggle Dark Mode",
+            "Toggle between Light and Dark UI/canvas themes",
+            ("theme", "dark", "light", "appearance", "mode"),
+            lambda: _call_if_present(app, "toggle_dark_mode"),
+        ),
+        (
+            "view.theme.light",
+            "Theme: Light",
+            "Switch UI and canvas default theme to Light",
+            ("theme", "light", "appearance"),
+            lambda: _call_if_present(app, "set_ui_theme", "light"),
+        ),
+        (
+            "view.theme.dark",
+            "Theme: Dark",
+            "Switch UI and canvas default theme to Dark",
+            ("theme", "dark", "appearance"),
+            lambda: _call_if_present(app, "set_ui_theme", "dark"),
+        ),
+        (
+            "view.theme.system",
+            "Theme: System Default",
+            "Follow operating system light/dark appearance",
+            ("theme", "system", "auto", "appearance"),
+            lambda: _call_if_present(app, "set_ui_theme", "system"),
+        ),
+        (
+            "view.toggle_color_by_layer",
+            "Toggle Color by Layer",
+            "Toggle drawing 2D objects using their assigned layer colors",
+            ("layer", "color", "cad", "2d"),
+            lambda: _call_if_present(app, "toggle_color_by_layer"),
+        ),
+        (
+            "view.toggle_line_weights",
+            "Toggle On-Screen Line Weights",
+            "Show or hide per-object and per-layer 2D line weights on screen",
+            ("line", "weight", "thickness", "cad", "2d"),
+            lambda: _call_if_present(app, "toggle_line_weights"),
+        ),
+    )
+    for offset, (cid, label, desc, kws, cb) in enumerate(appearance_defs, start=60):
+        commands.append(
+            CommandSpec(
+                command_id=cid,
+                label=label,
+                category="3D & View",
+                description=desc,
+                keywords=kws,
+                order=offset,
+                callback=cb,
+            )
+        )
+
+    for offset, (skey, slabel) in enumerate(
+        (
+            ("standard", "Standard"),
+            ("sketch", "Sketch"),
+            ("blueprint", "Blueprint"),
+            ("presentation", "Presentation"),
+        ),
+        start=70,
+    ):
+        commands.append(
+            CommandSpec(
+                command_id=f"view.style_2d.{skey}",
+                label=f"2D Style: {slabel}",
+                category="3D & View",
+                description=f"Switch the 2D floor plan visual style to {slabel}",
+                keywords=("style", "2d", "render", skey),
+                order=offset,
+                callback=lambda sk=skey: _call_if_present(app, "set_2d_render_style", sk),
+            )
+        )
+
     if viewport is None:
         return
 

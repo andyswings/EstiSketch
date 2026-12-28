@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Callable
 import warnings
 import xml.etree.ElementTree as ET
+from .Canvas.stroke_utils import normalize_line_style, normalize_line_weight
 from .Canvas.utils import generate_identifier
 from .components import (
     Arc,
@@ -69,6 +70,12 @@ def _save_obj_meta(elem, obj):
     unit_id = getattr(obj, "unit_id", "") or ""
     if unit_id:
         elem.set("unit_id", str(unit_id))
+    line_weight = str(getattr(obj, "line_weight", "") or "").strip()
+    if line_weight and line_weight != "by_layer":
+        elem.set("line_weight", line_weight)
+    line_style = str(getattr(obj, "line_style", "") or "").strip()
+    if line_style and line_style != "by_layer" and "line_style" not in elem.attrib:
+        elem.set("line_style", line_style)
 
 
 def _load_obj_meta(elem, obj):
@@ -81,6 +88,10 @@ def _load_obj_meta(elem, obj):
     obj.comment = elem.get("comment", "") or ""
     obj.custom_3d_override = elem.get("custom_3d_override", "") or ""
     obj.unit_id = elem.get("unit_id", "") or ""
+    if "line_weight" in elem.attrib:
+        obj.line_weight = normalize_line_weight(elem.get("line_weight", "by_layer"))
+    if "line_style" in elem.attrib:
+        obj.line_style = normalize_line_style(elem.get("line_style", "by_layer"))
 
 
 def _rgb_to_hex(color) -> str:
@@ -190,6 +201,17 @@ def build_project_xml_tree(
         layer_elem.set("locked", str(layer.locked))
         layer_elem.set("opacity", str(layer.opacity))
         layer_elem.set("level_id", getattr(layer, "level_id", ""))
+        l_color_hex = _rgb_to_hex(getattr(layer, "color", None))
+        if l_color_hex:
+            layer_elem.set("color", l_color_hex)
+        layer_elem.set(
+            "line_weight",
+            normalize_line_weight(getattr(layer, "line_weight", "default"), allow_by_layer=False),
+        )
+        layer_elem.set(
+            "line_style",
+            normalize_line_style(getattr(layer, "line_style", "solid"), allow_by_layer=False),
+        )
 
     # Save active layer ID
     active_layer_id = getattr(canvas, 'active_layer_id', '')
@@ -1225,7 +1247,16 @@ def load_project_xml_root(
                 visible=_get_attr_text(layer_elem, "visible", "True") == "True",
                 locked=_get_attr_text(layer_elem, "locked", "False") == "True",
                 opacity=_get_attr_float(layer_elem, "opacity", 1.0),
-                level_id=_get_attr_text(layer_elem, "level_id", legacy_level_id)
+                level_id=_get_attr_text(layer_elem, "level_id", legacy_level_id),
+                color=_hex_to_rgb(_get_attr_text(layer_elem, "color", "")),
+                line_weight=normalize_line_weight(
+                    _get_attr_text(layer_elem, "line_weight", "default"),
+                    allow_by_layer=False,
+                ),
+                line_style=normalize_line_style(
+                    _get_attr_text(layer_elem, "line_style", "solid"),
+                    allow_by_layer=False,
+                ),
             )
             if hasattr(canvas, 'layers'):
                 canvas.layers.append(layer)

@@ -288,6 +288,7 @@ def build_app_menu_model() -> Gio.Menu:
     menu_model = Gio.Menu()
 
     prefs_sec = Gio.Menu()
+    prefs_sec.append("Toggle Dark Mode", "app.toggle_dark_mode")
     prefs_sec.append("Add-on Manager...", "app.addon_manager")
     prefs_sec.append("Settings", "app.settings")
     menu_model.append_section(None, prefs_sec)

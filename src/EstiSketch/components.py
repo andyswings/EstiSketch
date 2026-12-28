@@ -38,6 +38,9 @@ class Layer:
     opacity: float = 1.0  # Layer opacity (0.0 to 1.0)
     # ID of the level this layer belongs to. Empty = Global.
     level_id: str = ""
+    color: Optional[Tuple[float, float, float]] = None
+    line_weight: str = "default"
+    line_style: str = "solid"
 
     def __post_init__(self) -> None:
         if not self.id:

@@ -29,10 +29,6 @@
 *Goal: User-extensible 3D asset ecosystem (`A4–A5`), studio drafting/UI polish, and codebase modularization.*
 
 - [ ] 3D Asset Library Phases A4–A5 (`docs/3d_asset_library_plan.md`: 4-step `.glb`/`.obj` Import Wizard with zero Blender dependency + `.esk` asset embedding + `.esk-pack` Pack Manager & initial downloadable release packs). *(UI flow: Upgrade `File → Import → 3D Fixture / Model...` to the 4-step wizard; surface `.esk-pack` Pack Manager inside `Fixture Browser`, `☰ → Add-on Manager`, and `Ctrl+K`—no new main toolbar button.)*
-- [ ] Dark mode toggle & UI/canvas Themes. *(UI flow: `Settings → General & Canvas`, `Ctrl+K`, and optional quick toggle in the `☰` App Menu.)*
-- [ ] Colors by layer. *(UI flow: Inline color swatch on each layer row in `LayersPanel` + `Color by Layer` toggle in `LayersPanel` header and `Settings`.)*
-- [ ] Line weights/types control on screen (10-category print line weights already exist in `estisketch-pro`). *(UI flow: Per-object style/weight in `PropertiesDock` + layer defaults in `LayersPanel` + quick `Show Line Weights` toggle in `Settings` / `Ctrl+K`.)*
-- [ ] 2D rendering styles (sketch, blueprint, presentation; 3D `Textured`/`Clay`/`Sketch`/`X-Ray` styles already complete). *(UI flow: Compact 2D View/Style pill or status-bar selector mirroring the 3D `Display` HUD popover + `Ctrl+K`.)*
 - [ ] Photorealistic in-app 3D rendering polish (optional; real-time SSAO + one-click live Blender sync already complete). *(UI flow: Keep inside existing 3D `Display` HUD popover and `PhotoRenderDialog` via 3D `Render` button / `File → Export`.)*
 - [ ] Radial/diameter dimensions. *(UI flow: Add under the existing `Annotation Tools` toolbar flyout + mode switcher in the Contextual Action Bar when dimensioning + `Ctrl+K`.)*
 - [ ] Text styles (save and reuse formatting). *(UI flow: Preset dropdown + `Save Style` in `TextPropertiesWidget` (`PropertiesDock`) and quick-pick in the Contextual Action Bar while `Add Text` is active.)*
@@ -52,7 +48,6 @@
 - [ ] Add support for multiple languages. *(UI flow: Language selector at the top of `Settings → General & Canvas`.)*
 - [ ] Dormer drawing capability (popup/shed dormers and standard gable/hip dormers) *(Free)*. *(UI flow: Add under the `Roof Tools` toolbar flyout with dormer style/placement controls in the Contextual Action Bar and geometry/pitch editing in `PropertiesDock`.)*
 - [ ] Add option to display or hide object names in the plan. *(UI flow: Toggle in `Settings → General & Canvas`, 2D View options, and `Ctrl+K`, pairing with the inline Name field in `PropertiesDock`.)*
-- [ ] Add dark mode *(see Stage 5 Dark mode toggle & UI/canvas Themes)*
 - [ ] **Full 3D Drawing Capability (Unified 2D/3D Building Tools & Live 3D Ghost Previews)** *(UI flow: Unified main top toolbar drives all building creation tools in both 2D and 3D while `Select | Orbit | Paint | Walk` stay in the 3D HUD; Left-click draws/places, Right-drag orbits, Middle/Shift+Right-drag pans, Scroll zooms, `Esc`/Double-click finishes chains; clicking 2D-only annotations/shapes in pure 3D shows a non-intrusive HUD banner with a one-click `Switch to Split View` button.)*
   - **Phase 1 — Foundation, Core Structure, Roofs & 3D Handles**
     - [ ] Native Rust 3D ghost mesh & toggleable working-plane grid rendering in `estisketch_3d_core`, `estisketch_3d_gl` (OpenGL 3.3 + CPU software fallback parity), and `estisketch_3d_py` (3D-to-2D projection & ghost preview FFI), plus empty-plan default ground grid and origin-lock compensation so the scene never jumps while drawing first walls.
@@ -127,6 +122,13 @@
 _None currently tracked._
 
 ## Done ✅ (latest first)
+
+- [x] **Implemented Stage 5 — 2D & UI Visual Polish (2026-12-28)**:
+  - **Dark mode toggle & UI/canvas Themes**: Added headless `Canvas/canvas_themes.py` (`UI_THEMES`, `CANVAS_THEMES`, `RENDER_STYLES_2D`, `resolve_canvas_palette`, `adapt_ink_color`), `UI_THEME` & `CANVAS_THEME` settings (`config.py`, `settings_schema.py`), `app.toggle_dark_mode` in the `☰` App Menu (`file_menu.py`), live GTK dark-theme application (`main.py`), and `Ctrl+K` theme commands (`command_registry.py`). Also removed the duplicate Stage 6 dark-mode bullet.
+  - **Colors by layer**: Added `color`, `line_weight`, and `line_style` fields on `Layer` (`components.py`) with XML persistence (`project_io.py`), `COLOR_BY_LAYER` setting, `Color by Layer` header checkbox and inline color swatch + defaults popover on every layer row (`Dialogs/layers_panel.py`), plus wall/room/annotation color resolution in `stroke_utils.py`, `canvas_draw.py`, and `wall_room_renderer.py`.
+  - **Line weights/types control on screen**: Extended `Canvas/stroke_utils.py` (`LINE_STYLES`, `LINE_WEIGHTS`, `dash_pattern_for_style`, `apply_line_style_dash`, `resolve_stroke_width` honoring `SHOW_LINE_WEIGHTS` and per-object/layer overrides while keeping `estisketch-pro` print weights intact), added `Line:` style/weight dropdowns inside `ObjectIdentityBar` (`Dialogs/properties_chrome.py`), XML `_save_obj_meta`/`_load_obj_meta` persistence, and `Ctrl+K` toggle.
+  - **2D rendering styles (`Standard`, `Sketch`, `Blueprint`, `Presentation`)**: Added blueprint Prussian-blue board, warm-paper sketch with subtle wall corner overrun strokes, and presentation wall drop shadows across `canvas_draw.py` and `wall_room_renderer.py`, plus a compact status-bar 2D style selector (`main.py`, auto-hidden in 3D mode) and `Ctrl+K` `view.style_2d.*` commands.
+  - Added regression test suite `tests/test_stage5_2d_visual_polish.py`.
 
 - [x] **Implemented Stage 5 — 3D Presentation & Views (2026-12-28)**:
   - **Ceiling texture patterns in 3D**: Added 9 ceiling finishes (`none`, `wood_plank`, `shiplap`, `beadboard`, `coffered`, `acoustic_tile`, `popcorn`, `tin_tile`, `concrete_stipple`) with rotation, scale, and tint color across `geometry/ceilings.py`, `Room` (`components.py`), XML/`SceneIR` persistence, Rust `estisketch_3d_core` (`ceiling_material_for_pattern`, `mesher.rs`), `RoomPropertiesWidget` (`Dialogs/properties_dock.py`), and 3D Paint Brush (`View3D/editor.py`, `View3D/viewport.py`).

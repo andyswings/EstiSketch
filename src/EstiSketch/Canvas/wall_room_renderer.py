@@ -18,7 +18,13 @@ from ..geometry.wall_joins import (
     collect_wall_corner_joins,
     compute_baseboard_polylines,
 )
-from .stroke_utils import resolve_stroke_width
+from .canvas_themes import CanvasPalette, resolve_canvas_palette
+from .stroke_utils import (
+    apply_line_style_dash,
+    resolve_line_style,
+    resolve_object_color,
+    resolve_stroke_width,
+)
 from ..scene_ir import (
     compute_cutout_railing_segments,
     compute_stair_footprint_parts,
@@ -114,6 +120,17 @@ def _finish_wall_path(
     cr.stroke()
 
 
+def _get_palette(canvas: object, *, printing: bool = False) -> CanvasPalette:
+    getter = getattr(canvas, "get_2d_palette", None)
+    if callable(getter):
+        return getter(printing=printing)
+    return resolve_canvas_palette(
+        getattr(canvas, "config", None),
+        printing=printing,
+        system_dark=bool(getattr(canvas, "_system_dark_mode", False)),
+    )
+
+
 def _stroke_wall_chain(
     canvas: object,
     cr: cairo.Context,
@@ -122,6 +139,8 @@ def _stroke_wall_chain(
     get_opacity,
     join_segments: list[WallJoinSegment],
     already_mitered_pairs: set[tuple[int, int]],
+    *,
+    palette: CanvasPalette | None = None,
 ) -> None:
     """Stroke connected segments in ``chain`` and collect straight walls for corner mitering."""
     path_active = False
@@ -130,7 +149,10 @@ def _stroke_wall_chain(
     path_last_wall: object | None = None
     current_width_user = -1.0
     current_opacity = -1.0
+    current_color: tuple[float, float, float] | None = None
+    current_style = "solid"
     ppi = getattr(getattr(canvas, "config", None), "PIXELS_PER_INCH", 2.0)
+    active_palette = palette or _get_palette(canvas)
 
     for wall in chain:
         if getattr(wall, "symbolic", False) or not is_visible(wall):
@@ -145,6 +167,10 @@ def _stroke_wall_chain(
         if width_user <= 0 and getattr(canvas, "_print_line_weights", None) is not None:
             width_user = resolve_stroke_width(canvas, "walls_outline", 1.0, canvas.zoom * ppi)
         opacity = get_opacity(wall)
+        wall_rgb = resolve_object_color(
+            canvas, wall, active_palette.wall_fill, palette=active_palette
+        )
+        wall_style = resolve_line_style(canvas, wall, "solid")
 
         if not getattr(wall, "is_curved", False):
             join_segments.append(
@@ -170,6 +196,8 @@ def _stroke_wall_chain(
                 connected,
                 abs(width_user - current_width_user) < 1e-6,
                 abs(opacity - current_opacity) < 1e-6,
+                wall_rgb == current_color,
+                wall_style == current_style,
             )):
                 should_start_new = False
 
@@ -180,8 +208,11 @@ def _stroke_wall_chain(
                 )
             current_width_user = width_user
             current_opacity = opacity
+            current_color = wall_rgb
+            current_style = wall_style
             cr.set_line_width(current_width_user)
-            cr.set_source_rgba(0, 0, 0, current_opacity)
+            cr.set_source_rgba(wall_rgb[0], wall_rgb[1], wall_rgb[2], current_opacity)
+            apply_line_style_dash(cr, wall_style, canvas.zoom * ppi)
             _trace_wall_segment(cr, wall, move_to_start=True)
             path_start_point = wall.start
             path_start_wall = wall
@@ -202,6 +233,7 @@ def _stroke_wall_chain(
         _finish_wall_path(
             cr, path_start_point, path_start_wall, path_last_wall, already_mitered_pairs
         )
+    cr.set_dash([])
 
 
 def _collect_door_baseboard_cuts(
@@ -353,6 +385,7 @@ def _draw_wall_side_accents(
 
 
 def draw_walls(self, cr, printing=False):
+    palette = _get_palette(self, printing=printing)
     cr.set_line_join(0)  # 0 = miter join.
     cr.set_line_cap(0)  # 0 = butt cap.
     cr.set_miter_limit(10.0)
@@ -368,6 +401,23 @@ def draw_walls(self, cr, printing=False):
             return self.get_object_opacity(obj)
         return 1.0
 
+    # Presentation style: soft drop shadow under committed walls
+    if palette.wall_shadow:
+        cr.save()
+        try:
+            cr.translate(1.5, 1.5)
+            shadow_a = 0.35 if palette.dark_canvas else 0.14
+            for wall_set in self.wall_sets:
+                for wall in wall_set or ():
+                    if getattr(wall, "symbolic", False) or not is_visible(wall):
+                        continue
+                    cr.set_line_width(max(0.5, float(getattr(wall, "width", 4.5))))
+                    cr.set_source_rgba(0.0, 0.0, 0.0, shadow_a * get_opacity(wall))
+                    _trace_wall_segment(cr, wall, move_to_start=True)
+                    cr.stroke()
+        finally:
+            cr.restore()
+
     join_segments: list[WallJoinSegment] = []
     already_mitered_pairs: set[tuple[int, int]] = set()
 
@@ -382,6 +432,7 @@ def draw_walls(self, cr, printing=False):
                 get_opacity,
                 join_segments,
                 already_mitered_pairs,
+                palette=palette,
             )
 
     # Draw active drawing chain
@@ -399,7 +450,29 @@ def draw_walls(self, cr, printing=False):
             get_opacity,
             join_segments,
             already_mitered_pairs,
+            palette=palette,
         )
+
+    # Sketch style: subtle hand-drawn graphite overrun strokes past straight wall corners
+    if palette.sketch_overrun:
+        cr.save()
+        try:
+            cr.set_line_width(0.45)
+            cr.set_source_rgba(*palette.ink, 0.42)
+            over = 1.5
+            for seg in join_segments:
+                dx = seg.end[0] - seg.start[0]
+                dy = seg.end[1] - seg.start[1]
+                length = math.hypot(dx, dy)
+                if length < 1e-4:
+                    continue
+                ux, uy = dx / length, dy / length
+                nx, ny = -uy * 0.4, ux * 0.4
+                cr.move_to(seg.start[0] - ux * over + nx, seg.start[1] - uy * over + ny)
+                cr.line_to(seg.end[0] + ux * over + nx, seg.end[1] + uy * over + ny)
+                cr.stroke()
+        finally:
+            cr.restore()
 
     # Fill outer miter wedges for corners across separate wall_sets, reversed walls,
     # mixed thicknesses, broken stroke paths, and small endpoint gaps.
@@ -412,8 +485,9 @@ def draw_walls(self, cr, printing=False):
     if corner_joins:
         cr.save()
         try:
+            fill_rgb = palette.wall_fill
             for poly, join_opacity in corner_joins:
-                cr.set_source_rgba(0, 0, 0, join_opacity)
+                cr.set_source_rgba(fill_rgb[0], fill_rgb[1], fill_rgb[2], join_opacity)
                 cr.move_to(*poly[0])
                 for pt in poly[1:]:
                     cr.line_to(*pt)
@@ -527,7 +601,6 @@ def draw_walls(self, cr, printing=False):
         )
         
         if geom:
-            import math
             (cx, cy), radius = geom
             
             # Draw preview arc in blue
@@ -743,6 +816,7 @@ def _clip_outside_holes(cr, room, skip=None):
 def draw_rooms(self, cr, zoom_transform, printing=False):
     from ..geometry.room_holes import sync_stair_holes
     sync_stair_holes(self)  # keep stair-derived holes current
+    palette = _get_palette(self, printing=printing)
     room_lw = resolve_stroke_width(self, "rooms", 1.0, zoom_transform)
     cr.set_line_width(room_lw)
 
@@ -772,7 +846,11 @@ def draw_rooms(self, cr, zoom_transform, printing=False):
             pattern = getattr(room, "floor_pattern", "none") or "none"
             is_slab = getattr(room, "is_slab", False)
             base_r, base_g, base_b = pattern_base_color(pattern, is_slab)
-            cr.set_source_rgba(base_r, base_g, base_b, opacity)
+            if getattr(getattr(self, "config", None), "COLOR_BY_LAYER", False):
+                base_r, base_g, base_b = resolve_object_color(
+                    self, room, (base_r, base_g, base_b), palette=palette
+                )
+            cr.set_source_rgba(base_r, base_g, base_b, opacity * palette.room_tint_alpha)
             cr.fill()
             cr.restore()
 
@@ -955,6 +1033,7 @@ def draw_room_tags(
             return float(self.get_object_opacity(obj))
         return 1.0
 
+    palette = _get_palette(self, printing=printing)
     border_lw = resolve_stroke_width(self, "rooms", 0.45, zoom_transform, factor=0.5)
 
     for room in getattr(self, "rooms", []) or []:
@@ -1044,9 +1123,19 @@ def draw_room_tags(
             pill_y = ay - pill_h * 0.5
 
             _rounded_rect_path(cr, pill_x, pill_y, pill_w, pill_h, 2.2 * scale)
-            cr.set_source_rgba(1.0, 1.0, 1.0, (0.90 if printing else 0.82) * opacity)
-            cr.fill_preserve()
-            cr.set_source_rgba(0.24, 0.30, 0.38, 0.35 * opacity)
+            if palette.dark_canvas:
+                cr.set_source_rgba(
+                    palette.bg[0] * 0.85,
+                    palette.bg[1] * 0.85,
+                    palette.bg[2] * 0.85,
+                    (0.90 if printing else 0.82) * opacity,
+                )
+                cr.fill_preserve()
+                cr.set_source_rgba(*palette.ink, 0.35 * opacity)
+            else:
+                cr.set_source_rgba(1.0, 1.0, 1.0, (0.90 if printing else 0.82) * opacity)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.24, 0.30, 0.38, 0.35 * opacity)
             cr.set_line_width(border_lw)
             cr.stroke()
 
@@ -1056,7 +1145,9 @@ def draw_room_tags(
                 weight = cairo.FONT_WEIGHT_BOLD if is_title else cairo.FONT_WEIGHT_NORMAL
                 cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, weight)
                 cr.set_font_size(font_sz)
-                if is_title:
+                if palette.dark_canvas:
+                    cr.set_source_rgba(*palette.ink, opacity if is_title else 0.82 * opacity)
+                elif is_title:
                     cr.set_source_rgba(0.10, 0.14, 0.20, opacity)
                 else:
                     cr.set_source_rgba(0.28, 0.35, 0.44, opacity)

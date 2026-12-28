@@ -10,7 +10,13 @@ from . import render_railings as rrail
 from . import render_columns as rcol
 from .label_utils import upright_angle
 from .compass import draw_north_arrow
-from .stroke_utils import resolve_stroke_width
+from .canvas_themes import CanvasPalette, resolve_canvas_palette
+from .stroke_utils import (
+    apply_line_style_dash,
+    resolve_line_style,
+    resolve_object_color,
+    resolve_stroke_width,
+)
 from ..measurement_utils import (
     format_metric,
     format_pitch,
@@ -98,6 +104,14 @@ class CanvasDrawMixin:
         inch = inches % 12
         return f"{feet}'-{inch:.0f}\""
 
+    def get_2d_palette(self, *, printing: bool = False) -> CanvasPalette:
+        """Resolve the active 2D canvas palette for screen or print rendering."""
+        return resolve_canvas_palette(
+            getattr(self, "config", None),
+            printing=printing,
+            system_dark=bool(getattr(self, "_system_dark_mode", False)),
+        )
+
     def on_draw(
             self,
             widget: Gtk.Widget,
@@ -131,7 +145,8 @@ class CanvasDrawMixin:
         """
         # Clear background (device coordinates)
         cr.identity_matrix()
-        cr.set_source_rgb(1, 1, 1)
+        palette = self.get_2d_palette(printing=False)
+        cr.set_source_rgb(*palette.bg)
         cr.paint()
 
         # Save state and set up transformation for model coordinates.
@@ -455,10 +470,8 @@ class CanvasDrawMixin:
             self._draw_arc(cr, arc)
         
         # Draw finished polylines
+        palette = self.get_2d_palette(printing=printing)
         cr.save()
-        cr.set_line_width(
-            resolve_stroke_width(self, "drafting", pixels_per_inch, zoom_transform)
-        )
         for poly_list in self.polyline_sets:
             for pl in poly_list:
                 # Skip if polyline is on hidden layer
@@ -469,17 +482,22 @@ class CanvasDrawMixin:
                 if hasattr(self, 'get_object_opacity'):
                     opacity = self.get_object_opacity(pl)
 
-                # Use polyline color if available, default to black
-                color = getattr(pl, 'color', (0.0, 0.0, 0.0))
+                color = resolve_object_color(
+                    self, pl, getattr(pl, 'color', (0.0, 0.0, 0.0)), palette=palette
+                )
                 cr.set_source_rgba(color[0], color[1], color[2], opacity)
-
-                if pl.style == "dashed":
-                    cr.set_dash([4 / self.zoom, 4 / self.zoom])
-                else:
-                    cr.set_dash([])
+                cr.set_line_width(
+                    resolve_stroke_width(
+                        self, "drafting", pixels_per_inch, zoom_transform, obj=pl
+                    )
+                )
+                apply_line_style_dash(
+                    cr, resolve_line_style(self, pl, getattr(pl, 'style', 'solid')), self.zoom
+                )
                 cr.move_to(pl.start[0], pl.start[1])
                 cr.line_to(pl.end[0], pl.end[1])
                 cr.stroke()
+        cr.set_dash([])
         cr.restore()
 
         if printing:
@@ -1158,6 +1176,7 @@ class CanvasDrawMixin:
     def draw_grid(self, cr):
         if not self.config.SHOW_GRID:
             return
+        palette = self.get_2d_palette(printing=False)
         minor_spacing = 12   # inches (1 ft)
         major_spacing = 96   # inches (8 ft)
         grid_min = -1000
@@ -1165,7 +1184,7 @@ class CanvasDrawMixin:
 
         cr.set_line_width(
             1.0 / (self.zoom * getattr(self.config, "PIXELS_PER_INCH", 2.0)))
-        cr.set_source_rgb(0.9, 0.9, 0.9)
+        cr.set_source_rgba(*palette.grid_minor, palette.grid_alpha)
         x = math.floor(grid_min / minor_spacing) * minor_spacing
         while x <= grid_max:
             cr.move_to(x, grid_min)
@@ -1178,7 +1197,7 @@ class CanvasDrawMixin:
             y += minor_spacing
         cr.stroke()
 
-        cr.set_source_rgb(0.8, 0.8, 0.8)
+        cr.set_source_rgba(*palette.grid_major, palette.grid_alpha)
         cr.set_line_width(
             2.0 / (self.zoom * getattr(self.config, "PIXELS_PER_INCH", 2.0)))
         x = math.floor(grid_min / major_spacing) * major_spacing
@@ -1944,10 +1963,11 @@ class CanvasDrawMixin:
         cr.save()
         cr.identity_matrix()  # Work in device coordinates.
 
+        palette = self.get_2d_palette(printing=False)
         ruler_thickness = 20  # pixels
 
         # Draw ruler backgrounds.
-        cr.set_source_rgb(0.9, 0.9, 0.9)
+        cr.set_source_rgb(*palette.ruler_bg)
         cr.rectangle(0, 0, width, ruler_thickness)   # Top ruler.
         cr.rectangle(0, 0, ruler_thickness, height)   # Left ruler.
         cr.fill()
@@ -1956,7 +1976,7 @@ class CanvasDrawMixin:
         x_positions, y_positions = self.get_major_grid_positions(
             width, height, pixels_per_inch)
 
-        cr.set_source_rgb(0, 0, 0)
+        cr.set_source_rgb(*palette.ruler_fg)
         cr.set_line_width(1)
 
         # Draw ticks and labels on the top ruler using the same positions as
@@ -2042,8 +2062,10 @@ class CanvasDrawMixin:
                 attr_list.insert(attr)
             layout.set_attributes(attr_list)
 
-            # Use text color if available, otherwise default to black
-            color = getattr(text, 'color', (0.0, 0.0, 0.0))
+            palette = self.get_2d_palette(printing=bool(getattr(self, "_print_line_weights", None)))
+            color = resolve_object_color(
+                self, text, getattr(text, 'color', (0.0, 0.0, 0.0)), palette=palette
+            )
             # Apply layer opacity
             opacity = 1.0
             if hasattr(self, 'get_object_opacity'):
@@ -2173,7 +2195,10 @@ class CanvasDrawMixin:
         )
 
         # Set color
-        color = getattr(dimension, 'color', (0.0, 0.0, 0.0))
+        palette = self.get_2d_palette(printing=bool(getattr(self, "_print_line_weights", None)))
+        color = resolve_object_color(
+            self, dimension, getattr(dimension, 'color', (0.0, 0.0, 0.0)), palette=palette
+        )
         if is_preview:
             # Semi-transparent for preview
             cr.set_source_rgba(color[0], color[1], color[2], 0.5)
@@ -2188,19 +2213,18 @@ class CanvasDrawMixin:
                 cr.set_source_rgba(color[0], color[1], color[2], opacity)
 
         line_width = resolve_stroke_width(
-            self, "dimensions", 1.0, self.zoom * pixels_per_inch
+            self, "dimensions", 1.0, self.zoom * pixels_per_inch, obj=dimension
         )
         if is_selected:
             line_width *= 2.5  # Thicker line for selected dimensions
         cr.set_line_width(line_width)
 
         # Set line style
-        line_style = getattr(dimension, 'line_style', 'solid')
-        if line_style == 'dashed':
-            cr.set_dash([4.0 / (self.zoom * pixels_per_inch),
-                        4.0 / (self.zoom * pixels_per_inch)])
-        else:
-            cr.set_dash([])
+        apply_line_style_dash(
+            cr,
+            resolve_line_style(self, dimension, getattr(dimension, 'line_style', 'solid')),
+            self.zoom * pixels_per_inch,
+        )
 
         # Draw Dimension Line
         cr.move_to(dim_start[0], dim_start[1])
@@ -2447,7 +2471,10 @@ class CanvasDrawMixin:
                 for item in self.selected_items
             )
 
-        color = getattr(chain, 'color', (0.0, 0.0, 0.0))
+        palette = self.get_2d_palette(printing=bool(getattr(self, "_print_line_weights", None)))
+        color = resolve_object_color(
+            self, chain, getattr(chain, 'color', (0.0, 0.0, 0.0)), palette=palette
+        )
         cr.save()
 
         if is_preview:
@@ -2461,17 +2488,17 @@ class CanvasDrawMixin:
             cr.set_source_rgba(color[0], color[1], color[2], opacity)
 
         line_width = resolve_stroke_width(
-            self, "dimensions", 1.0, self.zoom * pixels_per_inch
+            self, "dimensions", 1.0, self.zoom * pixels_per_inch, obj=chain
         )
         if is_selected:
             line_width *= 2.0
         cr.set_line_width(line_width)
 
-        line_style = getattr(chain, 'line_style', 'solid')
-        if line_style == 'dashed':
-            cr.set_dash([4.0 / (self.zoom * pixels_per_inch), 4.0 / (self.zoom * pixels_per_inch)])
-        else:
-            cr.set_dash([])
+        apply_line_style_dash(
+            cr,
+            resolve_line_style(self, chain, getattr(chain, 'line_style', 'solid')),
+            self.zoom * pixels_per_inch,
+        )
 
         def dim_pt(t, off=offset):
             return (p0[0] + t * ux + off * px, p0[1] + t * uy + off * py)
@@ -2719,7 +2746,10 @@ class CanvasDrawMixin:
         text_size = getattr(callout, 'text_size', 12.0)
         box_border = getattr(callout, 'box_border', False)
         arrow_type = getattr(callout, 'arrow_type', 'arrow')
-        color = getattr(callout, 'color', (0.0, 0.0, 0.0))
+        palette = self.get_2d_palette(printing=bool(getattr(self, "_print_line_weights", None)))
+        color = resolve_object_color(
+            self, callout, getattr(callout, 'color', (0.0, 0.0, 0.0)), palette=palette
+        )
 
         is_selected = False
         if not is_preview:
@@ -2741,17 +2771,17 @@ class CanvasDrawMixin:
             cr.set_source_rgba(color[0], color[1], color[2], opacity)
 
         line_width = resolve_stroke_width(
-            self, "dimensions", 1.0, self.zoom * pixels_per_inch
+            self, "dimensions", 1.0, self.zoom * pixels_per_inch, obj=callout
         )
         if is_selected:
             line_width *= 2.0
         cr.set_line_width(line_width)
 
-        line_style = getattr(callout, 'line_style', 'solid')
-        if line_style == 'dashed':
-            cr.set_dash([4.0 / (self.zoom * pixels_per_inch), 4.0 / (self.zoom * pixels_per_inch)])
-        else:
-            cr.set_dash([])
+        apply_line_style_dash(
+            cr,
+            resolve_line_style(self, callout, getattr(callout, 'line_style', 'solid')),
+            self.zoom * pixels_per_inch,
+        )
 
         # Draw leader lines
         cr.move_to(tip[0], tip[1])
@@ -2880,15 +2910,18 @@ class CanvasDrawMixin:
             )
 
         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+        palette = self.get_2d_palette(printing=bool(getattr(self, "_print_line_weights", None)))
         line_width = resolve_stroke_width(
-            self, "drafting", 1.0, self.zoom * pixels_per_inch
+            self, "drafting", 1.0, self.zoom * pixels_per_inch, obj=circle
         )
         
         if is_selected:
             cr.set_source_rgb(1, 0, 0)
             line_width *= 2.0
         else:
-            color = getattr(circle, 'color', (0,0,0))
+            color = resolve_object_color(
+                self, circle, getattr(circle, 'color', (0, 0, 0)), palette=palette
+            )
             opacity = 1.0
             if hasattr(self, 'get_object_opacity'):
                 opacity = self.get_object_opacity(circle)
@@ -2896,11 +2929,11 @@ class CanvasDrawMixin:
         
         cr.set_line_width(line_width)
         
-        line_style = getattr(circle, 'line_style', 'solid')
-        if line_style == 'dashed':
-            cr.set_dash([4.0 / (self.zoom * pixels_per_inch), 4.0])
-        else:
-            cr.set_dash([])
+        apply_line_style_dash(
+            cr,
+            resolve_line_style(self, circle, getattr(circle, 'line_style', 'solid')),
+            self.zoom * pixels_per_inch,
+        )
             
         cr.arc(cx, cy, circle.radius, 0, 2 * math.pi)
         cr.stroke()
@@ -2942,15 +2975,18 @@ class CanvasDrawMixin:
             )
 
         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+        palette = self.get_2d_palette(printing=bool(getattr(self, "_print_line_weights", None)))
         line_width = resolve_stroke_width(
-            self, "drafting", 1.0, self.zoom * pixels_per_inch
+            self, "drafting", 1.0, self.zoom * pixels_per_inch, obj=arc
         )
         
         if is_selected:
             cr.set_source_rgb(1, 0, 0)
             line_width *= 2.0
         else:
-            color = getattr(arc, 'color', (0,0,0))
+            color = resolve_object_color(
+                self, arc, getattr(arc, 'color', (0, 0, 0)), palette=palette
+            )
             opacity = 1.0
             if hasattr(self, 'get_object_opacity'):
                 opacity = self.get_object_opacity(arc)
@@ -2958,11 +2994,11 @@ class CanvasDrawMixin:
         
         cr.set_line_width(line_width)
         
-        line_style = getattr(arc, 'line_style', 'solid')
-        if line_style == 'dashed':
-            cr.set_dash([4.0 / (self.zoom * pixels_per_inch), 4.0])
-        else:
-            cr.set_dash([])
+        apply_line_style_dash(
+            cr,
+            resolve_line_style(self, arc, getattr(arc, 'line_style', 'solid')),
+            self.zoom * pixels_per_inch,
+        )
             
         # Calculate angle difference to determine arc direction
         angle_diff = arc.end_angle - arc.start_angle

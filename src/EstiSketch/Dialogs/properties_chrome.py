@@ -20,6 +20,12 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
+from ..Canvas.stroke_utils import (  # noqa: E402
+    LINE_STYLES,
+    LINE_WEIGHTS,
+    normalize_line_style,
+    normalize_line_weight,
+)
 from ..components import ObjectGroup  # noqa: E402
 from ..plugins.api import ProjectOverviewCardSpec  # noqa: E402
 from ..ui.context_actions import ContextActionSpec, resolve_context_actions  # noqa: E402
@@ -185,6 +191,31 @@ class ObjectIdentityBar(Gtk.Box):
         self.notes_entry.add_controller(notes_focus)
         grid.attach(self.notes_entry, 1, 2, 1, 1)
 
+        line_lbl = Gtk.Label(label="Line:")
+        line_lbl.set_xalign(0.0)
+        line_lbl.add_css_class("dim-label")
+        grid.attach(line_lbl, 0, 3, 1, 1)
+
+        line_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.line_style_combo = Gtk.ComboBoxText()
+        self.line_style_combo.set_hexpand(True)
+        self.line_style_combo.set_tooltip_text("Per-object 2D line type (or inherit from layer)")
+        for sid, slabel in LINE_STYLES:
+            self.line_style_combo.append(sid, slabel)
+        self.line_style_combo.connect("changed", self._on_line_style_changed)
+        line_box.append(self.line_style_combo)
+
+        self.line_weight_combo = Gtk.ComboBoxText()
+        self.line_weight_combo.set_hexpand(True)
+        self.line_weight_combo.set_tooltip_text(
+            "Per-object on-screen 2D line weight (or inherit from layer)"
+        )
+        for wid, wlabel in LINE_WEIGHTS:
+            self.line_weight_combo.append(wid, wlabel)
+        self.line_weight_combo.connect("changed", self._on_line_weight_changed)
+        line_box.append(self.line_weight_combo)
+        grid.attach(line_box, 1, 3, 1, 1)
+
         self.set_visible(False)
 
     def set_targets(self, targets: Sequence[object]) -> None:
@@ -254,6 +285,38 @@ class ObjectIdentityBar(Gtk.Box):
             self.layer_combo.set_sensitive(
                 editable and bool(layer_targets) and bool(known_layer_ids)
             )
+
+            non_group_targets = [obj for obj in self._targets if not isinstance(obj, ObjectGroup)]
+            line_editable = editable and bool(non_group_targets)
+            styles = {
+                normalize_line_style(
+                    getattr(obj, "line_style", "") or getattr(obj, "style", "by_layer")
+                )
+                for obj in non_group_targets
+            }
+            weights = {
+                normalize_line_weight(getattr(obj, "line_weight", "by_layer"))
+                for obj in non_group_targets
+            }
+            self.line_style_combo.remove_all()
+            for sid, slabel in LINE_STYLES:
+                self.line_style_combo.append(sid, slabel)
+            if len(styles) == 1:
+                self.line_style_combo.set_active_id(next(iter(styles)))
+            elif len(styles) > 1:
+                self.line_style_combo.append(_MIXED_SENTINEL, "— Mixed —")
+                self.line_style_combo.set_active_id(_MIXED_SENTINEL)
+            self.line_style_combo.set_sensitive(line_editable)
+
+            self.line_weight_combo.remove_all()
+            for wid, wlabel in LINE_WEIGHTS:
+                self.line_weight_combo.append(wid, wlabel)
+            if len(weights) == 1:
+                self.line_weight_combo.set_active_id(next(iter(weights)))
+            elif len(weights) > 1:
+                self.line_weight_combo.append(_MIXED_SENTINEL, "— Mixed —")
+                self.line_weight_combo.set_active_id(_MIXED_SENTINEL)
+            self.line_weight_combo.set_sensitive(line_editable)
         finally:
             self._block_updates = False
 
@@ -313,6 +376,59 @@ class ObjectIdentityBar(Gtk.Box):
             self._on_mutated()
         return True
 
+    def _on_line_style_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self._targets:
+            return
+        raw_id = combo.get_active_id()
+        if not raw_id or raw_id == _MIXED_SENTINEL:
+            return
+        norm = normalize_line_style(raw_id)
+        unlocked = [
+            obj
+            for obj in self._targets
+            if not isinstance(obj, ObjectGroup) and not _is_target_locked(self._canvas, obj)
+        ]
+        if not unlocked:
+            return
+        for obj in unlocked:
+            setattr(obj, "line_style", norm)
+            if hasattr(obj, "style"):
+                setattr(obj, "style", norm)
+        if hasattr(self._canvas, "save_state"):
+            self._canvas.save_state()
+        if hasattr(self._canvas, "queue_draw"):
+            self._canvas.queue_draw()
+        if hasattr(self._canvas, "emit"):
+            self._canvas.emit("content-changed")
+        if self._on_mutated is not None:
+            self._on_mutated()
+
+    def _on_line_weight_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self._targets:
+            return
+        raw_id = combo.get_active_id()
+        if not raw_id or raw_id == _MIXED_SENTINEL:
+            return
+        norm = normalize_line_weight(raw_id)
+        unlocked = [
+            obj
+            for obj in self._targets
+            if not isinstance(obj, ObjectGroup) and not _is_target_locked(self._canvas, obj)
+        ]
+        if not unlocked:
+            return
+        for obj in unlocked:
+            setattr(obj, "line_weight", norm)
+        if hasattr(self._canvas, "save_state"):
+            self._canvas.save_state()
+        if hasattr(self._canvas, "queue_draw"):
+            self._canvas.queue_draw()
+        if hasattr(self._canvas, "emit"):
+            self._canvas.emit("content-changed")
+        if self._on_mutated is not None:
+            self._on_mutated()
+        return True
+
     def _on_layer_changed(self, combo: Gtk.ComboBoxText) -> None:
         if self._block_updates or not self._targets:
             return
@@ -353,6 +469,59 @@ class ObjectIdentityBar(Gtk.Box):
         if not moved_any:
             return
 
+        if hasattr(self._canvas, "save_state"):
+            self._canvas.save_state()
+        if hasattr(self._canvas, "queue_draw"):
+            self._canvas.queue_draw()
+        if hasattr(self._canvas, "emit"):
+            self._canvas.emit("content-changed")
+        if self._on_mutated is not None:
+            self._on_mutated()
+        return True
+
+    def _on_line_style_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self._targets:
+            return
+        raw_id = combo.get_active_id()
+        if not raw_id or raw_id == _MIXED_SENTINEL:
+            return
+        norm = normalize_line_style(raw_id)
+        unlocked = [
+            obj
+            for obj in self._targets
+            if not isinstance(obj, ObjectGroup) and not _is_target_locked(self._canvas, obj)
+        ]
+        if not unlocked:
+            return
+        for obj in unlocked:
+            setattr(obj, "line_style", norm)
+            if hasattr(obj, "style"):
+                setattr(obj, "style", norm)
+        if hasattr(self._canvas, "save_state"):
+            self._canvas.save_state()
+        if hasattr(self._canvas, "queue_draw"):
+            self._canvas.queue_draw()
+        if hasattr(self._canvas, "emit"):
+            self._canvas.emit("content-changed")
+        if self._on_mutated is not None:
+            self._on_mutated()
+
+    def _on_line_weight_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self._targets:
+            return
+        raw_id = combo.get_active_id()
+        if not raw_id or raw_id == _MIXED_SENTINEL:
+            return
+        norm = normalize_line_weight(raw_id)
+        unlocked = [
+            obj
+            for obj in self._targets
+            if not isinstance(obj, ObjectGroup) and not _is_target_locked(self._canvas, obj)
+        ]
+        if not unlocked:
+            return
+        for obj in unlocked:
+            setattr(obj, "line_weight", norm)
         if hasattr(self._canvas, "save_state"):
             self._canvas.save_state()
         if hasattr(self._canvas, "queue_draw"):
