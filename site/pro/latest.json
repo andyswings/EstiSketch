@@ -1,28 +1,22 @@
 {
-  "version": "1.2.1",
-  "name": "EstiSketch Pro 1.2.1",
-  "published_at": "2026-12-25",
+  "version": "1.2.2",
+  "name": "EstiSketch Pro 1.2.2",
+  "published_at": "2026-12-28",
   "prerelease": false,
-  "summary": "EstiSketch Pro 1.2.1 improves host version compatibility gating, adds friendly upgrade prompts on older EstiSketch releases, makes LightingPresetSpec imports lazy, and stabilizes public release mirror publishing.",
-  "highlights": [
-    "Stamps min_estisketch_version into addon_manifest.json and PluginMetadata for clean [Update Required] host gating",
-    "Shows a friendly Update EstiSketch dialog on legacy hosts instead of raw Python errors",
-    "Filters unsupported optional host spec fields for backwards compatibility across EstiSketch 1.2.x",
-    "Lazy LightingPresetSpec import unblocks Render Studio and Printing modules on older hosts",
-    "Fixes public releases repository initialization and release notes mirroring in CI"
-  ],
-  "download_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.2.1",
-  "release_notes_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.2.1",
+  "summary": "",
+  "highlights": [],
+  "download_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.2.2",
+  "release_notes_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.2.2",
   "purchase_url": "https://buy.polar.sh/polar_cl_vbEHaK0oLmD6wX477gnQyITgw0X777Sz1K1FB339FGu",
   "min_estisketch_version": "1.2.0",
   "downloads": {
     "universal": {
-      "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.2.1/estisketch-pro-1.2.1-addon.zip",
-      "sha256": "40d7829dfd736fc6355be795d2e61b6a09e13250f2b24c9db776c57cb7c55a07"
+      "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.2.2/estisketch-pro-1.2.2-addon.zip",
+      "sha256": "2dee58d30324eef1bfda08a286832827a701e9bc82e91b7efcdf715a86288bf8"
     },
     "macos": {
-      "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.2.1/estisketch-pro-1.2.1-macos-universal2.zip",
-      "sha256": "4561422efe5deb1985db402e495e5afd699c6f928399bd031f67c29d6b50349d"
+      "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.2.2/estisketch-pro-1.2.2-macos-universal2.zip",
+      "sha256": "fbdde2406f9c838391eb4a36135e726150a2b419ee5615161b844abbb6a1853c"
     }
   }
 }
