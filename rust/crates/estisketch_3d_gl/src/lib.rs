@@ -11,7 +11,7 @@ use std::num::NonZeroU32;
 
 use estisketch_3d_core::{
     is_part_visible, sun_direction_from_compass, sun_direction_from_time, BuiltSceneMesh,
-    LevelBounds, MaterialDef, MaterialStyle, PickFilter, SceneSummary, SunIR,
+    LevelBounds, MaterialDef, MaterialStyle, PickFilter, SceneSummary, SectionPlane, SunIR,
 };
 use glam::{Mat4, Vec3};
 use glow::HasContext;
@@ -672,6 +672,8 @@ pub struct GlRenderer {
     pub dollhouse_level_id: Option<String>,
     /// Automatically hide roofs & ceilings when viewing from above or slicing levels.
     pub auto_hide_roofs: bool,
+    /// Optional vertical or angled section cutting plane in Z-up world **meters**.
+    pub section_plane: Option<SectionPlane>,
     /// Latest world AABB minimum `[x, y, z]` in meters.
     pub bounds_min: [f32; 3],
     /// Latest world AABB maximum `[x, y, z]` in meters.
@@ -727,6 +729,7 @@ impl GlRenderer {
             sky_turbidity: 2.5,
             dollhouse_level_id: None,
             auto_hide_roofs: true,
+            section_plane: None,
             bounds_min: [-4.0, -4.0, 0.0],
             bounds_max: [4.0, 4.0, 3.5],
             levels: Vec::new(),
@@ -883,6 +886,19 @@ impl GlRenderer {
         self.camera.screen_ray(ndc_x, ndc_y, self.aspect_ratio())
     }
 
+    /// Project a world-space point `pos_m` (Z-up meters) into OpenGL NDC `[x, y, z]`.
+    ///
+    /// Returns `None` when the point lies behind the camera plane (`clip.w <= 1e-4`).
+    pub fn project_world_point(&self, pos_m: [f32; 3]) -> Option<[f32; 3]> {
+        let vp = self.camera.proj_matrix(self.aspect_ratio()) * self.camera.view_matrix();
+        let clip = vp * Vec3::from_array(pos_m).extend(1.0);
+        if !clip.w.is_finite() || clip.w <= 1e-4 {
+            return None;
+        }
+        let inv_w = 1.0 / clip.w;
+        Some([clip.x * inv_w, clip.y * inv_w, clip.z * inv_w])
+    }
+
     /// Apply a zero-rebuild GPU model matrix offset for smooth 60 FPS interactive drags.
     pub fn set_transform_preview(
         &mut self,
@@ -914,6 +930,7 @@ impl GlRenderer {
             hide_roofs,
             dollhouse_level_id: self.dollhouse_level_id.clone(),
             level_cutoff_z_m,
+            section_plane: self.section_plane,
         }
     }
 
@@ -1035,6 +1052,22 @@ impl GlRenderer {
             gl.clear(glow::DEPTH_BUFFER_BIT);
             gl.use_program(Some(gpu.shadow_prog));
             set_uniform_mat4(gl, gpu.shadow_prog, "u_light_vp", &light_vp);
+            let (sec_enabled, sec_plane) = match self.section_plane {
+                Some(p) if p.enabled => (1, [p.normal[0], p.normal[1], p.normal[2], p.offset_m]),
+                _ => (0, [1.0, 0.0, 0.0, 0.0]),
+            };
+            if let Some(loc) = gl.get_uniform_location(gpu.shadow_prog, "u_section_enabled") {
+                gl.uniform_1_i32(Some(&loc), sec_enabled);
+            }
+            if let Some(loc) = gl.get_uniform_location(gpu.shadow_prog, "u_section_plane") {
+                gl.uniform_4_f32(
+                    Some(&loc),
+                    sec_plane[0],
+                    sec_plane[1],
+                    sec_plane[2],
+                    sec_plane[3],
+                );
+            }
             for part in &gpu.parts {
                 let is_ghost_shadow_skip =
                     self.ghost_shell && (part.is_wall || part.is_roof_or_ceiling);
@@ -1149,6 +1182,18 @@ impl GlRenderer {
             }
             if let Some(loc) = gl.get_uniform_location(gpu.scene_prog, "u_render_style") {
                 gl.uniform_1_i32(Some(&loc), style_int);
+            }
+            if let Some(loc) = gl.get_uniform_location(gpu.scene_prog, "u_section_enabled") {
+                gl.uniform_1_i32(Some(&loc), sec_enabled);
+            }
+            if let Some(loc) = gl.get_uniform_location(gpu.scene_prog, "u_section_plane") {
+                gl.uniform_4_f32(
+                    Some(&loc),
+                    sec_plane[0],
+                    sec_plane[1],
+                    sec_plane[2],
+                    sec_plane[3],
+                );
             }
             upload_point_lights(
                 gl,

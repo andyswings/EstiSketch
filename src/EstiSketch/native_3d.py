@@ -270,6 +270,10 @@ class NativeSceneSessionProtocol(Protocol):
         """Export current compiled 3D scene to `.glb` and return bytes written."""
         ...
 
+    def export_obj(self, output_path: str) -> int:
+        """Export current compiled 3D scene to `.obj` + `.mtl` and return `.obj` bytes written."""
+        ...
+
     def init_gl(self) -> None:
         """Initialize OpenGL 3.3 Core resources inside active GL context."""
         ...
@@ -360,6 +364,32 @@ class NativeSceneSessionProtocol(Protocol):
 
     def set_auto_hide_roofs(self, enabled: bool) -> None:
         """Toggle hiding roofs and top ceilings when viewing from above."""
+        ...
+
+    def set_section_plane(
+        self,
+        enabled: bool,
+        normal: tuple[float, float, float],
+        offset_m: float,
+        show_plane: bool = True,
+    ) -> None:
+        """Enable/update or disable the vertical/angled 3D section cutting plane."""
+        ...
+
+    def clear_section_plane(self) -> None:
+        """Disable and clear the active 3D section cutting plane."""
+        ...
+
+    def project_world_point(
+        self, x_m: float, y_m: float, z_m: float
+    ) -> tuple[float, float, float] | None:
+        """Project a Z-up world point in meters to OpenGL NDC ``(x, y, z)``, or ``None``."""
+        ...
+
+    def scene_bounds(
+        self,
+    ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+        """Return ``(bounds_min, bounds_max)`` in Z-up world meters."""
         ...
 
     def set_ssao_enabled(self, enabled: bool) -> None:
@@ -492,6 +522,14 @@ class _NativeModuleProtocol(Protocol):
     def export_scene_glb(self, scene_json: str, output_path: str) -> int:
         ...
 
+    def export_scene_obj(
+        self,
+        scene_json: str,
+        output_path: str,
+        asset_root: str | None = None,
+    ) -> int:
+        ...
+
     def benchmark_scene_bvh(
         self,
         scene_json: str,
@@ -530,6 +568,11 @@ _REQUIRED_SESSION_METHODS: tuple[str, ...] = (
     "set_time_of_day",
     "set_dollhouse_level",
     "set_auto_hide_roofs",
+    "set_section_plane",
+    "clear_section_plane",
+    "project_world_point",
+    "scene_bounds",
+    "export_obj",
     "set_ssao_enabled",
     "ssao_enabled",
     "set_ground_plane_enabled",
@@ -865,6 +908,19 @@ def export_scene_glb(scene: SceneIR | str, output_path: str | Path) -> int:
     mod = _require_native()
     payload = scene if isinstance(scene, str) else scene.to_json()
     return mod.export_scene_glb(payload, str(output_path))
+
+
+def export_scene_obj(
+    scene: SceneIR | str,
+    output_path: str | Path,
+    *,
+    asset_root: str | Path | None = None,
+) -> int:
+    """Export ``scene`` directly to Wavefront ``.obj`` + companion ``.mtl`` via Rust."""
+    mod = _require_native()
+    payload = scene if isinstance(scene, str) else scene.to_json()
+    root_str = str(asset_root) if asset_root is not None else None
+    return mod.export_scene_obj(payload, str(output_path), asset_root=root_str)
 
 
 def benchmark_scene_bvh(

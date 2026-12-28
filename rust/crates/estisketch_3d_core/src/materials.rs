@@ -392,18 +392,143 @@ pub fn floor_material(pattern: &str, rotation_deg: f64, scale: f64) -> MaterialD
 
 /// Ceiling surface material (soft matte architectural white).
 pub fn ceiling_material() -> MaterialDef {
-    MaterialDef {
-        name: "Ceiling".to_string(),
-        base_color: [0.94, 0.93, 0.91, 1.0],
-        roughness: 0.90,
-        metallic: 0.0,
-        style: MaterialStyle::Solid,
-        pattern_scale: 1.0,
-        pattern_rotation_deg: 0.0,
+    ceiling_material_for_pattern("none", 0.0, 1.0, None)
+}
+
+/// Resolve a room ceiling material from `pattern`, `rotation_deg`, `scale`, and optional sRGB `color`.
+pub fn ceiling_material_for_pattern(
+    pattern: &str,
+    rotation_deg: f64,
+    scale: f64,
+    color: Option<[f64; 3]>,
+) -> MaterialDef {
+    let lower = pattern.trim().to_lowercase();
+    let base_scale = (scale as f32).clamp(0.25, 4.0);
+    struct CeilingSpec {
+        base: [f32; 4],
+        style: MaterialStyle,
+        rough: f32,
+        metallic: f32,
+        pat_scale: f32,
+        pbr_spec: Option<(&'static str, f32)>,
+    }
+    let spec = match lower.as_str() {
+        "" | "none" => CeilingSpec {
+            base: [0.94, 0.93, 0.91, 1.0],
+            style: MaterialStyle::Solid,
+            rough: 0.90,
+            metallic: 0.0,
+            pat_scale: base_scale,
+            pbr_spec: None,
+        },
+        "wood_plank" => CeilingSpec {
+            base: [0.68, 0.52, 0.36, 1.0],
+            style: MaterialStyle::Wood,
+            rough: 0.56,
+            metallic: 0.0,
+            pat_scale: base_scale,
+            pbr_spec: Some(("wood_plank", 1.5 * base_scale)),
+        },
+        "shiplap" => CeilingSpec {
+            base: [0.95, 0.94, 0.92, 1.0],
+            style: MaterialStyle::VinylPlank,
+            rough: 0.62,
+            metallic: 0.0,
+            pat_scale: base_scale * 0.95,
+            pbr_spec: None,
+        },
+        "beadboard" => CeilingSpec {
+            base: [0.95, 0.94, 0.91, 1.0],
+            style: MaterialStyle::Wood,
+            rough: 0.58,
+            metallic: 0.0,
+            pat_scale: base_scale * 0.45,
+            pbr_spec: None,
+        },
+        "coffered" => CeilingSpec {
+            base: [0.94, 0.93, 0.90, 1.0],
+            style: MaterialStyle::Tile,
+            rough: 0.78,
+            metallic: 0.0,
+            pat_scale: base_scale * (1.2192 / 0.35),
+            pbr_spec: None,
+        },
+        "acoustic_tile" => CeilingSpec {
+            base: [0.93, 0.93, 0.91, 1.0],
+            style: MaterialStyle::Tile,
+            rough: 0.92,
+            metallic: 0.0,
+            pat_scale: base_scale * (0.6096 / 0.35),
+            pbr_spec: None,
+        },
+        "popcorn" => CeilingSpec {
+            base: [0.95, 0.94, 0.92, 1.0],
+            style: MaterialStyle::Concrete,
+            rough: 0.95,
+            metallic: 0.0,
+            pat_scale: base_scale * 0.35,
+            pbr_spec: None,
+        },
+        "tin_tile" => CeilingSpec {
+            base: [0.84, 0.82, 0.78, 1.0],
+            style: MaterialStyle::TileBasketweave,
+            rough: 0.34,
+            metallic: 0.55,
+            pat_scale: base_scale * 0.85,
+            pbr_spec: None,
+        },
+        "concrete_stipple" => CeilingSpec {
+            base: [0.74, 0.74, 0.72, 1.0],
+            style: MaterialStyle::Concrete,
+            rough: 0.86,
+            metallic: 0.0,
+            pat_scale: base_scale,
+            pbr_spec: Some(("concrete", 2.0 * base_scale)),
+        },
+        _ => CeilingSpec {
+            base: [0.94, 0.93, 0.91, 1.0],
+            style: MaterialStyle::Solid,
+            rough: 0.90,
+            metallic: 0.0,
+            pat_scale: base_scale,
+            pbr_spec: None,
+        },
+    };
+
+    let base_color = match color {
+        Some([r, g, b]) => [
+            r.clamp(0.0, 1.0) as f32,
+            g.clamp(0.0, 1.0) as f32,
+            b.clamp(0.0, 1.0) as f32,
+            1.0,
+        ],
+        None => spec.base,
+    };
+    let is_default_name = (lower.is_empty() || lower == "none") && color.is_none();
+    let name = if is_default_name {
+        "Ceiling".to_string()
+    } else if lower.is_empty() || lower == "none" {
+        "Ceiling:none".to_string()
+    } else {
+        format!("Ceiling:{lower}")
+    };
+
+    let mut mat = MaterialDef {
+        name,
+        base_color,
+        roughness: spec.rough,
+        metallic: spec.metallic,
+        style: spec.style,
+        pattern_scale: spec.pat_scale,
+        pattern_rotation_deg: rotation_deg as f32,
         transparent: false,
         albedo_texture: None,
         ..MaterialDef::default()
+    };
+    if let Some((id, pbr_scale)) = spec.pbr_spec {
+        mat = with_builtin_pbr(mat, id, pbr_scale, color.is_some());
     }
+    mat
 }
 
 /// Roof covering material from `RoofIR.material`.

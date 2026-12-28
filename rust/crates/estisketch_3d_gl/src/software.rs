@@ -259,59 +259,85 @@ pub fn render_software(
                 let cv1 = make_clip_vertex(vb, &mvp, &model_mat, has_model);
                 let cv2 = make_clip_vertex(vc, &mvp, &model_mat, has_model);
 
-                if trivially_rejected(cv0.clip, cv1.clip, cv2.clip) {
+                let mut sec_clipped = [cv0; 4];
+                let n_sec = if let Some(plane) = filter.section_plane.filter(|p| p.enabled) {
+                    clip_section_plane(
+                        &[cv0, cv1, cv2],
+                        plane.normal,
+                        plane.offset_m,
+                        &mut sec_clipped,
+                    )
+                } else {
+                    sec_clipped[0] = cv0;
+                    sec_clipped[1] = cv1;
+                    sec_clipped[2] = cv2;
+                    3
+                };
+                if n_sec < 3 {
                     continue;
                 }
-
-                let mut clipped = [cv0; 4];
-                let n_verts = clip_near_plane(cv0, cv1, cv2, &mut clipped);
-                if n_verts < 3 {
-                    continue;
-                }
-
-                let fan_tris: [(usize, usize, usize); 2] = [(0, 1, 2), (0, 2, 3)];
-                let fan_count = if n_verts == 4 { 2 } else { 1 };
-                for &(i0, i1, i2) in &fan_tris[..fan_count] {
-                    let Some(proj_tri) = project_triangle(
-                        clipped[i0],
-                        clipped[i1],
-                        clipped[i2],
-                        w_f,
-                        h_f,
-                        part_idx,
-                        alpha_ovr,
-                    ) else {
-                        continue;
-                    };
-
-                    let min_x = proj_tri.v0.sx.min(proj_tri.v1.sx).min(proj_tri.v2.sx);
-                    let max_x = proj_tri.v0.sx.max(proj_tri.v1.sx).max(proj_tri.v2.sx);
-                    let min_y = proj_tri.v0.sy.min(proj_tri.v1.sy).min(proj_tri.v2.sy);
-                    let max_y = proj_tri.v0.sy.max(proj_tri.v1.sy).max(proj_tri.v2.sy);
-                    if max_x < 0.0 || min_x >= w_f || max_y < 0.0 || min_y >= h_f {
+                let sec_fan: [(usize, usize, usize); 2] = [(0, 1, 2), (0, 2, 3)];
+                let sec_count = if n_sec == 4 { 2 } else { 1 };
+                for &(si0, si1, si2) in &sec_fan[..sec_count] {
+                    let sv0 = sec_clipped[si0];
+                    let sv1 = sec_clipped[si1];
+                    let sv2 = sec_clipped[si2];
+                    if trivially_rejected(sv0.clip, sv1.clip, sv2.clip) {
                         continue;
                     }
-                    let tx0 = ((min_x.max(0.0) as i32) / TILE_SIZE as i32).clamp(0, max_tx);
-                    let tx1 = ((max_x.min(w_f - 1.0) as i32) / TILE_SIZE as i32).clamp(0, max_tx);
-                    let ty0 = ((min_y.max(0.0) as i32) / TILE_SIZE as i32).clamp(0, max_ty);
-                    let ty1 = ((max_y.min(h_f - 1.0) as i32) / TILE_SIZE as i32).clamp(0, max_ty);
 
-                    if is_trans {
-                        let idx = trans_tris.len() as u32;
-                        trans_tris.push(proj_tri);
-                        for ty in ty0..=ty1 {
-                            let row_off = ty as usize * tiles_x;
-                            for tx in tx0..=tx1 {
-                                trans_bins[row_off + tx as usize].push(idx);
-                            }
+                    let mut clipped = [sv0; 4];
+                    let n_verts = clip_near_plane(sv0, sv1, sv2, &mut clipped);
+                    if n_verts < 3 {
+                        continue;
+                    }
+
+                    let fan_tris: [(usize, usize, usize); 2] = [(0, 1, 2), (0, 2, 3)];
+                    let fan_count = if n_verts == 4 { 2 } else { 1 };
+                    for &(i0, i1, i2) in &fan_tris[..fan_count] {
+                        let Some(proj_tri) = project_triangle(
+                            clipped[i0],
+                            clipped[i1],
+                            clipped[i2],
+                            w_f,
+                            h_f,
+                            part_idx,
+                            alpha_ovr,
+                        ) else {
+                            continue;
+                        };
+
+                        let min_x = proj_tri.v0.sx.min(proj_tri.v1.sx).min(proj_tri.v2.sx);
+                        let max_x = proj_tri.v0.sx.max(proj_tri.v1.sx).max(proj_tri.v2.sx);
+                        let min_y = proj_tri.v0.sy.min(proj_tri.v1.sy).min(proj_tri.v2.sy);
+                        let max_y = proj_tri.v0.sy.max(proj_tri.v1.sy).max(proj_tri.v2.sy);
+                        if max_x < 0.0 || min_x >= w_f || max_y < 0.0 || min_y >= h_f {
+                            continue;
                         }
-                    } else {
-                        let idx = opaque_tris.len() as u32;
-                        opaque_tris.push(proj_tri);
-                        for ty in ty0..=ty1 {
-                            let row_off = ty as usize * tiles_x;
-                            for tx in tx0..=tx1 {
-                                opaque_bins[row_off + tx as usize].push(idx);
+                        let tx0 = ((min_x.max(0.0) as i32) / TILE_SIZE as i32).clamp(0, max_tx);
+                        let tx1 =
+                            ((max_x.min(w_f - 1.0) as i32) / TILE_SIZE as i32).clamp(0, max_tx);
+                        let ty0 = ((min_y.max(0.0) as i32) / TILE_SIZE as i32).clamp(0, max_ty);
+                        let ty1 =
+                            ((max_y.min(h_f - 1.0) as i32) / TILE_SIZE as i32).clamp(0, max_ty);
+
+                        if is_trans {
+                            let idx = trans_tris.len() as u32;
+                            trans_tris.push(proj_tri);
+                            for ty in ty0..=ty1 {
+                                let row_off = ty as usize * tiles_x;
+                                for tx in tx0..=tx1 {
+                                    trans_bins[row_off + tx as usize].push(idx);
+                                }
+                            }
+                        } else {
+                            let idx = opaque_tris.len() as u32;
+                            opaque_tris.push(proj_tri);
+                            for ty in ty0..=ty1 {
+                                let row_off = ty as usize * tiles_x;
+                                for tx in tx0..=tx1 {
+                                    opaque_bins[row_off + tx as usize].push(idx);
+                                }
                             }
                         }
                     }
@@ -493,6 +519,58 @@ fn trivially_rejected(a: Vec4, b: Vec4, c: Vec4) -> bool {
         || (a.z > a.w && b.z > b.w && c.z > c.w)
 }
 
+/// Clip a triangle against the section half-space `dot(normal, world_pos) - offset_m <= 0`.
+fn clip_section_plane(
+    input: &[ClipVertex; 3],
+    normal: [f32; 3],
+    offset_m: f32,
+    out: &mut [ClipVertex; 4],
+) -> usize {
+    let n = Vec3::from_array(normal);
+    let dists = [
+        n.dot(input[0].world_pos) - offset_m,
+        n.dot(input[1].world_pos) - offset_m,
+        n.dot(input[2].world_pos) - offset_m,
+    ];
+    if dists[0] <= 0.0 && dists[1] <= 0.0 && dists[2] <= 0.0 {
+        out[0] = input[0];
+        out[1] = input[1];
+        out[2] = input[2];
+        return 3;
+    }
+    if dists[0] > 0.0 && dists[1] > 0.0 && dists[2] > 0.0 {
+        return 0;
+    }
+    let mut count = 0usize;
+    let mut prev = input[2];
+    let mut prev_d = dists[2];
+    for i in 0..3 {
+        let curr = input[i];
+        let curr_d = dists[i];
+        let prev_in = prev_d <= 0.0;
+        let curr_in = curr_d <= 0.0;
+        if curr_in != prev_in {
+            let denom = prev_d - curr_d;
+            let t = if denom.abs() > 1e-6 {
+                (prev_d / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if count < 4 {
+                out[count] = prev.lerp(curr, t);
+                count += 1;
+            }
+        }
+        if curr_in && count < 4 {
+            out[count] = curr;
+            count += 1;
+        }
+        prev = curr;
+        prev_d = curr_d;
+    }
+    count
+}
+
 /// Clip a triangle against the OpenGL near plane `z + w >= 0`.
 fn clip_near_plane(
     v0: ClipVertex,
@@ -623,11 +701,13 @@ fn build_shadow_map(
             continue;
         }
         let model_mat = renderer.part_model_matrix(&part.entity_id);
-        let lmvp = if model_mat != Mat4::IDENTITY {
+        let has_model = model_mat != Mat4::IDENTITY;
+        let lmvp = if has_model {
             light_vp * model_mat
         } else {
             light_vp
         };
+        let active_sec = filter.section_plane.filter(|p| p.enabled);
         for tri in part.indices.as_chunks::<3>().0 {
             let (Some(va), Some(vb), Some(vc)) = (
                 part.vertices.get(tri[0] as usize),
@@ -636,53 +716,77 @@ fn build_shadow_map(
             ) else {
                 continue;
             };
-            let p0 = lmvp * Vec3::from_array(va.pos).extend(1.0);
-            let p1 = lmvp * Vec3::from_array(vb.pos).extend(1.0);
-            let p2 = lmvp * Vec3::from_array(vc.pos).extend(1.0);
-            if p0.w <= 1e-5 || p1.w <= 1e-5 || p2.w <= 1e-5 {
+            let cv0 = make_clip_vertex(va, &lmvp, &model_mat, has_model);
+            let cv1 = make_clip_vertex(vb, &lmvp, &model_mat, has_model);
+            let cv2 = make_clip_vertex(vc, &lmvp, &model_mat, has_model);
+            let mut sec_clipped = [cv0; 4];
+            let n_sec = if let Some(plane) = active_sec {
+                clip_section_plane(
+                    &[cv0, cv1, cv2],
+                    plane.normal,
+                    plane.offset_m,
+                    &mut sec_clipped,
+                )
+            } else {
+                sec_clipped[0] = cv0;
+                sec_clipped[1] = cv1;
+                sec_clipped[2] = cv2;
+                3
+            };
+            if n_sec < 3 {
                 continue;
             }
-            let s0 = p0.truncate() / p0.w;
-            let s1 = p1.truncate() / p1.w;
-            let s2 = p2.truncate() / p2.w;
-            let x0 = (s0.x * 0.5 + 0.5) * size_f;
-            let y0 = (s0.y * 0.5 + 0.5) * size_f;
-            let z0 = s0.z * 0.5 + 0.5;
-            let mut x1 = (s1.x * 0.5 + 0.5) * size_f;
-            let mut y1 = (s1.y * 0.5 + 0.5) * size_f;
-            let mut z1 = s1.z * 0.5 + 0.5;
-            let mut x2 = (s2.x * 0.5 + 0.5) * size_f;
-            let mut y2 = (s2.y * 0.5 + 0.5) * size_f;
-            let mut z2 = s2.z * 0.5 + 0.5;
+            let sec_fan: [(usize, usize, usize); 2] = [(0, 1, 2), (0, 2, 3)];
+            let sec_count = if n_sec == 4 { 2 } else { 1 };
+            for &(si0, si1, si2) in &sec_fan[..sec_count] {
+                let p0 = sec_clipped[si0].clip;
+                let p1 = sec_clipped[si1].clip;
+                let p2 = sec_clipped[si2].clip;
+                if p0.w <= 1e-5 || p1.w <= 1e-5 || p2.w <= 1e-5 {
+                    continue;
+                }
+                let s0 = p0.truncate() / p0.w;
+                let s1 = p1.truncate() / p1.w;
+                let s2 = p2.truncate() / p2.w;
+                let x0 = (s0.x * 0.5 + 0.5) * size_f;
+                let y0 = (s0.y * 0.5 + 0.5) * size_f;
+                let z0 = s0.z * 0.5 + 0.5;
+                let mut x1 = (s1.x * 0.5 + 0.5) * size_f;
+                let mut y1 = (s1.y * 0.5 + 0.5) * size_f;
+                let mut z1 = s1.z * 0.5 + 0.5;
+                let mut x2 = (s2.x * 0.5 + 0.5) * size_f;
+                let mut y2 = (s2.y * 0.5 + 0.5) * size_f;
+                let mut z2 = s2.z * 0.5 + 0.5;
 
-            let mut area = edge_fn(x0, y0, x1, y1, x2, y2);
-            if area.abs() < 1e-4 {
-                continue;
-            }
-            if area < 0.0 {
-                std::mem::swap(&mut x1, &mut x2);
-                std::mem::swap(&mut y1, &mut y2);
-                std::mem::swap(&mut z1, &mut z2);
-                area = -area;
-            }
-            let inv_area = 1.0 / area;
-            let bx0 = (x0.min(x1).min(x2).floor() as i32).clamp(0, max_idx);
-            let bx1 = (x0.max(x1).max(x2).ceil() as i32).clamp(0, max_idx);
-            let by0 = (y0.min(y1).min(y2).floor() as i32).clamp(0, max_idx);
-            let by1 = (y0.max(y1).max(y2).ceil() as i32).clamp(0, max_idx);
+                let mut area = edge_fn(x0, y0, x1, y1, x2, y2);
+                if area.abs() < 1e-4 {
+                    continue;
+                }
+                if area < 0.0 {
+                    std::mem::swap(&mut x1, &mut x2);
+                    std::mem::swap(&mut y1, &mut y2);
+                    std::mem::swap(&mut z1, &mut z2);
+                    area = -area;
+                }
+                let inv_area = 1.0 / area;
+                let bx0 = (x0.min(x1).min(x2).floor() as i32).clamp(0, max_idx);
+                let bx1 = (x0.max(x1).max(x2).ceil() as i32).clamp(0, max_idx);
+                let by0 = (y0.min(y1).min(y2).floor() as i32).clamp(0, max_idx);
+                let by1 = (y0.max(y1).max(y2).ceil() as i32).clamp(0, max_idx);
 
-            for py in by0..=by1 {
-                let pfy = py as f32 + 0.5;
-                let row = py as usize * SHADOW_SIZE;
-                for px in bx0..=bx1 {
-                    let pfx = px as f32 + 0.5;
-                    let w0 = edge_fn(x1, y1, x2, y2, pfx, pfy);
-                    let w1 = edge_fn(x2, y2, x0, y0, pfx, pfy);
-                    let w2 = edge_fn(x0, y0, x1, y1, pfx, pfy);
-                    if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
-                        let d = (w0 * z0 + w1 * z1 + w2 * z2) * inv_area;
-                        if (0.0..=1.0).contains(&d) && d < depths[row + px as usize] {
-                            depths[row + px as usize] = d;
+                for py in by0..=by1 {
+                    let pfy = py as f32 + 0.5;
+                    let row = py as usize * SHADOW_SIZE;
+                    for px in bx0..=bx1 {
+                        let pfx = px as f32 + 0.5;
+                        let w0 = edge_fn(x1, y1, x2, y2, pfx, pfy);
+                        let w1 = edge_fn(x2, y2, x0, y0, pfx, pfy);
+                        let w2 = edge_fn(x0, y0, x1, y1, pfx, pfy);
+                        if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
+                            let d = (w0 * z0 + w1 * z1 + w2 * z2) * inv_area;
+                            if (0.0..=1.0).contains(&d) && d < depths[row + px as usize] {
+                                depths[row + px as usize] = d;
+                            }
                         }
                     }
                 }
@@ -1521,5 +1625,42 @@ mod tests {
         assert_eq!(clip_near_plane(back, back, back, &mut out), 0);
         assert_eq!(clip_near_plane(front, front, back, &mut out), 4);
         assert_eq!(clip_near_plane(front, back, back, &mut out), 3);
+    }
+
+    #[test]
+    fn software_render_clips_geometry_with_section_plane() {
+        let mut r = make_test_renderer();
+        let full = r.render_software_rgba(160, 120, false).unwrap();
+
+        let plane = estisketch_3d_core::SectionPlane::new([1.0, 0.0, 0.0], 0.0, true).unwrap();
+        r.section_plane = Some(plane);
+        let cut = r.render_software_rgba(160, 120, false).unwrap();
+        assert!(pixel_diff(&full.rgba, &cut.rgba) > 100);
+
+        let inside = ClipVertex {
+            clip: Vec4::ZERO,
+            world_pos: Vec3::new(-1.0, 0.0, 0.0),
+            normal: Vec3::Z,
+            uv: Vec2::ZERO,
+        };
+        let outside = ClipVertex {
+            clip: Vec4::ZERO,
+            world_pos: Vec3::new(1.0, 0.0, 0.0),
+            normal: Vec3::Z,
+            uv: Vec2::X,
+        };
+        let mut out = [inside; 4];
+        assert_eq!(
+            clip_section_plane(&[outside, outside, outside], [1.0, 0.0, 0.0], 0.0, &mut out),
+            0
+        );
+        assert_eq!(
+            clip_section_plane(&[inside, inside, outside], [1.0, 0.0, 0.0], 0.0, &mut out),
+            4
+        );
+        assert_eq!(
+            clip_section_plane(&[inside, outside, outside], [1.0, 0.0, 0.0], 0.0, &mut out),
+            3
+        );
     }
 }

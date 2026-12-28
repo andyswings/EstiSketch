@@ -69,6 +69,8 @@ class _RoomLike(Protocol):
     locked: bool
     points: list[Point2D]
     floor_pattern: str
+    ceiling_pattern: str
+    ceiling_color: tuple[float, float, float] | None
     name: str
 
 
@@ -149,6 +151,8 @@ class PaintBrushState:
     wall_finish: str = "Painted Drywall"
     wall_color: str = "#EAE6DF"
     floor_pattern: str = "wood_plank"
+    ceiling_pattern: str = "none"
+    ceiling_color: str = ""
     roof_material: str = "asphalt_shingle"
     fixture_color: str = "#E8E2D6"
     countertop_color: str = "#D4CFC7"
@@ -1090,6 +1094,17 @@ class Editor3DController:
             )
         if sel_type == "room":
             room = cast(_RoomLike, primary)
+            if hit.sub_part == "Ceiling":
+                self.brush.ceiling_pattern = getattr(room, "ceiling_pattern", "none") or "none"
+                raw_col = getattr(room, "ceiling_color", None)
+                self.brush.ceiling_color = (
+                    _rgb_to_hex(raw_col, "") if raw_col is not None else ""
+                )
+                return EditActionResult(
+                    handled=True,
+                    brush_sampled=True,
+                    hud_message=f"Sampled ceiling: {self.brush.ceiling_pattern}",
+                )
             self.brush.floor_pattern = room.floor_pattern or "none"
             return EditActionResult(
                 handled=True,
@@ -1222,6 +1237,20 @@ class Editor3DController:
 
         if sel_type == "room":
             room = cast(_RoomLike, primary)
+            if hit.sub_part == "Ceiling":
+                room.ceiling_pattern = self.brush.ceiling_pattern or "none"
+                raw_hex = str(self.brush.ceiling_color or "").strip()
+                if raw_hex:
+                    room.ceiling_color = _hex_to_rgb(raw_hex)
+                commit_canvas_mutation(canvas)
+                return EditActionResult(
+                    handled=True,
+                    mutated=True,
+                    commit_undo=True,
+                    needs_mesh_sync=True,
+                    needs_render=True,
+                    hud_message=f"Painted ceiling: {room.ceiling_pattern}",
+                )
             room.floor_pattern = self.brush.floor_pattern
             commit_canvas_mutation(canvas)
             return EditActionResult(

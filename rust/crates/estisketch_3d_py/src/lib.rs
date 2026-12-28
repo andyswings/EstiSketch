@@ -4,9 +4,9 @@ use std::path::Path;
 use estisketch_3d_core::{
     build_scene_mesh_with_assets, convert_3d_asset_to_glb, convert_3d_asset_to_glb_with_options,
     inspect_3d_asset_file, inspect_3d_asset_with_options as inspect_3d_asset_with_options_core,
-    write_glb_file, write_glb_file_with_textures, AssetImportOptions, AssetLibrary, BuiltSceneMesh,
-    Camera3D, CameraState, EncodedImage, PickFilter, SceneDeltaIR, SceneIR, ScenePicker,
-    SceneState, SCENE_IR_SCHEMA_VERSION,
+    write_glb_file, write_glb_file_with_textures, write_obj_file, AssetImportOptions, AssetLibrary,
+    BuiltSceneMesh, Camera3D, CameraState, EncodedImage, PickFilter, SceneDeltaIR, SceneIR,
+    ScenePicker, SceneState, SectionPlane, SCENE_IR_SCHEMA_VERSION,
 };
 use estisketch_3d_gl::{CameraMode, CameraPreset, GlRenderer, RenderStyle};
 use estisketch_3d_rt::{
@@ -67,6 +67,26 @@ fn export_scene_glb(scene_json: &str, output_path: &str) -> PyResult<usize> {
     state.load_scene(scene).map_err(to_py_value_error)?;
     let built = build_scene_mesh_with_assets(&state, None);
     write_glb_file(Path::new(output_path), &built, &state.sun).map_err(to_py_runtime_error)
+}
+
+#[pyfunction]
+#[pyo3(signature = (scene_json, output_path, asset_root = None))]
+fn export_scene_obj(
+    scene_json: &str,
+    output_path: &str,
+    asset_root: Option<&str>,
+) -> PyResult<usize> {
+    let scene: SceneIR = serde_json::from_str(scene_json).map_err(to_py_value_error)?;
+    let mut state = SceneState::new();
+    state.load_scene(scene).map_err(to_py_value_error)?;
+    let mut assets = match asset_root {
+        Some(root) if !root.trim().is_empty() => {
+            Some(AssetLibrary::load_from_dir(Path::new(root)).map_err(to_py_runtime_error)?)
+        }
+        _ => None,
+    };
+    let built = build_scene_mesh_with_assets(&state, assets.as_mut());
+    write_obj_file(Path::new(output_path), &built).map_err(to_py_runtime_error)
 }
 
 #[pyfunction]
@@ -504,6 +524,11 @@ impl NativeSceneSession {
             .map_err(to_py_runtime_error)
     }
 
+    fn export_obj(&mut self, output_path: &str) -> PyResult<usize> {
+        let built = self.ensure_mesh(false).clone();
+        write_obj_file(Path::new(output_path), &built).map_err(to_py_runtime_error)
+    }
+
     fn init_gl(&mut self) -> PyResult<()> {
         self.ensure_mesh(!self.has_loaded_once);
         self.renderer.init_gl().map_err(to_py_runtime_error)
@@ -635,6 +660,37 @@ impl NativeSceneSession {
 
     fn set_auto_hide_roofs(&mut self, enabled: bool) {
         self.renderer.auto_hide_roofs = enabled;
+    }
+
+    fn set_section_plane(
+        &mut self,
+        enabled: bool,
+        normal: [f32; 3],
+        offset_m: f32,
+        show_plane: bool,
+    ) -> PyResult<()> {
+        if !enabled {
+            self.renderer.section_plane = None;
+            return Ok(());
+        }
+        let plane = SectionPlane::new(normal, offset_m, show_plane).map_err(to_py_value_error)?;
+        self.renderer.section_plane = Some(plane);
+        Ok(())
+    }
+
+    fn clear_section_plane(&mut self) {
+        self.renderer.section_plane = None;
+    }
+
+    fn project_world_point(&self, x_m: f32, y_m: f32, z_m: f32) -> Option<(f32, f32, f32)> {
+        let p = self.renderer.project_world_point([x_m, y_m, z_m])?;
+        Some((p[0], p[1], p[2]))
+    }
+
+    fn scene_bounds(&self) -> ((f32, f32, f32), (f32, f32, f32)) {
+        let bmin = self.renderer.bounds_min;
+        let bmax = self.renderer.bounds_max;
+        ((bmin[0], bmin[1], bmin[2]), (bmax[0], bmax[1], bmax[2]))
     }
 
     fn set_ssao_enabled(&mut self, enabled: bool) {
@@ -828,6 +884,7 @@ fn _native_3d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(summarize_scene_ir, m)?)?;
     m.add_function(wrap_pyfunction!(scene_mesh_stats, m)?)?;
     m.add_function(wrap_pyfunction!(export_scene_glb, m)?)?;
+    m.add_function(wrap_pyfunction!(export_scene_obj, m)?)?;
     m.add_function(wrap_pyfunction!(benchmark_scene_bvh, m)?)?;
     m.add_function(wrap_pyfunction!(inspect_3d_asset, m)?)?;
     m.add_function(wrap_pyfunction!(import_3d_asset_to_glb, m)?)?;

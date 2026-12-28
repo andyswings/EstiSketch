@@ -136,6 +136,10 @@ class RoomIR:
     floor_pattern: str = "none"
     pattern_rotation_deg: float = 0.0
     pattern_scale: float = 1.0
+    ceiling_pattern: str = "none"
+    ceiling_pattern_rotation_deg: float = 0.0
+    ceiling_pattern_scale: float = 1.0
+    ceiling_color: RgbColor | None = None
     guardrail_paths_m: list[list[Point3D]] = field(default_factory=list)
     guardrail_height_m: float = 0.9144
     ceiling_slab_top_m: float = 0.0

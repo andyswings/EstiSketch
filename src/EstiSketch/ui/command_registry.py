@@ -577,6 +577,92 @@ def _append_view_and_3d_commands(app: object, commands: list[CommandSpec]) -> No
         )
     )
 
+    commands.append(
+        CommandSpec(
+            command_id="view3d.camera.save_view",
+            label="3D Camera: Save Current View...",
+            category="3D & View",
+            description="Save the active 3D camera pose and view settings as a named bookmark",
+            keywords=("camera", "bookmark", "save", "perspective", "view", "3d"),
+            order=29,
+            context="3D",
+            callback=lambda: _run_3d("open_save_camera_view_prompt"),
+        )
+    )
+
+    list_views_fn = getattr(viewport, "list_saved_camera_views", None)
+    if callable(list_views_fn):
+        for offset, bm in enumerate(list_views_fn() or (), start=50):
+            if not isinstance(bm, dict):
+                continue
+            vid = str(bm.get("view_id") or "").strip()
+            vname = str(bm.get("name") or "Saved View").strip() or "Saved View"
+            if not vid:
+                continue
+            commands.append(
+                CommandSpec(
+                    command_id=f"view3d.saved_view.{vid}",
+                    label=f"3D View: {vname}",
+                    category="3D & View",
+                    description="Jump to saved 3D camera bookmark",
+                    keywords=("camera", "bookmark", "saved", "perspective", vname, "3d"),
+                    order=offset,
+                    context="3D",
+                    callback=lambda view_id=vid: _run_3d("jump_to_camera_bookmark", view_id),
+                )
+            )
+
+    section_defs: tuple[tuple[str, str, str, tuple[str, ...], Callable[[], None]], ...] = (
+        (
+            "view3d.section.toggle",
+            "3D Toggle Section Cut",
+            "Toggle vertical or angled 3D building section cut plane",
+            ("section", "cut", "slice", "clip", "3d"),
+            lambda: _run_3d("toggle_section_cut"),
+        ),
+        (
+            "view3d.section.axis_x",
+            "3D Section Cut: North–South (X)",
+            "Orient the 3D section plane perpendicular to the X axis",
+            ("section", "cut", "vertical", "axis", "x", "3d"),
+            lambda: _run_3d("set_section_cut_preset", "x"),
+        ),
+        (
+            "view3d.section.axis_y",
+            "3D Section Cut: East–West (Y)",
+            "Orient the 3D section plane perpendicular to the Y axis",
+            ("section", "cut", "vertical", "axis", "y", "3d"),
+            lambda: _run_3d("set_section_cut_preset", "y"),
+        ),
+        (
+            "view3d.section.flip",
+            "3D Section Cut: Flip Side",
+            "Flip which half of the building is hidden by the section cut",
+            ("section", "cut", "flip", "reverse", "3d"),
+            lambda: _run_3d("flip_section_cut"),
+        ),
+        (
+            "view3d.section.reset",
+            "3D Section Cut: Reset",
+            "Disable and center the 3D section cutting plane",
+            ("section", "cut", "reset", "clear", "3d"),
+            lambda: _run_3d("reset_section_cut"),
+        ),
+    )
+    for offset, (cid, label, desc, kws, cb) in enumerate(section_defs, start=46):
+        commands.append(
+            CommandSpec(
+                command_id=cid,
+                label=label,
+                category="3D & View",
+                description=desc,
+                keywords=kws,
+                order=offset,
+                context="3D",
+                callback=cb,
+            )
+        )
+
     style_defs: tuple[tuple[str, str], ...] = (
         ("textured", "Textured (PBR)"),
         ("clay", "Clay Model"),
@@ -907,6 +993,15 @@ def _append_file_io_and_dialog_commands(app: object, commands: list[CommandSpec]
             "Export the 3D scene as a binary glTF (.glb) model",
             ("gltf", "glb", "3d"),
             lambda: _call_if_present(app, "show_export_glb_dialog"),
+        ),
+        (
+            "export.obj",
+            "Export 3D Model (.obj)...",
+            "Export",
+            "",
+            "Export the 3D scene as Wavefront OBJ (.obj + .mtl)",
+            ("wavefront", "obj", "mtl", "3d"),
+            lambda: _call_if_present(app, "show_export_obj_dialog"),
         ),
         (
             "export.blender",

@@ -310,6 +310,10 @@ class EstimatorApp(Gtk.Application):
         self._connect_app_action(export_glb_action, self.on_export_glb)
         self.add_action(export_glb_action)
 
+        export_obj_action = Gio.SimpleAction.new("export_obj", None)
+        self._connect_app_action(export_obj_action, self.on_export_obj)
+        self.add_action(export_obj_action)
+
         # Import 3D fixture / model (.obj / .glb / .gltf)
         import_asset_action = Gio.SimpleAction.new("import_3d_asset", None)
         self._connect_app_action(import_asset_action, self.on_import_3d_asset)
@@ -826,6 +830,7 @@ class EstimatorApp(Gtk.Application):
         self.viewport_3d = Viewport3DWidget(
             self.canvas,
             on_export_glb=self.show_export_glb_dialog,
+            on_export_obj=self.show_export_obj_dialog,
             on_export_image=lambda: self.show_image_export_dialog(initial_source="3d"),
             on_render_image=self.show_photo_render_dialog,
             framing_provider=(
@@ -2106,6 +2111,70 @@ class EstimatorApp(Gtk.Application):
     def on_export_glb(self, action: Gio.SimpleAction, parameter: object) -> None:
         """Handle File -> Export 3D Model (.glb) action."""
         self.show_export_glb_dialog()
+
+    def on_export_obj(self, action: Gio.SimpleAction, parameter: object) -> None:
+        """Handle File -> Export 3D Model (.obj) action."""
+        self.show_export_obj_dialog()
+
+    def show_export_obj_dialog(
+        self,
+        *,
+        cancellable: Gio.Cancellable | None = None,
+        initial_name: str | None = None,
+    ) -> Gtk.FileDialog:
+        """Prompt user for a destination path and export the 3D scene as `.obj` + `.mtl`."""
+        dlg = Gtk.FileDialog.new()
+        dlg.set_title("Export 3D Model (.obj)")
+        dlg.set_modal(True)
+        if initial_name:
+            dlg.set_initial_name(initial_name)
+        elif self.current_filepath:
+            stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
+            dlg.set_initial_name(f"{stem}.obj")
+        elif self._project_display_name:
+            dlg.set_initial_name(f"{self._project_display_name}.obj")
+        else:
+            dlg.set_initial_name("house.obj")
+
+        obj_filter = Gtk.FileFilter()
+        obj_filter.set_name("Wavefront OBJ (*.obj)")
+        obj_filter.add_pattern("*.obj")
+        filter_store = Gio.ListStore.new(Gtk.FileFilter)
+        filter_store.append(obj_filter)
+        dlg.set_filters(filter_store)
+        dlg.set_default_filter(obj_filter)
+
+        retain_file_dialog(dlg)
+        dlg.save(self.window, cancellable, self._on_export_obj_done, None)
+        return dlg
+
+    def _on_export_obj_done(
+        self, obj: Gtk.FileDialog, result: Gio.AsyncResult, _user_data: object
+    ) -> None:
+        try:
+            file = obj.save_finish(result)
+        except Exception:
+            return
+        finally:
+            release_file_dialog(obj)
+        if not file:
+            return
+        path = file.get_path()
+        if not path:
+            return
+        if not path.lower().endswith(".obj"):
+            path += ".obj"
+        try:
+            nbytes = self.viewport_3d.export_obj_to_path(path)
+            mtl_path = os.path.splitext(path)[0] + ".mtl"
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(
+                    f"Exported 3D model ({nbytes} bytes): {path} (+ {os.path.basename(mtl_path)})"
+                )
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._show_message_dialog(
+                "Unable to Export .obj", str(exc), Gtk.MessageType.ERROR
+            )
 
     def show_export_glb_dialog(
         self,

@@ -27,6 +27,51 @@ pub struct PickHit {
     pub distance_m: f32,
 }
 
+/// Architectural section cutting plane in Z-up world **meters**.
+///
+/// `normal` is unit-length and points toward the **clipped (hidden)** half-space.
+/// Any point `p` with `dot(normal, p) - offset_m > 0.0` is cut away.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SectionPlane {
+    /// Whether the section cut is currently active.
+    pub enabled: bool,
+    /// Unit normal `[nx, ny, nz]` pointing toward the clipped half-space.
+    pub normal: [f32; 3],
+    /// Signed offset along `normal` in **meters** (`dot(normal, p) = offset_m`).
+    pub offset_m: f32,
+    /// Whether the UI should render the translucent plane guide & drag handle.
+    pub show_plane: bool,
+}
+
+impl SectionPlane {
+    /// Construct an enabled section plane after validating and normalizing `normal`.
+    pub fn new(normal: [f32; 3], offset_m: f32, show_plane: bool) -> Result<Self, String> {
+        if !offset_m.is_finite() {
+            return Err("Section plane offset must be finite".to_string());
+        }
+        let n = Vec3::from_array(normal);
+        if !n.x.is_finite() || !n.y.is_finite() || !n.z.is_finite() {
+            return Err("Section plane normal must be finite".to_string());
+        }
+        let len = n.length();
+        if len < 1e-6 {
+            return Err("Section plane normal must be non-zero".to_string());
+        }
+        let unit = n / len;
+        Ok(Self {
+            enabled: true,
+            normal: unit.to_array(),
+            offset_m,
+            show_plane,
+        })
+    }
+
+    /// Return the signed distance `dot(normal, p) - offset_m` in **meters** (`> 0` is clipped).
+    pub fn signed_distance(&self, p: Vec3) -> f32 {
+        Vec3::from_array(self.normal).dot(p) - self.offset_m
+    }
+}
+
 /// Shared visibility filter ensuring raycast picking matches OpenGL Dollhouse & Auto-Hide Roofs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PickFilter {
@@ -36,6 +81,8 @@ pub struct PickFilter {
     pub dollhouse_level_id: Option<String>,
     /// Ceiling Z cutoff (`elevation_m + height_m` in **meters**) for the active Dollhouse level.
     pub level_cutoff_z_m: Option<f32>,
+    /// Optional active vertical or angled section cutting plane.
+    pub section_plane: Option<SectionPlane>,
 }
 
 /// Return true if a mesh part should be both rendered and pickable under `filter`.
@@ -88,7 +135,35 @@ impl ScenePicker {
 
     /// Cast a ray in world **meters** (`origin_m`, `dir_m`) and return the closest visible hit.
     pub fn pick_ray(&self, origin_m: Vec3, dir_m: Vec3, filter: &PickFilter) -> Option<PickHit> {
-        let ray = Ray::with_bounds(origin_m, dir_m, MIN_HIT_DIST_M, f32::INFINITY)?;
+        let mut t_min = MIN_HIT_DIST_M;
+        let mut t_max = f32::INFINITY;
+        if let Some(plane) = filter.section_plane {
+            if plane.enabled {
+                let n = Vec3::from_array(plane.normal);
+                let dir_norm = dir_m.normalize_or_zero();
+                if dir_norm.length_squared() < 1e-12 {
+                    return None;
+                }
+                let d0 = n.dot(origin_m) - plane.offset_m;
+                let dn = n.dot(dir_norm);
+                if dn.abs() < 1e-7 {
+                    if d0 > 0.0 {
+                        return None;
+                    }
+                } else {
+                    let t_hit = -d0 / dn;
+                    if dn > 0.0 {
+                        t_max = t_max.min(t_hit);
+                    } else {
+                        t_min = t_min.max(t_hit);
+                    }
+                    if t_min >= t_max {
+                        return None;
+                    }
+                }
+            }
+        }
+        let ray = Ray::with_bounds(origin_m, dir_m, t_min, t_max)?;
         let hit = self.bvh.intersect_ray_filtered(&ray, |meta| {
             is_part_visible(
                 &meta.level_id,
@@ -302,6 +377,7 @@ mod tests {
             hide_roofs: true,
             dollhouse_level_id: Some("lvl_0".to_string()),
             level_cutoff_z_m: Some(2.7),
+            section_plane: None,
         };
         let hit_floor = picker
             .pick_ray(
@@ -340,5 +416,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn picker_clips_hits_against_section_plane() {
+        let mesh = sample_scene();
+        let picker = ScenePicker::from_mesh(&mesh);
+
+        // Cut away everything with x > 0.0 (normal +X, offset 0.0).
+        let plane = SectionPlane::new([1.0, 0.0, 0.0], 0.0, true).unwrap();
+        let filter = PickFilter {
+            section_plane: Some(plane),
+            ..PickFilter::default()
+        };
+
+        // Ray hitting wall_1 at x = +1.5 is fully on the clipped side -> None.
+        assert!(picker
+            .pick_ray(Vec3::new(1.5, 2.0, 1.4), Vec3::new(0.0, -1.0, 0.0), &filter,)
+            .is_none());
+
+        // Ray hitting wall_1 at x = -1.5 is on the visible side -> wall_1.
+        let hit = picker
+            .pick_ray(
+                Vec3::new(-1.5, 2.0, 1.4),
+                Vec3::new(0.0, -1.0, 0.0),
+                &filter,
+            )
+            .expect("visible side of section plane should pick");
+        assert_eq!(hit.entity_id, "wall_1");
+
+        // Ray starting in clipped half-space (+Y) heading into visible side (-Y)
+        // skips clipped wall_1 and picks fix_1 behind the cut.
+        let cut_y = SectionPlane::new([0.0, 1.0, 0.0], -0.2, true).unwrap();
+        let filter_y = PickFilter {
+            section_plane: Some(cut_y),
+            ..PickFilter::default()
+        };
+        let hit_behind = picker
+            .pick_ray(
+                Vec3::new(0.0, 4.0, 0.9),
+                Vec3::new(0.0, -1.0, 0.0),
+                &filter_y,
+            )
+            .expect("should pick fixture revealed behind section cut");
+        assert_eq!(hit_behind.entity_id, "fix_1");
     }
 }

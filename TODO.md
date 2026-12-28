@@ -33,11 +33,7 @@
 - [ ] Colors by layer. *(UI flow: Inline color swatch on each layer row in `LayersPanel` + `Color by Layer` toggle in `LayersPanel` header and `Settings`.)*
 - [ ] Line weights/types control on screen (10-category print line weights already exist in `estisketch-pro`). *(UI flow: Per-object style/weight in `PropertiesDock` + layer defaults in `LayersPanel` + quick `Show Line Weights` toggle in `Settings` / `Ctrl+K`.)*
 - [ ] 2D rendering styles (sketch, blueprint, presentation; 3D `Textured`/`Clay`/`Sketch`/`X-Ray` styles already complete). *(UI flow: Compact 2D View/Style pill or status-bar selector mirroring the 3D `Display` HUD popover + `Ctrl+K`.)*
-- [ ] Ceiling texture patterns in 3D (deferred from 2D Phase 4). *(UI flow: `RoomPropertiesWidget` Ceiling section in `PropertiesDock` + 3D `Paint Brush` HUD panel.)*
-- [ ] Saved named 3D camera views / perspectives (active camera/style state saves in `views.json` + 6 standard presets; add multi-bookmark UI). *(UI flow: Add saved view bookmarks and `+ Save View` inside the existing 3D `Camera` HUD popover + `Ctrl+K`.)*
-- [ ] Vertical / angled 3D section cuts (slice through building; horizontal dollhouse level slicing & auto-hide roofs already complete). *(UI flow: Add alongside `Level Slice` inside the existing 3D `Floors` HUD popover—renamed `Floors & Sections`—with an on-canvas drag handle when active.)*
 - [ ] Photorealistic in-app 3D rendering polish (optional; real-time SSAO + one-click live Blender sync already complete). *(UI flow: Keep inside existing 3D `Display` HUD popover and `PhotoRenderDialog` via 3D `Render` button / `File → Export`.)*
-- [ ] OBJ export for 3D models (if still desired alongside existing `.glb` export). *(UI flow: Place under `File → Export` and the 3D `Export` HUD popover alongside `.glb`.)*
 - [ ] Radial/diameter dimensions. *(UI flow: Add under the existing `Annotation Tools` toolbar flyout + mode switcher in the Contextual Action Bar when dimensioning + `Ctrl+K`.)*
 - [ ] Text styles (save and reuse formatting). *(UI flow: Preset dropdown + `Save Style` in `TextPropertiesWidget` (`PropertiesDock`) and quick-pick in the Contextual Action Bar while `Add Text` is active.)*
 - [ ] Live associative dimension updates (live drawing preview & chain segment editing exist; link dimensions to walls). *(UI flow: Automatic when snapping to walls, with an `Associative` toggle in `DimensionPropertiesWidget` and Contextual Action Bar.)*
@@ -131,6 +127,13 @@
 _None currently tracked._
 
 ## Done ✅ (latest first)
+
+- [x] **Implemented Stage 5 — 3D Presentation & Views (2026-12-28)**:
+  - **Ceiling texture patterns in 3D**: Added 9 ceiling finishes (`none`, `wood_plank`, `shiplap`, `beadboard`, `coffered`, `acoustic_tile`, `popcorn`, `tin_tile`, `concrete_stipple`) with rotation, scale, and tint color across `geometry/ceilings.py`, `Room` (`components.py`), XML/`SceneIR` persistence, Rust `estisketch_3d_core` (`ceiling_material_for_pattern`, `mesher.rs`), `RoomPropertiesWidget` (`Dialogs/properties_dock.py`), and 3D Paint Brush (`View3D/editor.py`, `View3D/viewport.py`).
+  - **Wavefront OBJ (`.obj` + `.mtl`) export**: Added pure-Rust `obj_export.rs` (Y-up meters, 1-based face indices, deduplicated `.mtl` materials with glass opacity), PyO3 `export_scene_obj` / `NativeSceneSession.export_obj`, `native_3d.export_scene_obj`, `File → Export → 3D Model (.obj)...`, 3D `Export` HUD button, and `Ctrl+K` command `export.obj`.
+  - **Vertical / angled 3D section cuts**: Added `SectionPlane` ray/triangle clipping across `estisketch_3d_core` (`picking.rs`), OpenGL 3.3 shaders (`shaders.rs` shadow + scene discard, cut backface tint, cyan edge rim), and CPU software rasterizer (`software.rs`); headless math in `View3D/section_cut.py`; `Floors & Sections` HUD controls, translucent Cairo plane + interactive drag handle overlay, `views.json` persistence, and `Ctrl+K` `view3d.section.*` commands.
+  - **Saved named 3D camera views / perspectives**: Added headless `View3D/camera_bookmarks.py` storing bookmarks in `canvas.views_3d["saved_views"]` (persisting in both `.esk` `views.json` and XML `<Views3D>`), always-visible built-in Camera HUD bookmark UI (preserving `CameraBookmarkProviderSpec` Pro overrides), style/section-cut snapshot restoration, and dynamic `Ctrl+K` `view3d.saved_view.<id>` entries.
+  - Added `tests/test_stage5_3d_presentation.py` and Rust unit tests across `estisketch_3d_core` and `estisketch_3d_gl`.
 
 - [x] **Resolved all 8 Known Bugs across EstiSketch & EstiSketch Pro (2026-12-25)**:
   - **Sticky cabinet tool mode**: `CanvasToolMixin.set_tool_mode` now clears fixture/layout/cabinet-run interaction state and clears selections on creation tools; `KitchenLayoutDialog._switch_to_single_browser` routes through the tracked singleton `FixtureBrowserDialog` callback; `main.py` connects `canvas` `tool-state-changed` to `_sync_toolbar_to_tool_mode` and guards `on_btn_toggled` against drifted button state.

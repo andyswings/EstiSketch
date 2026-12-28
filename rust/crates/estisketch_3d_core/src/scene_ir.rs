@@ -137,6 +137,14 @@ pub struct RoomIR {
     #[serde(default = "default_one")]
     pub pattern_scale: f64,
     #[serde(default)]
+    pub ceiling_pattern: String,
+    #[serde(default)]
+    pub ceiling_pattern_rotation_deg: f64,
+    #[serde(default = "default_one")]
+    pub ceiling_pattern_scale: f64,
+    #[serde(default)]
+    pub ceiling_color: Option<RgbColor>,
+    #[serde(default)]
     pub guardrail_paths_m: Vec<Vec<Point3D>>,
     #[serde(default = "default_guardrail_height_m")]
     pub guardrail_height_m: f64,

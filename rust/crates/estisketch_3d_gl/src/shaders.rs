@@ -5,13 +5,24 @@ layout (location = 0) in vec3 a_pos;
 uniform mat4 u_light_vp;
 uniform mat4 u_model;
 
+out vec3 v_world_pos;
+
 void main() {
-    gl_Position = u_light_vp * u_model * vec4(a_pos, 1.0);
+    vec4 world_pos = u_model * vec4(a_pos, 1.0);
+    v_world_pos = world_pos.xyz;
+    gl_Position = u_light_vp * world_pos;
 }
 "#;
 
 pub const SHADOW_FRAG: &str = r#"#version 330 core
+in vec3 v_world_pos;
+uniform int u_section_enabled;
+uniform vec4 u_section_plane;
+
 void main() {
+    if (u_section_enabled != 0 && dot(u_section_plane.xyz, v_world_pos) - u_section_plane.w > 0.0) {
+        discard;
+    }
 }
 "#;
 
@@ -123,6 +134,8 @@ uniform int u_render_style;
 uniform float u_alpha_override;
 uniform int u_highlight_mode;
 uniform vec3 u_emission;
+uniform int u_section_enabled;
+uniform vec4 u_section_plane;
 
 const int MAX_POINT_LIGHTS = 32;
 uniform int u_num_point_lights;
@@ -505,6 +518,10 @@ vec3 env_radiance(vec3 r_dir, vec3 sun_dir) {
 }
 
 void main() {
+    float sec_dist = dot(u_section_plane.xyz, v_world_pos) - u_section_plane.w;
+    if (u_section_enabled != 0 && sec_dist > 0.0) {
+        discard;
+    }
     vec3 n = normalize(v_world_normal);
     if (!gl_FrontFacing) {
         n = -n;
@@ -611,6 +628,13 @@ void main() {
     float edge_strength = (u_render_style == 2) ? 0.80 : (u_render_style == 1 ? 0.36 : 0.16);
     vec3 ink = (u_render_style == 2) ? vec3(0.10, 0.22, 0.42) : vec3(0.15, 0.14, 0.13);
     lit = mix(lit, ink, smoothstep(0.22, 0.78, crease) * edge_strength);
+
+    if (u_section_enabled != 0 && !gl_FrontFacing) {
+        lit = mix(lit, vec3(0.22, 0.23, 0.25), 0.55);
+    }
+    if (u_section_enabled != 0 && abs(sec_dist) < 0.015) {
+        lit = mix(lit, vec3(0.12, 0.55, 0.82), 0.65);
+    }
 
     if (u_highlight_mode == 2) {
         lit = mix(lit, vec3(0.98, 0.56, 0.14), 0.18 + 0.52 * rim);

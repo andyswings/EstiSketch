@@ -517,6 +517,10 @@ class Room:
         self.vault_direction: str = "auto"  # auto, x, y, single_slope
         self.vault_flat_peak: float = 0.0  # flat center strip width in inches (vaulted)
         self.tray_border_width: float = 24.0  # perimeter soffit width in inches (tray)
+        self.ceiling_pattern: str = "none"
+        self.ceiling_pattern_rotation: float = 0.0
+        self.ceiling_pattern_scale: float = 1.0
+        self.ceiling_color: tuple[float, float, float] | None = None
         self.floor_type = "default"
         self.floor_pattern = "none"
         self.pattern_rotation = 0.0

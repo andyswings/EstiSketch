@@ -40,7 +40,9 @@ from ..components import (
     is_layer_on_ground_floor,
 )
 from ..geometry.ceilings import (
+    CEILING_PATTERNS,
     effective_dropped_height,
+    normalize_ceiling_pattern,
     normalize_ceiling_type,
     normalize_vault_direction,
     resolve_vault_frame,
@@ -3832,6 +3834,49 @@ class RoomPropertiesWidget(Gtk.Box):
         self.ceiling_params_box.set_visible(False)
         basic_box.append(self.ceiling_params_box)
 
+        # Ceiling Pattern & Finish (3D)
+        self.ceiling_finish_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+
+        ceil_pat_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        ceil_pat_row.append(Gtk.Label(label="Ceiling Pattern:"))
+        self.ceiling_pattern_combo = Gtk.ComboBoxText()
+        for cpid, cplabel in CEILING_PATTERNS:
+            self.ceiling_pattern_combo.append(cpid, cplabel)
+        self.ceiling_pattern_combo.set_active_id("none")
+        ceil_pat_row.append(self.ceiling_pattern_combo)
+        self.ceiling_finish_box.append(ceil_pat_row)
+
+        ceil_rot_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        ceil_rot_row.append(Gtk.Label(label="Ceiling Angle (°):"))
+        self.ceiling_pattern_rotation_spin = Gtk.SpinButton.new_with_range(0.0, 360.0, 15.0)
+        self.ceiling_pattern_rotation_spin.set_digits(0)
+        self.ceiling_pattern_rotation_spin.set_value(0.0)
+        self.ceiling_pattern_rotation_spin.set_sensitive(False)
+        ceil_rot_row.append(self.ceiling_pattern_rotation_spin)
+        self.ceiling_finish_box.append(ceil_rot_row)
+
+        ceil_scale_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        ceil_scale_row.append(Gtk.Label(label="Ceiling Scale:"))
+        self.ceiling_pattern_scale_spin = Gtk.SpinButton.new_with_range(0.25, 4.0, 0.1)
+        self.ceiling_pattern_scale_spin.set_digits(2)
+        self.ceiling_pattern_scale_spin.set_value(1.0)
+        self.ceiling_pattern_scale_spin.set_sensitive(False)
+        ceil_scale_row.append(self.ceiling_pattern_scale_spin)
+        self.ceiling_finish_box.append(ceil_scale_row)
+
+        ceil_col_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        ceil_col_row.append(Gtk.Label(label="Ceiling Color:"))
+        self.ceiling_color_btn = Gtk.ColorButton()
+        self.ceiling_color_btn.set_use_alpha(False)
+        self.ceiling_color_btn.set_tooltip_text("Override 3D ceiling tint color")
+        ceil_col_row.append(self.ceiling_color_btn)
+        self.ceiling_color_reset_btn = Gtk.Button(label="Default")
+        self.ceiling_color_reset_btn.set_tooltip_text("Reset ceiling color to pattern default")
+        ceil_col_row.append(self.ceiling_color_reset_btn)
+        self.ceiling_finish_box.append(ceil_col_row)
+
+        basic_box.append(self.ceiling_finish_box)
+
         self.gen_shed_roof_btn = Gtk.Button(label="Generate Shed Roof")
         self.gen_shed_roof_btn.connect("clicked", self.on_generate_shed_roof_clicked)
         basic_box.append(self.gen_shed_roof_btn)
@@ -3924,6 +3969,15 @@ class RoomPropertiesWidget(Gtk.Box):
         self.vault_pitch_spin.connect("value-changed", self.on_ceiling_params_changed)
         self.vault_dir_combo.connect("changed", self.on_ceiling_params_changed)
         self.vault_peak_spin.connect("value-changed", self.on_ceiling_params_changed)
+        self.ceiling_pattern_combo.connect("changed", self.on_ceiling_pattern_changed)
+        self.ceiling_pattern_rotation_spin.connect(
+            "value-changed", self.on_ceiling_pattern_rotation_changed
+        )
+        self.ceiling_pattern_scale_spin.connect(
+            "value-changed", self.on_ceiling_pattern_scale_changed
+        )
+        self.ceiling_color_btn.connect("color-set", self.on_ceiling_color_set)
+        self.ceiling_color_reset_btn.connect("clicked", self.on_ceiling_color_reset)
         self.pattern_combo.connect("changed", self.on_pattern_changed)
         self.pattern_rotation_spin.connect("value-changed", self.on_pattern_rotation_changed)
         self.pattern_scale_spin.connect("value-changed", self.on_pattern_scale_changed)
@@ -4003,6 +4057,8 @@ class RoomPropertiesWidget(Gtk.Box):
         is_tray = norm == "tray"
         is_vault = norm == "vaulted"
         self.ceiling_params_box.set_visible(is_drop or is_vault)
+        if hasattr(self, "ceiling_finish_box"):
+            self.ceiling_finish_box.set_visible(norm != "none")
         self.ceiling_drop_row.set_visible(is_drop)
         self.tray_border_row.set_visible(is_tray)
         self.vault_pitch_row.set_visible(is_vault)
@@ -4069,6 +4125,61 @@ class RoomPropertiesWidget(Gtk.Box):
             room.vault_flat_peak = vpeak
         ctype = self.ceiling_type_combo.get_active_id() or "flat"
         self._update_ceiling_controls_visibility(ctype)
+        self.emit_property_changed()
+
+    def on_ceiling_pattern_changed(self, combo: Gtk.ComboBoxText) -> None:
+        cpat = normalize_ceiling_pattern(combo.get_active_id() or "none")
+        has_pat = cpat != "none"
+        self.ceiling_pattern_rotation_spin.set_sensitive(has_pat)
+        self.ceiling_pattern_scale_spin.set_sensitive(has_pat)
+        if self._block_updates or not self.current_rooms:
+            return
+        for room in self.current_rooms:
+            room.ceiling_pattern = cpat
+        self.emit_property_changed()
+
+    def on_ceiling_pattern_rotation_changed(self, spin: Gtk.SpinButton) -> None:
+        if self._block_updates or not self.current_rooms:
+            return
+        val = float(spin.get_value()) % 360.0
+        for room in self.current_rooms:
+            room.ceiling_pattern_rotation = val
+        self.emit_property_changed()
+
+    def on_ceiling_pattern_scale_changed(self, spin: Gtk.SpinButton) -> None:
+        if self._block_updates or not self.current_rooms:
+            return
+        val = max(0.25, min(4.0, float(spin.get_value())))
+        for room in self.current_rooms:
+            room.ceiling_pattern_scale = val
+        self.emit_property_changed()
+
+    def on_ceiling_color_set(self, btn: Gtk.ColorButton) -> None:
+        if self._block_updates or not self.current_rooms:
+            return
+        rgba = btn.get_rgba()
+        rgb = (
+            max(0.0, min(1.0, float(rgba.red))),
+            max(0.0, min(1.0, float(rgba.green))),
+            max(0.0, min(1.0, float(rgba.blue))),
+        )
+        for room in self.current_rooms:
+            room.ceiling_color = rgb
+        self.emit_property_changed()
+
+    def on_ceiling_color_reset(self, _btn: Gtk.Button) -> None:
+        if self._block_updates or not self.current_rooms:
+            return
+        for room in self.current_rooms:
+            room.ceiling_color = None
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            rgba = Gdk.RGBA()
+            rgba.parse("#F0EDE8")
+            self.ceiling_color_btn.set_rgba(rgba)
+        finally:
+            self._block_updates = was_blocked
         self.emit_property_changed()
 
     def on_generate_shed_roof_clicked(self, _btn: Gtk.Button) -> None:
@@ -4190,6 +4301,28 @@ class RoomPropertiesWidget(Gtk.Box):
             self.vault_dir_combo.set_active_id("auto")
         self._vault_peak_adapter.set_inches(float(getattr(first_room, "vault_flat_peak", 0.0) or 0.0))
         self._update_ceiling_controls_visibility(ctype, first_room=first_room)
+        cpat = normalize_ceiling_pattern(getattr(first_room, "ceiling_pattern", "none"))
+        if not self.ceiling_pattern_combo.set_active_id(cpat):
+            self.ceiling_pattern_combo.set_active_id("none")
+            cpat = "none"
+        self.ceiling_pattern_rotation_spin.set_value(
+            float(getattr(first_room, "ceiling_pattern_rotation", 0.0) or 0.0)
+        )
+        self.ceiling_pattern_scale_spin.set_value(
+            float(getattr(first_room, "ceiling_pattern_scale", 1.0) or 1.0)
+        )
+        self.ceiling_pattern_rotation_spin.set_sensitive(cpat != "none")
+        self.ceiling_pattern_scale_spin.set_sensitive(cpat != "none")
+        raw_ceil_col = getattr(first_room, "ceiling_color", None)
+        rgba = Gdk.RGBA()
+        if isinstance(raw_ceil_col, (tuple, list)) and len(raw_ceil_col) >= 3:
+            rgba.red = max(0.0, min(1.0, float(raw_ceil_col[0])))
+            rgba.green = max(0.0, min(1.0, float(raw_ceil_col[1])))
+            rgba.blue = max(0.0, min(1.0, float(raw_ceil_col[2])))
+            rgba.alpha = 1.0
+        else:
+            rgba.parse("#F0EDE8")
+        self.ceiling_color_btn.set_rgba(rgba)
         pat = getattr(first_room, "floor_pattern", "none") or "none"
         if not self.pattern_combo.set_active_id(pat):
             self.pattern_combo.set_active_id("none")

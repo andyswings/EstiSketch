@@ -91,6 +91,10 @@ class ParsedRoom:
     vault_direction: str = "auto"
     vault_flat_peak: float = 0.0  # inches
     tray_border_width: float = 24.0  # inches
+    ceiling_pattern: str = "none"
+    ceiling_pattern_rotation: float = 0.0  # degrees
+    ceiling_pattern_scale: float = 1.0
+    ceiling_color: RgbColor | None = None
     unit_id: str = ""
 
 
@@ -563,6 +567,25 @@ def _coerce_point2d(val: object, default: Point2D = (0.0, 0.0)) -> Point2D:
     return default
 
 
+def _parse_optional_rgb(text: str) -> RgbColor | None:
+    s = (text or "").strip()
+    if not s:
+        return None
+    if s.startswith("#"):
+        return _parse_hex_rgb(s)
+    parts = [p.strip() for p in s.split(",")]
+    if len(parts) < 3:
+        return None
+    try:
+        return (
+            max(0.0, min(1.0, float(parts[0]))),
+            max(0.0, min(1.0, float(parts[1]))),
+            max(0.0, min(1.0, float(parts[2]))),
+        )
+    except ValueError:
+        return None
+
+
 def _coerce_rgb(val: object) -> RgbColor | None:
     if val is None:
         return None
@@ -756,6 +779,14 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                     ),
                     vault_flat_peak=max(0.0, _elem_float(room_el, "VaultFlatPeak", 0.0)),
                     tray_border_width=max(1.0, _elem_float(room_el, "TrayBorderWidth", 24.0)),
+                    ceiling_pattern=(
+                        (_elem_text(room_el, "CeilingPattern", "none") or "none").strip().lower()
+                    ),
+                    ceiling_pattern_rotation=_elem_float(room_el, "CeilingPatternRotation", 0.0),
+                    ceiling_pattern_scale=max(
+                        0.25, min(4.0, _elem_float(room_el, "CeilingPatternScale", 1.0))
+                    ),
+                    ceiling_color=_parse_optional_rgb(_elem_text(room_el, "CeilingColor", "")),
                     unit_id=(room_el.get("unit_id") or "").strip(),
                 )
             )
@@ -1375,6 +1406,17 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 tray_border_width=max(
                     1.0, _coerce_float(getattr(room, "tray_border_width", 24.0), 24.0)
                 ),
+                ceiling_pattern=(
+                    _coerce_str(getattr(room, "ceiling_pattern", "none"), "none") or "none"
+                ).strip().lower(),
+                ceiling_pattern_rotation=_coerce_float(
+                    getattr(room, "ceiling_pattern_rotation", 0.0), 0.0
+                ),
+                ceiling_pattern_scale=max(
+                    0.25,
+                    min(4.0, _coerce_float(getattr(room, "ceiling_pattern_scale", 1.0), 1.0)),
+                ),
+                ceiling_color=_coerce_rgb(getattr(room, "ceiling_color", None)),
                 unit_id=_coerce_str(getattr(room, "unit_id", "")),
             )
         )

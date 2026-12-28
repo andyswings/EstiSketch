@@ -227,6 +227,7 @@ def build_file_menu_model(
     export_sub.append("Image (PNG / JPG)...", "app.export_image")
     export_sub.append("Sweet Home 3D (.sh3d)...", "app.export_sh3d")
     export_sub.append("3D Model (.glb)...", "app.export_glb")
+    export_sub.append("3D Model (.obj)...", "app.export_obj")
     export_sub.append("Open 3D in Blender...", "app.open_in_blender")
     export_sub.append("Render Image (Ray Trace)...", "app.render_photo")
     for spec in by_section["export"]:

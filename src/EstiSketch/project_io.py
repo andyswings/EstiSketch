@@ -2,6 +2,7 @@ import base64
 import json
 from pathlib import Path
 from typing import Callable
+import warnings
 import xml.etree.ElementTree as ET
 from .Canvas.utils import generate_identifier
 from .components import (
@@ -30,7 +31,11 @@ from .components import (
     Window,
 )
 from . import esk_archive
-from .geometry.ceilings import normalize_ceiling_type, normalize_vault_direction
+from .geometry.ceilings import (
+    normalize_ceiling_pattern,
+    normalize_ceiling_type,
+    normalize_vault_direction,
+)
 from .geometry.room_holes import sync_stair_holes
 from .models.building_units import (
     DEFAULT_UNIT_COLORS,
@@ -326,6 +331,20 @@ def build_project_xml_tree(
         ET.SubElement(room_elem, "TrayBorderWidth").text = str(
             float(getattr(room, "tray_border_width", 24.0))
         )
+        ET.SubElement(room_elem, "CeilingPattern").text = normalize_ceiling_pattern(
+            getattr(room, "ceiling_pattern", "none")
+        )
+        ET.SubElement(room_elem, "CeilingPatternRotation").text = str(
+            float(getattr(room, "ceiling_pattern_rotation", 0.0))
+        )
+        ET.SubElement(room_elem, "CeilingPatternScale").text = str(
+            float(getattr(room, "ceiling_pattern_scale", 1.0))
+        )
+        ceil_color = getattr(room, "ceiling_color", None)
+        if isinstance(ceil_color, (tuple, list)) and len(ceil_color) >= 3:
+            ET.SubElement(room_elem, "CeilingColor").text = (
+                f"{float(ceil_color[0])},{float(ceil_color[1])},{float(ceil_color[2])}"
+            )
         ET.SubElement(room_elem, "FloorType").text = room.floor_type
         ET.SubElement(room_elem, "FloorPattern").text = getattr(room, "floor_pattern", "none")
         ET.SubElement(room_elem, "PatternRotation").text = str(float(getattr(room, "pattern_rotation", 0.0)))
@@ -1000,6 +1019,12 @@ def build_project_xml_tree(
         ps_elem = ET.SubElement(root, "PrintSettings")
         ps_elem.text = json.dumps(print_settings, sort_keys=True)
 
+    # Save 3D viewport state & saved camera views for standalone XML projects
+    views_3d = getattr(canvas, "views_3d", None)
+    if isinstance(views_3d, dict) and views_3d:
+        v3d_elem = ET.SubElement(root, "Views3D")
+        v3d_elem.text = json.dumps(views_3d, sort_keys=True)
+
     # Save opaque plugin XML/string extensions non-destructively
     plugin_xml_ext = getattr(canvas, "plugin_xml_extensions", None)
     if isinstance(plugin_xml_ext, dict) and plugin_xml_ext:
@@ -1319,6 +1344,28 @@ def load_project_xml_root(
             )
             room.vault_flat_peak = max(0.0, _get_elem_float(room_elem, "VaultFlatPeak", 0.0))
             room.tray_border_width = max(1.0, _get_elem_float(room_elem, "TrayBorderWidth", 24.0))
+            room.ceiling_pattern = normalize_ceiling_pattern(
+                _get_elem_text(room_elem, "CeilingPattern", "none")
+            )
+            room.ceiling_pattern_rotation = (
+                _get_elem_float(room_elem, "CeilingPatternRotation", 0.0) % 360.0
+            )
+            room.ceiling_pattern_scale = max(
+                0.25, min(4.0, _get_elem_float(room_elem, "CeilingPatternScale", 1.0))
+            )
+            raw_ceil_col = _get_elem_text(room_elem, "CeilingColor", "").strip()
+            room.ceiling_color = None
+            if raw_ceil_col:
+                parts = [p.strip() for p in raw_ceil_col.split(",")]
+                if len(parts) >= 3:
+                    try:
+                        room.ceiling_color = (
+                            max(0.0, min(1.0, float(parts[0]))),
+                            max(0.0, min(1.0, float(parts[1]))),
+                            max(0.0, min(1.0, float(parts[2]))),
+                        )
+                    except ValueError:
+                        room.ceiling_color = None
             room.floor_type = _get_elem_text(room_elem, "FloorType", "Hardwood")
             room.floor_pattern = _get_elem_text(room_elem, "FloorPattern", "none") or "none"
             room.pattern_rotation = _get_elem_float(room_elem, "PatternRotation", 0.0) % 360.0
@@ -2121,6 +2168,16 @@ def load_project_xml_root(
             canvas.custom_assets.append(ca)
     if canvas.custom_assets:
         esk_archive.materialize_project_assets(canvas)
+
+    # Restore 3D viewport state & saved camera views from standalone XML when present
+    v3d_elem = root.find("Views3D")
+    if v3d_elem is not None and v3d_elem.text:
+        try:
+            loaded_v3d = json.loads(v3d_elem.text)
+            if isinstance(loaded_v3d, dict):
+                canvas.views_3d = loaded_v3d
+        except (json.JSONDecodeError, ValueError, TypeError) as exc:
+            warnings.warn(f"Could not parse <Views3D>: {exc}", UserWarning)
 
     # --- Restore Holes (derived) ---
     # Saved <Holes> only record the source link; geometry is recomputed from

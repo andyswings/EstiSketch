@@ -9,9 +9,9 @@ use crate::cabinets::{emit_cabinet_meshes, is_cabinet_like};
 use crate::engine::SceneState;
 use crate::fixtures::emit_procedural_fixture;
 use crate::materials::{
-    beam_material, cable_metal_material, ceiling_material, column_material, concrete_material,
-    floor_material, glass_material, railing_custom_material, railing_material, roof_material,
-    stair_tread_material, trim_material, wall_finish_material,
+    beam_material, cable_metal_material, ceiling_material, ceiling_material_for_pattern,
+    column_material, concrete_material, floor_material, glass_material, railing_custom_material,
+    railing_material, roof_material, stair_tread_material, trim_material, wall_finish_material,
 };
 use crate::mesh::{
     BuiltSceneMesh, LevelBounds, LightPortal, MaterialDef, MaterialStyle, MeshBuilder, MeshPart,
@@ -832,6 +832,12 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
     }
 
     let z_ceil = room.ceiling_z_m as f32;
+    let ceil_mat = ceiling_material_for_pattern(
+        &room.ceiling_pattern,
+        room.ceiling_pattern_rotation_deg,
+        room.ceiling_pattern_scale,
+        room.ceiling_color,
+    );
     if !room.ceiling_facets_m.is_empty() {
         let mut ceil_mb = MeshBuilder::new();
         for facet in &room.ceiling_facets_m {
@@ -950,7 +956,7 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
                 is_roof_or_ceiling: true,
                 is_wall: false,
             },
-            ceiling_material(),
+            ceil_mat.clone(),
         ) {
             parts.push(p);
         }
@@ -988,7 +994,7 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
                 is_roof_or_ceiling: true,
                 is_wall: false,
             },
-            ceiling_material(),
+            ceil_mat,
         ) {
             parts.push(p);
         }
@@ -2365,6 +2371,10 @@ mod tests {
                 floor_pattern: "wood_plank".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                ceiling_pattern: String::new(),
+                ceiling_pattern_rotation_deg: 0.0,
+                ceiling_pattern_scale: 1.0,
+                ceiling_color: None,
                 guardrail_paths_m: vec![],
                 guardrail_height_m: 0.9144,
                 ceiling_slab_top_m: 0.0,
@@ -3733,6 +3743,10 @@ mod tests {
                 floor_pattern: "none".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                ceiling_pattern: String::new(),
+                ceiling_pattern_rotation_deg: 0.0,
+                ceiling_pattern_scale: 1.0,
+                ceiling_color: None,
                 guardrail_paths_m: vec![],
                 guardrail_height_m: 0.9144,
                 ceiling_slab_top_m: 0.0,
@@ -3850,6 +3864,7 @@ mod tests {
             hide_roofs: false,
             dollhouse_level_id: Some("lvl_1".into()),
             level_cutoff_z_m: Some(2.4384),
+            section_plane: None,
         };
         assert!(!crate::picking::is_part_visible(
             &infill.level_id,
@@ -4068,6 +4083,7 @@ mod tests {
             hide_roofs: false,
             dollhouse_level_id: Some("lvl_1".into()),
             level_cutoff_z_m: Some(2.4384),
+            section_plane: None,
         };
         assert!(!crate::picking::is_part_visible(
             &guard.level_id,
@@ -4339,6 +4355,10 @@ mod tests {
                 floor_pattern: "none".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                ceiling_pattern: String::new(),
+                ceiling_pattern_rotation_deg: 0.0,
+                ceiling_pattern_scale: 1.0,
+                ceiling_color: None,
                 guardrail_paths_m: vec![],
                 guardrail_height_m: 0.9144,
                 ceiling_slab_top_m: 2.4384,
@@ -4360,6 +4380,10 @@ mod tests {
                 floor_pattern: "none".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                ceiling_pattern: String::new(),
+                ceiling_pattern_rotation_deg: 0.0,
+                ceiling_pattern_scale: 1.0,
+                ceiling_color: None,
                 guardrail_paths_m: vec![],
                 guardrail_height_m: 0.9144,
                 ceiling_slab_top_m: 2.4384,
@@ -4394,6 +4418,10 @@ mod tests {
                 floor_pattern: "none".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                ceiling_pattern: String::new(),
+                ceiling_pattern_rotation_deg: 0.0,
+                ceiling_pattern_scale: 1.0,
+                ceiling_color: None,
                 guardrail_paths_m: vec![],
                 guardrail_height_m: 0.9144,
                 ceiling_slab_top_m: 0.0,
@@ -4804,6 +4832,10 @@ mod tests {
             floor_pattern: "tile_24".into(),
             pattern_rotation_deg: 0.0,
             pattern_scale: 1.0,
+            ceiling_pattern: String::new(),
+            ceiling_pattern_rotation_deg: 0.0,
+            ceiling_pattern_scale: 1.0,
+            ceiling_color: None,
             guardrail_paths_m: vec![],
             guardrail_height_m: 0.9144,
             ceiling_slab_top_m: 0.0,
@@ -4890,6 +4922,10 @@ mod tests {
             floor_pattern: "tile_24".into(),
             pattern_rotation_deg: 0.0,
             pattern_scale: 1.0,
+            ceiling_pattern: String::new(),
+            ceiling_pattern_rotation_deg: 0.0,
+            ceiling_pattern_scale: 1.0,
+            ceiling_color: None,
             guardrail_paths_m: vec![],
             guardrail_height_m: 0.9144,
             ceiling_slab_top_m: 0.0,
@@ -5265,6 +5301,10 @@ mod tests {
             floor_pattern: "tile".into(),
             pattern_rotation_deg: 0.0,
             pattern_scale: 1.0,
+            ceiling_pattern: String::new(),
+            ceiling_pattern_rotation_deg: 0.0,
+            ceiling_pattern_scale: 1.0,
+            ceiling_color: None,
             guardrail_paths_m: vec![],
             guardrail_height_m: 0.9144,
             ceiling_slab_top_m: 0.0,
