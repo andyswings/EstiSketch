@@ -6,8 +6,9 @@ from typing import Callable
 
 import gi
 
+gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk  # noqa: E402
+from gi.repository import Gdk, Gtk  # noqa: E402
 
 from ..pro_license_migration import (  # noqa: E402
     detect_active_pro_license_for_major,
@@ -21,6 +22,30 @@ from ..update_checker import (  # noqa: E402
 from ..version import DOWNLOAD_PAGE_URL, RELEASES_PAGE_URL  # noqa: E402
 from .url_launcher import open_external_url  # noqa: E402
 from .window_utils import present_child_window  # noqa: E402
+
+
+def _attach_close_hygiene(dlg: Gtk.Window) -> None:
+    """Release modal grab on close and allow dismissing ``dlg`` with Escape."""
+    def _on_close_request(*_args: object) -> bool:
+        dlg.set_modal(False)
+        dlg.set_transient_for(None)
+        return False
+
+    def _on_key_pressed(
+        _ctrl: Gtk.EventControllerKey,
+        keyval: int,
+        _keycode: int,
+        _state: Gdk.ModifierType,
+    ) -> bool:
+        if keyval == Gdk.KEY_Escape:
+            dlg.close()
+            return True
+        return False
+
+    dlg.connect("close-request", _on_close_request)
+    key_ctrl = Gtk.EventControllerKey.new()
+    key_ctrl.connect("key-pressed", _on_key_pressed)
+    dlg.add_controller(key_ctrl)
 
 
 class UpdateNotificationDialog(Gtk.Window):
@@ -128,6 +153,7 @@ class UpdateNotificationDialog(Gtk.Window):
         self.download_btn.connect("clicked", self._on_download_clicked)
         footer.append(self.download_btn)
         root.append(footer)
+        _attach_close_hygiene(self)
 
     def _on_release_notes_clicked(self, _btn: Gtk.Button) -> None:
         open_external_url(self.release.release_url or RELEASES_PAGE_URL, self)
@@ -198,5 +224,6 @@ def show_update_status_dialog(
     footer.append(ok_btn)
     root.append(footer)
 
+    _attach_close_hygiene(dlg)
     present_child_window(dlg, parent)
     return dlg

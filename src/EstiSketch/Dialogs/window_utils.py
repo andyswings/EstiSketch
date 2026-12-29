@@ -80,6 +80,51 @@ def _resolve_application(parent: Gtk.Window | None) -> Gtk.Application | None:
     return None
 
 
+def find_active_modal_window(
+    parent: Gtk.Window | None = None,
+    *,
+    exclude: Gtk.Window | None = None,
+) -> Gtk.Window | None:
+    """Return the active visible modal ``Gtk.Window``, if any.
+
+    When a non-modal child window is presented while another dialog (such as
+    ``Settings``) holds a GTK4 modal grab, input and close buttons on the child
+    window are blocked. Callers can promote the child window to be modal and
+    transient for the returned window so GTK4 transfers the modal grab cleanly.
+    """
+    app = _resolve_application(parent)
+    candidates: list[Gtk.Window] = []
+    if app is not None:
+        get_active = getattr(app, "get_active_window", None)
+        if callable(get_active):
+            active = get_active()
+            if isinstance(active, Gtk.Window):
+                candidates.append(active)
+        get_windows = getattr(app, "get_windows", None)
+        if callable(get_windows):
+            for win in get_windows():
+                if isinstance(win, Gtk.Window):
+                    candidates.append(win)
+
+    get_toplevels = getattr(Gtk.Window, "get_toplevels", None)
+    if callable(get_toplevels):
+        model = get_toplevels()
+        n_items = model.get_n_items() if hasattr(model, "get_n_items") else 0
+        for idx in range(n_items):
+            item = model.get_item(idx)
+            if isinstance(item, Gtk.Window):
+                candidates.append(item)
+
+    seen: set[int] = set()
+    for win in candidates:
+        if win is exclude or id(win) in seen:
+            continue
+        seen.add(id(win))
+        if bool(win.get_visible()) and bool(win.get_modal()):
+            return win
+    return None
+
+
 def present_child_window(
     window: Gtk.Window,
     parent: Gtk.Window | None = None,
@@ -93,9 +138,16 @@ def present_child_window(
     bugs, makes the window visible and presented, and schedules a follow-up idle
     ``present()`` so AppKit raises the window after any menu/popover grab tears down.
 
-    On Linux and Windows, preserves existing ``transient_for`` (setting it to ``parent``
-    if unset), applies ``modal`` if provided, and calls ``window.present()``.
+    On Linux and Windows, when ``modal`` is ``None`` and a visible modal dialog is
+    already open, promotes ``window`` to be modal and transient for that active modal
+    dialog so GTK4 transfers the modal grab cleanly instead of trapping input.
     """
+    if modal is None:
+        active_modal = find_active_modal_window(parent, exclude=window)
+        if active_modal is not None:
+            parent = active_modal
+            modal = True
+
     app = _resolve_application(parent)
     if all((
         app is not None,
@@ -128,10 +180,9 @@ def present_child_window(
 
     if all((
         parent is not None,
-        hasattr(window, "get_transient_for"),
         hasattr(window, "set_transient_for"),
     )):
-        if window.get_transient_for() is None:
+        if modal is True or window.get_transient_for() is None:
             window.set_transient_for(parent)
     if modal is not None and hasattr(window, "set_modal"):
         window.set_modal(bool(modal))
