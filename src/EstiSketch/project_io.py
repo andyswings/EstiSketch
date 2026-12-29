@@ -23,6 +23,7 @@ from .components import (
     LeaderCallout,
     Level,
     ObjectGroup,
+    ParametricConstraint,
     Polyline,
     Railing,
     Room,
@@ -547,6 +548,16 @@ def build_project_xml_tree(
         cc_elem.set("column_b_id", getattr(cc, "column_b_id", ""))
         cc_elem.set("along_offset", str(float(getattr(cc, "along_offset", 24.0))))
         cc_elem.set("perp_offset", str(float(getattr(cc, "perp_offset", 0.0))))
+
+    p_constraints_elem = ET.SubElement(root, "ParametricConstraints")
+    for pc in getattr(canvas, "parametric_constraints", []):
+        pc_elem = ET.SubElement(p_constraints_elem, "ParametricConstraint")
+        pc_elem.set("identifier", str(getattr(pc, "identifier", "")))
+        pc_elem.set("rule_type", str(getattr(pc, "rule_type", "align_x")))
+        pc_elem.set("target_ids", ",".join(str(t) for t in getattr(pc, "target_ids", ())))
+        pc_elem.set("value_in", str(float(getattr(pc, "value_in", 0.0))))
+        pc_elem.set("label", str(getattr(pc, "label", "")))
+        pc_elem.set("enabled", str(bool(getattr(pc, "enabled", True))))
 
     # Save Beams
     beams_elem = ET.SubElement(root, "Beams")
@@ -2213,6 +2224,25 @@ def load_project_xml_root(
             )
             canvas.column_constraints.append(cc)
 
+    if hasattr(canvas, "parametric_constraints"):
+        canvas.parametric_constraints.clear()
+    else:
+        canvas.parametric_constraints = []
+    pc_root = root.find("ParametricConstraints")
+    if pc_root is not None:
+        for pc_elem in pc_root.findall("ParametricConstraint"):
+            raw_ids = pc_elem.get("target_ids", "")
+            target_ids = [tok.strip() for tok in raw_ids.split(",") if tok.strip()]
+            pc = ParametricConstraint(
+                rule_type=pc_elem.get("rule_type", "align_x"),
+                target_ids=target_ids,
+                value_in=_get_attr_float(pc_elem, "value_in", 0.0),
+                label=pc_elem.get("label", ""),
+                enabled=pc_elem.get("enabled", "True") == "True",
+                identifier=pc_elem.get("identifier", ""),
+            )
+            canvas.parametric_constraints.append(pc)
+
     # --- Restore Beams ---
     if hasattr(canvas, "beams"):
         canvas.beams.clear()
@@ -2371,6 +2401,7 @@ def load_project_xml_root(
         "fixtures",
         "columns",
         "column_constraints",
+        "parametric_constraints",
         "beams",
         "custom_assets",
         "blueprints",

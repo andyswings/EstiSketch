@@ -9,6 +9,7 @@ from .building_units_dialog import show_building_units_dialog  # noqa: E402
 from .properties_beam import BeamPropertiesWidget  # noqa: E402
 from .properties_railing import RailingPropertiesWidget  # noqa: E402
 from .properties_column import ColumnPropertiesWidget
+from .properties_constraints import ConstraintsPropertiesSection  # noqa: E402
 from .properties_chrome import (  # noqa: E402
     ObjectIdentityBar,
     ObjectQuickActionsBar,
@@ -6390,6 +6391,9 @@ class PropertiesDock(Gtk.Box):
         )
         props_inner.append(self.identity_bar)
 
+        self.constraints_section = ConstraintsPropertiesSection(canvas)
+        props_inner.append(self.constraints_section)
+
         self.unit_assign_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         self.unit_assign_bar.set_margin_start(6)
         self.unit_assign_bar.set_margin_end(6)
@@ -6891,6 +6895,7 @@ class PropertiesDock(Gtk.Box):
         if has_selection:
             identity_targets = self._selected_unit_taggable_objects(selected_items)
             self.identity_bar.set_targets(identity_targets)
+            self.constraints_section.set_targets(selected_items)
             self.quick_actions_bar.refresh(selected_items)
             if len(active_types) == 1:
                 only_type = active_types[0]
@@ -6902,6 +6907,7 @@ class PropertiesDock(Gtk.Box):
                 self.selection_header_label.set_text(f"{total_objs} Objects")
         elif selected_groups:
             self.identity_bar.set_targets(selected_groups)
+            self.constraints_section.set_targets(())
             self.quick_actions_bar.refresh(selected_items)
             if len(selected_groups) == 1:
                 g_name = str(
@@ -6916,6 +6922,7 @@ class PropertiesDock(Gtk.Box):
                 self.selection_header_label.set_text(f"{len(selected_groups)} Groups")
         else:
             self.identity_bar.set_targets(())
+            self.constraints_section.set_targets(())
             self.quick_actions_bar.refresh(())
             self.selection_header_label.set_text("Project Overview")
 

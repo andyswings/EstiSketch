@@ -1179,6 +1179,7 @@ class CanvasDrawMixin:
         self.draw_alignment_guide(cr, pixels_per_inch)
         self.draw_polar_tracking_guides(cr, pixels_per_inch)
         self.draw_smart_guides(cr, pixels_per_inch)
+        self.draw_parametric_constraints(cr, pixels_per_inch)
         self.draw_inline_measurement_hud(cr, pixels_per_inch)
         self.draw_snap_indicator(cr, pixels_per_inch)
         self.draw_edit_face_guide(cr, pixels_per_inch)
@@ -1797,6 +1798,115 @@ class CanvasDrawMixin:
                 stroke_col,
                 text_col,
             )
+        finally:
+            cr.restore()
+
+    def draw_parametric_constraints(
+        self,
+        cr: cairo.Context,
+        pixels_per_inch: float,
+        *,
+        printing: bool = False,
+    ) -> None:
+        """Draw non-printing dashed constraint links and badges for selected objects."""
+        if printing:
+            return
+        constraints = getattr(self, "parametric_constraints", None)
+        if not constraints:
+            return
+        selected = getattr(self, "selected_items", None) or ()
+        if not selected:
+            return
+
+        from ..geometry.constraints import (
+            get_constraints_for_ids,
+            get_object_center,
+            index_canvas_objects,
+            normalize_constraint_rule_type,
+            selected_constrainable_ids,
+        )
+        from ..measurement_utils import format_length_compact
+
+        sel_ids = selected_constrainable_ids(selected)
+        if not sel_ids:
+            return
+        active_rules = get_constraints_for_ids(self, sel_ids)
+        if not active_rules:
+            return
+
+        scale = float(getattr(self, "zoom", 1.0)) * float(pixels_per_inch)
+        if scale <= 1e-9:
+            return
+        obj_index = index_canvas_objects(self)
+        if not obj_index:
+            return
+
+        stroke_col = (0.31, 0.27, 0.90, 0.90)
+        text_col = (0.20, 0.16, 0.68, 1.0)
+        disabled_col = (0.50, 0.50, 0.58, 0.55)
+        cr.save()
+        try:
+            for rule in active_rules:
+                centers: list[tuple[float, float]] = []
+                for tid in getattr(rule, "target_ids", ()) or ():
+                    hit = obj_index.get(str(tid))
+                    if hit is None:
+                        continue
+                    pt = get_object_center(hit[0], hit[1])
+                    if pt is not None:
+                        centers.append(pt)
+                if len(centers) < 2:
+                    continue
+
+                rule_key = normalize_constraint_rule_type(getattr(rule, "rule_type", "align_x"))
+                enabled = bool(getattr(rule, "enabled", True))
+                val = float(getattr(rule, "value_in", 0.0) or 0.0)
+                if rule_key == "equal_spacing_x":
+                    centers.sort(key=lambda p: p[0])
+                    badge = (
+                        f"\u2261 X {format_length_compact(val)}" if val > 1e-4 else "\u2261 X"
+                    )
+                elif rule_key == "equal_spacing_y":
+                    centers.sort(key=lambda p: p[1])
+                    badge = (
+                        f"\u2261 Y {format_length_compact(val)}" if val > 1e-4 else "\u2261 Y"
+                    )
+                elif rule_key == "align_x":
+                    badge = "= X"
+                elif rule_key == "align_y":
+                    badge = "= Y"
+                elif rule_key == "fixed_distance":
+                    badge = f"\u21d4 {format_length_compact(val)}"
+                else:
+                    badge = "= Size"
+
+                col = stroke_col if enabled else disabled_col
+                cr.set_source_rgba(*col)
+                cr.set_line_width(1.35 / scale)
+                cr.set_dash([5.0 / scale, 4.0 / scale])
+                cr.move_to(centers[0][0], centers[0][1])
+                for cx, cy in centers[1:]:
+                    cr.line_to(cx, cy)
+                cr.stroke()
+                cr.set_dash([])
+
+                dot_r = 2.8 / scale
+                for cx, cy in centers:
+                    cr.arc(cx, cy, dot_r, 0.0, 2.0 * math.pi)
+                    cr.fill()
+
+                mid_idx = len(centers) // 2
+                mx = 0.5 * (centers[mid_idx - 1][0] + centers[mid_idx][0])
+                my = 0.5 * (centers[mid_idx - 1][1] + centers[mid_idx][1]) - 11.0 / scale
+                self._draw_guide_pill(
+                    cr,
+                    mx,
+                    my,
+                    badge,
+                    scale,
+                    col,
+                    text_col if enabled else disabled_col,
+                )
         finally:
             cr.restore()
 

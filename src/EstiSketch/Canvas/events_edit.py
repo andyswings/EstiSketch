@@ -652,7 +652,9 @@ class EditEventsMixin:
                         wall_obj.arc_center = (new_cx, new_cy)
                         wall_obj.arc_radius = new_radius
 
-            if getattr(self, "column_constraints", None):
+            if getattr(self, "column_constraints", None) or getattr(
+                self, "parametric_constraints", None
+            ):
                 moved_ids = {
                     getattr(w, "identifier", "")
                     for w, _ in getattr(self, "connected_endpoints", [])
@@ -661,9 +663,12 @@ class EditEventsMixin:
                 ew_id = getattr(self.editing_wall, "identifier", "")
                 if ew_id:
                     moved_ids.add(ew_id)
-                if moved_ids:
+                if moved_ids and getattr(self, "column_constraints", None):
                     from ..geometry.columns import solve_column_constraints
                     solve_column_constraints(self, moved_ids=moved_ids)
+                if moved_ids and getattr(self, "parametric_constraints", None):
+                    from ..geometry.constraints import solve_parametric_constraints
+                    solve_parametric_constraints(self, moved_ids=moved_ids)
 
             self.queue_draw()
             return
@@ -1319,6 +1324,15 @@ class EditEventsMixin:
                 fix.rotation = orig_rot
                 clamp_fixture_out_of_walls(fix, structural_walls, orig_pos=(ox, oy))
                 resolve_fixture_surface(fix, rooms)
+            if getattr(self, "parametric_constraints", None):
+                fix_ids = {
+                    getattr(fix, "identifier", "")
+                    for fix, *_ in self.dragging_fixtures
+                    if getattr(fix, "identifier", "")
+                }
+                if fix_ids:
+                    from ..geometry.constraints import solve_parametric_constraints
+                    solve_parametric_constraints(self, moved_ids=fix_ids)
             self.queue_draw()
             return
 
@@ -1413,6 +1427,10 @@ class EditEventsMixin:
             )
             clamp_fixture_out_of_walls(fix, structural_walls, orig_pos=(ox, oy))
             resolve_fixture_surface(fix, getattr(self, "rooms", []))
+            fid = getattr(fix, "identifier", "")
+            if fid and getattr(self, "parametric_constraints", None):
+                from ..geometry.constraints import solve_parametric_constraints
+                solve_parametric_constraints(self, moved_ids={fid})
             self.queue_draw()
             return
 
@@ -1451,6 +1469,9 @@ class EditEventsMixin:
             if moved_ids and getattr(self, "column_constraints", None):
                 from ..geometry.columns import solve_column_constraints
                 solve_column_constraints(self, moved_ids=moved_ids)
+            if moved_ids and getattr(self, "parametric_constraints", None):
+                from ..geometry.constraints import solve_parametric_constraints
+                solve_parametric_constraints(self, moved_ids=moved_ids)
             self.queue_draw()
             return
 
@@ -1511,6 +1532,9 @@ class EditEventsMixin:
             if cid and getattr(self, "column_constraints", None):
                 from ..geometry.columns import solve_column_constraints
                 solve_column_constraints(self, moved_ids={cid})
+            if cid and getattr(self, "parametric_constraints", None):
+                from ..geometry.constraints import solve_parametric_constraints
+                solve_parametric_constraints(self, moved_ids={cid})
             self.queue_draw()
             return
 
@@ -1541,6 +1565,15 @@ class EditEventsMixin:
             for beam, orig_start, orig_end in self.dragging_beams:
                 beam.start = (orig_start[0] + dx, orig_start[1] + dy)
                 beam.end = (orig_end[0] + dx, orig_end[1] + dy)
+            if getattr(self, "parametric_constraints", None):
+                beam_ids = {
+                    getattr(beam, "identifier", "")
+                    for beam, _os, _oe in self.dragging_beams
+                    if getattr(beam, "identifier", "")
+                }
+                if beam_ids:
+                    from ..geometry.constraints import solve_parametric_constraints
+                    solve_parametric_constraints(self, moved_ids=beam_ids)
             self.queue_draw()
             return
 
@@ -1575,6 +1608,15 @@ class EditEventsMixin:
             for rail, orig_start, orig_end in self.dragging_railings:
                 rail.start = (orig_start[0] + dx, orig_start[1] + dy)
                 rail.end = (orig_end[0] + dx, orig_end[1] + dy)
+            if getattr(self, "parametric_constraints", None):
+                rail_ids = {
+                    getattr(rail, "identifier", "")
+                    for rail, _os, _oe in self.dragging_railings
+                    if getattr(rail, "identifier", "")
+                }
+                if rail_ids:
+                    from ..geometry.constraints import solve_parametric_constraints
+                    solve_parametric_constraints(self, moved_ids=rail_ids)
             self.queue_draw()
             return
 
@@ -1836,7 +1878,9 @@ class EditEventsMixin:
                 else:
                     wall_obj.end = new_end
 
-            if getattr(self, "column_constraints", None):
+            if getattr(self, "column_constraints", None) or getattr(
+                self, "parametric_constraints", None
+            ):
                 moved_ids = {
                     getattr(w, "identifier", "")
                     for w, _ in (
@@ -1848,9 +1892,12 @@ class EditEventsMixin:
                 wid = getattr(wall, "identifier", "")
                 if wid:
                     moved_ids.add(wid)
-                if moved_ids:
+                if moved_ids and getattr(self, "column_constraints", None):
                     from ..geometry.columns import solve_column_constraints
                     solve_column_constraints(self, moved_ids=moved_ids)
+                if moved_ids and getattr(self, "parametric_constraints", None):
+                    from ..geometry.constraints import solve_parametric_constraints
+                    solve_parametric_constraints(self, moved_ids=moved_ids)
 
             self.queue_draw()
             return

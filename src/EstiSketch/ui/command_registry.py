@@ -1068,6 +1068,15 @@ def _append_edit_commands(app: object, commands: list[CommandSpec]) -> None:
             has_selection,
             lambda: _call_if_present(canvas, "join_selected_walls", None),
         ),
+        (
+            "constraints.solve_all",
+            "Constraints: Re-Solve All Parametric Constraints",
+            "",
+            "Re-apply all enabled parametric alignment, spacing, distance, and size rules",
+            ("parametric", "rules", "align", "spacing", "distance", "size"),
+            bool(getattr(canvas, "parametric_constraints", None)),
+            lambda: _call_if_present(canvas, "solve_all_parametric_constraints"),
+        ),
     )
     for idx, (cid, label, shortcut, desc, kws, enabled, cb) in enumerate(edit_defs):
         commands.append(

@@ -1438,6 +1438,81 @@ def resolve_context_actions(
             )
         )
 
+    from ..geometry.constraints import (
+        index_canvas_objects,
+        is_object_sizable,
+        selected_constrainable_ids,
+    )
+
+    constrain_ids = selected_constrainable_ids(selected_items)
+    if len(constrain_ids) >= 2:
+        obj_index = index_canvas_objects(canvas)
+        sizable_count = sum(
+            1
+            for cid in constrain_ids
+            if cid in obj_index and is_object_sizable(obj_index[cid][0], obj_index[cid][1])
+        )
+        constraint_specs: list[tuple[str, str, str, str]] = [
+            (
+                "constraint.align_x",
+                "Align X",
+                "Add a parametric rule keeping selected objects vertically aligned on X",
+                "align_x",
+            ),
+            (
+                "constraint.align_y",
+                "Align Y",
+                "Add a parametric rule keeping selected objects horizontally aligned on Y",
+                "align_y",
+            ),
+        ]
+        if len(constrain_ids) == 2:
+            constraint_specs.append(
+                (
+                    "constraint.fixed_distance",
+                    "Lock Distance",
+                    "Lock the current center-to-center distance between these two objects",
+                    "fixed_distance",
+                )
+            )
+        if len(constrain_ids) >= 3:
+            constraint_specs.extend((
+                (
+                    "constraint.equal_spacing_x",
+                    "Equal Space X",
+                    "Keep selected objects evenly spaced horizontally",
+                    "equal_spacing_x",
+                ),
+                (
+                    "constraint.equal_spacing_y",
+                    "Equal Space Y",
+                    "Keep selected objects evenly spaced vertically",
+                    "equal_spacing_y",
+                ),
+            ))
+        if sizable_count >= 2:
+            constraint_specs.append(
+                (
+                    "constraint.equal_size",
+                    "Match Size",
+                    "Keep selected objects matched to the same width/depth",
+                    "equal_size",
+                )
+            )
+        for idx, (action_id, label, tooltip, rule_key) in enumerate(constraint_specs):
+            actions.append(
+                ContextActionSpec(
+                    action_id=action_id,
+                    label=label,
+                    tooltip=tooltip,
+                    category="Constraints",
+                    separator_before=(idx == 0 and bool(actions)),
+                    callback=lambda r=rule_key: _call_if_present(
+                        canvas, "add_parametric_constraint_for_selection", r
+                    ),
+                )
+            )
+
     if not actions:
         return ContextBarState(badge="", actions=())
 

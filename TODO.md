@@ -30,8 +30,6 @@
 
 - [ ] 3D Asset Library Phases A4–A5 (`docs/3d_asset_library_plan.md`: 4-step `.glb`/`.obj` Import Wizard with zero Blender dependency + `.esk` asset embedding + `.esk-pack` Pack Manager & initial downloadable release packs). *(UI flow: Upgrade `File → Import → 3D Fixture / Model...` to the 4-step wizard; surface `.esk-pack` Pack Manager inside `Fixture Browser`, `☰ → Add-on Manager`, and `Ctrl+K`—no new main toolbar button.)*
 - [ ] Photorealistic in-app 3D rendering polish (optional; real-time SSAO + one-click live Blender sync already complete). *(UI flow: Keep inside existing 3D `Display` HUD popover and `PhotoRenderDialog` via 3D `Render` button / `File → Export`.)*
-- [ ] Parametric objects with general user-defined rules & constraints (doors/windows/stairs/roofs/cabinets are already parametric). *(UI flow: Surface constraint actions on multi-selection in the Contextual Action Bar and list/edit active constraints in `PropertiesDock`.)*
-- [ ] Clean up and split oversized codebase modules (`Dialogs/properties_dock.py`, `Canvas/events_selection.py`, `Canvas/canvas_draw.py`, and legacy roof solver wrappers). *(UI flow: Align `properties_dock.py` and `events_selection.py` splits around a shared action registry powering Contextual Action Bar, Properties Dock, right-click menu, and `Ctrl+K`.)*
 
 ## ⚡ Stage 6 — v2.0 Free Version Upgrade
 
@@ -114,6 +112,10 @@ _None currently tracked._
 
 ## Done ✅ (latest first)
 
+- [x] **Implemented Stage 5 — Parametric Objects with General User-Defined Rules & Constraints (2026-12-28)**:
+  - **Model & headless solver** (`components.py`, `geometry/constraints.py`): Added `ParametricConstraint` dataclass and pure-Python multi-object constraint solver supporting `align_x`, `align_y`, `equal_spacing_x`, `equal_spacing_y` (auto-distribute and explicit pitch), `fixed_distance` (auto-capture and locked-follower flip), and `equal_size` across fixtures, columns, beams, railings, walls, rooms, circles, and texts while respecting object/layer locks and pruning deleted targets.
+  - **Persistence, undo, live drag & overlay** (`project_io.py`, `Canvas/canvas_state.py`, `Canvas/project_reset.py`, `Canvas/canvas_area.py`, `Canvas/events_edit.py`, `Canvas/multi_move.py`, `Canvas/canvas_draw.py`): Added backwards-compatible `<ParametricConstraints>` XML save/load, undo/redo snapshots, fast-guarded live drag solving (walls, columns, fixtures, beams, railings, rooms, circles, texts), and a non-printing Cairo overlay drawing dashed indigo connector lines and compact rule badges.
+  - **Action bar, `PropertiesDock` & `Ctrl+K`** (`ui/context_actions.py`, `Dialogs/properties_constraints.py`, `Dialogs/properties_dock.py`, `ui/command_registry.py`): Surfaced multi-selection constraint actions in the Contextual Action Bar, mounted `ConstraintsPropertiesSection` below the identity bar to toggle/edit/remove active rules, and added `constraints.solve_all` to the Command Palette (`tests/test_stage5_parametric_constraints.py`).
 - [x] **Implemented Stage 5 — Customizable UI (2026-12-28)**:
   - **Headless workspace prefs** (`ui/workspace_prefs.py`): Added `DOCK_SIDES`, `TOOLBAR_DENSITIES`, `FLYOUT_SETTING_KEYS`, `FLYOUT_GROUP_CHOICES`, `PINNABLE_SHORTCUT_COMMANDS`, `WORKSPACE_UI_DEFAULTS`, normalizers, `resolve_flyout_defaults`, `toolbar_icon_pixel_size`, and `merge_pinned_commands` (preserving custom `Ctrl+D` pins).
   - **Settings page & pinned shortcuts** (`config.py`, `settings_schema.py`, `Dialogs/settings_ui.py`): Added `DOCK_POSITION`, `SIDEBAR_WIDTH`, `TOOLBAR_DENSITY`, and 5 `FLYOUT_DEFAULT_*` keys plus the new `Settings → Workspace / UI` page with a curated `Pinned Quick-Access Shortcuts (Ctrl+K)` checklist and `Clear Pinned Shortcuts` button.

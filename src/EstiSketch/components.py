@@ -1118,6 +1118,25 @@ class ColumnConstraint:
             self.identifier = generate_identifier("col_constraint")
 
 
+@dataclass(eq=False)
+class ParametricConstraint:
+    """General user-defined parametric rule linking two or more canvas objects.
+
+    Dimensional values (``value_in``) are stored canonically in **inches**.
+    """
+
+    rule_type: str = "align_x"
+    target_ids: list[str] = field(default_factory=list)
+    value_in: float = 0.0
+    label: str = ""
+    enabled: bool = True
+    identifier: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.identifier:
+            self.identifier = generate_identifier("constraint")
+
+
 BEAM_TYPES: Tuple[Tuple[str, str], ...] = (
     ("load_bearing", "Load-Bearing"),
     ("decorative", "Decorative / Faux"),
