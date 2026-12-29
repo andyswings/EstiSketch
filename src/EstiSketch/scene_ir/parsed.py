@@ -61,6 +61,20 @@ class ParsedWall:
     right_color: RgbColor | None = None
     left_baseboard: bool = False
     right_baseboard: bool = False
+    baseboard_profile: str = "colonial"
+    left_crown: str = "none"
+    right_crown: str = "none"
+    left_chair_rail: str = "none"
+    right_chair_rail: str = "none"
+    trim_color: RgbColor | None = None
+    left_tile_pattern: str = "none"
+    right_tile_pattern: str = "none"
+    left_tile_zone: str = "full"
+    right_tile_zone: str = "full"
+    left_tile_scale: float = 1.0
+    right_tile_scale: float = 1.0
+    left_tile_color: RgbColor | None = None
+    right_tile_color: RgbColor | None = None
     footer: bool = False
     footer_left_offset: float = 6.0  # inches
     footer_right_offset: float = 6.0  # inches
@@ -112,6 +126,8 @@ class ParsedDoor:
     swing: str
     orientation: str
     level_id: str
+    casing_profile: str = "standard"
+    casing_color: RgbColor | None = None
 
 
 @dataclass
@@ -126,6 +142,8 @@ class ParsedWindow:
     width: float  # inches
     height: float  # inches
     level_id: str
+    casing_profile: str = "standard"
+    casing_color: RgbColor | None = None
 
 
 @dataclass
@@ -725,6 +743,30 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                         right_color=_parse_hex_rgb(_elem_text(wall_el, "RightColor", "")),
                         left_baseboard=_elem_bool(wall_el, "LeftBaseboard", False),
                         right_baseboard=_elem_bool(wall_el, "RightBaseboard", False),
+                        baseboard_profile=_elem_text(
+                            wall_el, "BaseboardProfile", "colonial"
+                        ) or "colonial",
+                        left_crown=_elem_text(wall_el, "LeftCrown", "none") or "none",
+                        right_crown=_elem_text(wall_el, "RightCrown", "none") or "none",
+                        left_chair_rail=_elem_text(
+                            wall_el, "LeftChairRail", "none"
+                        ) or "none",
+                        right_chair_rail=_elem_text(
+                            wall_el, "RightChairRail", "none"
+                        ) or "none",
+                        trim_color=_parse_hex_rgb(_elem_text(wall_el, "TrimColor", "")),
+                        left_tile_pattern=_elem_text(
+                            wall_el, "LeftTilePattern", "none"
+                        ) or "none",
+                        right_tile_pattern=_elem_text(
+                            wall_el, "RightTilePattern", "none"
+                        ) or "none",
+                        left_tile_zone=_elem_text(wall_el, "LeftTileZone", "full") or "full",
+                        right_tile_zone=_elem_text(wall_el, "RightTileZone", "full") or "full",
+                        left_tile_scale=_elem_float(wall_el, "LeftTileScale", 1.0),
+                        right_tile_scale=_elem_float(wall_el, "RightTileScale", 1.0),
+                        left_tile_color=_parse_hex_rgb(_elem_text(wall_el, "LeftTileColor", "")),
+                        right_tile_color=_parse_hex_rgb(_elem_text(wall_el, "RightTileColor", "")),
                         footer=has_footer,
                         footer_left_offset=_elem_float(wall_el, "FooterLeftOffset", 6.0),
                         footer_right_offset=_elem_float(wall_el, "FooterRightOffset", 6.0),
@@ -835,6 +877,8 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                     swing=_elem_text(door_el, "Swing", "left").lower(),
                     orientation=_elem_text(door_el, "Orientation", "inswing").lower(),
                     level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                    casing_profile=_elem_text(door_el, "CasingProfile", "standard") or "standard",
+                    casing_color=_parse_hex_rgb(_elem_text(door_el, "CasingColor", "")),
                 )
             )
 
@@ -868,6 +912,8 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                     width=_elem_float(win_el, "Width", 36.0),
                     height=_elem_float(win_el, "Height", 36.0),
                     level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                    casing_profile=_elem_text(win_el, "CasingProfile", "standard") or "standard",
+                    casing_color=_parse_hex_rgb(_elem_text(win_el, "CasingColor", "")),
                 )
             )
 
@@ -1350,6 +1396,30 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                     right_color=_coerce_rgb(getattr(wall, "right_color", None)),
                     left_baseboard=_coerce_bool(getattr(wall, "left_baseboard", False), False),
                     right_baseboard=_coerce_bool(getattr(wall, "right_baseboard", False), False),
+                    baseboard_profile=(
+                        _coerce_str(getattr(wall, "baseboard_profile", "colonial")) or "colonial"
+                    ),
+                    left_crown=_coerce_str(getattr(wall, "left_crown", "none")) or "none",
+                    right_crown=_coerce_str(getattr(wall, "right_crown", "none")) or "none",
+                    left_chair_rail=(
+                        _coerce_str(getattr(wall, "left_chair_rail", "none")) or "none"
+                    ),
+                    right_chair_rail=(
+                        _coerce_str(getattr(wall, "right_chair_rail", "none")) or "none"
+                    ),
+                    trim_color=_coerce_rgb(getattr(wall, "trim_color", None)),
+                    left_tile_pattern=(
+                        _coerce_str(getattr(wall, "left_tile_pattern", "none")) or "none"
+                    ),
+                    right_tile_pattern=(
+                        _coerce_str(getattr(wall, "right_tile_pattern", "none")) or "none"
+                    ),
+                    left_tile_zone=_coerce_str(getattr(wall, "left_tile_zone", "full")) or "full",
+                    right_tile_zone=_coerce_str(getattr(wall, "right_tile_zone", "full")) or "full",
+                    left_tile_scale=_coerce_float(getattr(wall, "left_tile_scale", 1.0), 1.0),
+                    right_tile_scale=_coerce_float(getattr(wall, "right_tile_scale", 1.0), 1.0),
+                    left_tile_color=_coerce_rgb(getattr(wall, "left_tile_color", None)),
+                    right_tile_color=_coerce_rgb(getattr(wall, "right_tile_color", None)),
                     footer=has_footer,
                     footer_left_offset=_coerce_float(
                         getattr(wall, "footer_left_offset", 6.0), 6.0
@@ -1463,6 +1533,10 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                     _coerce_str(getattr(door, "orientation", "inswing")) or "inswing"
                 ).lower(),
                 level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                casing_profile=(
+                    _coerce_str(getattr(door, "casing_profile", "standard")) or "standard"
+                ).lower(),
+                casing_color=_coerce_rgb(getattr(door, "casing_color", None)),
             )
         )
 
@@ -1495,6 +1569,10 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 width=_coerce_float(getattr(win_obj, "width", 36.0), 36.0),
                 height=_coerce_float(getattr(win_obj, "height", 36.0), 36.0),
                 level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                casing_profile=(
+                    _coerce_str(getattr(win_obj, "casing_profile", "standard")) or "standard"
+                ).lower(),
+                casing_color=_coerce_rgb(getattr(win_obj, "casing_color", None)),
             )
         )
 

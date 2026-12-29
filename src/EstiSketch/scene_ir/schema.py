@@ -84,6 +84,20 @@ class WallSegmentIR:
     right_color: RgbColor | None = None
     left_baseboard: bool = False
     right_baseboard: bool = False
+    baseboard_profile: str = "colonial"
+    left_crown: str = "none"
+    right_crown: str = "none"
+    left_chair_rail: str = "none"
+    right_chair_rail: str = "none"
+    trim_color: RgbColor | None = None
+    left_tile_pattern: str = "none"
+    right_tile_pattern: str = "none"
+    left_tile_zone: str = "full"
+    right_tile_zone: str = "full"
+    left_tile_scale: float = 1.0
+    right_tile_scale: float = 1.0
+    left_tile_color: RgbColor | None = None
+    right_tile_color: RgbColor | None = None
     opening_cuts: list[OpeningCutIR] = field(default_factory=list)
 
 
@@ -116,6 +130,8 @@ class OpeningIR:
     style: str
     swing: str
     orientation: str
+    casing_profile: str = "standard"
+    casing_color: RgbColor | None = None
 
 
 @dataclass

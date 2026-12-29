@@ -293,6 +293,48 @@ def build_project_xml_tree(
                 "RightBaseboard").text = str(bool(getattr(wall, "right_baseboard", False)))
             ET.SubElement(
                 wall_elem,
+                "BaseboardProfile").text = str(getattr(wall, "baseboard_profile", "colonial"))
+            ET.SubElement(
+                wall_elem,
+                "LeftCrown").text = str(getattr(wall, "left_crown", "none"))
+            ET.SubElement(
+                wall_elem,
+                "RightCrown").text = str(getattr(wall, "right_crown", "none"))
+            ET.SubElement(
+                wall_elem,
+                "LeftChairRail").text = str(getattr(wall, "left_chair_rail", "none"))
+            ET.SubElement(
+                wall_elem,
+                "RightChairRail").text = str(getattr(wall, "right_chair_rail", "none"))
+            ET.SubElement(
+                wall_elem,
+                "TrimColor").text = _rgb_to_hex(getattr(wall, "trim_color", None))
+            ET.SubElement(
+                wall_elem,
+                "LeftTilePattern").text = str(getattr(wall, "left_tile_pattern", "none"))
+            ET.SubElement(
+                wall_elem,
+                "RightTilePattern").text = str(getattr(wall, "right_tile_pattern", "none"))
+            ET.SubElement(
+                wall_elem,
+                "LeftTileZone").text = str(getattr(wall, "left_tile_zone", "full"))
+            ET.SubElement(
+                wall_elem,
+                "RightTileZone").text = str(getattr(wall, "right_tile_zone", "full"))
+            ET.SubElement(
+                wall_elem,
+                "LeftTileScale").text = str(float(getattr(wall, "left_tile_scale", 1.0)))
+            ET.SubElement(
+                wall_elem,
+                "RightTileScale").text = str(float(getattr(wall, "right_tile_scale", 1.0)))
+            ET.SubElement(
+                wall_elem,
+                "LeftTileColor").text = _rgb_to_hex(getattr(wall, "left_tile_color", None))
+            ET.SubElement(
+                wall_elem,
+                "RightTileColor").text = _rgb_to_hex(getattr(wall, "right_tile_color", None))
+            ET.SubElement(
+                wall_elem,
                 "StudSpacing").text = str(
                 wall.stud_spacing)
             ET.SubElement(
@@ -574,6 +616,12 @@ def build_project_xml_tree(
         ET.SubElement(door_elem, "Height").text = str(door.height)
         ET.SubElement(door_elem, "Swing").text = door.swing
         ET.SubElement(door_elem, "Orientation").text = door.orientation
+        ET.SubElement(
+            door_elem, "CasingProfile"
+        ).text = str(getattr(door, "casing_profile", "standard") or "standard")
+        ET.SubElement(
+            door_elem, "CasingColor"
+        ).text = _rgb_to_hex(getattr(door, "casing_color", None))
         ET.SubElement(door_elem, "AttachedToWallRatio").text = str(ratio)
         ET.SubElement(
             door_elem,
@@ -610,6 +658,12 @@ def build_project_xml_tree(
         ET.SubElement(win_elem, "Width").text = str(window_obj.width)
         ET.SubElement(win_elem, "Height").text = str(window_obj.height)
         ET.SubElement(win_elem, "WindowType").text = window_obj.window_type
+        ET.SubElement(
+            win_elem, "CasingProfile"
+        ).text = str(getattr(window_obj, "casing_profile", "standard") or "standard")
+        ET.SubElement(
+            win_elem, "CasingColor"
+        ).text = _rgb_to_hex(getattr(window_obj, "casing_color", None))
         ET.SubElement(win_elem, "AttachedToWallRatio").text = str(ratio)
         ET.SubElement(
             win_elem,
@@ -1346,6 +1400,30 @@ def load_project_xml_root(
                 wall.right_color = _hex_to_rgb(_get_elem_text(wall_elem, "RightColor", ""))
                 wall.left_baseboard = _get_elem_bool(wall_elem, "LeftBaseboard", False)
                 wall.right_baseboard = _get_elem_bool(wall_elem, "RightBaseboard", False)
+                wall.baseboard_profile = _get_elem_text(
+                    wall_elem, "BaseboardProfile", "colonial"
+                ) or "colonial"
+                wall.left_crown = _get_elem_text(wall_elem, "LeftCrown", "none") or "none"
+                wall.right_crown = _get_elem_text(wall_elem, "RightCrown", "none") or "none"
+                wall.left_chair_rail = _get_elem_text(
+                    wall_elem, "LeftChairRail", "none"
+                ) or "none"
+                wall.right_chair_rail = _get_elem_text(
+                    wall_elem, "RightChairRail", "none"
+                ) or "none"
+                wall.trim_color = _hex_to_rgb(_get_elem_text(wall_elem, "TrimColor", ""))
+                wall.left_tile_pattern = _get_elem_text(
+                    wall_elem, "LeftTilePattern", "none"
+                ) or "none"
+                wall.right_tile_pattern = _get_elem_text(
+                    wall_elem, "RightTilePattern", "none"
+                ) or "none"
+                wall.left_tile_zone = _get_elem_text(wall_elem, "LeftTileZone", "full") or "full"
+                wall.right_tile_zone = _get_elem_text(wall_elem, "RightTileZone", "full") or "full"
+                wall.left_tile_scale = _get_elem_float(wall_elem, "LeftTileScale", 1.0)
+                wall.right_tile_scale = _get_elem_float(wall_elem, "RightTileScale", 1.0)
+                wall.left_tile_color = _hex_to_rgb(_get_elem_text(wall_elem, "LeftTileColor", ""))
+                wall.right_tile_color = _hex_to_rgb(_get_elem_text(wall_elem, "RightTileColor", ""))
                 wall.stud_spacing = _get_elem_int(wall_elem, "StudSpacing", 16)
                 wall.insulation_type = _get_elem_text(wall_elem, "InsulationType", "Fiberglass Batt")
                 wall.fire_rating = _get_elem_text(wall_elem, "FireRating", "None")
@@ -1474,6 +1552,10 @@ def load_project_xml_root(
                 identifier=door_id,
             )
             door.layer_id = _get_elem_text(door_elem, "LayerId", "")
+            door.casing_profile = _get_elem_text(
+                door_elem, "CasingProfile", "standard"
+            ) or "standard"
+            door.casing_color = _hex_to_rgb(_get_elem_text(door_elem, "CasingColor", ""))
             _load_obj_meta(door_elem, door)
             attached_wall = _resolve_wall_ref(door_elem)
             canvas.doors.append((attached_wall, door, ratio))
@@ -1493,6 +1575,10 @@ def load_project_xml_root(
                 win_width, win_height, window_type, identifier=win_id
             )
             window_obj.layer_id = _get_elem_text(win_elem, "LayerId", "")
+            window_obj.casing_profile = _get_elem_text(
+                win_elem, "CasingProfile", "standard"
+            ) or "standard"
+            window_obj.casing_color = _hex_to_rgb(_get_elem_text(win_elem, "CasingColor", ""))
             _load_obj_meta(win_elem, window_obj)
             attached_wall = _resolve_wall_ref(win_elem)
             canvas.windows.append((attached_wall, window_obj, ratio))

@@ -1,6 +1,7 @@
 //! Warm architectural PBR & procedural material preset catalog.
 
 use crate::mesh::{MaterialDef, MaterialStyle};
+use crate::scene_ir::RgbColor;
 
 fn color3(rgb: Option<[f64; 3]>, fallback: [f32; 3]) -> [f32; 4] {
     if let Some([r, g, b]) = rgb {
@@ -630,9 +631,14 @@ pub fn grass_material() -> MaterialDef {
 
 /// Trim, casing, and painted baseboard material.
 pub fn trim_material() -> MaterialDef {
+    trim_material_with_color(None)
+}
+
+/// Trim, casing, crown, chair-rail, and baseboard material with optional sRGB tint override.
+pub fn trim_material_with_color(rgb_override: Option<RgbColor>) -> MaterialDef {
     MaterialDef {
         name: "Trim".to_string(),
-        base_color: [0.95, 0.94, 0.91, 1.0],
+        base_color: color3(rgb_override, [0.95, 0.94, 0.91]),
         roughness: 0.45,
         metallic: 0.0,
         style: MaterialStyle::Solid,
@@ -642,6 +648,98 @@ pub fn trim_material() -> MaterialDef {
         albedo_texture: None,
         ..MaterialDef::default()
     }
+}
+
+/// Resolve an architectural wall tile or backsplash material from pattern, scale, and tint.
+pub fn wall_tile_material(
+    pattern: &str,
+    scale: f64,
+    rgb_override: Option<RgbColor>,
+) -> MaterialDef {
+    let lower = pattern.trim().to_lowercase();
+    let base_scale = (scale as f32).clamp(0.25, 4.0);
+    let (style, pat_scale, rot_deg, tex_key, name) = match lower.as_str() {
+        "subway" => (
+            MaterialStyle::TileOffsetHalf,
+            base_scale * 0.65,
+            0.0,
+            "tile_ceramic",
+            "WallTileSubway",
+        ),
+        "subway_vertical" => (
+            MaterialStyle::Tile,
+            base_scale * 0.65,
+            90.0,
+            "tile_ceramic",
+            "WallTileSubwayVertical",
+        ),
+        "grid_square" => (
+            MaterialStyle::Tile,
+            base_scale * 0.72,
+            0.0,
+            "tile_ceramic",
+            "WallTileGrid",
+        ),
+        "herringbone" => (
+            MaterialStyle::Herringbone,
+            base_scale * 0.75,
+            0.0,
+            "tile_ceramic",
+            "WallTileHerringbone",
+        ),
+        "chevron" => (
+            MaterialStyle::Chevron,
+            base_scale * 0.75,
+            0.0,
+            "tile_ceramic",
+            "WallTileChevron",
+        ),
+        "hex" => (
+            MaterialStyle::TileHex,
+            base_scale * 0.60,
+            0.0,
+            "tile_hex",
+            "WallTileHex",
+        ),
+        "diagonal" => (
+            MaterialStyle::Tile,
+            base_scale * 0.75,
+            45.0,
+            "tile_ceramic",
+            "WallTileDiagonal",
+        ),
+        "large_format" => (
+            MaterialStyle::TileOffsetHalf,
+            base_scale * 1.45,
+            0.0,
+            "tile_ceramic",
+            "WallTileLargeFormat",
+        ),
+        _ => (
+            MaterialStyle::Tile,
+            base_scale,
+            0.0,
+            "tile_ceramic",
+            "WallTile",
+        ),
+    };
+    with_builtin_pbr(
+        MaterialDef {
+            name: name.to_string(),
+            base_color: color3(rgb_override, [0.92, 0.91, 0.89]),
+            roughness: 0.34,
+            metallic: 0.0,
+            style,
+            pattern_scale: pat_scale,
+            pattern_rotation_deg: rot_deg,
+            transparent: false,
+            albedo_texture: None,
+            ..MaterialDef::default()
+        },
+        tex_key,
+        pat_scale,
+        true,
+    )
 }
 
 /// Door panel wood/painted finish.

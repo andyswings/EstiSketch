@@ -48,6 +48,21 @@ from ..geometry.ceilings import (
     normalize_vault_direction,
     resolve_vault_frame,
 )
+from ..geometry.moldings import (  # noqa: E402
+    BASEBOARD_PROFILES,
+    CASING_PROFILES,
+    CHAIR_RAIL_PROFILES,
+    CROWN_PROFILES,
+    WALL_TILE_PATTERNS,
+    WALL_TILE_ZONES,
+    find_walls_bordering_room,
+    normalize_baseboard_profile,
+    normalize_casing_profile,
+    normalize_chair_rail_profile,
+    normalize_crown_profile,
+    normalize_wall_tile_pattern,
+    normalize_wall_tile_zone,
+)
 from ..fixtures_catalog import (
     COUNTERTOP_MATERIALS,
     FIXTURE_CATALOG,
@@ -1303,6 +1318,22 @@ class WallPropertiesWidget(Gtk.Box):
         self.left_baseboard_check = Gtk.CheckButton(label="Left Baseboard")
         mat_box.append(self.left_baseboard_check)
 
+        left_tile_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        left_tile_row.append(Gtk.Label(label="Left Tile:"))
+        self.left_tile_pattern_combo = Gtk.ComboBoxText()
+        for tid, tlabel in WALL_TILE_PATTERNS:
+            self.left_tile_pattern_combo.append(tid, tlabel)
+        self.left_tile_pattern_combo.set_active_id("none")
+        self.left_tile_pattern_combo.set_hexpand(True)
+        left_tile_row.append(self.left_tile_pattern_combo)
+        self.left_tile_zone_combo = Gtk.ComboBoxText()
+        for zid, zlabel in WALL_TILE_ZONES:
+            self.left_tile_zone_combo.append(zid, zlabel)
+        self.left_tile_zone_combo.set_active_id("full")
+        self.left_tile_zone_combo.set_sensitive(False)
+        left_tile_row.append(self.left_tile_zone_combo)
+        mat_box.append(left_tile_row)
+
         # Right side
         right_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         right_row.append(Gtk.Label(label="Right:"))
@@ -1323,9 +1354,97 @@ class WallPropertiesWidget(Gtk.Box):
         self.right_baseboard_check = Gtk.CheckButton(label="Right Baseboard")
         mat_box.append(self.right_baseboard_check)
 
+        right_tile_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        right_tile_row.append(Gtk.Label(label="Right Tile:"))
+        self.right_tile_pattern_combo = Gtk.ComboBoxText()
+        for tid, tlabel in WALL_TILE_PATTERNS:
+            self.right_tile_pattern_combo.append(tid, tlabel)
+        self.right_tile_pattern_combo.set_active_id("none")
+        self.right_tile_pattern_combo.set_hexpand(True)
+        right_tile_row.append(self.right_tile_pattern_combo)
+        self.right_tile_zone_combo = Gtk.ComboBoxText()
+        for zid, zlabel in WALL_TILE_ZONES:
+            self.right_tile_zone_combo.append(zid, zlabel)
+        self.right_tile_zone_combo.set_active_id("full")
+        self.right_tile_zone_combo.set_sensitive(False)
+        right_tile_row.append(self.right_tile_zone_combo)
+        mat_box.append(right_tile_row)
+
         self.swap_sides_btn = Gtk.Button(label="⇄ Swap Left / Right")
-        self.swap_sides_btn.set_tooltip_text("Swap left and right wall finishes, colors, and baseboards")
+        self.swap_sides_btn.set_tooltip_text(
+            "Swap left and right wall finishes, colors, tile layouts, and moldings"
+        )
         mat_box.append(self.swap_sides_btn)
+
+        # ─────────── Trim & Moldings ───────────
+        trim_frame = Gtk.Frame(label="Trim & Moldings")
+        trim_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        trim_box.set_margin_top(6)
+        trim_box.set_margin_bottom(6)
+        trim_box.set_margin_start(6)
+        trim_box.set_margin_end(6)
+        trim_frame.set_child(trim_box)
+        self.append(trim_frame)
+
+        bb_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        bb_row.append(Gtk.Label(label="Baseboard Profile:"))
+        self.baseboard_profile_combo = Gtk.ComboBoxText()
+        for pid, plabel in BASEBOARD_PROFILES:
+            self.baseboard_profile_combo.append(pid, plabel)
+        self.baseboard_profile_combo.set_active_id("colonial")
+        self.baseboard_profile_combo.set_hexpand(True)
+        bb_row.append(self.baseboard_profile_combo)
+        trim_box.append(bb_row)
+
+        lcrown_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        lcrown_row.append(Gtk.Label(label="Left Crown:"))
+        self.left_crown_combo = Gtk.ComboBoxText()
+        for cid, clabel in CROWN_PROFILES:
+            self.left_crown_combo.append(cid, clabel)
+        self.left_crown_combo.set_active_id("none")
+        self.left_crown_combo.set_hexpand(True)
+        lcrown_row.append(self.left_crown_combo)
+        trim_box.append(lcrown_row)
+
+        rcrown_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        rcrown_row.append(Gtk.Label(label="Right Crown:"))
+        self.right_crown_combo = Gtk.ComboBoxText()
+        for cid, clabel in CROWN_PROFILES:
+            self.right_crown_combo.append(cid, clabel)
+        self.right_crown_combo.set_active_id("none")
+        self.right_crown_combo.set_hexpand(True)
+        rcrown_row.append(self.right_crown_combo)
+        trim_box.append(rcrown_row)
+
+        lrail_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        lrail_row.append(Gtk.Label(label="Left Chair Rail:"))
+        self.left_chair_rail_combo = Gtk.ComboBoxText()
+        for rid, rlabel in CHAIR_RAIL_PROFILES:
+            self.left_chair_rail_combo.append(rid, rlabel)
+        self.left_chair_rail_combo.set_active_id("none")
+        self.left_chair_rail_combo.set_hexpand(True)
+        lrail_row.append(self.left_chair_rail_combo)
+        trim_box.append(lrail_row)
+
+        rrail_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        rrail_row.append(Gtk.Label(label="Right Chair Rail:"))
+        self.right_chair_rail_combo = Gtk.ComboBoxText()
+        for rid, rlabel in CHAIR_RAIL_PROFILES:
+            self.right_chair_rail_combo.append(rid, rlabel)
+        self.right_chair_rail_combo.set_active_id("none")
+        self.right_chair_rail_combo.set_hexpand(True)
+        rrail_row.append(self.right_chair_rail_combo)
+        trim_box.append(rrail_row)
+
+        tcol_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        tcol_row.append(Gtk.Label(label="Trim Color:"))
+        self.trim_color_btn = Gtk.ColorButton()
+        self.trim_color_btn.set_tooltip_text("Override baseboard, crown, and chair rail color")
+        tcol_row.append(self.trim_color_btn)
+        self.trim_color_clear_btn = Gtk.Button(label="×")
+        self.trim_color_clear_btn.set_tooltip_text("Reset trim color to default")
+        tcol_row.append(self.trim_color_clear_btn)
+        trim_box.append(tcol_row)
 
         # ─────────── Structural Details ───────────
         struct_frame = Gtk.Frame(label="Structural Details")
@@ -1430,6 +1549,17 @@ class WallPropertiesWidget(Gtk.Box):
         self.right_color_clear_btn.connect("clicked", self.on_clear_right_color)
         self.left_baseboard_check.connect("toggled", self.on_left_baseboard_toggled)
         self.right_baseboard_check.connect("toggled", self.on_right_baseboard_toggled)
+        self.left_tile_pattern_combo.connect("changed", self.on_left_tile_pattern_changed)
+        self.left_tile_zone_combo.connect("changed", self.on_left_tile_zone_changed)
+        self.right_tile_pattern_combo.connect("changed", self.on_right_tile_pattern_changed)
+        self.right_tile_zone_combo.connect("changed", self.on_right_tile_zone_changed)
+        self.baseboard_profile_combo.connect("changed", self.on_baseboard_profile_changed)
+        self.left_crown_combo.connect("changed", self.on_left_crown_changed)
+        self.right_crown_combo.connect("changed", self.on_right_crown_changed)
+        self.left_chair_rail_combo.connect("changed", self.on_left_chair_rail_changed)
+        self.right_chair_rail_combo.connect("changed", self.on_right_chair_rail_changed)
+        self.trim_color_btn.connect("color-set", self.on_trim_color_changed)
+        self.trim_color_clear_btn.connect("clicked", self.on_clear_trim_color)
         self.swap_sides_btn.connect("clicked", self.on_swap_wall_sides)
         self.stud_combo.connect("changed", self.on_stud_spacing_changed)
         self.insulation_combo.connect("changed", self.on_insulation_changed)
@@ -1733,6 +1863,97 @@ class WallPropertiesWidget(Gtk.Box):
             wall.right_baseboard = active
         self.emit_property_changed()
 
+    def on_left_tile_pattern_changed(self, combo: Gtk.ComboBoxText) -> None:
+        pat = normalize_wall_tile_pattern(combo.get_active_id() or "none")
+        self.left_tile_zone_combo.set_sensitive(pat != "none")
+        if self._block_updates or not self.current_walls:
+            return
+        for wall in self.current_walls:
+            wall.left_tile_pattern = pat
+        self.emit_property_changed()
+
+    def on_left_tile_zone_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_walls:
+            return
+        zone = normalize_wall_tile_zone(combo.get_active_id() or "full")
+        for wall in self.current_walls:
+            wall.left_tile_zone = zone
+        self.emit_property_changed()
+
+    def on_right_tile_pattern_changed(self, combo: Gtk.ComboBoxText) -> None:
+        pat = normalize_wall_tile_pattern(combo.get_active_id() or "none")
+        self.right_tile_zone_combo.set_sensitive(pat != "none")
+        if self._block_updates or not self.current_walls:
+            return
+        for wall in self.current_walls:
+            wall.right_tile_pattern = pat
+        self.emit_property_changed()
+
+    def on_right_tile_zone_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_walls:
+            return
+        zone = normalize_wall_tile_zone(combo.get_active_id() or "full")
+        for wall in self.current_walls:
+            wall.right_tile_zone = zone
+        self.emit_property_changed()
+
+    def on_baseboard_profile_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_walls:
+            return
+        profile = normalize_baseboard_profile(combo.get_active_id() or "colonial")
+        for wall in self.current_walls:
+            wall.baseboard_profile = profile
+        self.emit_property_changed()
+
+    def on_left_crown_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_walls:
+            return
+        profile = normalize_crown_profile(combo.get_active_id() or "none")
+        for wall in self.current_walls:
+            wall.left_crown = profile
+        self.emit_property_changed()
+
+    def on_right_crown_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_walls:
+            return
+        profile = normalize_crown_profile(combo.get_active_id() or "none")
+        for wall in self.current_walls:
+            wall.right_crown = profile
+        self.emit_property_changed()
+
+    def on_left_chair_rail_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_walls:
+            return
+        profile = normalize_chair_rail_profile(combo.get_active_id() or "none")
+        for wall in self.current_walls:
+            wall.left_chair_rail = profile
+        self.emit_property_changed()
+
+    def on_right_chair_rail_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_walls:
+            return
+        profile = normalize_chair_rail_profile(combo.get_active_id() or "none")
+        for wall in self.current_walls:
+            wall.right_chair_rail = profile
+        self.emit_property_changed()
+
+    def on_trim_color_changed(self, btn: Gtk.ColorButton) -> None:
+        if self._block_updates or not self.current_walls:
+            return
+        rgba = btn.get_rgba()
+        rgb = (float(rgba.red), float(rgba.green), float(rgba.blue))
+        for wall in self.current_walls:
+            wall.trim_color = rgb
+        self.emit_property_changed()
+
+    def on_clear_trim_color(self, _btn: Gtk.Button) -> None:
+        if not self.current_walls:
+            return
+        for wall in self.current_walls:
+            wall.trim_color = None
+        self._set_color_button(self.trim_color_btn, None)
+        self.emit_property_changed()
+
     def on_swap_wall_sides(self, btn):
         if not self.current_walls:
             return
@@ -1748,6 +1969,30 @@ class WallPropertiesWidget(Gtk.Box):
             wall.left_baseboard, wall.right_baseboard = (
                 bool(getattr(wall, "right_baseboard", False)),
                 bool(getattr(wall, "left_baseboard", False)),
+            )
+            wall.left_crown, wall.right_crown = (
+                getattr(wall, "right_crown", "none"),
+                getattr(wall, "left_crown", "none"),
+            )
+            wall.left_chair_rail, wall.right_chair_rail = (
+                getattr(wall, "right_chair_rail", "none"),
+                getattr(wall, "left_chair_rail", "none"),
+            )
+            wall.left_tile_pattern, wall.right_tile_pattern = (
+                getattr(wall, "right_tile_pattern", "none"),
+                getattr(wall, "left_tile_pattern", "none"),
+            )
+            wall.left_tile_zone, wall.right_tile_zone = (
+                getattr(wall, "right_tile_zone", "full"),
+                getattr(wall, "left_tile_zone", "full"),
+            )
+            wall.left_tile_scale, wall.right_tile_scale = (
+                getattr(wall, "right_tile_scale", 1.0),
+                getattr(wall, "left_tile_scale", 1.0),
+            )
+            wall.left_tile_color, wall.right_tile_color = (
+                getattr(wall, "right_tile_color", None),
+                getattr(wall, "left_tile_color", None),
             )
         self.set_wall(self.current_walls)
         self.emit_property_changed()
@@ -2193,6 +2438,32 @@ class WallPropertiesWidget(Gtk.Box):
         self._set_color_button(self.right_color_btn, getattr(first_wall, "right_color", None))
         self.left_baseboard_check.set_active(bool(getattr(first_wall, "left_baseboard", False)))
         self.right_baseboard_check.set_active(bool(getattr(first_wall, "right_baseboard", False)))
+        l_pat = normalize_wall_tile_pattern(getattr(first_wall, "left_tile_pattern", "none"))
+        l_zone = normalize_wall_tile_zone(getattr(first_wall, "left_tile_zone", "full"))
+        r_pat = normalize_wall_tile_pattern(getattr(first_wall, "right_tile_pattern", "none"))
+        r_zone = normalize_wall_tile_zone(getattr(first_wall, "right_tile_zone", "full"))
+        self.left_tile_pattern_combo.set_active_id(l_pat)
+        self.left_tile_zone_combo.set_active_id(l_zone)
+        self.left_tile_zone_combo.set_sensitive(l_pat != "none")
+        self.right_tile_pattern_combo.set_active_id(r_pat)
+        self.right_tile_zone_combo.set_active_id(r_zone)
+        self.right_tile_zone_combo.set_sensitive(r_pat != "none")
+        self.baseboard_profile_combo.set_active_id(
+            normalize_baseboard_profile(getattr(first_wall, "baseboard_profile", "colonial"))
+        )
+        self.left_crown_combo.set_active_id(
+            normalize_crown_profile(getattr(first_wall, "left_crown", "none"))
+        )
+        self.right_crown_combo.set_active_id(
+            normalize_crown_profile(getattr(first_wall, "right_crown", "none"))
+        )
+        self.left_chair_rail_combo.set_active_id(
+            normalize_chair_rail_profile(getattr(first_wall, "left_chair_rail", "none"))
+        )
+        self.right_chair_rail_combo.set_active_id(
+            normalize_chair_rail_profile(getattr(first_wall, "right_chair_rail", "none"))
+        )
+        self._set_color_button(self.trim_color_btn, getattr(first_wall, "trim_color", None))
 
         #
         # Structural details
@@ -3185,6 +3456,18 @@ class WindowPropertiesWidget(Gtk.Box):
         row.append(label)
         box.append(row)
 
+        # Casing Profile
+        casing_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        casing_row.append(Gtk.Label(label="Casing:"))
+        self.casing_profile_combo = Gtk.ComboBoxText()
+        for cid, clabel in CASING_PROFILES:
+            self.casing_profile_combo.append(cid, clabel)
+        self.casing_profile_combo.set_active_id("standard")
+        self.casing_profile_combo.set_hexpand(True)
+        self.casing_profile_combo.connect("changed", self.on_casing_profile_changed)
+        casing_row.append(self.casing_profile_combo)
+        box.append(casing_row)
+
     def on_type_changed(self, combo):
         if self._block_updates or not self.current_windows:
             return
@@ -3231,6 +3514,14 @@ class WindowPropertiesWidget(Gtk.Box):
         for wall, window, ratio in self.current_windows:
             # Store elevation on window object
             window.elevation = elevation
+        self.emit_property_changed()
+
+    def on_casing_profile_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_windows:
+            return
+        profile = normalize_casing_profile(combo.get_active_id() or "standard")
+        for _wall, window, _ratio in self.current_windows:
+            window.casing_profile = profile
         self.emit_property_changed()
 
     def emit_property_changed(self):
@@ -3289,6 +3580,9 @@ class WindowPropertiesWidget(Gtk.Box):
             first_window.elevation = elevation
 
         self.elevation_spin.set_value(elevation)
+        self.casing_profile_combo.set_active_id(
+            normalize_casing_profile(getattr(first_window, "casing_profile", "standard"))
+        )
 
         self._block_updates = False
 
@@ -3384,6 +3678,18 @@ class DoorPropertiesWidget(Gtk.Box):
         row.append(self.orientation_combo)
         box.append(row)
 
+        # Casing Profile
+        casing_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        casing_row.append(Gtk.Label(label="Casing:"))
+        self.casing_profile_combo = Gtk.ComboBoxText()
+        for cid, clabel in CASING_PROFILES:
+            self.casing_profile_combo.append(cid, clabel)
+        self.casing_profile_combo.set_active_id("standard")
+        self.casing_profile_combo.set_hexpand(True)
+        self.casing_profile_combo.connect("changed", self.on_casing_profile_changed)
+        casing_row.append(self.casing_profile_combo)
+        box.append(casing_row)
+
     def _update_pocket_width_label(self) -> None:
         """Display the pocket rough-frame width (``2 * w + 2``) when a pocket door is selected."""
         if not self.current_doors:
@@ -3463,6 +3769,14 @@ class DoorPropertiesWidget(Gtk.Box):
                 door.orientation = orientation
         self.emit_property_changed()
 
+    def on_casing_profile_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_doors:
+            return
+        profile = normalize_casing_profile(combo.get_active_id() or "standard")
+        for _wall, door, _ratio in self.current_doors:
+            door.casing_profile = profile
+        self.emit_property_changed()
+
     def emit_property_changed(self):
         if hasattr(self, "canvas") and self.canvas:
             self.canvas.save_state()
@@ -3519,6 +3833,9 @@ class DoorPropertiesWidget(Gtk.Box):
             self.orientation_combo,
             first_door.orientation)
         self.orientation_combo.set_active(idx)
+        self.casing_profile_combo.set_active_id(
+            normalize_casing_profile(getattr(first_door, "casing_profile", "standard"))
+        )
 
         self._update_pocket_width_label()
         self._block_updates = False
@@ -4122,6 +4439,54 @@ class RoomPropertiesWidget(Gtk.Box):
         scale_row.append(self.pattern_scale_spin)
         basic_box.append(scale_row)
 
+        # Frame - Trim & Moldings (room-wide batch apply)
+        room_trim_frame = Gtk.Frame(label="Trim & Moldings")
+        room_trim_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        room_trim_box.set_margin_top(6)
+        room_trim_box.set_margin_bottom(6)
+        room_trim_box.set_margin_start(6)
+        room_trim_box.set_margin_end(6)
+        room_trim_frame.set_child(room_trim_box)
+        self.append(room_trim_frame)
+
+        room_bb_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.room_baseboard_check = Gtk.CheckButton(label="Interior Baseboard")
+        self.room_baseboard_check.set_active(True)
+        room_bb_row.append(self.room_baseboard_check)
+        self.room_baseboard_profile_combo = Gtk.ComboBoxText()
+        for pid, plabel in BASEBOARD_PROFILES:
+            self.room_baseboard_profile_combo.append(pid, plabel)
+        self.room_baseboard_profile_combo.set_active_id("colonial")
+        self.room_baseboard_profile_combo.set_hexpand(True)
+        room_bb_row.append(self.room_baseboard_profile_combo)
+        room_trim_box.append(room_bb_row)
+
+        room_crown_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        room_crown_row.append(Gtk.Label(label="Crown:"))
+        self.room_crown_combo = Gtk.ComboBoxText()
+        for cid, clabel in CROWN_PROFILES:
+            self.room_crown_combo.append(cid, clabel)
+        self.room_crown_combo.set_active_id("none")
+        self.room_crown_combo.set_hexpand(True)
+        room_crown_row.append(self.room_crown_combo)
+        room_trim_box.append(room_crown_row)
+
+        room_rail_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        room_rail_row.append(Gtk.Label(label="Chair Rail:"))
+        self.room_chair_rail_combo = Gtk.ComboBoxText()
+        for rid, rlabel in CHAIR_RAIL_PROFILES:
+            self.room_chair_rail_combo.append(rid, rlabel)
+        self.room_chair_rail_combo.set_active_id("none")
+        self.room_chair_rail_combo.set_hexpand(True)
+        room_rail_row.append(self.room_chair_rail_combo)
+        room_trim_box.append(room_rail_row)
+
+        self.apply_room_moldings_btn = Gtk.Button(label="Apply to Room Walls")
+        self.apply_room_moldings_btn.set_tooltip_text(
+            "Apply selected baseboard, crown, and chair rail to unlocked interior walls of room"
+        )
+        room_trim_box.append(self.apply_room_moldings_btn)
+
         # Frame - Foundation/Slab Properties
         slab_frame = Gtk.Frame(label="Foundation (Slab)")
         slab_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -4196,6 +4561,7 @@ class RoomPropertiesWidget(Gtk.Box):
         self.thickness_combo.connect("changed", self.on_thickness_changed)
         self.reinforce_combo.connect("changed", self.on_reinforce_changed)
         self.edge_combo.connect("changed", self.on_edge_changed)
+        self.apply_room_moldings_btn.connect("clicked", self.on_apply_room_moldings_clicked)
 
     def _find_combo_index(self, combo, value):
         model = combo.get_model()
@@ -4458,6 +4824,55 @@ class RoomPropertiesWidget(Gtk.Box):
         for room in self.current_rooms:
             room.slab_edge_type = edge_type
         self.emit_property_changed()
+
+    def _level_id_for_obj(self, obj: object) -> str | None:
+        canvas = getattr(self, "canvas", None)
+        layers = getattr(canvas, "layers", None)
+        if not isinstance(layers, list):
+            return None
+        layer_id = str(getattr(obj, "layer_id", "") or "")
+        for layer in layers:
+            if getattr(layer, "id", None) == layer_id:
+                return str(getattr(layer, "level_id", "level_0") or "level_0")
+        return None
+
+    def on_apply_room_moldings_clicked(self, _btn: Gtk.Button) -> None:
+        """Apply room trim selections to interior faces of unlocked same-level bordering walls."""
+        canvas = getattr(self, "canvas", None)
+        if not self.current_rooms or canvas is None:
+            return
+        wall_sets = getattr(canvas, "wall_sets", None) or []
+        bb_enabled = bool(self.room_baseboard_check.get_active())
+        bb_profile = normalize_baseboard_profile(
+            self.room_baseboard_profile_combo.get_active_id() or "colonial"
+        )
+        crown = normalize_crown_profile(self.room_crown_combo.get_active_id() or "none")
+        chair_rail = normalize_chair_rail_profile(
+            self.room_chair_rail_combo.get_active_id() or "none"
+        )
+        is_layer_locked = getattr(canvas, "is_object_on_locked_layer", None)
+        changed = False
+        for room in self.current_rooms:
+            room_level = self._level_id_for_obj(room)
+            if room_level is not None:
+                filtered_sets = [
+                    [w for w in ws if self._level_id_for_obj(w) in (None, room_level)]
+                    for ws in wall_sets
+                ]
+            else:
+                filtered_sets = list(wall_sets)
+            for wall, side in find_walls_bordering_room(room, filtered_sets):
+                if bool(getattr(wall, "locked", False)):
+                    continue
+                if callable(is_layer_locked) and bool(is_layer_locked(wall)):
+                    continue
+                wall.baseboard_profile = bb_profile
+                setattr(wall, f"{side}_baseboard", bb_enabled)
+                setattr(wall, f"{side}_crown", crown)
+                setattr(wall, f"{side}_chair_rail", chair_rail)
+                changed = True
+        if changed:
+            self.emit_property_changed()
 
     def emit_property_changed(self):
         self.emit('property-changed')

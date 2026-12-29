@@ -548,6 +548,12 @@ def _flip_parsed_wall(pw: ParsedWall, project: ParsedProject) -> None:
     pw.left_finish, pw.right_finish = pw.right_finish, pw.left_finish
     pw.left_color, pw.right_color = pw.right_color, pw.left_color
     pw.left_baseboard, pw.right_baseboard = pw.right_baseboard, pw.left_baseboard
+    pw.left_crown, pw.right_crown = pw.right_crown, pw.left_crown
+    pw.left_chair_rail, pw.right_chair_rail = pw.right_chair_rail, pw.left_chair_rail
+    pw.left_tile_pattern, pw.right_tile_pattern = pw.right_tile_pattern, pw.left_tile_pattern
+    pw.left_tile_zone, pw.right_tile_zone = pw.right_tile_zone, pw.left_tile_zone
+    pw.left_tile_scale, pw.right_tile_scale = pw.right_tile_scale, pw.left_tile_scale
+    pw.left_tile_color, pw.right_tile_color = pw.right_tile_color, pw.left_tile_color
     pw.footer_left_offset, pw.footer_right_offset = (
         pw.footer_right_offset,
         pw.footer_left_offset,

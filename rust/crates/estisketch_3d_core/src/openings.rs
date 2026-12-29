@@ -2,7 +2,9 @@
 
 use glam::{Vec2, Vec3};
 
-use crate::materials::{door_leaf_material, glass_material, hardware_material, trim_material};
+use crate::materials::{
+    door_leaf_material, glass_material, hardware_material, trim_material_with_color,
+};
 use crate::mesh::{LightPortal, MeshBuilder, MeshPart, PartFlags};
 use crate::scene_ir::{OpeningIR, WallIR, WallSegmentIR};
 
@@ -137,7 +139,7 @@ pub fn emit_opening_meshes(
         &wall.level_id,
         "Frame",
         flags,
-        trim_material(),
+        trim_material_with_color(opening.casing_color),
     ) {
         parts.push(p);
     }
@@ -173,7 +175,89 @@ pub fn emit_opening_meshes(
     }
 }
 
-fn emit_door_casing_and_jambs(frame_mb: &mut MeshBuilder, dims: &OpeningDims, jamb_w: f32) {
+fn emit_face_casing(frame_mb: &mut MeshBuilder, dims: &OpeningDims, profile: &str, bottom_z: f32) {
+    let OpeningDims {
+        origin,
+        rot_z,
+        w,
+        h,
+        depth,
+    } = *dims;
+    let norm = profile.trim().to_lowercase();
+    if norm == "none" {
+        return;
+    }
+    let (casing_w, casing_t) = match norm.as_str() {
+        "modern" => (0.044f32, 0.012f32),
+        "craftsman" => (0.089f32, 0.019f32),
+        "colonial" => (0.082f32, 0.018f32),
+        _ => (0.064f32, 0.016f32),
+    };
+    let head_overlap = if bottom_z > 0.01 { 0.25 } else { 0.15 };
+    let head_bot = (h - casing_w * head_overlap).max(bottom_z + 0.02);
+    let leg_h = (head_bot - bottom_z).max(0.02);
+    let leg_z = 0.5 * (bottom_z + head_bot);
+
+    for sign in [-1.0f32, 1.0f32] {
+        let side_y = sign * (depth * 0.5 + casing_t * 0.5);
+        frame_mb.push_oriented_box(
+            origin,
+            rot_z,
+            Vec3::new(-w * 0.5 - casing_w * 0.2, side_y, leg_z),
+            Vec3::new(casing_w, casing_t, leg_h),
+        );
+        frame_mb.push_oriented_box(
+            origin,
+            rot_z,
+            Vec3::new(w * 0.5 + casing_w * 0.2, side_y, leg_z),
+            Vec3::new(casing_w, casing_t, leg_h),
+        );
+        let head_center_z = if bottom_z > 0.01 {
+            h + casing_w * 0.25
+        } else {
+            h + casing_w * 0.35
+        };
+        let head_w = w + casing_w * 1.4;
+        frame_mb.push_oriented_box(
+            origin,
+            rot_z,
+            Vec3::new(0.0, side_y, head_center_z),
+            Vec3::new(head_w, casing_t, casing_w),
+        );
+        if norm == "craftsman" {
+            // Overhanging lintel crown cap above craftsman head casing.
+            let cap_h = 0.026f32;
+            let cap_t = casing_t + 0.014f32;
+            let cap_y = sign * (depth * 0.5 + cap_t * 0.5);
+            let cap_z = head_center_z + casing_w * 0.5 + cap_h * 0.5;
+            frame_mb.push_oriented_box(
+                origin,
+                rot_z,
+                Vec3::new(0.0, cap_y, cap_z),
+                Vec3::new(head_w + 0.06, cap_t, cap_h),
+            );
+        } else if norm == "colonial" {
+            // Outer protruding backband framing the head casing.
+            let band_h = 0.020f32;
+            let band_t = casing_t + 0.009f32;
+            let band_y = sign * (depth * 0.5 + band_t * 0.5);
+            let band_z = head_center_z + casing_w * 0.5 + band_h * 0.5;
+            frame_mb.push_oriented_box(
+                origin,
+                rot_z,
+                Vec3::new(0.0, band_y, band_z),
+                Vec3::new(head_w + 0.036, band_t, band_h),
+            );
+        }
+    }
+}
+
+fn emit_door_casing_and_jambs_with_profile(
+    frame_mb: &mut MeshBuilder,
+    dims: &OpeningDims,
+    jamb_w: f32,
+    casing_profile: &str,
+) {
     let OpeningDims {
         origin,
         rot_z,
@@ -200,33 +284,7 @@ fn emit_door_casing_and_jambs(frame_mb: &mut MeshBuilder, dims: &OpeningDims, ja
         Vec3::new(0.0, 0.0, h - jamb_w * 0.5),
         Vec3::new((w - 2.0 * jamb_w).max(0.02), frame_d, jamb_w),
     );
-
-    let casing_w = 0.064f32;
-    let casing_t = 0.016f32;
-    let head_bot = (h - casing_w * 0.15).max(0.02);
-    for side_y in [
-        -(depth * 0.5 + casing_t * 0.5),
-        depth * 0.5 + casing_t * 0.5,
-    ] {
-        frame_mb.push_oriented_box(
-            origin,
-            rot_z,
-            Vec3::new(-w * 0.5 - casing_w * 0.2, side_y, head_bot * 0.5),
-            Vec3::new(casing_w, casing_t, head_bot),
-        );
-        frame_mb.push_oriented_box(
-            origin,
-            rot_z,
-            Vec3::new(w * 0.5 + casing_w * 0.2, side_y, head_bot * 0.5),
-            Vec3::new(casing_w, casing_t, head_bot),
-        );
-        frame_mb.push_oriented_box(
-            origin,
-            rot_z,
-            Vec3::new(0.0, side_y, h + casing_w * 0.35),
-            Vec3::new(w + casing_w * 1.4, casing_t, casing_w),
-        );
-    }
+    emit_face_casing(frame_mb, dims, casing_profile, 0.0);
 }
 
 struct LeafPlacement {
@@ -318,7 +376,7 @@ fn push_shaker_door_leaf(leaf_mb: &mut MeshBuilder, hw_mb: &mut MeshBuilder, lp:
 
 fn build_door(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilders<'_>) {
     let jamb_w = 0.042f32;
-    emit_door_casing_and_jambs(mb.frame, dims, jamb_w);
+    emit_door_casing_and_jambs_with_profile(mb.frame, dims, jamb_w, &opening.casing_profile);
 
     let OpeningDims {
         origin,
@@ -658,34 +716,7 @@ fn build_window(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilder
         Vec3::new(w + 0.08, sill_d, jamb_w * 1.15),
     );
 
-    let casing_w = 0.056f32;
-    let casing_t = 0.015f32;
-    let head_casing_bot = h - casing_w * 0.25;
-    let side_casing_h = (head_casing_bot - sill_top).max(0.02);
-    let side_casing_z = 0.5 * (sill_top + head_casing_bot);
-    for side_y in [
-        -(depth * 0.5 + casing_t * 0.5),
-        depth * 0.5 + casing_t * 0.5,
-    ] {
-        mb.frame.push_oriented_box(
-            origin,
-            rot_z,
-            Vec3::new(-w * 0.5 - casing_w * 0.2, side_y, side_casing_z),
-            Vec3::new(casing_w, casing_t, side_casing_h),
-        );
-        mb.frame.push_oriented_box(
-            origin,
-            rot_z,
-            Vec3::new(w * 0.5 + casing_w * 0.2, side_y, side_casing_z),
-            Vec3::new(casing_w, casing_t, side_casing_h),
-        );
-        mb.frame.push_oriented_box(
-            origin,
-            rot_z,
-            Vec3::new(0.0, side_y, h + casing_w * 0.25),
-            Vec3::new(w + casing_w * 1.4, casing_t, casing_w),
-        );
-    }
+    emit_face_casing(mb.frame, dims, &opening.casing_profile, sill_top);
 
     let inner_w = (w - 2.0 * jamb_w).max(0.08);
     let inner_h = (h - 2.0 * jamb_w).max(0.08);
@@ -866,6 +897,7 @@ mod tests {
             left_baseboard: false,
             right_baseboard: false,
             opening_cuts: Vec::new(),
+            ..Default::default()
         };
         let wall = WallIR {
             id: "w1".to_string(),
@@ -893,6 +925,7 @@ mod tests {
             style: style.to_string(),
             swing: String::new(),
             orientation: String::new(),
+            ..Default::default()
         }
     }
 
@@ -925,7 +958,7 @@ mod tests {
                 "lvl_0",
                 "Frame",
                 PartFlags::default(),
-                trim_material(),
+                crate::materials::trim_material(),
             )
             .expect("mesh part should have triangles");
         let tris: Vec<([f32; 3], [f32; 3], [f32; 3])> = part
@@ -1013,7 +1046,7 @@ mod tests {
         };
 
         let mut door_frame = MeshBuilder::new();
-        emit_door_casing_and_jambs(&mut door_frame, &dims, 0.036);
+        emit_door_casing_and_jambs_with_profile(&mut door_frame, &dims, 0.036, "standard");
         assert_no_coplanar_axis_overlap(door_frame, "door_casing_and_jambs");
 
         let mut sash = MeshBuilder::new();
@@ -1035,5 +1068,27 @@ mod tests {
             build_window(&win, &dims, &mut builders);
             assert_no_coplanar_axis_overlap(frame, &format!("window_{style}"));
         }
+    }
+
+    #[test]
+    fn casing_profiles_emit_distinct_geometry() {
+        let (wall, seg) = sample_wall(true);
+        let mut counts = Vec::new();
+        for profile in ["none", "standard", "craftsman"] {
+            let mut op = sample_opening("door", "single");
+            op.casing_profile = profile.to_string();
+            let mut parts = Vec::new();
+            emit_opening_meshes(&op, &wall, &seg, 0.0, &mut parts);
+            let frame = parts
+                .iter()
+                .find(|p| p.sub_part == "Frame")
+                .expect("frame part");
+            counts.push(frame.indices.len());
+        }
+        assert!(counts[0] < counts[1], "none < standard casing geometry");
+        assert!(
+            counts[1] < counts[2],
+            "standard < craftsman casing geometry"
+        );
     }
 }

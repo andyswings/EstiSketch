@@ -11,7 +11,8 @@ use crate::fixtures::emit_procedural_fixture;
 use crate::materials::{
     beam_material, cable_metal_material, ceiling_material, ceiling_material_for_pattern,
     column_material, concrete_material, floor_material, glass_material, railing_custom_material,
-    railing_material, roof_material, stair_tread_material, trim_material, wall_finish_material,
+    railing_material, roof_material, stair_tread_material, trim_material, trim_material_with_color,
+    wall_finish_material, wall_tile_material,
 };
 use crate::mesh::{
     BuiltSceneMesh, LevelBounds, LightPortal, MaterialDef, MaterialStyle, MeshBuilder, MeshPart,
@@ -337,6 +338,8 @@ fn emit_wall_meshes(
 ) {
     let mut left_mb = MeshBuilder::new();
     let mut right_mb = MeshBuilder::new();
+    let mut left_tile_mb = MeshBuilder::new();
+    let mut right_tile_mb = MeshBuilder::new();
     let mut reveal_mb = MeshBuilder::new();
     let mut top_mb = MeshBuilder::new();
     let mut trim_mb = MeshBuilder::new();
@@ -549,8 +552,8 @@ fn emit_wall_meshes(
             }
         }
 
-        // Continuous baseboards along left / right wall faces skipping floor-touching cuts
-        emit_baseboards_for_segment(
+        // Continuous baseboards, crown molding, and chair rails skipping intersecting cuts.
+        emit_wall_moldings_for_segment(
             seg,
             &valid_cuts,
             &BaseboardFrame {
@@ -562,15 +565,50 @@ fn emit_wall_meshes(
             },
             &mut trim_mb,
         );
+        // Optional proud backsplash / wainscot tile zones clipped around opening cuts.
+        emit_wall_tile_bands_for_segment(
+            seg,
+            &valid_cuts,
+            &BaseboardFrame {
+                p0,
+                d,
+                n,
+                thick,
+                z_base,
+            },
+            &mut left_tile_mb,
+            &mut right_tile_mb,
+        );
     }
 
     let first_seg = wall.segments.first();
     let left_mat = first_seg
-        .map(|s| wall_finish_material(&s.left_finish, s.left_color))
+        .map(|s| {
+            let pat = s.left_tile_pattern.trim().to_lowercase();
+            let zone = s.left_tile_zone.trim().to_lowercase();
+            if pat != "none" && !pat.is_empty() && zone == "full" {
+                wall_tile_material(&pat, s.left_tile_scale, s.left_tile_color.or(s.left_color))
+            } else {
+                wall_finish_material(&s.left_finish, s.left_color)
+            }
+        })
         .unwrap_or_else(|| wall_finish_material("Drywall", None));
     let right_mat = first_seg
-        .map(|s| wall_finish_material(&s.right_finish, s.right_color))
+        .map(|s| {
+            let pat = s.right_tile_pattern.trim().to_lowercase();
+            let zone = s.right_tile_zone.trim().to_lowercase();
+            if pat != "none" && !pat.is_empty() && zone == "full" {
+                wall_tile_material(
+                    &pat,
+                    s.right_tile_scale,
+                    s.right_tile_color.or(s.right_color),
+                )
+            } else {
+                wall_finish_material(&s.right_finish, s.right_color)
+            }
+        })
         .unwrap_or_else(|| wall_finish_material("Drywall", None));
+    let trim_color = first_seg.and_then(|s| s.trim_color);
 
     if let Some(p) = left_mb.into_part(
         &wall.id,
@@ -633,9 +671,45 @@ fn emit_wall_meshes(
             is_roof_or_ceiling: false,
             is_wall: false,
         },
-        trim_material(),
+        trim_material_with_color(trim_color),
     ) {
         parts.push(p);
+    }
+    if let Some(seg0) = first_seg {
+        if let Some(p) = left_tile_mb.into_part(
+            &wall.id,
+            "wall",
+            &wall.level_id,
+            "LeftBacksplash",
+            PartFlags {
+                is_roof_or_ceiling: false,
+                is_wall: false,
+            },
+            wall_tile_material(
+                &seg0.left_tile_pattern,
+                seg0.left_tile_scale,
+                seg0.left_tile_color.or(seg0.left_color),
+            ),
+        ) {
+            parts.push(p);
+        }
+        if let Some(p) = right_tile_mb.into_part(
+            &wall.id,
+            "wall",
+            &wall.level_id,
+            "RightBacksplash",
+            PartFlags {
+                is_roof_or_ceiling: false,
+                is_wall: false,
+            },
+            wall_tile_material(
+                &seg0.right_tile_pattern,
+                seg0.right_tile_scale,
+                seg0.right_tile_color.or(seg0.right_color),
+            ),
+        ) {
+            parts.push(p);
+        }
     }
 }
 
@@ -647,29 +721,15 @@ struct BaseboardFrame {
     z_base: f32,
 }
 
-fn emit_baseboards_for_segment(
-    seg: &WallSegmentIR,
+fn free_horizontal_spans(
+    len: f32,
     cuts: &[(f32, f32, f32, f32)],
-    frame: &BaseboardFrame,
-    trim_mb: &mut MeshBuilder,
-) {
-    let BaseboardFrame {
-        p0,
-        d,
-        n,
-        thick,
-        z_base,
-    } = *frame;
-    if !seg.left_baseboard && !seg.right_baseboard {
-        return;
-    }
-    let len = p0.distance(Vec2::new(seg.end_m[0] as f32, seg.end_m[1] as f32));
-    if len <= 0.04 {
-        return;
-    }
+    band_z0: f32,
+    band_z1: f32,
+) -> Vec<(f32, f32)> {
     let mut blocked: Vec<(f32, f32)> = cuts
         .iter()
-        .filter(|(_, _, z0, _)| *z0 <= 0.10)
+        .filter(|(_, _, z0, z1)| *z0 < band_z1 && *z1 > band_z0)
         .map(|(x0, x1, _, _)| (*x0, *x1))
         .collect();
     blocked.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -685,67 +745,240 @@ fn emit_baseboards_for_segment(
     if len - cursor > 0.03 {
         spans.push((cursor, len));
     }
+    spans
+}
 
-    let bb_h = 0.115f32;
-    let bb_t = 0.018f32;
-    let bevel_h = 0.018f32;
+fn emit_wall_moldings_for_segment(
+    seg: &WallSegmentIR,
+    cuts: &[(f32, f32, f32, f32)],
+    frame: &BaseboardFrame,
+    trim_mb: &mut MeshBuilder,
+) {
+    let BaseboardFrame {
+        p0,
+        d,
+        n,
+        thick,
+        z_base,
+    } = *frame;
+    let has_base = seg.left_baseboard || seg.right_baseboard;
+    let left_crown = seg.left_crown.trim().to_lowercase();
+    let right_crown = seg.right_crown.trim().to_lowercase();
+    let left_chair = seg.left_chair_rail.trim().to_lowercase();
+    let right_chair = seg.right_chair_rail.trim().to_lowercase();
+    let has_crown = (left_crown != "none" && !left_crown.is_empty())
+        || (right_crown != "none" && !right_crown.is_empty());
+    let has_chair = (left_chair != "none" && !left_chair.is_empty())
+        || (right_chair != "none" && !right_chair.is_empty());
+    if !has_base && !has_crown && !has_chair {
+        return;
+    }
+
+    let len = p0.distance(Vec2::new(seg.end_m[0] as f32, seg.end_m[1] as f32));
+    if len <= 0.04 {
+        return;
+    }
     let rot_z = d.y.atan2(d.x);
-    let max_m = 4.0 * bb_t;
-    let miter = segment_miter_profile(seg, len);
-    let shift_l = ((seg.left_angle_rad as f32).tan() * bb_t).clamp(-max_m, max_m);
-    let shift_r = ((seg.right_angle_rad as f32).tan() * bb_t).clamp(-max_m, max_m);
-
     let half_t = thick * 0.5;
-    for (s0, s1) in spans {
-        if seg.left_baseboard {
-            let m0 = if s0 <= 1e-3 { miter.s_l0 - shift_l } else { s0 };
-            let m1 = if s1 >= len - 1e-3 {
-                miter.s_l1 - shift_r
-            } else {
-                s1
-            };
-            let span_len = m1 - m0;
-            if span_len > 0.01 {
+    let miter = segment_miter_profile(seg, len);
+
+    // 1. Baseboards with selectable architectural profile.
+    if has_base {
+        let bb_profile = seg.baseboard_profile.trim().to_lowercase();
+        let (bb_h, bb_t, bevel_h, extra_tier) = match bb_profile.as_str() {
+            "craftsman" => (0.140f32, 0.019f32, 0.020f32, true),
+            "modern" => (0.089f32, 0.014f32, 0.0f32, false),
+            "victorian" => (0.178f32, 0.022f32, 0.028f32, true),
+            _ => (0.115f32, 0.018f32, 0.018f32, false),
+        };
+        let max_m = 4.0 * bb_t;
+        let shift_l = ((seg.left_angle_rad as f32).tan() * bb_t).clamp(-max_m, max_m);
+        let shift_r = ((seg.right_angle_rad as f32).tan() * bb_t).clamp(-max_m, max_m);
+        for (s0, s1) in free_horizontal_spans(len, cuts, 0.0, 0.10) {
+            for (enabled, is_left) in [(seg.left_baseboard, true), (seg.right_baseboard, false)] {
+                if !enabled {
+                    continue;
+                }
+                let (m0, m1) = if is_left {
+                    (
+                        if s0 <= 1e-3 { miter.s_l0 - shift_l } else { s0 },
+                        if s1 >= len - 1e-3 {
+                            miter.s_l1 - shift_r
+                        } else {
+                            s1
+                        },
+                    )
+                } else {
+                    (
+                        if s0 <= 1e-3 { miter.s_r0 + shift_l } else { s0 },
+                        if s1 >= len - 1e-3 {
+                            miter.s_r1 + shift_r
+                        } else {
+                            s1
+                        },
+                    )
+                };
+                let span_len = m1 - m0;
+                if span_len <= 0.01 {
+                    continue;
+                }
                 let uc = 0.5 * (m0 + m1);
-                let center = p0 + d * uc - n * (half_t + bb_t * 0.5);
+                let sign = if is_left { -1.0f32 } else { 1.0f32 };
+                let center = p0 + d * uc + n * (sign * (half_t + bb_t * 0.5));
+                let body_h = (bb_h - bevel_h).max(0.02);
                 trim_mb.push_oriented_box(
-                    Vec3::new(center.x, center.y, z_base + (bb_h - bevel_h) * 0.5),
+                    Vec3::new(center.x, center.y, z_base + body_h * 0.5),
                     rot_z,
                     Vec3::ZERO,
-                    Vec3::new(span_len, bb_t, bb_h - bevel_h),
+                    Vec3::new(span_len, bb_t, body_h),
                 );
-                trim_mb.push_oriented_box(
-                    Vec3::new(center.x, center.y, z_base + bb_h - bevel_h * 0.5),
-                    rot_z,
-                    Vec3::new(0.0, bb_t * 0.18, 0.0),
-                    Vec3::new(span_len, bb_t * 0.64, bevel_h),
-                );
+                if bevel_h > 0.001 {
+                    trim_mb.push_oriented_box(
+                        Vec3::new(center.x, center.y, z_base + bb_h - bevel_h * 0.5),
+                        rot_z,
+                        Vec3::new(0.0, -sign * bb_t * 0.18, 0.0),
+                        Vec3::new(span_len, bb_t * 0.64, bevel_h),
+                    );
+                }
+                if extra_tier {
+                    let cap_h = 0.016f32;
+                    trim_mb.push_oriented_box(
+                        Vec3::new(center.x, center.y, z_base + bb_h + cap_h * 0.5),
+                        rot_z,
+                        Vec3::new(0.0, -sign * bb_t * 0.25, 0.0),
+                        Vec3::new(span_len, bb_t * 0.50, cap_h),
+                    );
+                }
             }
         }
-        if seg.right_baseboard {
-            let m0 = if s0 <= 1e-3 { miter.s_r0 + shift_l } else { s0 };
-            let m1 = if s1 >= len - 1e-3 {
-                miter.s_r1 + shift_r
-            } else {
-                s1
-            };
-            let span_len = m1 - m0;
-            if span_len > 0.01 {
-                let uc = 0.5 * (m0 + m1);
-                let center = p0 + d * uc + n * (half_t + bb_t * 0.5);
-                trim_mb.push_oriented_box(
-                    Vec3::new(center.x, center.y, z_base + (bb_h - bevel_h) * 0.5),
-                    rot_z,
-                    Vec3::ZERO,
-                    Vec3::new(span_len, bb_t, bb_h - bevel_h),
-                );
-                trim_mb.push_oriented_box(
-                    Vec3::new(center.x, center.y, z_base + bb_h - bevel_h * 0.5),
-                    rot_z,
-                    Vec3::new(0.0, -bb_t * 0.18, 0.0),
-                    Vec3::new(span_len, bb_t * 0.64, bevel_h),
-                );
+    }
+
+    // 2. Crown molding along top of wall.
+    let wall_top = z_base + (seg.height_start_m as f32).min(seg.height_end_m as f32);
+    for (profile, is_left) in [(left_crown.as_str(), true), (right_crown.as_str(), false)] {
+        if profile == "none" || profile.is_empty() {
+            continue;
+        }
+        let (cr_h, cr_proj, stepped) = match profile {
+            "cove" => (0.089f32, 0.064f32, false),
+            "colonial" => (0.114f32, 0.089f32, true),
+            "craftsman" => (0.102f32, 0.056f32, true),
+            "modern" => (0.064f32, 0.032f32, false),
+            _ => (0.089f32, 0.064f32, false),
+        };
+        let sign = if is_left { -1.0f32 } else { 1.0f32 };
+        let uc = 0.5 * len;
+        // Upper crown frieze seated flush against ceiling edge.
+        let top_h = cr_h * if stepped { 0.45 } else { 1.0 };
+        let center_top = p0 + d * uc + n * (sign * (half_t + cr_proj * 0.5));
+        trim_mb.push_oriented_box(
+            Vec3::new(center_top.x, center_top.y, wall_top - top_h * 0.5),
+            rot_z,
+            Vec3::ZERO,
+            Vec3::new(len, cr_proj, top_h),
+        );
+        if stepped {
+            let low_h = cr_h - top_h;
+            let low_p = cr_proj * 0.58;
+            let center_low = p0 + d * uc + n * (sign * (half_t + low_p * 0.5));
+            trim_mb.push_oriented_box(
+                Vec3::new(center_low.x, center_low.y, wall_top - top_h - low_h * 0.5),
+                rot_z,
+                Vec3::ZERO,
+                Vec3::new(len, low_p, low_h),
+            );
+        }
+    }
+
+    // 3. Chair rail skipping intersecting doors and windows.
+    for (profile, is_left) in [(left_chair.as_str(), true), (right_chair.as_str(), false)] {
+        if profile == "none" || profile.is_empty() {
+            continue;
+        }
+        let (rail_z_rel, rail_h, rail_t) = match profile {
+            "craftsman" => (0.9144f32, 0.076f32, 0.022f32),
+            "wainscot_cap" => (1.0668f32, 0.064f32, 0.028f32),
+            _ => (0.9144f32, 0.064f32, 0.020f32),
+        };
+        let sign = if is_left { -1.0f32 } else { 1.0f32 };
+        let band_z0 = rail_z_rel - rail_h * 0.5;
+        let band_z1 = rail_z_rel + rail_h * 0.5;
+        for (s0, s1) in free_horizontal_spans(len, cuts, band_z0, band_z1) {
+            let span_len = s1 - s0;
+            if span_len <= 0.01 {
+                continue;
             }
+            let uc = 0.5 * (s0 + s1);
+            let center = p0 + d * uc + n * (sign * (half_t + rail_t * 0.5));
+            trim_mb.push_oriented_box(
+                Vec3::new(center.x, center.y, z_base + rail_z_rel),
+                rot_z,
+                Vec3::ZERO,
+                Vec3::new(span_len, rail_t, rail_h),
+            );
+        }
+    }
+}
+
+fn emit_wall_tile_bands_for_segment(
+    seg: &WallSegmentIR,
+    cuts: &[(f32, f32, f32, f32)],
+    frame: &BaseboardFrame,
+    left_tile_mb: &mut MeshBuilder,
+    right_tile_mb: &mut MeshBuilder,
+) {
+    let BaseboardFrame {
+        p0,
+        d,
+        n,
+        thick,
+        z_base,
+    } = *frame;
+    let len = p0.distance(Vec2::new(seg.end_m[0] as f32, seg.end_m[1] as f32));
+    if len <= 0.04 {
+        return;
+    }
+    let wall_h = (seg.height_start_m as f32).min(seg.height_end_m as f32);
+    let half_t = thick * 0.5;
+    let proud = 0.004f32;
+    let rot_z = d.y.atan2(d.x);
+
+    for (pattern, zone, is_left) in [
+        (&seg.left_tile_pattern, &seg.left_tile_zone, true),
+        (&seg.right_tile_pattern, &seg.right_tile_zone, false),
+    ] {
+        let pat = pattern.trim().to_lowercase();
+        let zname = zone.trim().to_lowercase();
+        if pat.is_empty() || pat == "none" || zname == "full" {
+            continue;
+        }
+        let (band_z0, band_z1) = match zname.as_str() {
+            "backsplash" => (0.9144f32, 1.3716f32.min(wall_h)),
+            "wainscot" => (0.0f32, 1.0668f32.min(wall_h)),
+            _ => continue,
+        };
+        if band_z1 - band_z0 <= 0.02 {
+            continue;
+        }
+        let target_mb = if is_left {
+            &mut *left_tile_mb
+        } else {
+            &mut *right_tile_mb
+        };
+        let sign = if is_left { -1.0f32 } else { 1.0f32 };
+        for (s0, s1) in free_horizontal_spans(len, cuts, band_z0, band_z1) {
+            let span_len = s1 - s0;
+            if span_len <= 0.01 {
+                continue;
+            }
+            let uc = 0.5 * (s0 + s1);
+            let center = p0 + d * uc + n * (sign * (half_t + proud * 0.5));
+            target_mb.push_oriented_box(
+                Vec3::new(center.x, center.y, z_base + 0.5 * (band_z0 + band_z1)),
+                rot_z,
+                Vec3::ZERO,
+                Vec3::new(span_len, proud, band_z1 - band_z0),
+            );
         }
     }
 }
@@ -2323,6 +2556,7 @@ mod tests {
                             z1_m: 2.0,
                         },
                     ],
+                    ..Default::default()
                 }],
                 custom_3d_override: None,
             }],
@@ -2340,6 +2574,7 @@ mod tests {
                     style: "entry_lite_half".into(),
                     swing: "left".into(),
                     orientation: "inswing".into(),
+                    ..Default::default()
                 },
                 OpeningIR {
                     id: "win_1".into(),
@@ -2354,6 +2589,7 @@ mod tests {
                     style: "sliding".into(),
                     swing: "".into(),
                     orientation: "".into(),
+                    ..Default::default()
                 },
             ],
             rooms: vec![RoomIR {
@@ -2546,6 +2782,7 @@ mod tests {
                     left_baseboard: false,
                     right_baseboard: false,
                     opening_cuts: vec![],
+                    ..Default::default()
                 }],
                 custom_3d_override: None,
             },
@@ -2572,6 +2809,7 @@ mod tests {
                     left_baseboard: false,
                     right_baseboard: false,
                     opening_cuts: vec![],
+                    ..Default::default()
                 }],
                 custom_3d_override: None,
             },
@@ -2692,6 +2930,7 @@ mod tests {
                 style: (*style).into(),
                 swing: "left".into(),
                 orientation: "inswing".into(),
+                ..Default::default()
             }];
             let mut state = SceneState::new();
             state.load_scene(scene).unwrap();
@@ -5212,6 +5451,7 @@ mod tests {
                 left_baseboard: false,
                 right_baseboard: false,
                 opening_cuts: vec![],
+                ..Default::default()
             }],
             custom_3d_override: None,
         }];
@@ -5228,6 +5468,7 @@ mod tests {
             style: "single".into(),
             swing: "left".into(),
             orientation: "inswing".into(),
+            ..Default::default()
         }];
         scene.rooms.clear();
         scene.footers.clear();
@@ -5399,6 +5640,7 @@ mod tests {
                             z1_m: 2.0,
                         },
                     ],
+                    ..Default::default()
                 }],
             },
             WallIR {
@@ -5431,6 +5673,7 @@ mod tests {
                         z0_m: 0.0,
                         z1_m: 2.03,
                     }],
+                    ..Default::default()
                 }],
             },
         ];
@@ -5486,5 +5729,74 @@ mod tests {
                 .all(|v| v.pos[0] <= 0.04 + 1e-3 || v.pos[0] >= 0.94 - 1e-3),
             "inward-mitered baseboard stub intruded into corner door opening [0.04, 0.94]"
         );
+    }
+
+    #[test]
+    fn wall_moldings_and_backsplash_bands_emit_expected_parts() {
+        let mut scene = rich_scene();
+        scene.openings.clear();
+        scene.rooms.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.walls = vec![WallIR {
+            id: "w_mold".into(),
+            level_id: "lvl_1".into(),
+            layer_id: "layer_0".into(),
+            visible: true,
+            locked: false,
+            custom_3d_override: None,
+            segments: vec![WallSegmentIR {
+                start_m: [0.0, 0.0],
+                end_m: [4.0, 0.0],
+                thickness_m: 0.14,
+                height_start_m: 2.4384,
+                height_end_m: 2.4384,
+                left_baseboard: true,
+                baseboard_profile: "victorian".into(),
+                left_crown: "colonial".into(),
+                left_chair_rail: "wainscot_cap".into(),
+                left_tile_pattern: "subway".into(),
+                left_tile_zone: "backsplash".into(),
+                right_tile_pattern: "hex".into(),
+                right_tile_zone: "full".into(),
+                opening_cuts: vec![OpeningCutIR {
+                    opening_id: "d_mid".into(),
+                    x0_m: 1.5,
+                    x1_m: 2.4,
+                    z0_m: 0.0,
+                    z1_m: 2.03,
+                }],
+                ..Default::default()
+            }],
+        }];
+        let mut state = SceneState::new();
+        state.load_scene(scene).expect("valid scene");
+        let built = build_scene_mesh(&state);
+
+        let trim = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "w_mold" && p.sub_part == "Baseboard")
+            .expect("trim part");
+        assert!(trim.indices.len() > 24);
+
+        let bs = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "w_mold" && p.sub_part == "LeftBacksplash")
+            .expect("backsplash band");
+        assert!((bs.z_min_m - 0.9144).abs() < 1e-3);
+        assert!((bs.z_max_m - 1.3716).abs() < 1e-3);
+        assert!(bs
+            .vertices
+            .iter()
+            .all(|v| v.pos[0] <= 1.5 + 1e-3 || v.pos[0] >= 2.4 - 1e-3));
+
+        let right_face = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "w_mold" && p.sub_part == "RightFace")
+            .expect("right face");
+        assert_eq!(right_face.material.style, MaterialStyle::TileHex);
     }
 }

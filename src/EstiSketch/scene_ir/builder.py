@@ -468,6 +468,20 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                     right_color=seg_right_color,
                     left_baseboard=pw.left_baseboard,
                     right_baseboard=pw.right_baseboard,
+                    baseboard_profile=pw.baseboard_profile,
+                    left_crown=pw.left_crown,
+                    right_crown=pw.right_crown,
+                    left_chair_rail=pw.left_chair_rail,
+                    right_chair_rail=pw.right_chair_rail,
+                    trim_color=pw.trim_color,
+                    left_tile_pattern=pw.left_tile_pattern,
+                    right_tile_pattern=pw.right_tile_pattern,
+                    left_tile_zone=pw.left_tile_zone,
+                    right_tile_zone=pw.right_tile_zone,
+                    left_tile_scale=pw.left_tile_scale,
+                    right_tile_scale=pw.right_tile_scale,
+                    left_tile_color=pw.left_tile_color,
+                    right_tile_color=pw.right_tile_color,
                     opening_cuts=[],
                 )
             )
@@ -498,6 +512,8 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
         style: str,
         swing: str,
         orientation: str,
+        casing_profile: str = "standard",
+        casing_color: tuple[float, float, float] | None = None,
     ) -> None:
         host_ref = (host_pw.set_index, host_pw.wall_index)
         host_wir = wall_ir_by_ref.get(host_ref)
@@ -577,6 +593,8 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 style=style,
                 swing=swing,
                 orientation=orientation,
+                casing_profile=casing_profile,
+                casing_color=casing_color,
             )
         )
 
@@ -593,6 +611,8 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 style=pd.door_type,
                 swing=pd.swing,
                 orientation=pd.orientation,
+                casing_profile=pd.casing_profile,
+                casing_color=pd.casing_color,
             )
 
     for pw_win in work.windows:
@@ -608,6 +628,8 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 style=pw_win.window_type,
                 swing="",
                 orientation="",
+                casing_profile=pw_win.casing_profile,
+                casing_color=pw_win.casing_color,
             )
 
     # Pre-solve roofs so cathedral/sloped room ceilings and conical tie-ins align cleanly.

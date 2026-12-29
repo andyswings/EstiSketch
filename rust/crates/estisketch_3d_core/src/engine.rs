@@ -313,6 +313,7 @@ mod tests {
                     left_baseboard: false,
                     right_baseboard: false,
                     opening_cuts: Vec::new(),
+                    ..Default::default()
                 }],
                 custom_3d_override: None,
             }],

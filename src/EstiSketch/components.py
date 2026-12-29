@@ -195,6 +195,20 @@ class Wall:
         self.right_color = None
         self.left_baseboard = False
         self.right_baseboard = False
+        self.baseboard_profile = "colonial"
+        self.left_crown = "none"
+        self.right_crown = "none"
+        self.left_chair_rail = "none"
+        self.right_chair_rail = "none"
+        self.trim_color = None
+        self.left_tile_pattern = "none"
+        self.right_tile_pattern = "none"
+        self.left_tile_zone = "full"
+        self.right_tile_zone = "full"
+        self.left_tile_scale = 1.0
+        self.right_tile_scale = 1.0
+        self.left_tile_color = None
+        self.right_tile_color = None
 
         # Construction details
         self.stud_spacing = 16
@@ -576,6 +590,8 @@ class Door:
         self.orientation = orientation
         # (x, y) tuple for independent doors (not on a wall)
         self.floating_pos = None
+        self.casing_profile = "standard"
+        self.casing_color = None
 
 
 @dataclass(eq=False)
@@ -604,6 +620,8 @@ class Window:
         self.window_type = window_type  # Type of window
         # (x, y) tuple for independent windows (not on a wall)
         self.floating_pos = None
+        self.casing_profile = "standard"
+        self.casing_color = None
 
 
 @dataclass(eq=False)

@@ -27,6 +27,14 @@ from ..Canvas.utils import (  # noqa: E402
 from ..components import WALL_FINISH_OPTIONS  # noqa: E402
 from ..config import get_config_dir  # noqa: E402
 from ..geometry.ceilings import CEILING_PATTERNS  # noqa: E402
+from ..geometry.moldings import (  # noqa: E402
+    BASEBOARD_PROFILES,
+    CASING_PROFILES,
+    CHAIR_RAIL_PROFILES,
+    CROWN_PROFILES,
+    WALL_TILE_PATTERNS,
+    WALL_TILE_ZONES,
+)
 from ..material_library import get_all_materials  # noqa: E402
 from ..measurement_utils import format_length_compact  # noqa: E402
 from ..scene_ir import (  # noqa: E402
@@ -70,6 +78,18 @@ _FLOOR_PATTERN_IDS: tuple[str, ...] = tuple(pid for pid, _label in FLOOR_PATTERN
 _FLOOR_PATTERN_LABELS: list[str] = [label for _pid, label in FLOOR_PATTERNS]
 _CEILING_PATTERN_IDS: tuple[str, ...] = tuple(pid for pid, _label in CEILING_PATTERNS)
 _CEILING_PATTERN_LABELS: list[str] = [label for _pid, label in CEILING_PATTERNS]
+_WALL_TILE_PATTERN_IDS: tuple[str, ...] = tuple(pid for pid, _label in WALL_TILE_PATTERNS)
+_WALL_TILE_PATTERN_LABELS: list[str] = [label for _pid, label in WALL_TILE_PATTERNS]
+_WALL_TILE_ZONE_IDS: tuple[str, ...] = tuple(zid for zid, _label in WALL_TILE_ZONES)
+_WALL_TILE_ZONE_LABELS: list[str] = [label for _zid, label in WALL_TILE_ZONES]
+_BASEBOARD_PROFILE_IDS: tuple[str, ...] = tuple(pid for pid, _label in BASEBOARD_PROFILES)
+_BASEBOARD_PROFILE_LABELS: list[str] = [label for _pid, label in BASEBOARD_PROFILES]
+_CROWN_PROFILE_IDS: tuple[str, ...] = tuple(pid for pid, _label in CROWN_PROFILES)
+_CROWN_PROFILE_LABELS: list[str] = [label for _pid, label in CROWN_PROFILES]
+_CHAIR_RAIL_PROFILE_IDS: tuple[str, ...] = tuple(pid for pid, _label in CHAIR_RAIL_PROFILES)
+_CHAIR_RAIL_PROFILE_LABELS: list[str] = [label for _pid, label in CHAIR_RAIL_PROFILES]
+_CASING_PROFILE_IDS: tuple[str, ...] = tuple(pid for pid, _label in CASING_PROFILES)
+_CASING_PROFILE_LABELS: list[str] = [label for _pid, label in CASING_PROFILES]
 _M_TO_IN = 39.37007874015748
 
 _HUD_CSS = """
@@ -1458,6 +1478,11 @@ class Viewport3DWidget(Gtk.Overlay):
 
         box.append(self._labeled_row("Wall Finish:", self._make_wall_finish_combo()))
 
+        tile_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        tile_row.append(self._make_wall_tile_pattern_combo())
+        tile_row.append(self._make_wall_tile_zone_combo())
+        box.append(self._labeled_row("Wall Tile:", tile_row))
+
         swatch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         swatch_row.append(Gtk.Label(label="Wall Color:"))
         for hex_col in _SWATCH_PALETTE:
@@ -1475,6 +1500,13 @@ class Viewport3DWidget(Gtk.Overlay):
         box.append(self._labeled_row("Floor Pattern:", self._make_floor_combo()))
         box.append(self._labeled_row("Ceiling Pattern:", self._make_ceiling_combo()))
         box.append(self._labeled_row("Roof Material:", self._make_roof_combo()))
+
+        mold_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        mold_row.append(self._make_baseboard_profile_combo())
+        mold_row.append(self._make_crown_profile_combo())
+        mold_row.append(self._make_chair_rail_profile_combo())
+        box.append(self._labeled_row("Moldings:", mold_row))
+        box.append(self._labeled_row("Casing:", self._make_casing_profile_combo()))
 
         fx_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         fx_row.append(Gtk.Label(label="Cabinet/Top:"))
@@ -1522,6 +1554,61 @@ class Viewport3DWidget(Gtk.Overlay):
         )
         self._brush_wall_combo.connect("notify::selected", self._on_brush_wall_changed)
         return self._brush_wall_combo
+
+    def _make_wall_tile_pattern_combo(self) -> Gtk.DropDown:
+        self._brush_wall_tile_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_WALL_TILE_PATTERN_LABELS)
+        )
+        self._brush_wall_tile_combo.set_hexpand(True)
+        self._brush_wall_tile_combo.connect(
+            "notify::selected", self._on_brush_wall_tile_changed
+        )
+        return self._brush_wall_tile_combo
+
+    def _make_wall_tile_zone_combo(self) -> Gtk.DropDown:
+        self._brush_wall_tile_zone_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_WALL_TILE_ZONE_LABELS)
+        )
+        self._brush_wall_tile_zone_combo.connect(
+            "notify::selected", self._on_brush_wall_tile_zone_changed
+        )
+        return self._brush_wall_tile_zone_combo
+
+    def _make_baseboard_profile_combo(self) -> Gtk.DropDown:
+        self._brush_baseboard_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_BASEBOARD_PROFILE_LABELS)
+        )
+        self._brush_baseboard_combo.set_tooltip_text("Baseboard profile")
+        self._brush_baseboard_combo.connect(
+            "notify::selected", self._on_brush_baseboard_changed
+        )
+        return self._brush_baseboard_combo
+
+    def _make_crown_profile_combo(self) -> Gtk.DropDown:
+        self._brush_crown_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_CROWN_PROFILE_LABELS)
+        )
+        self._brush_crown_combo.set_tooltip_text("Crown molding profile")
+        self._brush_crown_combo.connect("notify::selected", self._on_brush_crown_changed)
+        return self._brush_crown_combo
+
+    def _make_chair_rail_profile_combo(self) -> Gtk.DropDown:
+        self._brush_chair_rail_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_CHAIR_RAIL_PROFILE_LABELS)
+        )
+        self._brush_chair_rail_combo.set_tooltip_text("Chair rail profile")
+        self._brush_chair_rail_combo.connect(
+            "notify::selected", self._on_brush_chair_rail_changed
+        )
+        return self._brush_chair_rail_combo
+
+    def _make_casing_profile_combo(self) -> Gtk.DropDown:
+        self._brush_casing_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_CASING_PROFILE_LABELS)
+        )
+        self._brush_casing_combo.set_tooltip_text("Door/window casing profile")
+        self._brush_casing_combo.connect("notify::selected", self._on_brush_casing_changed)
+        return self._brush_casing_combo
 
     def _make_floor_combo(self) -> Gtk.DropDown:
         self._brush_floor_combo = Gtk.DropDown(model=Gtk.StringList.new(_FLOOR_PATTERN_LABELS))
@@ -1629,6 +1716,51 @@ class Viewport3DWidget(Gtk.Overlay):
         if 0 <= idx < len(WALL_FINISH_OPTIONS):
             self._editor.brush.wall_finish = WALL_FINISH_OPTIONS[idx]
 
+    def _on_brush_wall_tile_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_WALL_TILE_PATTERN_IDS):
+            pat = _WALL_TILE_PATTERN_IDS[idx]
+            self._editor.brush.wall_tile_pattern = pat
+            if hasattr(self, "_brush_wall_tile_zone_combo"):
+                self._brush_wall_tile_zone_combo.set_sensitive(pat != "none")
+
+    def _on_brush_wall_tile_zone_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_WALL_TILE_ZONE_IDS):
+            self._editor.brush.wall_tile_zone = _WALL_TILE_ZONE_IDS[idx]
+
+    def _on_brush_baseboard_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_BASEBOARD_PROFILE_IDS):
+            self._editor.brush.baseboard_profile = _BASEBOARD_PROFILE_IDS[idx]
+
+    def _on_brush_crown_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_CROWN_PROFILE_IDS):
+            self._editor.brush.crown_molding = _CROWN_PROFILE_IDS[idx]
+
+    def _on_brush_chair_rail_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_CHAIR_RAIL_PROFILE_IDS):
+            self._editor.brush.chair_rail = _CHAIR_RAIL_PROFILE_IDS[idx]
+
+    def _on_brush_casing_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_CASING_PROFILE_IDS):
+            self._editor.brush.casing_profile = _CASING_PROFILE_IDS[idx]
+
     def _on_brush_floor_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
         if self._updating_dropdowns:
             return
@@ -1658,7 +1790,40 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._brush_wall_combo.set_selected(
                     WALL_FINISH_OPTIONS.index(brush.wall_finish)
                 )
+            if hasattr(self, "_brush_wall_tile_combo"):
+                if brush.wall_tile_pattern in _WALL_TILE_PATTERN_IDS:
+                    self._brush_wall_tile_combo.set_selected(
+                        _WALL_TILE_PATTERN_IDS.index(brush.wall_tile_pattern)
+                    )
+            if hasattr(self, "_brush_wall_tile_zone_combo"):
+                if brush.wall_tile_zone in _WALL_TILE_ZONE_IDS:
+                    self._brush_wall_tile_zone_combo.set_selected(
+                        _WALL_TILE_ZONE_IDS.index(brush.wall_tile_zone)
+                    )
+                    self._brush_wall_tile_zone_combo.set_sensitive(
+                        brush.wall_tile_pattern != "none"
+                    )
             self._wall_color_entry.set_text(brush.wall_color)
+            if hasattr(self, "_brush_baseboard_combo"):
+                if brush.baseboard_profile in _BASEBOARD_PROFILE_IDS:
+                    self._brush_baseboard_combo.set_selected(
+                        _BASEBOARD_PROFILE_IDS.index(brush.baseboard_profile)
+                    )
+            if hasattr(self, "_brush_crown_combo"):
+                if brush.crown_molding in _CROWN_PROFILE_IDS:
+                    self._brush_crown_combo.set_selected(
+                        _CROWN_PROFILE_IDS.index(brush.crown_molding)
+                    )
+            if hasattr(self, "_brush_chair_rail_combo"):
+                if brush.chair_rail in _CHAIR_RAIL_PROFILE_IDS:
+                    self._brush_chair_rail_combo.set_selected(
+                        _CHAIR_RAIL_PROFILE_IDS.index(brush.chair_rail)
+                    )
+            if hasattr(self, "_brush_casing_combo"):
+                if brush.casing_profile in _CASING_PROFILE_IDS:
+                    self._brush_casing_combo.set_selected(
+                        _CASING_PROFILE_IDS.index(brush.casing_profile)
+                    )
             if brush.floor_pattern in _FLOOR_PATTERN_IDS:
                 self._brush_floor_combo.set_selected(
                     _FLOOR_PATTERN_IDS.index(brush.floor_pattern)
