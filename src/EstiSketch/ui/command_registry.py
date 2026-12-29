@@ -601,6 +601,55 @@ def _append_view_and_3d_commands(app: object, commands: list[CommandSpec]) -> No
             )
         )
 
+    commands.append(
+        CommandSpec(
+            command_id="snap.toggle",
+            label="Toggle Snapping",
+            category="Settings",
+            description="Enable or disable master 2D snapping",
+            keywords=("snap", "precision", "toggle"),
+            order=80,
+            callback=lambda: _call_if_present(app, "toggle_snapping"),
+        )
+    )
+    commands.append(
+        CommandSpec(
+            command_id="snap.toggle_smart_guides",
+            label="Toggle Smart Guides (Equal Spacing)",
+            category="Settings",
+            description="Suggest equal spacing and distribution guides for fixtures and columns",
+            keywords=("smart", "guides", "equal", "spacing", "distribute", "snap"),
+            order=81,
+            callback=lambda: _call_if_present(app, "toggle_smart_guides"),
+        )
+    )
+    commands.append(
+        CommandSpec(
+            command_id="snap.toggle_polar_tracking",
+            label="Toggle Polar Object Snap Tracking",
+            category="Settings",
+            description="Track polar angle rays and intersections from acquired snap points",
+            keywords=("polar", "tracking", "angle", "ray", "snap"),
+            order=82,
+            callback=lambda: _call_if_present(app, "toggle_polar_tracking"),
+        )
+    )
+    for p_idx, p_deg in enumerate((15.0, 22.5, 30.0, 45.0, 90.0), start=83):
+        p_label = f"{p_deg:g}°"
+        commands.append(
+            CommandSpec(
+                command_id=f"snap.polar_angle.{p_deg:g}",
+                label=f"Polar Tracking Angle: {p_label}",
+                category="Settings",
+                description=f"Set polar/angle snap increment to {p_label}",
+                keywords=("polar", "angle", "increment", "snap", f"{p_deg:g}"),
+                order=p_idx,
+                callback=lambda ang=p_deg: _call_if_present(
+                    app, "set_polar_angle_increment", ang
+                ),
+            )
+        )
+
     if viewport is None:
         return
 

@@ -28,6 +28,9 @@ class CanvasToolMixin:
         self.snap_type = "none"
         self.alignment_candidate = None
         self.raw_current_end = None
+        sm = getattr(self, "snap_manager", None)
+        if sm is not None and hasattr(sm, "clear_tracking"):
+            sm.clear_tracking()
         self.current_room_points = []
         self.current_room_preview = None
         self.current_roof_polygon_points = []

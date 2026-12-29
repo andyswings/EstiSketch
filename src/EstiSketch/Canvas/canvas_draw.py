@@ -23,6 +23,7 @@ from .stroke_utils import (
     resolve_stroke_width,
 )
 from ..measurement_utils import (
+    format_length_compact,
     format_metric,
     format_pitch,
     format_ruler_label,
@@ -1174,6 +1175,8 @@ class CanvasDrawMixin:
             self.draw_live_measurements(cr, pixels_per_inch)
             self.draw_wall_hover_measurements(cr, pixels_per_inch)
         self.draw_alignment_guide(cr, pixels_per_inch)
+        self.draw_polar_tracking_guides(cr, pixels_per_inch)
+        self.draw_smart_guides(cr, pixels_per_inch)
         self.draw_snap_indicator(cr, pixels_per_inch)
         self.draw_edit_face_guide(cr, pixels_per_inch)
         self.draw_blueprint_overlays(cr)
@@ -1588,6 +1591,162 @@ class CanvasDrawMixin:
         cr.stroke()
         cr.restore()
 
+    def _draw_guide_pill(
+        self,
+        cr: cairo.Context,
+        x: float,
+        y: float,
+        text: str,
+        scale: float,
+        stroke_rgba: tuple[float, float, float, float],
+        text_rgba: tuple[float, float, float, float],
+    ) -> None:
+        """Draw a compact legible pill badge centered at ``(x, y)`` in model inches."""
+        cr.save()
+        try:
+            cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+            cr.set_font_size(10.5 / scale)
+            ext = cr.text_extents(text)
+            pad_x = 4.5 / scale
+            pad_y = 2.5 / scale
+            rx = x - ext.width / 2.0 - pad_x
+            ry = y - ext.height / 2.0 - pad_y
+            rw = ext.width + 2.0 * pad_x
+            rh = ext.height + 2.0 * pad_y
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.92)
+            cr.rectangle(rx, ry, rw, rh)
+            cr.fill_preserve()
+            cr.set_source_rgba(*stroke_rgba)
+            cr.set_line_width(1.0 / scale)
+            cr.stroke()
+            cr.set_source_rgba(*text_rgba)
+            cr.move_to(x - ext.width / 2.0 - ext.x_bearing, y - ext.height / 2.0 - ext.y_bearing)
+            cr.show_text(text)
+        finally:
+            cr.restore()
+
+    def draw_polar_tracking_guides(
+        self,
+        cr: cairo.Context,
+        pixels_per_inch: float,
+        *,
+        printing: bool = False,
+    ) -> None:
+        """Draw dashed polar object snap tracking rays, anchor markers, and readout pill."""
+        if printing:
+            return
+        sm = getattr(self, "snap_manager", None)
+        guide = getattr(sm, "polar_track_guide", None) if sm is not None else None
+        if guide is None:
+            return
+        scale = float(getattr(self, "zoom", 1.0)) * float(pixels_per_inch)
+        if scale <= 1e-9:
+            return
+
+        cr.save()
+        try:
+            teal = (0.0, 0.72, 0.58, 0.9)
+            dash = 6.0 / scale
+            gap = 4.0 / scale
+            tick = 5.0 / scale
+
+            rays: list[tuple[tuple[float, float], tuple[float, float]]] = [
+                (guide.anchor, guide.ray_end)
+            ]
+            if guide.secondary_anchor is not None and guide.secondary_ray_end is not None:
+                rays.append((guide.secondary_anchor, guide.secondary_ray_end))
+
+            cr.set_source_rgba(*teal)
+            cr.set_line_width(1.25 / scale)
+            for anc, end_pt in rays:
+                cr.set_dash([dash, gap])
+                cr.move_to(anc[0], anc[1])
+                cr.line_to(end_pt[0], end_pt[1])
+                cr.stroke()
+
+                # Small crosshair on the acquired tracking anchor.
+                cr.set_dash([])
+                cr.move_to(anc[0] - tick, anc[1])
+                cr.line_to(anc[0] + tick, anc[1])
+                cr.move_to(anc[0], anc[1] - tick)
+                cr.line_to(anc[0], anc[1] + tick)
+                cr.stroke()
+
+            tx, ty = guide.target
+            if guide.kind == "polar_intersect" and guide.secondary_angle_deg is not None:
+                cr.set_dash([])
+                cr.arc(tx, ty, 6.5 / scale, 0.0, 2.0 * math.pi)
+                cr.stroke()
+                label = (
+                    f"Polar ∩ {guide.angle_deg:g}° / {guide.secondary_angle_deg:g}°"
+                )
+            else:
+                label = (
+                    f"Polar {guide.angle_deg:g}° · "
+                    f"{format_length_compact(guide.distance_in)}"
+                )
+            self._draw_guide_pill(
+                cr,
+                tx + 12.0 / scale,
+                ty - 16.0 / scale,
+                label,
+                scale,
+                teal,
+                (0.0, 0.42, 0.34, 1.0),
+            )
+        finally:
+            cr.restore()
+
+    def draw_smart_guides(
+        self,
+        cr: cairo.Context,
+        pixels_per_inch: float,
+        *,
+        printing: bool = False,
+    ) -> None:
+        """Draw equal-spacing smart guide brackets and ``= <length>`` badges."""
+        if printing:
+            return
+        sm = getattr(self, "snap_manager", None)
+        guides = getattr(sm, "smart_guides", ()) if sm is not None else ()
+        if not guides:
+            return
+        scale = float(getattr(self, "zoom", 1.0)) * float(pixels_per_inch)
+        if scale <= 1e-9:
+            return
+
+        cr.save()
+        try:
+            stroke_col = (0.86, 0.18, 0.56, 0.92)
+            text_col = (0.58, 0.08, 0.36, 1.0)
+            tick = 5.0 / scale
+            cr.set_source_rgba(*stroke_col)
+            cr.set_line_width(1.35 / scale)
+            for guide in guides:
+                for p0, p1 in guide.segments:
+                    cr.move_to(p0[0], p0[1])
+                    cr.line_to(p1[0], p1[1])
+                    if guide.axis == "x":
+                        cr.move_to(p0[0], p0[1] - tick)
+                        cr.line_to(p0[0], p0[1] + tick)
+                        cr.move_to(p1[0], p1[1] - tick)
+                        cr.line_to(p1[0], p1[1] + tick)
+                        mx = 0.5 * (p0[0] + p1[0])
+                        my = 0.5 * (p0[1] + p1[1]) - 12.0 / scale
+                    else:
+                        cr.move_to(p0[0] - tick, p0[1])
+                        cr.line_to(p0[0] + tick, p0[1])
+                        cr.move_to(p1[0] - tick, p1[1])
+                        cr.line_to(p1[0] + tick, p1[1])
+                        mx = 0.5 * (p0[0] + p1[0]) + 22.0 / scale
+                        my = 0.5 * (p0[1] + p1[1])
+                    cr.stroke()
+                    self._draw_guide_pill(
+                        cr, mx, my, guide.label, scale, stroke_col, text_col
+                    )
+        finally:
+            cr.restore()
+
     def draw_wall_hover_measurements(
         self,
         cr: cairo.Context,
@@ -1949,6 +2108,21 @@ class CanvasDrawMixin:
             cr.move_to(snap_x + 15 / scale, snap_y)
             tlabel = "Tangent Continue" if (guide and len(guide) >= 3 and guide[2] == "tangent_continue") else "Tangent"
             cr.show_text(tlabel)
+        elif self.snap_type in ("polar_track", "polar_intersect"):
+            # Main rays and labels are rendered by draw_polar_tracking_guides.
+            if self.snap_type == "polar_intersect":
+                cr.set_source_rgb(0.0, 0.72, 0.58)
+                cr.arc(snap_x, snap_y, 7 / scale, 0, 2 * math.pi)
+                cr.stroke()
+            else:
+                cr.set_source_rgb(0.0, 0.72, 0.58)
+                d = 5.5 / scale
+                cr.move_to(snap_x, snap_y - d)
+                cr.line_to(snap_x + d, snap_y)
+                cr.line_to(snap_x, snap_y + d)
+                cr.line_to(snap_x - d, snap_y)
+                cr.close_path()
+                cr.stroke()
         elif self.snap_type in ["alignment", "alignment_cross", "alignment_vertical", "alignment_horizontal"]:
             cr.set_source_rgb(0.3, 0.6, 1.0)
             cr.arc(snap_x, snap_y, 6 / scale, 0, 2 * math.pi)

@@ -1249,6 +1249,8 @@ class EstimatorApp(Gtk.Application):
         self.style_2d_dropdown.connect("notify::selected", self._on_quick_style_2d_changed)
         self._sync_2d_style_dropdown()
 
+        self._build_snap_quick_popover()
+
         self.version_label = Gtk.Label(label=f"v{__version__}")
         self.version_label.add_css_class("dim-label")
         self.version_label.set_tooltip_text(f"EstiSketch {__version__}")
@@ -1271,6 +1273,7 @@ class EstimatorApp(Gtk.Application):
         status_end_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         status_end_box.append(self.status_task_pill)
         status_end_box.append(self.style_2d_dropdown)
+        status_end_box.append(self.snap_menu_btn)
         status_end_box.append(self.units_dropdown)
         status_end_box.append(self.version_label)
         status_box.set_end_widget(status_end_box)
@@ -1278,6 +1281,7 @@ class EstimatorApp(Gtk.Application):
         self.canvas.connect("status-update", self.on_status_update)
         self.canvas.connect("config-changed", lambda _c: self._sync_units_dropdown())
         self.canvas.connect("config-changed", lambda _c: self._sync_2d_style_dropdown())
+        self.canvas.connect("config-changed", lambda _c: self._sync_snap_popover())
         self.apply_theme_from_config()
 
     def _finalize_workspace(self, _state: dict[str, object]) -> None:
@@ -1373,6 +1377,218 @@ class EstimatorApp(Gtk.Application):
         idx = int(dropdown.get_selected())
         if 0 <= idx < len(ids):
             self.set_2d_render_style(ids[idx])
+
+    def _build_snap_quick_popover(self) -> None:
+        """Create the status-bar Snapping quick popover next to the Units switcher."""
+        from .geometry.smart_guides import POLAR_ANGLE_PRESETS
+
+        self._polar_angle_presets: tuple[float, ...] = POLAR_ANGLE_PRESETS
+        self._syncing_snap_popover = False
+
+        self.snap_popover = Gtk.Popover()
+        pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        pop_box.set_margin_top(10)
+        pop_box.set_margin_bottom(10)
+        pop_box.set_margin_start(12)
+        pop_box.set_margin_end(12)
+
+        self.snap_master_check = Gtk.CheckButton(label="Enable Snapping")
+        self.snap_master_check.connect("toggled", self._on_snap_popover_master_toggled)
+        pop_box.append(self.snap_master_check)
+
+        pop_box.append(Gtk.Separator.new(Gtk.Orientation.HORIZONTAL))
+
+        self.snap_smart_guides_check = Gtk.CheckButton(
+            label="Smart Guides (Equal Spacing)"
+        )
+        self.snap_smart_guides_check.connect(
+            "toggled", self._on_snap_popover_smart_guides_toggled
+        )
+        pop_box.append(self.snap_smart_guides_check)
+
+        self.snap_polar_check = Gtk.CheckButton(label="Polar Object Snap Tracking")
+        self.snap_polar_check.connect("toggled", self._on_snap_popover_polar_toggled)
+        pop_box.append(self.snap_polar_check)
+
+        angle_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        angle_lbl = Gtk.Label(label="Polar angle:")
+        angle_lbl.set_xalign(0.0)
+        angle_row.append(angle_lbl)
+        self.snap_polar_angle_dropdown = Gtk.DropDown.new_from_strings(
+            [f"{ang:g}°" for ang in self._polar_angle_presets]
+        )
+        self.snap_polar_angle_dropdown.connect(
+            "notify::selected", self._on_snap_popover_angle_changed
+        )
+        angle_row.append(self.snap_polar_angle_dropdown)
+        pop_box.append(angle_row)
+
+        self.snap_perp_check = Gtk.CheckButton(label="Perpendicular Snap")
+        self.snap_perp_check.connect("toggled", self._on_snap_popover_perp_toggled)
+        pop_box.append(self.snap_perp_check)
+
+        self.snap_centerline_check = Gtk.CheckButton(label="Wall Intersections")
+        self.snap_centerline_check.connect(
+            "toggled", self._on_snap_popover_centerline_toggled
+        )
+        pop_box.append(self.snap_centerline_check)
+
+        pop_box.append(Gtk.Separator.new(Gtk.Orientation.HORIZONTAL))
+
+        settings_btn = Gtk.Button(label="Snapping Settings...")
+        settings_btn.add_css_class("flat")
+        settings_btn.connect("clicked", self._on_snap_popover_open_settings)
+        pop_box.append(settings_btn)
+
+        self.snap_popover.set_child(pop_box)
+        self.snap_menu_btn = Gtk.MenuButton()
+        self.snap_menu_btn.add_css_class("flat")
+        self.snap_menu_btn.set_popover(self.snap_popover)
+        self.snap_menu_btn.set_tooltip_text(
+            "Quick snapping, smart guides, and polar tracking options"
+        )
+        self._sync_snap_popover()
+
+    def _sync_snap_popover(self) -> None:
+        """Synchronize the status-bar Snapping quick popover with ``self.config``."""
+        btn = getattr(self, "snap_menu_btn", None)
+        if btn is None:
+            return
+        cfg = self.config
+        snap_on = bool(getattr(cfg, "SNAP_ENABLED", True))
+        smart_on = bool(getattr(cfg, "ENABLE_SMART_GUIDES", True))
+        polar_on = bool(getattr(cfg, "ENABLE_POLAR_TRACKING", True))
+        perp_on = bool(getattr(cfg, "ENABLE_PERPENDICULAR_SNAPPING", True))
+        cl_on = bool(getattr(cfg, "ENABLE_CENTERLINE_SNAPPING", True))
+        try:
+            angle_deg = float(getattr(cfg, "SNAP_TO_ANGLE_INCREMENT", 22.5))
+        except (TypeError, ValueError):
+            angle_deg = 22.5
+
+        presets = getattr(
+            self, "_polar_angle_presets", (5.0, 10.0, 15.0, 22.5, 30.0, 45.0, 90.0)
+        )
+        best_idx = min(range(len(presets)), key=lambda i: abs(presets[i] - angle_deg))
+
+        self._syncing_snap_popover = True
+        try:
+            btn.set_label(
+                f"Snap: On · {angle_deg:g}°" if snap_on else "Snap: Off"
+            )
+            self.snap_master_check.set_active(snap_on)
+            self.snap_smart_guides_check.set_active(smart_on)
+            self.snap_polar_check.set_active(polar_on)
+            self.snap_perp_check.set_active(perp_on)
+            self.snap_centerline_check.set_active(cl_on)
+            if int(self.snap_polar_angle_dropdown.get_selected()) != best_idx:
+                self.snap_polar_angle_dropdown.set_selected(best_idx)
+            for widget in (
+                self.snap_smart_guides_check,
+                self.snap_polar_check,
+                self.snap_perp_check,
+                self.snap_centerline_check,
+            ):
+                widget.set_sensitive(snap_on)
+            self.snap_polar_angle_dropdown.set_sensitive(snap_on and polar_on)
+        finally:
+            self._syncing_snap_popover = False
+
+    def _apply_snap_config_change(self, key: str, value: object) -> None:
+        setattr(self.config, key, value)
+        sm = getattr(self.canvas, "snap_manager", None)
+        if sm is not None and hasattr(sm, "sync_from_config"):
+            sm.sync_from_config()
+            if not getattr(sm, "polar_tracking_enabled", True) and hasattr(sm, "clear_tracking"):
+                sm.clear_tracking()
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self._sync_snap_popover()
+        self.canvas.emit("config-changed")
+        self.canvas.queue_draw()
+
+    def toggle_snapping(self) -> None:
+        """Toggle master 2D snapping on or off."""
+        self._apply_snap_config_change(
+            "SNAP_ENABLED", not bool(getattr(self.config, "SNAP_ENABLED", True))
+        )
+
+    def toggle_smart_guides(self) -> None:
+        """Toggle equal-spacing smart guides on or off."""
+        self._apply_snap_config_change(
+            "ENABLE_SMART_GUIDES",
+            not bool(getattr(self.config, "ENABLE_SMART_GUIDES", True)),
+        )
+
+    def toggle_polar_tracking(self) -> None:
+        """Toggle polar object snap tracking on or off."""
+        self._apply_snap_config_change(
+            "ENABLE_POLAR_TRACKING",
+            not bool(getattr(self.config, "ENABLE_POLAR_TRACKING", True)),
+        )
+
+    def toggle_perpendicular_snapping(self) -> None:
+        """Toggle perpendicular wall snapping on or off."""
+        self._apply_snap_config_change(
+            "ENABLE_PERPENDICULAR_SNAPPING",
+            not bool(getattr(self.config, "ENABLE_PERPENDICULAR_SNAPPING", True)),
+        )
+
+    def toggle_centerline_snapping(self) -> None:
+        """Toggle wall intersection snapping on or off."""
+        self._apply_snap_config_change(
+            "ENABLE_CENTERLINE_SNAPPING",
+            not bool(getattr(self.config, "ENABLE_CENTERLINE_SNAPPING", True)),
+        )
+
+    def set_polar_angle_increment(self, angle_deg: float) -> None:
+        """Set the polar/angle snap increment in degrees and update the canvas."""
+        clamped = max(1.0, min(90.0, float(angle_deg)))
+        self._apply_snap_config_change("SNAP_TO_ANGLE_INCREMENT", clamped)
+
+    def _on_snap_popover_master_toggled(self, check: Gtk.CheckButton) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        self._apply_snap_config_change("SNAP_ENABLED", bool(check.get_active()))
+
+    def _on_snap_popover_smart_guides_toggled(self, check: Gtk.CheckButton) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        self._apply_snap_config_change("ENABLE_SMART_GUIDES", bool(check.get_active()))
+
+    def _on_snap_popover_polar_toggled(self, check: Gtk.CheckButton) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        self._apply_snap_config_change("ENABLE_POLAR_TRACKING", bool(check.get_active()))
+
+    def _on_snap_popover_perp_toggled(self, check: Gtk.CheckButton) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        self._apply_snap_config_change(
+            "ENABLE_PERPENDICULAR_SNAPPING", bool(check.get_active())
+        )
+
+    def _on_snap_popover_centerline_toggled(self, check: Gtk.CheckButton) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        self._apply_snap_config_change(
+            "ENABLE_CENTERLINE_SNAPPING", bool(check.get_active())
+        )
+
+    def _on_snap_popover_angle_changed(
+        self, dropdown: Gtk.DropDown, _pspec: object
+    ) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        idx = int(dropdown.get_selected())
+        presets = getattr(self, "_polar_angle_presets", ())
+        if 0 <= idx < len(presets):
+            self.set_polar_angle_increment(presets[idx])
+
+    def _on_snap_popover_open_settings(self, _btn: Gtk.Button) -> None:
+        pop = getattr(self, "snap_popover", None)
+        if pop is not None:
+            pop.popdown()
+        self.on_settings_clicked(None, initial_page_id="snapping")
 
     def apply_theme_from_config(self) -> None:
         """Apply ``UI_THEME`` to GTK settings and refresh 2D canvas theme state."""
@@ -2245,6 +2461,8 @@ class EstimatorApp(Gtk.Application):
             self._guided_tour.notify_view_mode(self.view_mode)
         if hasattr(self, "style_2d_dropdown"):
             self.style_2d_dropdown.set_visible(norm != "3d")
+        if hasattr(self, "snap_menu_btn"):
+            self.snap_menu_btn.set_visible(norm != "3d")
 
     def on_export_glb(self, action: Gio.SimpleAction, parameter: object) -> None:
         """Handle File -> Export 3D Model (.glb) action."""

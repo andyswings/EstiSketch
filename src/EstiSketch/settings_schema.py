@@ -396,6 +396,26 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         kind="bool",
                         tooltip="Offer 90-degree perpendicular snaps from the last wall.",
                     ),
+                    SettingField(
+                        key="ENABLE_SMART_GUIDES",
+                        label="Smart guides (equal-spacing suggestions)",
+                        kind="bool",
+                        tooltip=(
+                            "Suggest equal spacing and distribution guides when placing "
+                            "or moving fixtures and columns."
+                        ),
+                        depends_on="SNAP_ENABLED",
+                    ),
+                    SettingField(
+                        key="ENABLE_POLAR_TRACKING",
+                        label="Polar object snap tracking",
+                        kind="bool",
+                        tooltip=(
+                            "Track polar angle rays and intersections from hovered snap "
+                            "points and active segments."
+                        ),
+                        depends_on="SNAP_ENABLED",
+                    ),
                 ),
             ),
             SettingGroup(

@@ -34,8 +34,6 @@
 - [ ] Inline modeless measurement input (type exact dimensions directly while drawing; `LengthInputDialog` & chain double-click already exist). *(UI flow: Cursor-adjacent HUD readout + Contextual Action Bar length input while drawing walls/rooms/polylines/beams/railings, replacing modal popups.)*
 - [ ] Customizable UI. *(UI flow: Configure flyout defaults, dock layout, and pinned shortcuts inside `Settings → Workspace / UI` + `Ctrl+K`.)*
 - [ ] Parametric objects with general user-defined rules & constraints (doors/windows/stairs/roofs/cabinets are already parametric). *(UI flow: Surface constraint actions on multi-selection in the Contextual Action Bar and list/edit active constraints in `PropertiesDock`.)*
-- [ ] Smart guides (equal-spacing / distribution suggestions; alignment, face-flush, & tangent guides already exist). *(UI flow: Toggle in `Settings → Snapping`, a compact status-bar Snapping quick popover next to Units, and `Ctrl+K`.)*
-- [ ] Polar object snap tracking. *(UI flow: Toggle and angle increment picker in `Settings → Snapping`, the status-bar Snapping quick popover, and `Ctrl+K`.)*
 - [ ] Clean up and split oversized codebase modules (`Dialogs/properties_dock.py`, `Canvas/events_selection.py`, `Canvas/canvas_draw.py`, and legacy roof solver wrappers). *(UI flow: Align `properties_dock.py` and `events_selection.py` splits around a shared action registry powering Contextual Action Bar, Properties Dock, right-click menu, and `Ctrl+K`.)*
 
 ## ⚡ Stage 6 — v2.0 Free Version Upgrade
@@ -118,6 +116,13 @@
 _None currently tracked._
 
 ## Done ✅ (latest first)
+
+- [x] **Implemented Stage 5 — Smart Guides & Polar Object Snap Tracking (2026-12-28)**:
+  - **Headless geometry module** (`geometry/smart_guides.py`): Added `POLAR_ANGLE_PRESETS`, `rotated_aabb`, `compute_equal_spacing_snap` (between-pair centering `A — [item] — B` and repeat spacing before/after adjacent peers on X/Y axes with fast `< 2` peer early-out and `= <length>` labels), and `PolarTracker` (acquires up to 3 snap anchors, projects polar rays along configured angle increments, and solves two-ray `polar_intersect` points).
+  - **Settings & `SnappingManager` integration**: Added `ENABLE_SMART_GUIDES` and `ENABLE_POLAR_TRACKING` (`config.py`, `settings_schema.py` under `Snapping & Precision`), `sync_from_config()`, `clear_tracking()`, `snap_to_polar_tracking()`, `snap_smart_guides()`, anchor acquisition on endpoint/corner/midpoint snaps, and polar ray publishing on angle snaps (`snapping_manager.py`).
+  - **Canvas hooks & non-printing Cairo overlays**: Wired smart guide snapping into fixture/column placement & single drag (`events_fixture.py`, `events_column.py`, `events_edit.py`, honoring wall tangent axis constraints), polar intersection/ray handling in `events_wall.py`, tracking cleanup in `canvas_tool.py` / `finish_wall_chain` / `events_selection.py`, and `draw_polar_tracking_guides` / `draw_smart_guides` in `canvas_draw.py` (omitted when `printing=True`).
+  - **Status-bar quick popover & `Ctrl+K` commands**: Added a compact `Snap` `Gtk.MenuButton` + `Gtk.Popover` next to Units in `main.py` (auto-hidden in pure 3D mode) with master/smart-guide/polar/perpendicular/intersection toggles, polar angle preset dropdown, and `Snapping Settings...` shortcut, plus `snap.toggle`, `snap.toggle_smart_guides`, `snap.toggle_polar_tracking`, and `snap.polar_angle.*` commands in `ui/command_registry.py`.
+  - Added `tests/test_stage5_smart_guides_and_polar.py`.
 
 - [x] **Implemented Stage 5 — Trim, Moldings & Wall Tile / Backsplash Layouts (2026-12-28)**:
   - **Architectural moldings**: Added headless `geometry/moldings.py` (`BASEBOARD_PROFILES`, `CROWN_PROFILES`, `CHAIR_RAIL_PROFILES`, `CASING_PROFILES`, normalizers, and `find_walls_bordering_room` matching EstiSketch's 2D Y-down ↔ 3D Z-up normal convention); extended `Wall`, `Door`, and `Window` models (`components.py`), backwards-compatible XML persistence (`project_io.py`), split-wall cloning (`Canvas/events_edit.py`), `SceneIR` (`schema.py`, `parsed.py`, `builder.py`, `solvers.py`), and Rust `estisketch_3d_core` (`scene_ir.rs`, `materials.rs`, `openings.rs`, `mesher.rs`) for crown molding, chair rail, selectable baseboard profiles (`colonial`, `craftsman`, `modern`, `victorian`), door/window casing profiles (`standard`, `craftsman`, `colonial`, `modern`, `none`), and trim color overrides.

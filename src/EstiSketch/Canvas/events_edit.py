@@ -1340,7 +1340,10 @@ class EditEventsMixin:
             )
             from ..geometry.design_checks import clamp_fixture_out_of_walls
             self.fixture_snap_guide = None
-            if getattr(getattr(self, "snap_manager", None), "snap_enabled", True):
+            sm = getattr(self, "snap_manager", None)
+            if sm is not None and hasattr(sm, "smart_guides"):
+                sm.smart_guides = ()
+            if getattr(sm, "snap_enabled", True):
                 if fixture_skips_wall_snap(fix.symbol_type, getattr(fix, "mount_surface", "")):
                     sx, sy, rot, wall_hit = nx, ny, orig_rot, None
                 else:
@@ -1354,7 +1357,7 @@ class EditEventsMixin:
                     if hasattr(self, "_get_visible_fixtures")
                     else []
                 )
-                sx, sy, rot, _fix_hit, snap_guide = snap_fixture_to_fixtures(
+                sx, sy, rot, fix_hit, snap_guide = snap_fixture_to_fixtures(
                     sx,
                     sy,
                     fix.width,
@@ -1369,6 +1372,36 @@ class EditEventsMixin:
                     height=fix.height,
                     exclude=[fix],
                 )
+                if all((
+                    fix_hit is None,
+                    sm is not None,
+                    getattr(sm, "smart_guides_enabled", False),
+                    hasattr(sm, "snap_smart_guides"),
+                    hasattr(self, "_fixture_peer_bounds"),
+                )):
+                    from ..geometry.smart_guides import rotated_aabb
+
+                    ax0, ay0, ax1, ay1 = rotated_aabb(sx, sy, fix.width, fix.depth, rot)
+                    allow_x, allow_y = True, True
+                    if wall_hit is not None:
+                        ws = getattr(wall_hit, "start", None)
+                        we = getattr(wall_hit, "end", None)
+                        if ws is not None and we is not None:
+                            dx_w = abs(float(we[0]) - float(ws[0]))
+                            dy_w = abs(float(we[1]) - float(ws[1]))
+                            allow_x = dx_w >= dy_w
+                            allow_y = dy_w > dx_w
+                    sg_res = sm.snap_smart_guides(
+                        sx,
+                        sy,
+                        ax1 - ax0,
+                        ay1 - ay0,
+                        self._fixture_peer_bounds(exclude=[fix]),
+                        allow_x=allow_x,
+                        allow_y=allow_y,
+                    )
+                    if sg_res.snapped:
+                        sx, sy = sg_res.snapped_pos
                 fix.x, fix.y, fix.rotation = sx, sy, rot
                 self.fixture_snap_guide = snap_guide
             else:
@@ -1435,8 +1468,36 @@ class EditEventsMixin:
                 sx, sy = self._snap_column_point(nx, ny)
             else:
                 sx, sy = nx, ny
-            col.x, col.y = sx, sy
             sm = getattr(self, "snap_manager", None)
+            if sm is not None and hasattr(sm, "smart_guides"):
+                sm.smart_guides = ()
+                if all((
+                    getattr(sm, "snap_enabled", True),
+                    getattr(sm, "smart_guides_enabled", False),
+                    hasattr(self, "_column_peer_bounds"),
+                )):
+                    from ..geometry.smart_guides import rotated_aabb
+
+                    cw = float(getattr(col, "width", 5.5) or 5.5)
+                    shape = str(getattr(col, "shape", "square") or "square")
+                    cd = (
+                        cw
+                        if shape in ("square", "round")
+                        else float(getattr(col, "depth", cw) or cw)
+                    )
+                    ax0, ay0, ax1, ay1 = rotated_aabb(
+                        sx, sy, cw, cd, float(getattr(col, "rotation", 0.0) or 0.0)
+                    )
+                    sg_res = sm.snap_smart_guides(
+                        sx,
+                        sy,
+                        ax1 - ax0,
+                        ay1 - ay0,
+                        self._column_peer_bounds(exclude=[col]),
+                    )
+                    if sg_res.snapped:
+                        sx, sy = sg_res.snapped_pos
+            col.x, col.y = sx, sy
             if sm is None or getattr(sm, "snap_enabled", True):
                 from ..geometry.columns import clamp_column_onto_slab
 

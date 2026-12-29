@@ -37,6 +37,9 @@ class CanvasFixtureMixin:
         self.dragging_fixtures = None
         self.rotating_fixture = None
         self.fixture_snap_guide = None
+        sm = getattr(self, "snap_manager", None)
+        if sm is not None and hasattr(sm, "smart_guides"):
+            sm.smart_guides = ()
 
     def _reset_fixture_interaction_state(self) -> None:
         self.fixture_ghost = None
@@ -49,6 +52,26 @@ class CanvasFixtureMixin:
         self.dragging_fixtures = None
         self.rotating_fixture = None
         self.fixture_snap_guide = None
+        sm = getattr(self, "snap_manager", None)
+        if sm is not None and hasattr(sm, "smart_guides"):
+            sm.smart_guides = ()
+
+    def _fixture_peer_bounds(
+        self, exclude: list[object] | None = None
+    ) -> list[tuple[float, float, float, float]]:
+        """Return rotated AABBs in inches for visible peer fixtures."""
+        from ..geometry.smart_guides import rotated_aabb
+
+        peers = self._get_visible_fixtures(exclude=exclude)
+        bounds: list[tuple[float, float, float, float]] = []
+        for peer in peers:
+            pw = float(getattr(peer, "width", 0.0) or 0.0)
+            pd = float(getattr(peer, "depth", 0.0) or 0.0)
+            pr = float(getattr(peer, "rotation", 0.0) or 0.0)
+            px = float(getattr(peer, "x", 0.0) or 0.0)
+            py = float(getattr(peer, "y", 0.0) or 0.0)
+            bounds.append(rotated_aabb(px, py, pw, pd, pr))
+        return bounds
 
     def _get_visible_fixtures(self, exclude=None) -> List[object]:
         """Return visible fixtures on visible layers, excluding any in ``exclude``."""
@@ -133,7 +156,10 @@ class CanvasFixtureMixin:
 
         skip_wall_snap = fixture_skips_wall_snap(sym, str(spec.get("mount_surface", "")))
         self.fixture_snap_guide = None
-        snap_enabled = bool(getattr(getattr(self, "snap_manager", None), "snap_enabled", True))
+        sm = getattr(self, "snap_manager", None)
+        if sm is not None and hasattr(sm, "smart_guides"):
+            sm.smart_guides = ()
+        snap_enabled = bool(getattr(sm, "snap_enabled", True))
         if snap_enabled:
             if skip_wall_snap:
                 sx, sy, rot, wall_hit = model_x, model_y, cur_rot, None
@@ -148,7 +174,7 @@ class CanvasFixtureMixin:
                     current_rotation=cur_rot,
                     symbol_type=sym,
                 )
-            sx, sy, rot, _fix_hit, snap_guide = snap_fixture_to_fixtures(
+            sx, sy, rot, fix_hit, snap_guide = snap_fixture_to_fixtures(
                 sx,
                 sy,
                 w,
@@ -163,6 +189,35 @@ class CanvasFixtureMixin:
                 height=float(spec["height"]),
             )
             self.fixture_snap_guide = snap_guide
+            if all((
+                fix_hit is None,
+                sm is not None,
+                getattr(sm, "smart_guides_enabled", False),
+                hasattr(sm, "snap_smart_guides"),
+            )):
+                from ..geometry.smart_guides import rotated_aabb
+
+                ax0, ay0, ax1, ay1 = rotated_aabb(sx, sy, w, d, rot)
+                allow_x, allow_y = True, True
+                if wall_hit is not None:
+                    ws = getattr(wall_hit, "start", None)
+                    we = getattr(wall_hit, "end", None)
+                    if ws is not None and we is not None:
+                        dx_w = abs(float(we[0]) - float(ws[0]))
+                        dy_w = abs(float(we[1]) - float(ws[1]))
+                        allow_x = dx_w >= dy_w
+                        allow_y = dy_w > dx_w
+                sg_res = sm.snap_smart_guides(
+                    sx,
+                    sy,
+                    ax1 - ax0,
+                    ay1 - ay0,
+                    self._fixture_peer_bounds(),
+                    allow_x=allow_x,
+                    allow_y=allow_y,
+                )
+                if sg_res.snapped:
+                    sx, sy = sg_res.snapped_pos
         else:
             sx, sy, rot = model_x, model_y, cur_rot
 

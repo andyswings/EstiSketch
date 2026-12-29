@@ -2526,6 +2526,10 @@ class CanvasSelectionMixin:
             self.dragging_fixture_start_pos = None
             self.fixture_drag_start_model = None
             self.fixture_snap_guide = None
+            sm = getattr(self, "snap_manager", None)
+            if sm is not None and hasattr(sm, "clear_tracking"):
+                sm.smart_guides = ()
+                sm.polar_track_guide = None
             if moved_drag:
                 self.save_state()
                 self.emit("selection-changed", self.selected_items)
@@ -2548,6 +2552,10 @@ class CanvasSelectionMixin:
             self.dragging_columns = None
             self.dragging_column_start_pos = None
             self.column_drag_start_model = None
+            sm = getattr(self, "snap_manager", None)
+            if sm is not None and hasattr(sm, "smart_guides"):
+                sm.smart_guides = ()
+                sm.polar_track_guide = None
             if moved_drag:
                 self.save_state()
                 self.emit("selection-changed", self.selected_items)

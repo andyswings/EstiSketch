@@ -49,6 +49,32 @@ class CanvasColumnMixin:
         self.dragging_column_start_pos = None
         self.column_drag_start_model = None
         self.rotating_column = None
+        sm = getattr(self, "snap_manager", None)
+        if sm is not None and hasattr(sm, "smart_guides"):
+            sm.smart_guides = ()
+
+    def _column_peer_bounds(
+        self, exclude: list[object] | None = None
+    ) -> list[tuple[float, float, float, float]]:
+        """Return rotated AABBs in inches for visible peer columns."""
+        from ..geometry.smart_guides import rotated_aabb
+
+        excluded_ids = {id(obj) for obj in (exclude or ())}
+        vis_fn = getattr(self, "is_object_on_visible_layer", None)
+        bounds: list[tuple[float, float, float, float]] = []
+        for col in getattr(self, "columns", []) or []:
+            if id(col) in excluded_ids or getattr(col, "visible", True) is False:
+                continue
+            if callable(vis_fn) and not vis_fn(col):
+                continue
+            cw = float(getattr(col, "width", 5.5) or 5.5)
+            shape = str(getattr(col, "shape", "square") or "square")
+            cd = cw if shape in ("square", "round") else float(getattr(col, "depth", cw) or cw)
+            cr_deg = float(getattr(col, "rotation", 0.0) or 0.0)
+            cx = float(getattr(col, "x", 0.0) or 0.0)
+            cy = float(getattr(col, "y", 0.0) or 0.0)
+            bounds.append(rotated_aabb(cx, cy, cw, cd, cr_deg))
+        return bounds
 
     def _default_column_height(self) -> float:
         """Return default post height in inches from the active building level."""
@@ -137,14 +163,34 @@ class CanvasColumnMixin:
     def _build_column_preview(self, model_x: float, model_y: float) -> Column:
         """Build a preview :class:`Column` at ``(model_x, model_y)`` in model inches."""
         sx, sy = self._snap_column_point(model_x, model_y)
+        col_w = float(getattr(self, "active_column_width", 5.5) or 5.5)
+        col_shape = getattr(self, "active_column_shape", "square")
+        col_d = (
+            col_w
+            if col_shape in ("square", "round")
+            else float(getattr(self, "active_column_depth", 5.5) or 5.5)
+        )
+        col_rot = float(getattr(self, "active_column_rotation", 0.0) or 0.0)
+        sm = getattr(self, "snap_manager", None)
+        if sm is not None and hasattr(sm, "smart_guides"):
+            sm.smart_guides = ()
+            if getattr(sm, "snap_enabled", True) and getattr(sm, "smart_guides_enabled", False):
+                from ..geometry.smart_guides import rotated_aabb
+
+                ax0, ay0, ax1, ay1 = rotated_aabb(sx, sy, col_w, col_d, col_rot)
+                sg_res = sm.snap_smart_guides(
+                    sx, sy, ax1 - ax0, ay1 - ay0, self._column_peer_bounds()
+                )
+                if sg_res.snapped:
+                    sx, sy = sg_res.snapped_pos
         col = Column(
             x=sx,
             y=sy,
-            shape=getattr(self, "active_column_shape", "square"),
-            width=float(getattr(self, "active_column_width", 5.5) or 5.5),
+            shape=col_shape,
+            width=col_w,
             depth=float(getattr(self, "active_column_depth", 5.5) or 5.5),
             height=self._default_column_height(),
-            rotation=float(getattr(self, "active_column_rotation", 0.0) or 0.0),
+            rotation=col_rot,
             material=getattr(self, "active_column_material", "wood"),
             has_base_trim=bool(getattr(self, "active_column_base_trim", False)),
             has_capital=bool(getattr(self, "active_column_capital", False)),
