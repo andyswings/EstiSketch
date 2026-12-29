@@ -6,7 +6,7 @@ pub mod offscreen;
 pub mod shaders;
 pub mod software;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU32;
 
 use estisketch_3d_core::{
@@ -309,6 +309,27 @@ impl PostTargets {
             gl.delete_texture(self.ssao_blur_tex);
         }
     }
+}
+
+fn collect_needed_texture_ids(parts: &[GpuPart], include_ground: bool) -> HashSet<String> {
+    let mut ids = HashSet::new();
+    if include_ground {
+        ids.insert("builtin/grass/albedo".to_string());
+        ids.insert("builtin/grass/normal".to_string());
+        ids.insert("builtin/grass/roughness".to_string());
+    }
+    for part in parts {
+        if let Some(ref tex_id) = part.material.albedo_texture {
+            ids.insert(tex_id.clone());
+        }
+        if let Some(ref tex_id) = part.material.normal_texture {
+            ids.insert(tex_id.clone());
+        }
+        if let Some(ref tex_id) = part.material.roughness_texture {
+            ids.insert(tex_id.clone());
+        }
+    }
+    ids
 }
 
 struct GlGpuState {
@@ -983,18 +1004,27 @@ impl GlRenderer {
             }
             self.mesh_dirty = false;
         }
-        if gpu.textures.is_empty() && !self.registered_textures.is_empty() {
-            for (tex_id, (w, h, rgba)) in &self.registered_textures {
-                self.pending_textures
-                    .entry(tex_id.clone())
-                    .or_insert_with(|| (*w, *h, rgba.clone()));
-            }
-        }
+        // On-demand GPU texture upload: upload only textures referenced by active geometry
+        // (plus ground plane when enabled) or updates to already-resident GPU textures.
+        let needed_ids = collect_needed_texture_ids(&gpu.parts, self.ground_plane_enabled);
         let pending: Vec<(String, TexturePayload)> = self.pending_textures.drain().collect();
         for (tex_id, (w, h, rgba)) in pending {
-            if let Err(err) = gpu.upload_texture_rgba(&tex_id, w, h, &rgba) {
-                self.gpu = Some(gpu);
-                return Err(err);
+            if needed_ids.contains(&tex_id) || gpu.textures.contains_key(&tex_id) {
+                if let Err(err) = gpu.upload_texture_rgba(&tex_id, w, h, &rgba) {
+                    self.gpu = Some(gpu);
+                    return Err(err);
+                }
+            }
+        }
+        for tex_id in &needed_ids {
+            if gpu.textures.contains_key(tex_id) {
+                continue;
+            }
+            if let Some((w, h, rgba)) = self.registered_textures.get(tex_id) {
+                if let Err(err) = gpu.upload_texture_rgba(tex_id, *w, *h, rgba) {
+                    self.gpu = Some(gpu);
+                    return Err(err);
+                }
             }
         }
 
@@ -1781,5 +1811,17 @@ mod tests {
         r.sun_angles_override = None;
         let restored = r.active_sun_direction();
         assert!((restored - fallback).length() < 1e-5);
+    }
+
+    #[test]
+    fn collect_needed_texture_ids_returns_only_referenced_and_optional_ground_maps() {
+        let ids_empty_no_ground = collect_needed_texture_ids(&[], false);
+        assert!(ids_empty_no_ground.is_empty());
+
+        let ids_empty_with_ground = collect_needed_texture_ids(&[], true);
+        assert_eq!(ids_empty_with_ground.len(), 3);
+        assert!(ids_empty_with_ground.contains("builtin/grass/albedo"));
+        assert!(ids_empty_with_ground.contains("builtin/grass/normal"));
+        assert!(ids_empty_with_ground.contains("builtin/grass/roughness"));
     }
 }

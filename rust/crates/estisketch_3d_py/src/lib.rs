@@ -415,15 +415,16 @@ impl NativeSceneSession {
 
     fn add_asset_root(&mut self, asset_root: &str) -> PyResult<usize> {
         let root_path = Path::new(asset_root);
-        let added = if let Some(ref mut lib) = self.assets {
-            lib.add_asset_root(root_path).map_err(to_py_runtime_error)?
+        let (added, changed) = if let Some(ref mut lib) = self.assets {
+            lib.add_asset_root_with_change_flag(root_path)
+                .map_err(to_py_runtime_error)?
         } else {
             let lib = AssetLibrary::load_from_dir(root_path).map_err(to_py_runtime_error)?;
             let count = lib.manifest_len();
             self.assets = Some(lib);
-            count
+            (count, count > 0)
         };
-        if self.has_loaded_once && added > 0 {
+        if self.has_loaded_once && changed {
             self.mark_mesh_dirty(false);
         }
         Ok(added)

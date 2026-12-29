@@ -255,3 +255,99 @@ def test_viewport_3d_env_override_forces_software_mode(
     assert widget.is_software_mode is True
     assert widget._sw_badge.get_visible() is True  # noqa: SLF001
     assert widget._surface_stack.get_visible_child_name() == "software"  # noqa: SLF001
+
+
+def test_viewport_3d_keeps_gl_realized_and_deduplicates_asset_roots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keeping Viewport3DWidget attached across toggles preserves GL; asset roots dedupe."""
+    _require_gtk_display()
+    if not native_3d.is_native_3d_available():
+        pytest.skip("compiled _native_3d extension unavailable")
+
+    from gi.repository import GLib
+
+    cfg = SimpleNamespace(**config.DEFAULT_SETTINGS)
+    canvas = canvas_area.create_canvas_area(cfg)
+    open_project(canvas, str(SIMPLE_HOUSE_XML))
+    widget = Viewport3DWidget(canvas)
+
+    # Deduplicating user asset roots avoids repeated add_asset_root calls unless forced.
+    esk_dir = tmp_path / "esk_fixtures"
+    esk_dir.mkdir()
+    canvas._esk_user_fixtures_dir = str(esk_dir)  # noqa: SLF001
+
+    real_session = widget._ensure_session()  # noqa: SLF001
+    assert real_session is not None
+    calls: list[str] = []
+
+    class _SessionProxy:
+        def add_asset_root(self, root: str) -> int:
+            calls.append(root)
+            return real_session.add_asset_root(root)
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(real_session, name)
+
+    monkeypatch.setattr(widget, "_session", _SessionProxy())
+    widget.register_user_asset_roots()
+    assert calls == [str(esk_dir)]
+    widget.register_user_asset_roots()
+    assert calls == [str(esk_dir)]
+    widget.register_user_asset_roots(force=True)
+    assert calls.count(str(esk_dir)) == 2
+    monkeypatch.setattr(widget, "_session", real_session)
+
+    # Deferring ORM encoding in Viewport3DWidget until export_glb_to_path.
+    with native_3d._BUILTIN_CACHE_LOCK:  # noqa: SLF001
+        native_3d._BUILTIN_ENCODED_CACHE.clear()  # noqa: SLF001
+    widget.sync_from_canvas()
+    assert len(native_3d._BUILTIN_ENCODED_CACHE) == 0  # noqa: SLF001
+    glb_out = tmp_path / "lazy_enc.glb"
+    assert widget.export_glb_to_path(str(glb_out)) > 20
+    assert len(native_3d._BUILTIN_ENCODED_CACHE) == 42  # noqa: SLF001
+
+    # Gtk.Paned visibility toggling (2D -> 3D -> 2D -> 3D) never triggers unrealize.
+    win = Gtk.Window()
+    win.set_default_size(640, 480)
+    paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+    dummy_2d = Gtk.DrawingArea()
+    paned.set_start_child(dummy_2d)
+    paned.set_end_child(widget)
+    widget.set_visible(False)
+    win.set_child(paned)
+
+    events: list[str] = []
+    widget._gl_area.connect("realize", lambda _a: events.append("realize"))  # noqa: SLF001
+    widget._gl_area.connect("unrealize", lambda _a: events.append("unrealize"))  # noqa: SLF001
+
+    win.present()
+    loop = GLib.MainLoop()
+    step = [0]
+
+    def _tick() -> bool:
+        idx = step[0]
+        step[0] += 1
+        if idx == 0:
+            dummy_2d.set_visible(False)
+            widget.set_visible(True)
+            widget.ensure_synced_for_display()
+        elif idx == 1:
+            widget.set_visible(False)
+            dummy_2d.set_visible(True)
+        elif idx == 2:
+            dummy_2d.set_visible(False)
+            widget.set_visible(True)
+            widget.ensure_synced_for_display()
+        else:
+            win.close()
+            loop.quit()
+            return False
+        return True
+
+    GLib.timeout_add(40, _tick)
+    loop.run()
+    # At most one realize and no unrealize before window closes.
+    assert events.count("realize") <= 1
+    assert events.count("unrealize") <= 1

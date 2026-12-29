@@ -184,6 +184,7 @@ class Viewport3DWidget(Gtk.Overlay):
         self._level_ids: list[str] = []
         self._room_centers: list[tuple[float, float, float]] = []
         self._registered_textures: set[str] = set()
+        self._registered_asset_roots: set[str] = set()
         self._brush_mat_ids: list[str] = [""]
         self._pending_view_state: dict[str, object] = {}
         self._pending_fit_camera: bool = False
@@ -1694,19 +1695,29 @@ class Viewport3DWidget(Gtk.Overlay):
         if self._session is None:
             self._session = native_3d.create_native_session()
             self._registered_textures.clear()
+            self._registered_asset_roots.clear()
+            user_dir = Path(get_config_dir()) / "assets_3d" / "user"
+            if user_dir.is_dir():
+                self._registered_asset_roots.add(str(user_dir))
         return self._session
 
-    def register_user_asset_roots(self) -> None:
+    def register_user_asset_roots(self, *, force: bool = False) -> None:
         """Register user-imported and `.esk`-embedded fixture roots on the active session."""
         session = self._ensure_session()
         if session is None:
             return
+        if force:
+            self._registered_asset_roots.clear()
         user_dir = Path(get_config_dir()) / "assets_3d" / "user"
         if user_dir.is_dir():
-            session.add_asset_root(str(user_dir))
+            user_str = str(user_dir)
+            if user_str not in self._registered_asset_roots:
+                session.add_asset_root(user_str)
+                self._registered_asset_roots.add(user_str)
         esk_dir = str(getattr(self._canvas, "_esk_user_fixtures_dir", "") or "").strip()
-        if esk_dir and Path(esk_dir).is_dir():
+        if esk_dir and Path(esk_dir).is_dir() and esk_dir not in self._registered_asset_roots:
             session.add_asset_root(esk_dir)
+            self._registered_asset_roots.add(esk_dir)
 
     def _sync_scene_textures(
         self, session: native_3d.NativeSceneSessionProtocol
@@ -1720,6 +1731,7 @@ class Viewport3DWidget(Gtk.Overlay):
         """Reset 3D viewport session, camera, and dollhouse state for a newly loaded plan."""
         self._last_ir = None
         self._registered_textures.clear()
+        self._registered_asset_roots.clear()
         self._pending_fit_camera = True
         self._pending_view_state = (
             dict(view_state) if isinstance(view_state, dict) and view_state else {}
@@ -1766,8 +1778,25 @@ class Viewport3DWidget(Gtk.Overlay):
         session.set_selected_entities(ids)
         self._queue_render()
 
-    def sync_from_canvas(self) -> None:
-        """Rebuild ``SceneIR`` from canvas, push incremental delta to Rust, and redraw."""
+    def ensure_synced_for_display(self) -> None:
+        """Sync lazily when dirty/unloaded, or just redraw immediately if already up to date."""
+        if self._dirty or self._last_ir is None:
+            self.mark_dirty()
+            return
+        self._queue_render()
+
+    def _cancel_pending_sync(self) -> None:
+        if self._sync_source_id is not None:
+            GLib.source_remove(self._sync_source_id)
+            self._sync_source_id = None
+
+    def _sync_scene_to_session(
+        self,
+        session: native_3d.NativeSceneSessionProtocol | None,
+        *,
+        apply_pending_camera: bool = True,
+    ) -> None:
+        self._cancel_pending_sync()
         base_ir = build_scene_ir_from_canvas(self._canvas)
         self._dirty = False
         self._refresh_hud_lists(base_ir)
@@ -1776,7 +1805,6 @@ class Viewport3DWidget(Gtk.Overlay):
         if self._framing_provider is not None:
             self._sync_framing_type_dropdown()
 
-        session = self._ensure_session()
         if session is None:
             self._last_ir = base_ir
             return
@@ -1796,10 +1824,10 @@ class Viewport3DWidget(Gtk.Overlay):
 
         if prev is None or force_reload:
             session.load_scene(curr.to_json())
-            if prev is None and self._pending_fit_camera:
+            if apply_pending_camera and prev is None and self._pending_fit_camera:
                 session.set_camera_preset("iso")
                 self._pending_fit_camera = False
-            if prev is None and self._pending_view_state:
+            if apply_pending_camera and prev is None and self._pending_view_state:
                 pending = dict(self._pending_view_state)
                 self._pending_view_state = {}
                 self.apply_view_state(pending)
@@ -1807,6 +1835,11 @@ class Viewport3DWidget(Gtk.Overlay):
             delta = diff_scene_ir(prev, curr)
             session.upsert_entities(delta.to_json())
         session.set_selected_entities(selected_entity_ids_from_canvas(self._canvas))
+
+    def sync_from_canvas(self) -> None:
+        """Rebuild ``SceneIR`` from canvas, push incremental delta to Rust, and redraw."""
+        session = self._ensure_session()
+        self._sync_scene_to_session(session, apply_pending_camera=True)
         self._queue_render()
 
     def _refresh_hud_lists(self, scene: SceneIR) -> None:
@@ -1870,13 +1903,9 @@ class Viewport3DWidget(Gtk.Overlay):
         if session is None:
             return
         try:
+            self._cancel_pending_sync()
             if self._last_ir is None or self._dirty:
-                curr = build_scene_ir_from_canvas(self._canvas)
-                self._last_ir = curr
-                self._dirty = False
-                self._refresh_hud_lists(curr)
-                session.load_scene(curr.to_json())
-                session.set_selected_entities(selected_entity_ids_from_canvas(self._canvas))
+                self._sync_scene_to_session(session, apply_pending_camera=False)
             scale = max(1, area.get_scale_factor())
             w = max(1, area.get_width() * scale)
             h = max(1, area.get_height() * scale)
@@ -3613,6 +3642,7 @@ class Viewport3DWidget(Gtk.Overlay):
         session = self._ensure_session()
         if session is not None:
             self.register_user_asset_roots()
+            native_3d.register_builtin_encoded_textures(session)
             self._sync_scene_textures(session)
             session.load_scene(curr.to_json())
             return session.export_glb(output_path)

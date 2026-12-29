@@ -7,6 +7,8 @@ queried via :func:`is_native_3d_available`.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import importlib
 import json
@@ -14,6 +16,7 @@ import os
 from pathlib import Path
 import struct
 import sys
+import threading
 from typing import Any, Protocol, TypedDict, cast
 import warnings
 import zlib
@@ -965,6 +968,8 @@ ASSETS_3D_DIR: Path = Path(__file__).resolve().parent / "assets_3d"
 TEXTURES_DIR: Path = Path(__file__).resolve().parent / "textures"
 _BUILTIN_TEXTURE_CACHE: dict[str, tuple[int, int, bytes]] = {}
 _BUILTIN_ENCODED_CACHE: dict[str, tuple[str, bytes]] = {}
+_BUILTIN_CACHE_LOCK = threading.Lock()
+_PREWARM_STARTED: bool = False
 
 
 def _try_register_encoded(
@@ -978,26 +983,46 @@ def _try_register_encoded(
         fn(tex_id, mime_type, data)
 
 
-def register_builtin_textures(session: NativeSceneSessionProtocol) -> int:
-    """Register bundled MaterialCraft structural PBR maps onto ``session``.
+def _has_pillow() -> bool:
+    try:
+        import PIL.Image  # noqa: F401
+        return True
+    except ImportError:
+        return False
 
-    Reads ``TEXTURES_DIR / "manifest.json"`` and uploads each material's
-    ``albedo``, ``normal``, and ``roughness`` channels under
-    ``builtin/<id>/<channel>``. Decoded RGBA8 and glTF-encoded payloads are
-    cached in-process.
-    """
+
+def _decode_builtin_texture_rgba(path: Path, max_dim: int = 1024) -> tuple[int, int, bytes]:
+    """Decode a bundled PNG safely on any thread (never calls ``GdkPixbuf``)."""
+    try:
+        from PIL import Image
+
+        with Image.open(path) as img:
+            conv = img.convert("RGBA")
+            w, h = conv.size
+            if max(w, h) > max_dim:
+                scale = max_dim / float(max(w, h))
+                conv = conv.resize(
+                    (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+                    Image.Resampling.LANCZOS,
+                )
+            return conv.size[0], conv.size[1], conv.tobytes()
+    except ImportError:
+        from .material_library import _decode_png_pure_python
+
+        return _decode_png_pure_python(path.read_bytes())
+
+
+def _load_builtin_texture_entries() -> list[tuple[str, str, Path]]:
+    """Return ``(tex_id, channel, img_path)`` entries from bundled ``manifest.json``."""
     manifest_path = TEXTURES_DIR / "manifest.json"
     if not manifest_path.is_file():
-        return 0
-
-    from .material_library import decode_texture_rgba
-
+        return []
     raw = json.loads(manifest_path.read_text(encoding="utf-8"))
     entries = raw.get("materials") if isinstance(raw, dict) else None
     if not isinstance(entries, list):
-        return 0
+        return []
 
-    registered = 0
+    out: list[tuple[str, str, Path]] = []
     for entry in entries:
         if not isinstance(entry, dict):
             continue
@@ -1008,27 +1033,146 @@ def register_builtin_textures(session: NativeSceneSessionProtocol) -> int:
             rel_path = str(entry.get(channel) or "").strip()
             if not rel_path:
                 continue
-            tex_id = f"builtin/{mat_id}/{channel}"
-            cached = _BUILTIN_TEXTURE_CACHE.get(tex_id)
-            encoded = _BUILTIN_ENCODED_CACHE.get(tex_id)
             img_path = TEXTURES_DIR / rel_path
-            if cached is None:
-                if not img_path.is_file():
-                    continue
-                cached = decode_texture_rgba(img_path, max_dim=1024)
-                _BUILTIN_TEXTURE_CACHE[tex_id] = cached
-            w, h, rgba = cached
-            if encoded is None:
-                if channel == "roughness":
-                    encoded = ("image/png", pack_roughness_to_orm_png(w, h, rgba))
-                elif img_path.is_file():
-                    encoded = ("image/png", img_path.read_bytes())
-                if encoded is not None:
-                    _BUILTIN_ENCODED_CACHE[tex_id] = encoded
-            session.register_texture_rgba(tex_id, w, h, rgba)
-            if encoded is not None:
-                _try_register_encoded(session, tex_id, encoded[0], encoded[1])
-            registered += 1
+            if img_path.is_file():
+                out.append((f"builtin/{mat_id}/{channel}", channel, img_path))
+    return out
+
+
+def _ensure_builtin_rgba_decoded(
+    entries: Sequence[tuple[str, str, Path]],
+) -> dict[str, tuple[int, int, bytes]]:
+    """Decode any uncached bundled PBR PNGs (in parallel when Pillow is available)."""
+    with _BUILTIN_CACHE_LOCK:
+        missing = [
+            (tex_id, img_path)
+            for tex_id, _channel, img_path in entries
+            if tex_id not in _BUILTIN_TEXTURE_CACHE
+        ]
+        results = {
+            tex_id: _BUILTIN_TEXTURE_CACHE[tex_id]
+            for tex_id, _channel, _img_path in entries
+            if tex_id in _BUILTIN_TEXTURE_CACHE
+        }
+
+    if missing:
+        decoded: dict[str, tuple[int, int, bytes]] = {}
+        if len(missing) > 1 and _has_pillow():
+            workers = min(4, max(1, os.cpu_count() or 2))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [
+                    (tex_id, pool.submit(_decode_builtin_texture_rgba, img_path))
+                    for tex_id, img_path in missing
+                ]
+                for tex_id, fut in futures:
+                    decoded[tex_id] = fut.result()
+        else:
+            for tex_id, img_path in missing:
+                decoded[tex_id] = _decode_builtin_texture_rgba(img_path)
+
+        with _BUILTIN_CACHE_LOCK:
+            _BUILTIN_TEXTURE_CACHE.update(decoded)
+        results.update(decoded)
+    return results
+
+
+def prewarm_builtin_textures_async() -> threading.Thread | None:
+    """Decode bundled PBR maps once on a low-priority daemon thread during 2D startup.
+
+    Returns the started background ``threading.Thread``, or ``None`` if pre-warming
+    already started or no bundled texture manifest exists.
+    """
+    global _PREWARM_STARTED
+    with _BUILTIN_CACHE_LOCK:
+        if _PREWARM_STARTED:
+            return None
+        _PREWARM_STARTED = True
+
+    entries = _load_builtin_texture_entries()
+    if not entries:
+        return None
+
+    def _worker() -> None:
+        try:
+            _ensure_builtin_rgba_decoded(entries)
+        except (OSError, ValueError, RuntimeError) as exc:
+            warnings.warn(
+                f"Background PBR texture pre-warm failed: {exc}",
+                UserWarning,
+                stacklevel=1,
+            )
+
+    thread = threading.Thread(
+        target=_worker,
+        name="estisketch-pbr-prewarm",
+        daemon=True,
+    )
+    thread.start()
+    return thread
+
+
+def register_builtin_encoded_textures(
+    session: NativeSceneSessionProtocol,
+    *,
+    texture_ids: set[str] | None = None,
+) -> int:
+    """Lazily encode and register glTF-ready PNG/ORM payloads onto ``session``.
+
+    Deferred until ``.glb`` export so interactive 3D viewport startup never pays
+    the CPU cost of pure-Python ``zlib`` ORM packing.
+    """
+    entries = _load_builtin_texture_entries()
+    if texture_ids is not None:
+        entries = [item for item in entries if item[0] in texture_ids]
+    if not entries:
+        return 0
+
+    rgba_map = _ensure_builtin_rgba_decoded(entries)
+    registered = 0
+    for tex_id, channel, img_path in entries:
+        with _BUILTIN_CACHE_LOCK:
+            encoded = _BUILTIN_ENCODED_CACHE.get(tex_id)
+        if encoded is None:
+            w, h, rgba = rgba_map[tex_id]
+            if channel == "roughness":
+                encoded = ("image/png", pack_roughness_to_orm_png(w, h, rgba))
+            else:
+                encoded = ("image/png", img_path.read_bytes())
+            with _BUILTIN_CACHE_LOCK:
+                _BUILTIN_ENCODED_CACHE[tex_id] = encoded
+        _try_register_encoded(session, tex_id, encoded[0], encoded[1])
+        registered += 1
+    return registered
+
+
+def register_builtin_textures(
+    session: NativeSceneSessionProtocol,
+    *,
+    include_encoded: bool = False,
+    texture_ids: set[str] | None = None,
+) -> int:
+    """Register bundled MaterialCraft structural PBR maps onto ``session``.
+
+    Reads ``TEXTURES_DIR / "manifest.json"`` and uploads each material's
+    ``albedo``, ``normal``, and ``roughness`` channels under
+    ``builtin/<id>/<channel>``. Decoded RGBA8 payloads are cached in-process;
+    glTF-encoded ORM PNG packing is deferred unless ``include_encoded=True``.
+    """
+    entries = _load_builtin_texture_entries()
+    if texture_ids is not None:
+        entries = [item for item in entries if item[0] in texture_ids]
+    if not entries:
+        return 0
+
+    rgba_map = _ensure_builtin_rgba_decoded(entries)
+    registered = 0
+    for tex_id, _channel, _img_path in entries:
+        w, h, rgba = rgba_map[tex_id]
+        session.register_texture_rgba(tex_id, w, h, rgba)
+        registered += 1
+
+    if include_encoded:
+        register_builtin_encoded_textures(session, texture_ids=texture_ids)
     return registered
 
 
@@ -1079,7 +1223,7 @@ def register_canvas_textures(
     return registered
 
 
-def create_native_session() -> NativeSceneSessionProtocol:
+def create_native_session(*, include_encoded: bool = False) -> NativeSceneSessionProtocol:
     """Create a stateful Rust :class:`NativeSceneSession` and register bundled & user assets."""
     from .config import get_config_dir
 
@@ -1089,7 +1233,7 @@ def create_native_session() -> NativeSceneSessionProtocol:
     user_assets_dir = Path(get_config_dir()) / "assets_3d" / "user"
     if user_assets_dir.is_dir():
         session.add_asset_root(str(user_assets_dir))
-    register_builtin_textures(session)
+    register_builtin_textures(session, include_encoded=include_encoded)
     return session
 
 

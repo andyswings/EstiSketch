@@ -21,7 +21,7 @@ const CHUNK_JSON: u32 = 0x4E4F_534A;
 const CHUNK_BIN: u32 = 0x004E_4942;
 
 /// Entry in `src/EstiSketch/assets_3d/manifest.json` (v1 or v2).
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct AssetManifestEntry {
     /// Optional generator type (`"glb"` or `"parametric_rust"`).
     #[serde(default)]
@@ -46,7 +46,7 @@ pub struct AssetManifestEntry {
     pub recolor_slots: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct ManifestRecord {
     entry: AssetManifestEntry,
     root_dir: PathBuf,
@@ -131,13 +131,29 @@ impl AssetLibrary {
         Ok(lib)
     }
 
-    /// Merge another asset directory (containing `manifest.json` or `*/manifest.json`) into this registry.
-    pub fn add_asset_root(&mut self, root_dir: impl AsRef<Path>) -> Result<usize, String> {
+    fn insert_manifest_record(&mut self, key: String, record: ManifestRecord) -> bool {
+        if self.manifest.get(&key) == Some(&record) {
+            return false;
+        }
+        self.cache.remove(&key);
+        self.manifest.insert(key, record);
+        true
+    }
+
+    /// Merge another asset directory (containing `manifest.json` or `*/manifest.json`) into this
+    /// registry, returning `(entries_seen, any_changed)`.
+    ///
+    /// Unchanged manifest records are left untouched so already-decoded `.glb` meshes stay cached.
+    pub fn add_asset_root_with_change_flag(
+        &mut self,
+        root_dir: impl AsRef<Path>,
+    ) -> Result<(usize, bool), String> {
         let root = root_dir.as_ref().to_path_buf();
         if self.root_dir.is_none() {
             self.root_dir = Some(root.clone());
         }
         let mut added = 0usize;
+        let mut changed = false;
         let manifest_path = root.join("manifest.json");
         if manifest_path.is_file() {
             let raw = std::fs::read_to_string(&manifest_path)
@@ -145,14 +161,13 @@ impl AssetLibrary {
             let entries = parse_manifest_entries(&raw)
                 .map_err(|e| format!("Invalid {}: {e}", manifest_path.display()))?;
             for (k, entry) in entries {
-                self.cache.remove(&k.to_lowercase());
-                self.manifest.insert(
-                    k.to_lowercase(),
-                    ManifestRecord {
-                        entry,
-                        root_dir: root.clone(),
-                    },
-                );
+                let record = ManifestRecord {
+                    entry,
+                    root_dir: root.clone(),
+                };
+                if self.insert_manifest_record(k.to_lowercase(), record) {
+                    changed = true;
+                }
                 added += 1;
             }
         } else if root.is_dir() {
@@ -168,20 +183,25 @@ impl AssetLibrary {
                         let entries = parse_manifest_entries(&raw)
                             .map_err(|e| format!("Invalid {}: {e}", sub_manifest.display()))?;
                         for (k, entry) in entries {
-                            self.cache.remove(&k.to_lowercase());
-                            self.manifest.insert(
-                                k.to_lowercase(),
-                                ManifestRecord {
-                                    entry,
-                                    root_dir: sub_path.clone(),
-                                },
-                            );
+                            let record = ManifestRecord {
+                                entry,
+                                root_dir: sub_path.clone(),
+                            };
+                            if self.insert_manifest_record(k.to_lowercase(), record) {
+                                changed = true;
+                            }
                             added += 1;
                         }
                     }
                 }
             }
         }
+        Ok((added, changed))
+    }
+
+    /// Merge another asset directory (containing `manifest.json` or `*/manifest.json`) into this registry.
+    pub fn add_asset_root(&mut self, root_dir: impl AsRef<Path>) -> Result<usize, String> {
+        let (added, _changed) = self.add_asset_root_with_change_flag(root_dir)?;
         Ok(added)
     }
 
@@ -1948,13 +1968,21 @@ mod tests {
         let added = lib.add_asset_root(&tmp).unwrap();
         assert!(added >= 1);
         // add_asset_root on parent scans subdirs (`user_sub/manifest.json`) too
-        lib.add_asset_root(&sub).unwrap();
+        let (seen_first, changed_first) = lib.add_asset_root_with_change_flag(&sub).unwrap();
+        assert_eq!(seen_first, 1);
+        assert!(changed_first);
         fx.symbol_type = "user_bench".into();
         let parts = lib
             .instantiate_fixture_parts(&fx)
             .expect("loaded user_bench");
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].sub_part, "ImportedObj");
+
+        // Repeat registration with identical manifest preserves cached GLB and reports unchanged.
+        let (seen_repeat, changed_repeat) = lib.add_asset_root_with_change_flag(&sub).unwrap();
+        assert_eq!(seen_repeat, 1);
+        assert!(!changed_repeat);
+        assert!(lib.cache.contains_key("user_bench"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -553,6 +553,8 @@ class EstimatorApp(Gtk.Application):
             if self._splash is not None:
                 self._splash.close()
                 self._splash = None
+            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                GLib.idle_add(lambda: (native_3d.prewarm_builtin_textures_async(), False)[1])
             if self._demo_replay_path is not None:
                 GLib.timeout_add(350, self._start_demo_replay)
             else:
@@ -1133,6 +1135,7 @@ class EstimatorApp(Gtk.Application):
         )
         self.canvas_overlay.add_overlay(self.context_action_bar)
         self.workspace_paned.set_start_child(self.canvas_overlay)
+        self.workspace_paned.set_end_child(self.viewport_3d)
         self.viewport_3d.set_visible(False)
 
         main_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
@@ -2199,29 +2202,27 @@ class EstimatorApp(Gtk.Application):
             return
         self.view_mode = norm
         canvas_widget = getattr(self, "canvas_overlay", None) or self.canvas
-        self.workspace_paned.set_start_child(None)
-        self.workspace_paned.set_end_child(None)
+        if self.workspace_paned.get_start_child() is not canvas_widget:
+            self.workspace_paned.set_start_child(canvas_widget)
+        if self.workspace_paned.get_end_child() is not self.viewport_3d:
+            self.workspace_paned.set_end_child(self.viewport_3d)
         if norm == "2d":
             self.canvas.set_visible(True)
             canvas_widget.set_visible(True)
             self.viewport_3d.set_visible(False)
-            self.workspace_paned.set_start_child(canvas_widget)
         elif norm == "3d":
             self.canvas.set_visible(False)
             canvas_widget.set_visible(False)
             self.viewport_3d.set_visible(True)
-            self.workspace_paned.set_end_child(self.viewport_3d)
-            self.viewport_3d.mark_dirty()
+            self.viewport_3d.ensure_synced_for_display()
         else:
             self.canvas.set_visible(True)
             canvas_widget.set_visible(True)
             self.viewport_3d.set_visible(True)
-            self.workspace_paned.set_start_child(canvas_widget)
-            self.workspace_paned.set_end_child(self.viewport_3d)
             alloc_w = self.workspace_paned.get_allocated_width()
             if alloc_w > 100:
                 self.workspace_paned.set_position(alloc_w // 2)
-            self.viewport_3d.mark_dirty()
+            self.viewport_3d.ensure_synced_for_display()
         if self._guided_tour is not None:
             self._guided_tour.notify_view_mode(self.view_mode)
         if hasattr(self, "style_2d_dropdown"):
@@ -2463,7 +2464,7 @@ class EstimatorApp(Gtk.Application):
             fb._populate_list()
         if hasattr(self, "viewport_3d") and self.viewport_3d is not None:
             if hasattr(self.viewport_3d, "register_user_asset_roots"):
-                self.viewport_3d.register_user_asset_roots()
+                self.viewport_3d.register_user_asset_roots(force=True)
             self.viewport_3d.mark_dirty()
         if hasattr(self.canvas, "update_hint"):
             self.canvas.update_hint(f"Imported 3D fixture '{symbol_type}'")
