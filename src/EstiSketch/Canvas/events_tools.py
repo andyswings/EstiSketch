@@ -2,6 +2,12 @@ import math
 from typing import Optional, Tuple
 from gi.repository import Gtk
 from ..components import Door, Window, Polyline
+from ..geometry.annotations import (
+    find_radial_target_at,
+    find_wall_endpoint_link,
+    normalize_dimension_type,
+    sync_associative_dimensions,
+)
 from ..geometry.arc_wall import (
     arc_wall_project,
     clamp_opening_ratio,
@@ -382,14 +388,20 @@ class CanvasToolsMixin:
                 (canvas_x, canvas_y)
             )
 
-            # Create dimension object
+            # Create dimension object and auto-link if snapped to a wall
             dim_id = self.generate_identifier("dimension", self.existing_ids)
+            wall_link = find_wall_endpoint_link(self, dim_start, dim_end)
             new_dimension = self.Dimension(
                 start=dim_start,
                 end=dim_end,
                 offset=offset,
                 identifier=dim_id,
-                layer_id=self.active_layer_id
+                layer_id=self.active_layer_id,
+                dimension_type="linear",
+                associative=(wall_link is not None),
+                target_type="wall" if wall_link is not None else "",
+                target_id=wall_link[0] if wall_link is not None else "",
+                target_side=wall_link[1] if wall_link is not None else 0,
             )
             self.dimensions.append(new_dimension)
             self.existing_ids.append(dim_id)
@@ -400,8 +412,6 @@ class CanvasToolsMixin:
             self.dimension_end = None
             self.dimension_offset_preview = None
 
-            print(f"Dimension created with offset {offset}")
-            self.save_state()
             self.save_state()
             self.emit('content-changed')
             self.queue_draw()
@@ -454,19 +464,187 @@ class CanvasToolsMixin:
         # Apply direction to offset so dimension extends outward from the edge
         final_offset = default_offset * direction
 
-        # Create dimension object
+        # Create associative dimension object linked to the target wall face
         dim_id = self.generate_identifier("dimension", self.existing_ids)
+        wall_id = str(getattr(selected_wall, "identifier", "") or "")
         new_dimension = self.Dimension(
             start=edge_start,
             end=edge_end,
             offset=final_offset,
             identifier=dim_id,
-            layer_id=self.active_layer_id)
+            layer_id=self.active_layer_id,
+            dimension_type="linear",
+            associative=bool(wall_id),
+            target_type="wall" if wall_id else "",
+            target_id=wall_id,
+            target_side=int(direction),
+        )
         self.dimensions.append(new_dimension)
         self.existing_ids.append(dim_id)
         self.save_state()
         self.emit('content-changed')
         self.queue_draw()
+
+    def _handle_radial_dimension_click(self, n_press: int, x: float, y: float) -> None:
+        """Handle clicks for creating radial (R) or diameter (Ø) dimensions."""
+        pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
+        canvas_x = (x - self.offset_x) / (self.zoom * pixels_per_inch)
+        canvas_y = (y - self.offset_y) / (self.zoom * pixels_per_inch)
+        pt = (canvas_x, canvas_y)
+        tolerance = 14.0 / (self.zoom * pixels_per_inch)
+
+        if not getattr(self, "drawing_radial_dimension", False):
+            hit = find_radial_target_at(self, pt, tolerance)
+            if hit is not None:
+                target_type, target_obj, center, radius = hit
+                target_id = str(getattr(target_obj, "identifier", "") or "")
+                self.drawing_radial_dimension = True
+                self.radial_dim_center = center
+                self.radial_dim_radius = radius
+                self.radial_dim_target = (target_type, target_id) if target_id else None
+                self.update_hint(TOOL_HINTS["add_radial_dimension_leader"])
+            else:
+                self.drawing_radial_dimension = True
+                self.radial_dim_center = pt
+                self.radial_dim_radius = None
+                self.radial_dim_target = None
+                self.update_hint(TOOL_HINTS["add_radial_dimension_radius"])
+            self.queue_draw()
+            return
+
+        center = getattr(self, "radial_dim_center", None)
+        if center is None:
+            self.drawing_radial_dimension = False
+            return
+
+        cx, cy = center
+        dist = math.hypot(canvas_x - cx, canvas_y - cy)
+        stored_r = getattr(self, "radial_dim_radius", None)
+
+        if stored_r is None:
+            if dist < 1e-3:
+                return
+            self.radial_dim_radius = dist
+            self.update_hint(TOOL_HINTS["add_radial_dimension_leader"])
+            self.queue_draw()
+            return
+
+        radius = float(stored_r)
+        theta = math.atan2(canvas_y - cy, canvas_x - cx) if dist > 1e-4 else -math.pi / 4.0
+        end_pt = (cx + radius * math.cos(theta), cy + radius * math.sin(theta))
+        ext_offset = max(0.0, dist - radius) if dist >= radius else 0.0
+        target = getattr(self, "radial_dim_target", None)
+        t_type, t_id = target if target else ("", "")
+        dim_type = normalize_dimension_type(getattr(self, "radial_dim_mode", "radial"))
+        if dim_type not in ("radial", "diameter"):
+            dim_type = "radial"
+
+        dim_id = self.generate_identifier("dimension", self.existing_ids)
+        new_dimension = self.Dimension(
+            start=(cx, cy),
+            end=end_pt,
+            offset=ext_offset,
+            identifier=dim_id,
+            layer_id=self.active_layer_id,
+            dimension_type=dim_type,
+            associative=bool(t_id),
+            target_type=t_type,
+            target_id=t_id,
+            radius=radius,
+        )
+        self.dimensions.append(new_dimension)
+        self.existing_ids.append(dim_id)
+        self.drawing_radial_dimension = False
+        self.radial_dim_center = None
+        self.radial_dim_radius = None
+        self.radial_dim_target = None
+        self.save_state()
+        self.emit("content-changed")
+        self.queue_draw()
+        self.update_hint(TOOL_HINTS["add_radial_dimension"])
+
+    def set_radial_dim_mode(self, mode: str) -> None:
+        """Set radial dimension placement mode to ``'radial'`` or ``'diameter'``."""
+        norm = normalize_dimension_type(mode)
+        if norm not in ("radial", "diameter"):
+            return
+        self.radial_dim_mode = norm
+        if self.tool_mode != "add_radial_dimension":
+            self.set_tool_mode("add_radial_dimension")
+        elif hasattr(self, "emit"):
+            self.emit("tool-state-changed")
+        self.queue_draw()
+
+    def toggle_dimension_associative(self, dim_items: list | None = None) -> None:
+        """Toggle ``associative`` auto-update on selected unlocked dimensions."""
+        items = dim_items if dim_items is not None else [
+            it for it in getattr(self, "selected_items", []) if it.get("type") == "dimension"
+        ]
+        dims = [
+            it["object"] for it in items
+            if not self.is_object_on_locked_layer(it["object"])
+        ]
+        if not dims:
+            return
+        enable = not all(bool(getattr(d, "associative", False)) for d in dims)
+        for dim in dims:
+            dim.associative = enable
+            if enable and not getattr(dim, "target_id", ""):
+                if normalize_dimension_type(getattr(dim, "dimension_type", "linear")) == "linear":
+                    link = find_wall_endpoint_link(self, dim.start, dim.end)
+                    if link is not None:
+                        dim.target_type = "wall"
+                        dim.target_id = link[0]
+                        dim.target_side = link[1]
+        sync_associative_dimensions(self)
+        self.save_state()
+        self.emit("content-changed")
+        self.queue_draw()
+
+    def toggle_dimension_radial_diameter(self, dim_items: list | None = None) -> None:
+        """Flip selected unlocked radial dimensions to diameter and vice versa."""
+        items = dim_items if dim_items is not None else [
+            it for it in getattr(self, "selected_items", []) if it.get("type") == "dimension"
+        ]
+        changed = False
+        for it in items:
+            dim = it["object"]
+            if self.is_object_on_locked_layer(dim):
+                continue
+            cur = normalize_dimension_type(getattr(dim, "dimension_type", "linear"))
+            if cur == "radial":
+                dim.dimension_type = "diameter"
+                changed = True
+            elif cur == "diameter":
+                dim.dimension_type = "radial"
+                changed = True
+        if changed:
+            self.save_state()
+            self.emit("content-changed")
+            self.queue_draw()
+
+    def apply_text_style_to_selection(self, style_id: str) -> bool:
+        """Set active text style and apply it to any selected unlocked ``Text`` objects."""
+        from ..geometry.text_styles import apply_text_style, get_text_style
+
+        preset = get_text_style(style_id)
+        if preset is None:
+            return False
+        self.active_text_style_id = preset.style_id
+        selected_texts = [
+            it["object"]
+            for it in getattr(self, "selected_items", [])
+            if it.get("type") == "text" and not self.is_object_on_locked_layer(it["object"])
+        ]
+        if selected_texts:
+            for text_obj in selected_texts:
+                apply_text_style(text_obj, preset)
+            self.save_state()
+            self.emit("content-changed")
+            self.queue_draw()
+        if hasattr(self, "emit"):
+            self.emit("tool-state-changed")
+        return True
 
 
 

@@ -651,6 +651,11 @@ def build_project_xml_tree(
         t_elem.set("identifier", text.identifier)
         t_elem.set("layer_id", getattr(text, 'layer_id', ''))
         t_elem.set("rotation", str(getattr(text, 'rotation', 0.0)))
+        t_elem.set("style_id", str(getattr(text, 'style_id', '') or ''))
+        t_color = getattr(text, 'color', (0.0, 0.0, 0.0))
+        t_elem.set("color_r", str(t_color[0]))
+        t_elem.set("color_g", str(t_color[1]))
+        t_elem.set("color_b", str(t_color[2]))
         _save_obj_meta(t_elem, text)
 
     # Save dimensions
@@ -671,6 +676,12 @@ def build_project_xml_tree(
         d_elem.set("color_r", str(color[0]))
         d_elem.set("color_g", str(color[1]))
         d_elem.set("color_b", str(color[2]))
+        d_elem.set("dimension_type", str(getattr(dimension, 'dimension_type', 'linear') or 'linear'))
+        d_elem.set("associative", str(bool(getattr(dimension, 'associative', False))))
+        d_elem.set("target_type", str(getattr(dimension, 'target_type', '') or ''))
+        d_elem.set("target_id", str(getattr(dimension, 'target_id', '') or ''))
+        d_elem.set("target_side", str(int(getattr(dimension, 'target_side', 0) or 0)))
+        d_elem.set("radius", str(float(getattr(dimension, 'radius', 0.0) or 0.0)))
         _save_obj_meta(d_elem, dimension)
 
     # Save Dimension Chains
@@ -1505,6 +1516,12 @@ def load_project_xml_root(
             text_obj.underline = _get_attr_text(t_elem, "underline", "False") == "True"
             text_obj.rotation = _get_attr_float(t_elem, "rotation", 0.0)
             text_obj.layer_id = _get_attr_text(t_elem, "layer_id", "")
+            text_obj.style_id = _get_attr_text(t_elem, "style_id", "")
+            text_obj.color = (
+                _get_attr_float(t_elem, "color_r", 0.0),
+                _get_attr_float(t_elem, "color_g", 0.0),
+                _get_attr_float(t_elem, "color_b", 0.0),
+            )
             _load_obj_meta(t_elem, text_obj)
 
             canvas.texts.append(text_obj)
@@ -1534,6 +1551,16 @@ def load_project_xml_root(
             color_b = _get_attr_float(d_elem, "color_b", 0.0)
             dimension_obj.color = (color_r, color_g, color_b)
             dimension_obj.layer_id = _get_attr_text(d_elem, "layer_id", "")
+            dimension_obj.dimension_type = _get_attr_text(d_elem, "dimension_type", "linear")
+            target_id = _get_attr_text(d_elem, "target_id", "")
+            default_assoc = "True" if target_id else "False"
+            dimension_obj.target_id = target_id
+            dimension_obj.target_type = _get_attr_text(d_elem, "target_type", "")
+            dimension_obj.target_side = int(_get_attr_float(d_elem, "target_side", 0.0))
+            dimension_obj.radius = _get_attr_float(d_elem, "radius", 0.0)
+            dimension_obj.associative = (
+                _get_attr_text(d_elem, "associative", default_assoc) == "True"
+            )
             _load_obj_meta(d_elem, dimension_obj)
 
             canvas.dimensions.append(dimension_obj)

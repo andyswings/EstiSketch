@@ -825,6 +825,76 @@ def resolve_context_actions(
     if tool_mode == "draw_walls" and bool(getattr(canvas, "drawing_wall", False)):
         return _resolve_draw_wall_actions(canvas)
 
+    if tool_mode in ("add_dimension", "add_radial_dimension") and not selected_items:
+        radial_mode = str(getattr(canvas, "radial_dim_mode", "radial") or "radial")
+
+        def _activate_linear() -> None:
+            if callable(on_activate_tool):
+                on_activate_tool("add_dimension")
+            else:
+                _call_if_present(canvas, "set_tool_mode", "add_dimension")
+
+        def _activate_radial(mode: str) -> None:
+            _call_if_present(canvas, "set_radial_dim_mode", mode)
+            if callable(on_activate_tool):
+                on_activate_tool("add_radial_dimension")
+
+        return ContextBarState(
+            badge="Dimension",
+            actions=(
+                ContextActionSpec(
+                    action_id="dim.mode.linear",
+                    label="Linear",
+                    tooltip="Linear distance dimension (M)",
+                    category="Dimensions",
+                    is_toggle=True,
+                    active=(tool_mode == "add_dimension"),
+                    callback=_activate_linear,
+                ),
+                ContextActionSpec(
+                    action_id="dim.mode.radial",
+                    label="Radius (R)",
+                    tooltip="Radial dimension on circle, arc, or curved wall (Shift+D)",
+                    category="Dimensions",
+                    is_toggle=True,
+                    active=(tool_mode == "add_radial_dimension" and radial_mode == "radial"),
+                    callback=lambda: _activate_radial("radial"),
+                ),
+                ContextActionSpec(
+                    action_id="dim.mode.diameter",
+                    label="Diameter (\u00d8)",
+                    tooltip="Diameter dimension across circle, arc, or curved wall",
+                    category="Dimensions",
+                    is_toggle=True,
+                    active=(tool_mode == "add_radial_dimension" and radial_mode == "diameter"),
+                    callback=lambda: _activate_radial("diameter"),
+                ),
+            ),
+        )
+
+    if tool_mode == "add_text" and not selected_items:
+        from ..geometry.text_styles import load_text_styles
+
+        active_style = str(getattr(canvas, "active_text_style_id", "") or "")
+        presets = load_text_styles()[:5]
+        return ContextBarState(
+            badge="Text Style",
+            actions=tuple(
+                ContextActionSpec(
+                    action_id=f"text.style.{p.style_id}",
+                    label=p.name,
+                    tooltip=f"Use '{p.name}' ({p.font_family} {p.font_size:g}pt)",
+                    category="Text",
+                    is_toggle=True,
+                    active=(active_style == p.style_id),
+                    callback=lambda sid=p.style_id: _call_if_present(
+                        canvas, "apply_text_style_to_selection", sid
+                    ),
+                )
+                for p in presets
+            ),
+        )
+
     if not selected_items:
         return ContextBarState(badge="", actions=())
 
@@ -1036,17 +1106,73 @@ def resolve_context_actions(
 
     if selected_dimensions:
         dim_items = list(selected_dimensions)
+        has_linear = any(
+            str(getattr(it["object"], "dimension_type", "linear") or "linear") == "linear"
+            for it in dim_items
+        )
+        has_radial = any(
+            str(getattr(it["object"], "dimension_type", "linear") or "linear")
+            in ("radial", "diameter")
+            for it in dim_items
+        )
+        if has_linear:
+            actions.append(
+                ContextActionSpec(
+                    action_id="dimension.mirror_offset",
+                    label="Mirror Offset",
+                    tooltip="Flip selected dimension line to the opposite side",
+                    category="Dimensions",
+                    callback=lambda items=dim_items: _call_if_present(
+                        canvas, "mirror_dimension_offset", items, None
+                    ),
+                )
+            )
+        if has_radial:
+            actions.append(
+                ContextActionSpec(
+                    action_id="dimension.toggle_radial_diameter",
+                    label="R / \u00d8",
+                    tooltip="Flip selected radial dimension between Radius and Diameter",
+                    category="Dimensions",
+                    callback=lambda items=dim_items: _call_if_present(
+                        canvas, "toggle_dimension_radial_diameter", items
+                    ),
+                )
+            )
+        all_assoc = all(bool(getattr(it["object"], "associative", False)) for it in dim_items)
         actions.append(
             ContextActionSpec(
-                action_id="dimension.mirror_offset",
-                label="Mirror Offset",
-                tooltip="Flip selected dimension line to the opposite side",
+                action_id="dimension.toggle_associative",
+                label="Associative",
+                tooltip="Auto-update dimension when its linked wall, circle, or arc moves",
                 category="Dimensions",
+                is_toggle=True,
+                active=all_assoc,
                 callback=lambda items=dim_items: _call_if_present(
-                    canvas, "mirror_dimension_offset", items, None
+                    canvas, "toggle_dimension_associative", items
                 ),
             )
         )
+
+    selected_texts = buckets.get("text", [])
+    if selected_texts:
+        from ..geometry.text_styles import load_text_styles
+
+        first_sid = str(getattr(selected_texts[0]["object"], "style_id", "") or "")
+        for p in load_text_styles()[:5]:
+            actions.append(
+                ContextActionSpec(
+                    action_id=f"text.style.{p.style_id}",
+                    label=p.name,
+                    tooltip=f"Apply '{p.name}' text style to selection",
+                    category="Text",
+                    is_toggle=True,
+                    active=(first_sid == p.style_id),
+                    callback=lambda sid=p.style_id: _call_if_present(
+                        canvas, "apply_text_style_to_selection", sid
+                    ),
+                )
+            )
 
     if selected_roofs or selected_roof_lines:
         active_shed = _resolve_active_shed_roof(selected_roofs, selected_roof_lines)

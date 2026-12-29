@@ -1040,14 +1040,25 @@ class EditEventsMixin:
             dx = current_model[0] - self.dimension_drag_start_model[0]
             dy = current_model[1] - self.dimension_drag_start_model[1]
 
-            # Update all selected dimensions by moving both endpoints
+            # Update all selected dimensions (radial/diameter rotate leader & adjust offset).
             for dim_info in self.dragging_dimensions:
                 dim = dim_info["dimension"]
-                orig_start = dim_info["original_start"]
-                orig_end = dim_info["original_end"]
+                dim_type = str(getattr(dim, "dimension_type", "linear") or "linear")
+                if dim_type in ("radial", "diameter"):
+                    from ..geometry.annotations import dimension_radius_inches
 
-                dim.start = (orig_start[0] + dx, orig_start[1] + dy)
-                dim.end = (orig_end[0] + dx, orig_end[1] + dy)
+                    cx, cy = float(dim.start[0]), float(dim.start[1])
+                    dist = math.hypot(current_model[0] - cx, current_model[1] - cy)
+                    if dist > 1e-3:
+                        theta = math.atan2(current_model[1] - cy, current_model[0] - cx)
+                        r = dimension_radius_inches(dim)
+                        dim.end = (cx + r * math.cos(theta), cy + r * math.sin(theta))
+                        dim.offset = max(0.0, dist - r)
+                else:
+                    orig_start = dim_info["original_start"]
+                    orig_end = dim_info["original_end"]
+                    dim.start = (orig_start[0] + dx, orig_start[1] + dy)
+                    dim.end = (orig_end[0] + dx, orig_end[1] + dy)
 
             self.queue_draw()
             return

@@ -72,9 +72,12 @@ from ..material_library import get_all_materials
 
 
 def _notify_canvas_changed(canvas: object | None) -> None:
-    """Emit ``content-changed`` and queue a redraw on ``canvas`` when available."""
+    """Sync associative dimensions, emit ``content-changed``, and queue a redraw."""
     if canvas is None:
         return
+    from ..geometry.annotations import sync_associative_dimensions
+
+    sync_associative_dimensions(canvas)
     emit_fn = getattr(canvas, "emit", None)
     if callable(emit_fn):
         emit_fn("content-changed")
@@ -2267,6 +2270,43 @@ class TextPropertiesWidget(Gtk.Box):
         frame.set_child(box)
         self.append(frame)
 
+        # Text Style Preset picker + Save/Delete
+        style_preset_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        style_preset_row.append(Gtk.Label(label="Style:"))
+        self._style_ids: list[str] = [""]
+        self.style_combo = Gtk.ComboBoxText()
+        self.style_combo.set_hexpand(True)
+        self.style_combo.connect("changed", self.on_style_preset_changed)
+        style_preset_row.append(self.style_combo)
+
+        self.save_style_btn = Gtk.MenuButton(label="Save")
+        self.save_style_btn.set_tooltip_text("Save current formatting as a reusable text style")
+        save_pop = Gtk.Popover()
+        save_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        save_box.set_margin_start(8)
+        save_box.set_margin_end(8)
+        save_box.set_margin_top(8)
+        save_box.set_margin_bottom(8)
+        self._save_style_entry = Gtk.Entry()
+        self._save_style_entry.set_placeholder_text("Style name...")
+        self._save_style_entry.connect("activate", lambda _e: self._commit_save_style(save_pop))
+        save_box.append(self._save_style_entry)
+        confirm_btn = Gtk.Button(label="Save Style")
+        confirm_btn.add_css_class("suggested-action")
+        confirm_btn.connect("clicked", lambda _b: self._commit_save_style(save_pop))
+        save_box.append(confirm_btn)
+        save_pop.set_child(save_box)
+        self.save_style_btn.set_popover(save_pop)
+        style_preset_row.append(self.save_style_btn)
+
+        self.delete_style_btn = Gtk.Button(label="×")
+        self.delete_style_btn.set_tooltip_text("Delete selected custom text style")
+        self.delete_style_btn.set_sensitive(False)
+        self.delete_style_btn.connect("clicked", self.on_delete_style_clicked)
+        style_preset_row.append(self.delete_style_btn)
+        box.append(style_preset_row)
+        self._refresh_style_presets()
+
         # Content
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         row.append(Gtk.Label(label="Content:"))
@@ -2330,6 +2370,105 @@ class TextPropertiesWidget(Gtk.Box):
         style_box.append(self.underline_check)
 
         box.append(style_box)
+
+    def _refresh_style_presets(self, select_id: str | None = None) -> None:
+        from ..geometry.text_styles import load_text_styles
+
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            presets = load_text_styles()
+            self.style_combo.remove_all()
+            self.style_combo.append_text("Custom")
+            self._style_ids = [""]
+            active_idx = 0
+            for idx, preset in enumerate(presets, start=1):
+                suffix = "" if preset.builtin else " ★"
+                self.style_combo.append_text(f"{preset.name}{suffix}")
+                self._style_ids.append(preset.style_id)
+                if select_id and preset.style_id == select_id:
+                    active_idx = idx
+            self.style_combo.set_active(active_idx)
+            self._update_delete_style_sensitivity()
+        finally:
+            self._block_updates = was_blocked
+
+    def _update_delete_style_sensitivity(self) -> None:
+        from ..geometry.text_styles import get_text_style
+
+        idx = self.style_combo.get_active()
+        if 0 < idx < len(self._style_ids):
+            preset = get_text_style(self._style_ids[idx])
+            self.delete_style_btn.set_sensitive(preset is not None and not preset.builtin)
+        else:
+            self.delete_style_btn.set_sensitive(False)
+
+    def on_style_preset_changed(self, combo):
+        if self._block_updates:
+            return
+        idx = combo.get_active()
+        self._update_delete_style_sensitivity()
+        if idx <= 0 or idx >= len(self._style_ids):
+            for text in self.current_texts:
+                text.style_id = ""
+            return
+        from ..geometry.text_styles import apply_text_style, get_text_style
+
+        preset = get_text_style(self._style_ids[idx])
+        if preset is None:
+            return
+        canvas = getattr(self, "canvas", None)
+        if canvas is not None:
+            canvas.active_text_style_id = preset.style_id
+        for text in self.current_texts:
+            apply_text_style(text, preset)
+        if self.current_texts:
+            self.set_text(self.current_texts)
+            self.emit_property_changed()
+
+    def _commit_save_style(self, popover: Gtk.Popover) -> None:
+        from ..geometry.text_styles import TextStylePreset, save_user_text_style
+
+        name = self._save_style_entry.get_text().strip()
+        if not name:
+            return
+        rgba = self.color_button.get_rgba()
+        saved = save_user_text_style(
+            TextStylePreset(
+                style_id="",
+                name=name,
+                font_family=self.font_combo.get_active_text() or "Sans",
+                font_size=float(self.size_spin.get_value()),
+                bold=bool(self.bold_check.get_active()),
+                italic=bool(self.italic_check.get_active()),
+                underline=bool(self.underline_check.get_active()),
+                color=(float(rgba.red), float(rgba.green), float(rgba.blue)),
+            )
+        )
+        self._save_style_entry.set_text("")
+        popover.popdown()
+        for text in self.current_texts:
+            text.style_id = saved.style_id
+        canvas = getattr(self, "canvas", None)
+        if canvas is not None:
+            canvas.active_text_style_id = saved.style_id
+        self._refresh_style_presets(select_id=saved.style_id)
+        if self.current_texts:
+            self.emit_property_changed()
+
+    def on_delete_style_clicked(self, _button: Gtk.Button) -> None:
+        from ..geometry.text_styles import delete_user_text_style
+
+        idx = self.style_combo.get_active()
+        if idx <= 0 or idx >= len(self._style_ids):
+            return
+        style_id = self._style_ids[idx]
+        if delete_user_text_style(style_id):
+            for text in self.current_texts:
+                if getattr(text, "style_id", "") == style_id:
+                    text.style_id = ""
+            self._refresh_style_presets(select_id="")
+            self.emit_property_changed()
 
     def on_content_changed(self, entry):
         if self._block_updates or not self.current_texts:
@@ -2402,6 +2541,13 @@ class TextPropertiesWidget(Gtk.Box):
 
         # Use first text as reference for displaying values
         first_text = text_objs[0]
+
+        # Sync style dropdown
+        first_style = str(getattr(first_text, "style_id", "") or "")
+        all_same_style = all(
+            str(getattr(t, "style_id", "") or "") == first_style for t in text_objs
+        )
+        self._refresh_style_presets(select_id=first_style if all_same_style else "")
 
         # For multi-selection, check if all values are the same
         # If not, show placeholder or first value
@@ -2516,10 +2662,70 @@ class DimensionPropertiesWidget(Gtk.Box):
         row.append(self.color_button)
         box.append(row)
 
+        # Radial vs Diameter selector (shown for radial/diameter dimensions)
+        self.dim_type_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.dim_type_row.append(Gtk.Label(label="Type:"))
+        self.dim_type_combo = Gtk.ComboBoxText()
+        self.dim_type_combo.append_text("Radius (R)")
+        self.dim_type_combo.append_text("Diameter (\u00d8)")
+        self.dim_type_combo.connect("changed", self.on_dim_type_changed)
+        self.dim_type_row.append(self.dim_type_combo)
+        self.dim_type_row.set_visible(False)
+        box.append(self.dim_type_row)
+
         # Show Arrows
         self.show_arrows_check = Gtk.CheckButton(label="Show Arrows")
         self.show_arrows_check.connect("toggled", self.on_show_arrows_toggled)
         box.append(self.show_arrows_check)
+
+        # Associative live-update toggle + link status
+        self.associative_check = Gtk.CheckButton(label="Associative (Auto-Update)")
+        self.associative_check.set_tooltip_text(
+            "Automatically update this dimension when its linked wall, circle, or arc changes"
+        )
+        self.associative_check.connect("toggled", self.on_associative_toggled)
+        box.append(self.associative_check)
+
+        self.assoc_status_label = Gtk.Label(label="Unlinked")
+        self.assoc_status_label.set_xalign(0.0)
+        self.assoc_status_label.add_css_class("dim-label")
+        box.append(self.assoc_status_label)
+
+    def _refresh_assoc_status(self, dimension) -> None:
+        target_id = str(getattr(dimension, "target_id", "") or "")
+        target_type = str(getattr(dimension, "target_type", "") or "")
+        if target_id and target_type:
+            state = "linked" if getattr(dimension, "associative", False) else "frozen"
+            self.assoc_status_label.set_text(f"{state.title()}: {target_type.title()}")
+        else:
+            self.assoc_status_label.set_text("Unlinked (manual)")
+
+    def on_dim_type_changed(self, combo) -> None:
+        if self._block_updates or not self.current_dimension:
+            return
+        idx = combo.get_active()
+        self.current_dimension.dimension_type = "diameter" if idx == 1 else "radial"
+        self.set_dimension(self.current_dimension)
+        self.emit_property_changed()
+
+    def on_associative_toggled(self, check) -> None:
+        if self._block_updates or not self.current_dimension:
+            return
+        enable = bool(check.get_active())
+        dim = self.current_dimension
+        dim.associative = enable
+        canvas = getattr(self, "canvas", None)
+        if enable and not getattr(dim, "target_id", "") and canvas is not None:
+            from ..geometry.annotations import find_wall_endpoint_link, normalize_dimension_type
+
+            if normalize_dimension_type(getattr(dim, "dimension_type", "linear")) == "linear":
+                link = find_wall_endpoint_link(canvas, dim.start, dim.end)
+                if link is not None:
+                    dim.target_type = "wall"
+                    dim.target_id = link[0]
+                    dim.target_side = link[1]
+        self._refresh_assoc_status(dim)
+        self.emit_property_changed()
 
     def on_text_size_changed(self, spin):
         if self._block_updates or not self.current_dimension:
@@ -2559,18 +2765,18 @@ class DimensionPropertiesWidget(Gtk.Box):
             self._block_updates = False
             return
 
-        # Calculate and display measurement
-        import math
-        length = math.hypot(
-            dimension.end[0] - dimension.start[0],
-            dimension.end[1] - dimension.start[1]
-        )
-        if hasattr(self, "canvas") and hasattr(self.canvas, "converter"):
-            measurement_str = self.canvas.converter.format_measurement(
-                length, use_fraction=False)
-        else:
-            measurement_str = f"{length:.2f}\""
+        # Calculate and display measurement (supports linear, radial R, diameter Ø)
+        from ..geometry.annotations import format_dimension_label, normalize_dimension_type
+
+        converter = getattr(getattr(self, "canvas", None), "converter", None)
+        measurement_str = format_dimension_label(dimension, converter)
         self.measurement_label.set_text(measurement_str)
+
+        dim_type = normalize_dimension_type(getattr(dimension, "dimension_type", "linear"))
+        is_radial = dim_type in ("radial", "diameter")
+        self.dim_type_row.set_visible(is_radial)
+        if is_radial:
+            self.dim_type_combo.set_active(1 if dim_type == "diameter" else 0)
 
         # Text size
         self.text_size_spin.set_value(dimension.text_size)
@@ -2590,6 +2796,10 @@ class DimensionPropertiesWidget(Gtk.Box):
 
         # Show arrows
         self.show_arrows_check.set_active(dimension.show_arrows)
+
+        # Associative state
+        self.associative_check.set_active(bool(getattr(dimension, "associative", False)))
+        self._refresh_assoc_status(dimension)
 
         self._block_updates = False
 

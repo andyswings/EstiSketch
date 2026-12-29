@@ -362,6 +362,14 @@ def _append_2d_tool_commands(app: object, commands: list[CommandSpec]) -> None:
             None,
         ),
         (
+            "add_radial_dimension",
+            "Radial / Diameter Dimension",
+            "Shift+D",
+            "Annotate radius (R) or diameter (Ø) of a circle, arc, or curved wall",
+            ("radius", "diameter", "circle", "arc", "measure", "annotation"),
+            None,
+        ),
+        (
             "add_leader",
             "Leader Callout",
             "Shift+T",
@@ -415,6 +423,30 @@ def _append_2d_tool_commands(app: object, commands: list[CommandSpec]) -> None:
                 context="2D",
                 callback=lambda m=mode, ra=reopen_attr: _activate_2d_tool(
                     app, m, reopen_attr=ra
+                ),
+            )
+        )
+
+    from ..geometry.text_styles import load_text_styles
+
+    canvas = getattr(app, "canvas", None)
+    for idx, preset in enumerate(load_text_styles()):
+        commands.append(
+            CommandSpec(
+                command_id=f"text.style.{preset.style_id}",
+                label=f"Text Style: {preset.name}",
+                category="Annotations",
+                description=(
+                    f"Apply {preset.font_family} {preset.font_size:g}pt style "
+                    "to active/selected text"
+                ),
+                keywords=("text", "style", "font", "preset", preset.name.lower()),
+                order=200 + idx,
+                context="2D",
+                callback=lambda sid=preset.style_id: (
+                    _call_if_present(canvas, "apply_text_style_to_selection", sid)
+                    if canvas is not None
+                    else None
                 ),
             )
         )

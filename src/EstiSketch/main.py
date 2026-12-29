@@ -866,7 +866,7 @@ class EstimatorApp(Gtk.Application):
             "add_doors", "add_windows", "add_polyline", "add_dimension",
             "add_text", "add_stair", "add_fixture", "add_kitchen_layout",
             "draw_cabinet_run", "add_column", "add_column_array", "add_beam", "add_railing",
-            "panning", "add_dimension_chain",
+            "panning", "add_dimension_chain", "add_radial_dimension",
             "add_leader", "design_roof", "draw_roof_polygon", "add_arc", "add_circle",
         ]
 
@@ -1052,6 +1052,9 @@ class EstimatorApp(Gtk.Application):
         def on_add_dimension_chain_toggled(toggle_button):
             on_btn_toggled("add_dimension_chain", toggle_button, TOGGLE_BTNS)
 
+        def on_add_radial_dimension_toggled(toggle_button):
+            on_btn_toggled("add_radial_dimension", toggle_button, TOGGLE_BTNS)
+
         def on_add_leader_toggled(toggle_button):
             on_btn_toggled("add_leader", toggle_button, TOGGLE_BTNS)
 
@@ -1066,6 +1069,7 @@ class EstimatorApp(Gtk.Application):
             "add_polyline": on_add_polyline_toggled,
             "add_dimension": on_add_dimension_toggled,
             "add_dimension_chain": on_add_dimension_chain_toggled,
+            "add_radial_dimension": on_add_radial_dimension_toggled,
             "add_leader": on_add_leader_toggled,
             "add_text": on_add_text_toggled,
             "add_circle": on_add_circle_toggled,
@@ -1834,6 +1838,17 @@ class EstimatorApp(Gtk.Application):
                     self.canvas.update_hint(TOOL_HINTS["add_dimension"])
                     self.canvas.queue_draw()
                     return True
+                elif self.canvas.tool_mode == "add_radial_dimension" and getattr(
+                    self.canvas, "drawing_radial_dimension", False
+                ):
+                    self.canvas.drawing_radial_dimension = False
+                    self.canvas.radial_dim_center = None
+                    self.canvas.radial_dim_radius = None
+                    self.canvas.radial_dim_target = None
+                    from EstiSketch.Resources.tool_hints import TOOL_HINTS
+                    self.canvas.update_hint(TOOL_HINTS["add_radial_dimension"])
+                    self.canvas.queue_draw()
+                    return True
                 elif self.canvas.tool_mode == "add_circle" and getattr(self.canvas, "drawing_circle", False):
                     self.canvas.drawing_circle = False
                     self.canvas.circle_center = None
@@ -1941,6 +1956,9 @@ class EstimatorApp(Gtk.Application):
             elif keyname == "m":
                  self.tool_buttons["add_dimension_chain"].set_active(True)
                  return True
+            elif keyname == "d":
+                self.tool_buttons["add_radial_dimension"].set_active(True)
+                return True
             elif keyname == "t":
                  self.tool_buttons["add_leader"].set_active(True)
                  return True

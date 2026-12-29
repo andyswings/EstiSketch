@@ -664,6 +664,17 @@ def _icon_add_dimension_chain() -> list[str]:
     ]
 
 
+def _icon_add_radial_dimension() -> list[str]:
+    # Circle arc with center crosshair and outward radial arrow.
+    return [
+        circle_outline(10.5, 13.5, 6.8, 1.65),
+        filled_circle(10.5, 13.5, 1.35),
+        capsule(10.5, 13.5, 15.8, 8.2, 1.6),
+        arrow_head(17.1, 6.9, -45.0, 3.8, 2.3),
+        capsule(17.5, 5.2, 21.2, 5.2, 1.45),
+    ]
+
+
 def _icon_add_leader() -> list[str]:
     # Arrow points bottom-left, rises to a horizontal landing shoulder + note line.
     return [
@@ -859,6 +870,7 @@ ICON_BUILDERS = {
     "add_roof_line": _icon_add_roof_line,
     "add_dimension": _icon_add_dimension,
     "add_dimension_chain": _icon_add_dimension_chain,
+    "add_radial_dimension": _icon_add_radial_dimension,
     "add_leader": _icon_add_leader,
     "add_text": _icon_add_text,
     "add_polyline": _icon_add_polyline,

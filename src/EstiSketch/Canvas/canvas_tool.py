@@ -81,10 +81,14 @@ class CanvasToolMixin:
         self.arc_start = None
         self.arc_end = None
         self.arc_preview_point = None
+        self.drawing_radial_dimension = False
+        self.radial_dim_center = None
+        self.radial_dim_radius = None
+        self.radial_dim_target = None
 
         # Clear selection when activating creation tools
         creation_tools = (
-            "add_dimension_chain", "add_dimension", "add_leader",
+            "add_dimension_chain", "add_dimension", "add_radial_dimension", "add_leader",
             "draw_walls", "draw_rooms", "add_floor_opening", "add_polyline",
             "add_doors", "add_windows", "add_circle", "add_arc", "add_stair",
             "add_roof_line", "add_fixture", "add_kitchen_layout",

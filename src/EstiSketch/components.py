@@ -624,6 +624,7 @@ class Text:
     underline: bool = False
     rotation: float = 0.0  # Rotation angle in degrees
     color: tuple = (0.0, 0.0, 0.0)  # RGB color
+    style_id: str = ""
     custom_name: str = ""
     comment: str = ""
 
@@ -645,6 +646,12 @@ class Dimension:
     show_arrows: bool = True  # Whether to show extension arrows
     line_style: str = "solid"  # "solid" or "dashed"
     color: tuple = (0.0, 0.0, 0.0)  # RGB color
+    dimension_type: str = "linear"  # "linear", "radial", or "diameter"
+    associative: bool = True  # Auto-update when linked target moves or resizes
+    target_type: str = ""  # "", "wall", "circle", or "arc"
+    target_id: str = ""  # Linked object identifier
+    target_side: int = 0  # Wall face side: 0=center, +1=left, -1=right
+    radius: float = 0.0  # Effective radius in inches for radial/diameter dims
     custom_name: str = ""
     comment: str = ""
 

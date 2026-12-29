@@ -236,6 +236,12 @@ def create_toolbar(
                     "Dimension Chain (Shift+M)",
                 ),
                 (
+                    "add_radial_dimension",
+                    "add_radial_dimension",
+                    "Radial / Diameter Dimension (Shift+D)",
+                    "Radial / Diameter Dim (Shift+D)",
+                ),
+                (
                     "add_leader",
                     "add_leader",
                     "Leader Callout (Shift+T)",

@@ -188,6 +188,7 @@ class CanvasArea(Gtk.DrawingArea,
         # position_ratio)
         self.windows = []
         self.texts = []  # List of Text objects
+        self.active_text_style_id: str = ""
 
         # Dimension drawing state
         self.dimensions = []  # List of finalized Dimension objects
@@ -195,6 +196,11 @@ class CanvasArea(Gtk.DrawingArea,
         self.dimension_start = None  # First click point (x, y)
         self.dimension_end = None  # Second click point (x, y)
         self.dimension_offset_preview: Optional[Tuple[float, float]] = None  # Mouse position for offset preview
+        self.drawing_radial_dimension = False
+        self.radial_dim_center: Optional[Tuple[float, float]] = None
+        self.radial_dim_radius: Optional[float] = None
+        self.radial_dim_target: Optional[Tuple[str, str]] = None
+        self.radial_dim_mode: str = "radial"  # "radial" or "diameter"
 
         # Dimension chain & leader callout state
         self.dimension_chains = []  # List of DimensionChain objects
@@ -452,6 +458,10 @@ class CanvasArea(Gtk.DrawingArea,
         self.dimension_start = None
         self.dimension_end = None
         self.dimension_offset_preview = None
+        self.drawing_radial_dimension = False
+        self.radial_dim_center = None
+        self.radial_dim_radius = None
+        self.radial_dim_target = None
         self.drawing_circle = False
         self.circle_center = None
         self.circle_radius_preview: Optional[float] = None

@@ -37,6 +37,7 @@ EXPECTED_UI_ICONS: tuple[str, ...] = (
     "add_kitchen_layout",
     "add_leader",
     "add_polyline",
+    "add_radial_dimension",
     "add_railing",
     "add_roof_line",
     "add_text",

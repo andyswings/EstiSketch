@@ -1052,6 +1052,21 @@ class CanvasSelectionMixin:
                     continue
                 # Check if click is near the dimension line
                 # Calculate dimension line position
+                dim_type = str(getattr(dimension, "dimension_type", "linear") or "linear")
+                if dim_type in ("radial", "diameter"):
+                    from ..geometry.annotations import radial_dimension_geometry
+
+                    _c, p_start, _p_end, p_tip, _r = radial_dimension_geometry(dimension)
+                    dim_start_dev = self.model_to_device(p_start[0], p_start[1], pixels_per_inch)
+                    dim_end_dev = self.model_to_device(p_tip[0], p_tip[1], pixels_per_inch)
+                    dist = self.distance_point_to_segment(
+                        click_pt, dim_start_dev, dim_end_dev
+                    )
+                    if dist < fixed_threshold:
+                        selected_item = {"type": "dimension", "object": dimension}
+                        break
+                    continue
+
                 start = dimension.start
                 end = dimension.end
                 offset = dimension.offset
@@ -2842,6 +2857,21 @@ class CanvasSelectionMixin:
                         dimension) or not self.is_object_on_visible_layer(dimension):
                     continue
                 # Calculate dimension line position
+                dim_type = str(getattr(dimension, "dimension_type", "linear") or "linear")
+                if dim_type in ("radial", "diameter"):
+                    from ..geometry.annotations import radial_dimension_geometry
+
+                    _c, p_start, _p_end, p_tip, _r = radial_dimension_geometry(dimension)
+                    dim_start_dev = self.model_to_device(p_start[0], p_start[1], pixels_per_inch)
+                    dim_end_dev = self.model_to_device(p_tip[0], p_tip[1], pixels_per_inch)
+                    dist = self.distance_point_to_segment(
+                        click_pt, dim_start_dev, dim_end_dev
+                    )
+                    if dist < fixed_threshold:
+                        selected_item = {"type": "dimension", "object": dimension}
+                        break
+                    continue
+
                 start = dimension.start
                 end = dimension.end
                 offset = dimension.offset
@@ -3035,7 +3065,21 @@ class CanvasSelectionMixin:
                     text_id = self.generate_identifier(
                         "text", self.existing_ids)
                     new_text = self.Text(
-                        x, y, content="Text", width=w, height=h, identifier=text_id)
+                        x,
+                        y,
+                        content="Text",
+                        width=w,
+                        height=h,
+                        identifier=text_id,
+                        layer_id=self.active_layer_id,
+                    )
+                    active_style_id = str(getattr(self, "active_text_style_id", "") or "")
+                    if active_style_id:
+                        from ..geometry.text_styles import apply_text_style, get_text_style
+
+                        preset = get_text_style(active_style_id)
+                        if preset is not None:
+                            apply_text_style(new_text, preset)
                     self.texts.append(new_text)
                     self.existing_ids.append(text_id)
                     self.selected_items = [

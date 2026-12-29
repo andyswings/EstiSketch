@@ -8,6 +8,11 @@ from . import render_fixtures as rf
 from . import render_beams as rbeam
 from . import render_railings as rrail
 from . import render_columns as rcol
+from ..geometry.annotations import (
+    format_dimension_label,
+    normalize_dimension_type,
+    radial_dimension_geometry,
+)
 from .label_utils import upright_angle
 from .compass import draw_north_arrow
 from .canvas_themes import CanvasPalette, resolve_canvas_palette
@@ -2103,6 +2108,9 @@ class CanvasDrawMixin:
 
     def draw_dimensions(self, cr):
         """Draw all dimension objects with extension lines, dimension lines, arrows, and measurement text."""
+        from ..geometry.annotations import sync_associative_dimensions
+
+        sync_associative_dimensions(self)
         pixels_per_inch = self.config.PIXELS_PER_INCH
 
         # Helper to check visibility
@@ -2154,13 +2162,61 @@ class CanvasDrawMixin:
                     cr.stroke()
                     cr.restore()
 
+        # Draw radial / diameter dimension preview during creation
+        if getattr(self, "drawing_radial_dimension", False) and getattr(
+            self, "radial_dim_center", None
+        ):
+            center = self.radial_dim_center
+            mouse_pos = getattr(self, "_last_mouse_pos", None)
+            if center is not None and mouse_pos is not None:
+                stored_r = getattr(self, "radial_dim_radius", None)
+                dist = math.hypot(mouse_pos[0] - center[0], mouse_pos[1] - center[1])
+                radius = float(stored_r) if stored_r is not None else max(0.1, dist)
+                theta = (
+                    math.atan2(mouse_pos[1] - center[1], mouse_pos[0] - center[0])
+                    if dist > 1e-4
+                    else -math.pi / 4.0
+                )
+                end_pt = (
+                    center[0] + radius * math.cos(theta),
+                    center[1] + radius * math.sin(theta),
+                )
+                ext = max(0.0, dist - radius) if stored_r is not None and dist >= radius else 0.0
+                temp_dim = self.Dimension(
+                    start=center,
+                    end=end_pt,
+                    offset=ext,
+                    text_size=12.0,
+                    dimension_type=getattr(self, "radial_dim_mode", "radial"),
+                    radius=radius,
+                )
+                if stored_r is None:
+                    cr.save()
+                    cr.set_source_rgba(0.3, 0.5, 0.85, 0.45)
+                    cr.set_line_width(1.0 / (self.zoom * pixels_per_inch))
+                    cr.set_dash([
+                        4.0 / (self.zoom * pixels_per_inch),
+                        4.0 / (self.zoom * pixels_per_inch),
+                    ])
+                    cr.arc(center[0], center[1], radius, 0.0, 2.0 * math.pi)
+                    cr.stroke()
+                    cr.restore()
+                self._draw_single_dimension(
+                    cr, temp_dim, pixels_per_inch, is_preview=True
+                )
+
     def _draw_single_dimension(
             self,
             cr,
             dimension,
             pixels_per_inch,
             is_preview=False):
-        """Draw a single dimension with all its components."""
+        """Draw a single linear, radial, or diameter dimension."""
+        dim_type = normalize_dimension_type(getattr(dimension, "dimension_type", "linear"))
+        if dim_type in ("radial", "diameter"):
+            self._draw_radial_dimension(cr, dimension, pixels_per_inch, is_preview=is_preview)
+            return
+
         start = dimension.start
         end = dimension.end
         offset = dimension.offset
@@ -2304,7 +2360,7 @@ class CanvasDrawMixin:
         if 90 < deg < 270:
             dim_angle += math.pi
 
-        measurement_str = self.converter.format_measurement(length, use_fraction=False)
+        measurement_str = format_dimension_label(dimension, self.converter)
         text_size = getattr(dimension, 'text_size', 12.0)
         
         cr.save()
@@ -2328,6 +2384,126 @@ class CanvasDrawMixin:
         cr.restore()
         
         cr.restore()
+
+    def _draw_radial_dimension(
+        self,
+        cr,
+        dimension,
+        pixels_per_inch: float,
+        *,
+        is_preview: bool = False,
+    ) -> None:
+        """Render a radial (``R``) or diameter (``Ø``) dimension with leader and label."""
+        center, start_pt, end_pt, leader_tip, _radius = radial_dimension_geometry(dimension)
+        dim_type = normalize_dimension_type(getattr(dimension, "dimension_type", "radial"))
+        scale = max(1e-6, self.zoom * pixels_per_inch)
+
+        is_selected = any(
+            item.get("type") == "dimension" and item.get("object") is dimension
+            for item in self.selected_items
+        )
+        palette = self.get_2d_palette(printing=bool(getattr(self, "_print_line_weights", None)))
+        color = resolve_object_color(
+            self, dimension, getattr(dimension, "color", (0.0, 0.0, 0.0)), palette=palette
+        )
+
+        cr.save()
+        try:
+            if is_preview:
+                cr.set_source_rgba(color[0], color[1], color[2], 0.55)
+            elif is_selected:
+                cr.set_source_rgb(0.0, 0.4, 0.8)
+            else:
+                opacity = (
+                    self.get_object_opacity(dimension)
+                    if hasattr(self, "get_object_opacity")
+                    else 1.0
+                )
+                cr.set_source_rgba(color[0], color[1], color[2], opacity)
+
+            line_width = resolve_stroke_width(
+                self, "dimensions", 1.0, scale, obj=dimension
+            )
+            if is_selected:
+                line_width *= 2.2
+            cr.set_line_width(line_width)
+            apply_line_style_dash(
+                cr,
+                resolve_line_style(self, dimension, getattr(dimension, "line_style", "solid")),
+                scale,
+            )
+
+            # Main radial/diameter line plus optional outward leader extension.
+            cr.move_to(start_pt[0], start_pt[1])
+            cr.line_to(leader_tip[0], leader_tip[1])
+            cr.stroke()
+
+            # Center crosshair mark for quick visual anchoring.
+            cross = 4.0 / scale
+            cr.set_dash([])
+            cr.set_line_width(resolve_stroke_width(self, "dimensions", 0.6, scale, factor=0.6))
+            cr.move_to(center[0] - cross, center[1])
+            cr.line_to(center[0] + cross, center[1])
+            cr.move_to(center[0], center[1] - cross)
+            cr.line_to(center[0], center[1] + cross)
+            cr.stroke()
+
+            # Arrowhead(s) at perimeter endpoint(s).
+            if getattr(dimension, "show_arrows", True):
+                arrow_size = 9.0 / scale
+                arrow_angle = math.radians(28.0)
+                ang_to_center = math.atan2(center[1] - end_pt[1], center[0] - end_pt[0])
+                cr.set_line_width(line_width)
+                for tip, back_ang in (
+                    (end_pt, ang_to_center),
+                    *(([(start_pt, ang_to_center + math.pi)]) if dim_type == "diameter" else []),
+                ):
+                    cr.move_to(tip[0], tip[1])
+                    cr.line_to(
+                        tip[0] + arrow_size * math.cos(back_ang + arrow_angle),
+                        tip[1] + arrow_size * math.sin(back_ang + arrow_angle),
+                    )
+                    cr.move_to(tip[0], tip[1])
+                    cr.line_to(
+                        tip[0] + arrow_size * math.cos(back_ang - arrow_angle),
+                        tip[1] + arrow_size * math.sin(back_ang - arrow_angle),
+                    )
+                    cr.stroke()
+
+            # Upright measurement text positioned along the leader line.
+            label = format_dimension_label(dimension, self.converter)
+            text_size = float(getattr(dimension, "text_size", 12.0))
+            dx = leader_tip[0] - center[0]
+            dy = leader_tip[1] - center[1]
+            dim_angle = math.atan2(dy, dx)
+            deg = math.degrees(dim_angle) % 360.0
+            if 90.0 < deg < 270.0:
+                dim_angle += math.pi
+
+            anchor_x = (
+                (end_pt[0] + leader_tip[0]) / 2.0
+                if math.hypot(leader_tip[0] - end_pt[0], leader_tip[1] - end_pt[1]) > 14.0 / scale
+                else (center[0] + end_pt[0]) / 2.0
+            )
+            anchor_y = (
+                (end_pt[1] + leader_tip[1]) / 2.0
+                if math.hypot(leader_tip[0] - end_pt[0], leader_tip[1] - end_pt[1]) > 14.0 / scale
+                else (center[1] + end_pt[1]) / 2.0
+            )
+            cr.save()
+            try:
+                cr.translate(anchor_x, anchor_y)
+                cr.rotate(dim_angle)
+                cr.move_to(0.0, -(4.0 + text_size * 0.45) / scale)
+                cr.select_font_face("Sans", 0, 0)
+                cr.set_font_size(text_size / scale)
+                extents = cr.text_extents(label)
+                cr.rel_move_to(-extents.width / 2.0, 0.0)
+                cr.show_text(label)
+            finally:
+                cr.restore()
+        finally:
+            cr.restore()
 
     def draw_dimension_chains(self, cr):
         """Draw all continuous dimension chains and any in-progress creation preview."""

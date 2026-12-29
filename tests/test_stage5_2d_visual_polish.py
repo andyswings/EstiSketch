@@ -255,3 +255,116 @@ def test_layers_panel_identity_bar_menu_and_command_palette() -> None:
     dummy_app.toggle_color_by_layer.assert_called_once()
     cmds["view.toggle_line_weights"].callback()
     dummy_app.toggle_line_weights.assert_called_once()
+
+
+def _walk_widgets(root: Gtk.Widget) -> list[Gtk.Widget]:
+    out: list[Gtk.Widget] = []
+    stack: list[Gtk.Widget] = [root]
+    while stack:
+        w = stack.pop()
+        out.append(w)
+        child = w.get_first_child()
+        while child is not None:
+            stack.append(child)
+            child = child.get_next_sibling()
+    return out
+
+
+def test_layer_style_popover_avoids_nested_color_button_and_closes_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Layer style popover uses close button, Gtk.DropDown, and deferred Gtk.ColorDialog."""
+    _require_gtk_display()
+    from gi.repository import Gdk, GLib
+
+    cfg = SimpleNamespace(**config.DEFAULT_SETTINGS)
+    canvas = canvas_area.create_canvas_area(cfg)
+    canvas.save_state = lambda *a, **k: None
+    open_project(canvas, str(SIMPLE_HOUSE_XML))
+
+    panel = LayersPanel(canvas)
+    layer = canvas.layers[0]
+    swatch = Gtk.DrawingArea()
+    pop = panel._build_layer_style_popover(layer, swatch)  # noqa: SLF001
+    widgets = _walk_widgets(pop.get_child())
+
+    assert pop.get_autohide() is True
+    assert not any(isinstance(w, Gtk.ColorButton) for w in widgets)
+    assert not any(isinstance(w, Gtk.ComboBoxText) for w in widgets)
+    assert sum(isinstance(w, Gtk.DropDown) for w in widgets) == 2
+
+    popdown_calls = 0
+    orig_popdown = pop.popdown
+
+    def _track_popdown() -> None:
+        nonlocal popdown_calls
+        popdown_calls += 1
+        orig_popdown()
+
+    monkeypatch.setattr(pop, "popdown", _track_popdown)
+
+    close_btns = [
+        w for w in widgets
+        if isinstance(w, Gtk.Button) and w.get_icon_name() == "window-close-symbolic"
+    ]
+    assert len(close_btns) == 1
+    close_btns[0].emit("clicked")
+    assert popdown_calls == 1
+
+    # Clicking Custom Color... pops down BEFORE launching deferred ColorDialog.
+    events: list[str] = []
+    monkeypatch.setattr(pop, "popdown", lambda: events.append("popdown"))
+
+    class _FakeColorDialog:
+        def set_title(self, _t: str) -> None:
+            pass
+
+        def set_with_alpha(self, _v: bool) -> None:
+            pass
+
+        def choose_rgba(self, _parent, _rgba, _cancel, cb) -> None:
+            events.append("choose_rgba")
+            cb(self, "ok")
+
+        def choose_rgba_finish(self, _res: object) -> Gdk.RGBA:
+            rgba = Gdk.RGBA()
+            rgba.red, rgba.green, rgba.blue, rgba.alpha = 0.2, 0.4, 0.8, 1.0
+            return rgba
+
+    monkeypatch.setattr(Gtk, "ColorDialog", _FakeColorDialog)
+    custom_btns = [
+        w for w in widgets
+        if isinstance(w, Gtk.Button) and w.get_label() == "Custom Color..."
+    ]
+    assert len(custom_btns) == 1
+    custom_btns[0].emit("clicked")
+    assert events == ["popdown"]
+
+    ctx = GLib.MainContext.default()
+    while ctx.pending():
+        ctx.iteration(False)
+    assert events == ["popdown", "choose_rgba"]
+    assert layer.color == pytest.approx((0.2, 0.4, 0.8))
+
+    # Cancellation leaves layer.color untouched and does not raise.
+    class _CancelColorDialog(_FakeColorDialog):
+        def choose_rgba_finish(self, _res: object) -> Gdk.RGBA:
+            raise GLib.Error("cancelled")
+
+    monkeypatch.setattr(Gtk, "ColorDialog", _CancelColorDialog)
+    custom_btns[0].emit("clicked")
+    while ctx.pending():
+        ctx.iteration(False)
+    assert layer.color == pytest.approx((0.2, 0.4, 0.8))
+
+    # refresh_layers() dismisses tracked open popovers before rebuilding rows.
+    pop2 = panel._build_layer_style_popover(layer, swatch)  # noqa: SLF001
+    pop2_closed = False
+
+    def _close_pop2() -> None:
+        nonlocal pop2_closed
+        pop2_closed = True
+
+    monkeypatch.setattr(pop2, "popdown", _close_pop2)
+    panel.refresh_layers()
+    assert pop2_closed is True

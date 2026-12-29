@@ -61,7 +61,8 @@ class CanvasEventsMixin:
 
         creating_tools = [
             "draw_walls", "draw_rooms", "add_floor_opening", "add_doors", "add_windows", 
-            "add_polyline", "add_dimension", "add_dimension_chain", "add_leader", "add_text", 
+            "add_polyline", "add_dimension", "add_dimension_chain", "add_radial_dimension",
+            "add_leader", "add_text", 
             "add_circle", "add_arc", "add_stair", "design_roof", "add_roof_line",
             "add_fixture", "add_kitchen_layout", "draw_cabinet_run",
             "add_column", "add_column_array", "add_beam", "add_railing",
@@ -122,6 +123,8 @@ class CanvasEventsMixin:
             self._handle_dimension_click(n_press, x, y)
         elif self.tool_mode == "add_dimension_chain":
             self._handle_dimension_chain_click(n_press, x, y)
+        elif self.tool_mode == "add_radial_dimension":
+            self._handle_radial_dimension_click(n_press, x, y)
         elif self.tool_mode == "add_leader":
             self._handle_leader_click(n_press, x, y)
         elif self.tool_mode == "add_text":
@@ -697,6 +700,11 @@ class CanvasEventsMixin:
 
         if self.tool_mode == "add_dimension_chain" and getattr(self, "drawing_dimension_chain", False):
             self.dimension_chain_hover = self._chain_hover_point(canvas_x, canvas_y)
+            self.queue_draw()
+
+        if self.tool_mode == "add_radial_dimension" and getattr(
+            self, "drawing_radial_dimension", False
+        ):
             self.queue_draw()
 
         if self.tool_mode == "add_leader" and getattr(self, "drawing_leader", False):

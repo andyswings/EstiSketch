@@ -34,6 +34,9 @@ class CanvasStateMixin:
             setattr(self, attr, rebound)
 
     def save_state(self):
+        from ..geometry.annotations import sync_associative_dimensions
+
+        sync_associative_dimensions(self)
         # Deep-copy the entire snapshot dict in one call so doors, windows,
         # wall_sets, and walls share a single memo dict and preserve identity.
         raw_state = {

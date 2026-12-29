@@ -65,6 +65,11 @@ Mandatory standards for all LLM-generated and edited code in the EstiSketch repo
     - Unit conversion & formatting in `src/EstiSketch/measurement_utils.py`
 - **Small, cohesive units**: Keep functions focused on a single responsibility with shallow nesting and early returns. Prefer extracting focused helpers or dedicated modules over appending large blocks to already-large files (`Canvas/canvas_area.py`, `project_io.py`, `blender_bridge/estisketch_to_hb5.py`).
 - **Internal units**: All 2D/3D model coordinates and dimensions in EstiSketch are in **inches** (`float`) unless explicitly documented otherwise (e.g., `blender_bridge` converts inches to meters via `INCH_TO_M = 0.0254`).
+- **Performance, startup & loading efficiency**:
+  - Prioritize fast application startup, project loading, tool switching, and 2D ↔ 3D viewport transitions in every change.
+  - Avoid heavy synchronous disk I/O, bulk image decoding/re-encoding, shader compilation, or redundant full-scene rebuilds on the GTK main thread; prefer lazy on-demand loading, in-process caching, and thread-safe background pre-warming (never call non-thread-safe GTK/`GdkPixbuf` APIs on worker threads).
+  - Preserve GPU/OpenGL contexts, compiled shaders, and asset/texture caches across view toggles and unchanged reloads.
+  - Keep hot 2D draw, snapping, drag, and associative sync paths `O(N)` with fast early-outs when unused, and measure before/after timings when optimizing hot paths.
 
 ---
 
