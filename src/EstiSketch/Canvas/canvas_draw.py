@@ -212,6 +212,7 @@ class CanvasDrawMixin:
             getattr(self, "dragging_compass", False)
             or getattr(self, "_compass_hover", False)
         )
+        palette = self.get_2d_palette(printing=False)
         draw_north_arrow(
             cr,
             cx,
@@ -220,6 +221,7 @@ class CanvasDrawMixin:
             float(getattr(self, "north_angle", 0.0)),
             show_degree_label=True,
             highlight=highlight,
+            dark_mode=palette.dark_canvas,
         )
 
     def draw_ghost_level(self, cr, zoom_transform, pixels_per_inch) -> None:
