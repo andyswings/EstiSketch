@@ -6,6 +6,7 @@ import warnings
 import xml.etree.ElementTree as ET
 from .Canvas.stroke_utils import normalize_line_style, normalize_line_weight
 from .Canvas.utils import generate_identifier
+from .security_utils import parse_xml_file_safe
 from .components import (
     Arc,
     BackgroundImage,
@@ -1213,8 +1214,7 @@ def open_project(canvas, filepath):
     """Load an `.esk` archive or legacy `.xml` project file into ``canvas``."""
     if esk_archive.is_esk_archive(filepath):
         return esk_archive.open_esk_project(canvas, filepath)
-    tree = ET.parse(filepath)
-    root = tree.getroot()
+    root = parse_xml_file_safe(filepath)
     return load_project_xml_root(canvas, root)
 
 

@@ -8,6 +8,7 @@ import json
 import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
+import warnings
 
 if TYPE_CHECKING:
     from .components import Fixture
@@ -15,6 +16,7 @@ if TYPE_CHECKING:
 from .config import get_config_dir
 from .geometry.arc_wall import arc_wall_project, arc_wall_tangent, is_curved_wall
 from .geometry.design_checks import _sat_overlap
+from .security_utils import ensure_path_within
 
 COUNTERTOP_MATERIALS = [
     "quartz",
@@ -1245,9 +1247,32 @@ def load_manifest_into_catalog(
             h_in = float(native_m[2]) * _M_TO_IN
 
         glb_rel = entry.get("glb")
-        glb_abs = str((root_dir / str(glb_rel)).resolve()) if glb_rel else ""
-        thumb_rel = str(entry.get("thumbnail") or "").strip()
-        thumb_abs = str((root_dir / thumb_rel).resolve()) if thumb_rel else ""
+        glb_abs = ""
+        if glb_rel:
+            glb_raw = str(glb_rel).strip().replace("\\", "/")
+            try:
+                if Path(glb_raw).is_absolute():
+                    raise ValueError(f"Absolute GLB path rejected: '{glb_raw}'")
+                glb_abs = str(ensure_path_within(root_dir / glb_raw, root_dir))
+            except ValueError as exc:
+                warnings.warn(
+                    f"Skipping unsafe fixture GLB path for '{key}': {exc}",
+                    UserWarning,
+                    stacklevel=2,
+                )
+        thumb_rel = str(entry.get("thumbnail") or "").strip().replace("\\", "/")
+        thumb_abs = ""
+        if thumb_rel:
+            try:
+                if Path(thumb_rel).is_absolute():
+                    raise ValueError(f"Absolute thumbnail path rejected: '{thumb_rel}'")
+                thumb_abs = str(ensure_path_within(root_dir / thumb_rel, root_dir))
+            except ValueError as exc:
+                warnings.warn(
+                    f"Skipping unsafe fixture thumbnail path for '{key}': {exc}",
+                    UserWarning,
+                    stacklevel=2,
+                )
 
         sym_2d = entry.get("symbol_2d")
         if not isinstance(sym_2d, dict):
@@ -1262,6 +1287,7 @@ def load_manifest_into_catalog(
             existing["symbol_2d"] = sym_2d
             existing["thumbnail_path"] = thumb_abs
             existing["glb_abs_path"] = glb_abs
+            existing["manifest_root_dir"] = str(root_dir.resolve())
             existing["source_type"] = source_type
             existing["tri_count"] = int(entry.get("tri_count", 0) or 0)
             existing["license"] = str(entry.get("license") or "CC0-1.0")
@@ -1287,6 +1313,7 @@ def load_manifest_into_catalog(
                 "symbol_2d": sym_2d,
                 "thumbnail_path": thumb_abs,
                 "glb_abs_path": glb_abs,
+                "manifest_root_dir": str(root_dir.resolve()),
                 "source_type": source_type,
                 "tri_count": int(entry.get("tri_count", 0) or 0),
                 "license": str(entry.get("license") or "User Import"),

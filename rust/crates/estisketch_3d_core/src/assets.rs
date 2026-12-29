@@ -118,6 +118,54 @@ fn parse_manifest_entries(raw: &str) -> Result<HashMap<String, AssetManifestEntr
         .map_err(|e| format!("Invalid manifest JSON: {e}"))
 }
 
+/// Maximum allowed on-disk 3D asset, manifest, or MTL file size before reading into memory.
+const MAX_ASSET_FILE_BYTES: u64 = 100 * 1024 * 1024;
+
+fn read_bounded_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("Stat {}: {e}", path.display()))?;
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "Asset file '{}' exceeds safety limit ({max_bytes} bytes)",
+            path.display()
+        ));
+    }
+    std::fs::read(path).map_err(|e| format!("Read {}: {e}", path.display()))
+}
+
+fn read_bounded_string(path: &Path, max_bytes: u64) -> Result<String, String> {
+    let raw = read_bounded_bytes(path, max_bytes)?;
+    String::from_utf8(raw).map_err(|e| format!("UTF-8 {}: {e}", path.display()))
+}
+
+/// Resolve a relative asset path inside `root`, rejecting absolute paths, `..`, and escapes.
+fn resolve_safe_relative_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let normalized = rel.trim().replace('\\', "/");
+    if normalized.is_empty() {
+        return Err("Empty asset path".to_string());
+    }
+    let rel_path = Path::new(&normalized);
+    if rel_path.is_absolute()
+        || rel_path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!("Unsafe relative asset path '{rel}'"));
+    }
+    let joined = root.join(rel_path);
+    if let (Ok(root_canon), Ok(joined_canon)) = (root.canonicalize(), joined.canonicalize()) {
+        if !joined_canon.starts_with(&root_canon) {
+            return Err(format!("Asset path escapes root directory: '{rel}'"));
+        }
+        return Ok(joined_canon);
+    }
+    Ok(joined)
+}
+
+fn has_parent_dir_component(path: &Path) -> bool {
+    path.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
 impl AssetLibrary {
     /// Load `manifest.json` from `root_dir` if present (non-fatal on missing directory).
     pub fn load_from_dir(root_dir: impl AsRef<Path>) -> Result<Self, String> {
@@ -221,10 +269,20 @@ impl AssetLibrary {
         let cache_key = format!("__custom_glb__::{trimmed}");
         if !self.cache.contains_key(&cache_key) {
             let candidate = Path::new(trimmed);
+            if !candidate.is_absolute() && has_parent_dir_component(candidate) {
+                self.cache.insert(cache_key.clone(), None);
+                return None;
+            }
             let full = if candidate.is_absolute() {
                 candidate.to_path_buf()
             } else if let Some(ref root) = self.root_dir {
-                root.join(candidate)
+                match resolve_safe_relative_path(root, trimmed) {
+                    Ok(p) => p,
+                    Err(_) => {
+                        self.cache.insert(cache_key.clone(), None);
+                        return None;
+                    }
+                }
             } else {
                 candidate.to_path_buf()
             };
@@ -252,8 +310,9 @@ impl AssetLibrary {
                     return None;
                 }
                 if !self.cache.contains_key(&sym) {
-                    let glb_path = record.root_dir.join(glb_rel);
-                    let loaded = load_glb_asset(&glb_path).ok();
+                    let loaded = resolve_safe_relative_path(&record.root_dir, glb_rel)
+                        .ok()
+                        .and_then(|glb_path| load_glb_asset(&glb_path).ok());
                     self.cache.insert(sym.clone(), loaded);
                 }
                 let asset = self.cache.get(&sym)?.as_ref()?.clone();
@@ -370,10 +429,13 @@ impl AssetLibrary {
     /// Instantiate a [`CustomAssetIR`] from disk relative to `root_dir` or absolute path.
     pub fn instantiate_custom_asset(&self, item: &CustomAssetIR) -> Result<Vec<MeshPart>, String> {
         let p = Path::new(&item.path);
+        if !p.is_absolute() && has_parent_dir_component(p) {
+            return Err(format!("Unsafe custom asset path '{}'", item.path));
+        }
         let full = if p.is_absolute() {
             p.to_path_buf()
         } else if let Some(ref root) = self.root_dir {
-            root.join(p)
+            resolve_safe_relative_path(root, &item.path)?
         } else {
             p.to_path_buf()
         };
@@ -491,7 +553,7 @@ fn accessor_slice<'a>(
 
 /// Decode a binary `.glb` file into normalized Z-up meters (bottom-center `[0, 0, 0]`).
 pub fn load_glb_asset(path: &Path) -> Result<LoadedGlbAsset, String> {
-    let raw = std::fs::read(path).map_err(|e| format!("Read {}: {e}", path.display()))?;
+    let raw = read_bounded_bytes(path, MAX_ASSET_FILE_BYTES)?;
     parse_glb_bytes(&raw)
 }
 
@@ -589,7 +651,7 @@ pub struct AssetInspection {
 
 /// Parse standalone JSON `.gltf` file with data-URI or relative `.bin` buffer into Z-up meters.
 pub fn load_gltf_file(path: &Path) -> Result<LoadedGlbAsset, String> {
-    let raw = std::fs::read_to_string(path).map_err(|e| format!("Read {}: {e}", path.display()))?;
+    let raw = read_bounded_string(path, MAX_ASSET_FILE_BYTES)?;
     let doc: Value = serde_json::from_str(&raw).map_err(|e| format!("Invalid glTF JSON: {e}"))?;
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     let bin = load_first_gltf_buffer(&doc, base_dir)?;
@@ -615,7 +677,7 @@ pub fn load_3d_asset_with_options(
         "glb" => load_glb_asset(path)?,
         "gltf" => load_gltf_file(path)?,
         "obj" => {
-            let raw = std::fs::read(path).map_err(|e| format!("Read {}: {e}", path.display()))?;
+            let raw = read_bounded_bytes(path, MAX_ASSET_FILE_BYTES)?;
             load_obj_bytes_with_mtl(&raw, path.parent(), opts.z_up_input)?
         }
         other => {
@@ -665,7 +727,7 @@ impl Default for ParsedMtlDef {
 }
 
 fn parse_mtl_library(path: &Path, out: &mut HashMap<String, ParsedMtlDef>) {
-    let Ok(raw) = std::fs::read_to_string(path) else {
+    let Ok(raw) = read_bounded_string(path, MAX_ASSET_FILE_BYTES) else {
         return;
     };
     let mut current: Option<ParsedMtlDef> = None;
@@ -750,16 +812,13 @@ fn parse_mtl_library(path: &Path, out: &mut HashMap<String, ParsedMtlDef>) {
                 if let Some(cur) = current.as_mut() {
                     let raw_tok = parts.collect::<Vec<_>>().join(" ");
                     let tex_rel = raw_tok.trim().replace('\\', "/");
-                    if !tex_rel.is_empty() && !tex_rel.contains("..") {
+                    if !tex_rel.is_empty() {
                         if let Some(dir) = base_dir {
-                            let cand = dir.join(&tex_rel);
-                            if cand.is_file() {
-                                cur.map_kd = Some(cand.to_string_lossy().into_owned());
-                            } else {
-                                cur.map_kd = Some(tex_rel);
+                            if let Ok(cand) = resolve_safe_relative_path(dir, &tex_rel) {
+                                if cand.is_file() {
+                                    cur.map_kd = Some(cand.to_string_lossy().into_owned());
+                                }
                             }
-                        } else {
-                            cur.map_kd = Some(tex_rel);
                         }
                     }
                 }
@@ -814,14 +873,8 @@ fn load_obj_bytes_with_mtl(
             "mtllib" => {
                 if let Some(dir) = base_dir {
                     let lib_name = parts.collect::<Vec<_>>().join(" ").trim().to_string();
-                    let rel = Path::new(&lib_name);
-                    if !lib_name.is_empty()
-                        && !rel.is_absolute()
-                        && !rel
-                            .components()
-                            .any(|c| matches!(c, std::path::Component::ParentDir))
-                    {
-                        parse_mtl_library(&dir.join(rel), &mut mtl_defs);
+                    if let Ok(mtl_path) = resolve_safe_relative_path(dir, &lib_name) {
+                        parse_mtl_library(&mtl_path, &mut mtl_defs);
                     }
                 }
             }
@@ -2411,5 +2464,23 @@ f 5 6 7 8
         assert!(new_tris <= 180);
         assert_eq!(asset.primitives[0].material.name, "PrimaryWood");
         assert_eq!(asset.primitives[0].material.style, MaterialStyle::WoodFine);
+    }
+
+    #[test]
+    fn resolve_safe_relative_path_rejects_traversal_and_absolute_paths() {
+        let root = std::env::temp_dir().join("estisketch_sec_root_test");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let valid_file = root.join("mesh.glb");
+        std::fs::write(&valid_file, b"glTF").unwrap();
+
+        assert!(resolve_safe_relative_path(&root, "mesh.glb").is_ok());
+        assert!(resolve_safe_relative_path(&root, "../etc/passwd").is_err());
+        assert!(resolve_safe_relative_path(&root, "/etc/passwd").is_err());
+        assert!(resolve_safe_relative_path(&root, "").is_err());
+        assert!(read_bounded_bytes(&valid_file, 2).is_err());
+        assert!(read_bounded_bytes(&valid_file, 16).is_ok());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

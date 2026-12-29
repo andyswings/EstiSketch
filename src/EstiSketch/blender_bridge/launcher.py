@@ -5,15 +5,20 @@ from __future__ import annotations
 import glob
 import json
 import os
+from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 from typing import Optional, Tuple
+import warnings
 
 from .. import esk_archive, native_3d, project_io
+from ..config import get_config_dir
 from ..scene_ir import build_scene_ir_from_canvas
 from ..scene_ir.parsed import INCH_TO_M
+from ..security_utils import ensure_path_within
 from .estisketch_to_blender import normalize_asset_source
 
 
@@ -110,13 +115,33 @@ def write_custom_assets_manifest(canvas: object, sync_dir: str) -> str:
             for lvl in getattr(canvas, "levels", []) or []
         }
         for item in assets:
-            rel = str(getattr(item, "glb_rel_path", "") or "")
-            src = os.path.join(str(cache_dir), rel)
-            if not rel or not os.path.isfile(src):
+            rel = str(getattr(item, "glb_rel_path", "") or "").strip()
+            if not rel:
                 continue
-            ident = str(getattr(item, "identifier", ""))
-            dst = os.path.join(out_dir, f"{ident}.glb")
-            shutil.copyfile(src, dst)
+            try:
+                src_path = ensure_path_within(Path(cache_dir) / rel, Path(cache_dir))
+            except ValueError as exc:
+                warnings.warn(
+                    f"Skipping unsafe custom asset path '{rel}': {exc}",
+                    UserWarning,
+                    stacklevel=2,
+                )
+                continue
+            if not src_path.is_file():
+                continue
+            ident = str(getattr(item, "identifier", "") or "")
+            safe_ident = re.sub(r"[^A-Za-z0-9._-]+", "_", ident).strip("._-") or "asset"
+            try:
+                dst_path = ensure_path_within(Path(out_dir) / f"{safe_ident}.glb", Path(out_dir))
+            except ValueError as exc:
+                warnings.warn(
+                    f"Skipping unsafe custom asset identifier '{ident}': {exc}",
+                    UserWarning,
+                    stacklevel=2,
+                )
+                continue
+            shutil.copyfile(src_path, dst_path)
+            dst = str(dst_path)
             manifest.append(
                 {
                     "identifier": ident,
@@ -137,10 +162,15 @@ def write_custom_assets_manifest(canvas: object, sync_dir: str) -> str:
 
 
 def new_sync_session_dir() -> str:
-    """Create and return a fresh per-launch sync folder in the system temp directory."""
-    base = os.path.join(tempfile.gettempdir(), "estisketch_blender_bridge")
-    os.makedirs(base, exist_ok=True)
-    return tempfile.mkdtemp(prefix="session_", dir=base)
+    """Create and return a fresh per-launch sync folder inside the user-private cache."""
+    base = Path(get_config_dir()) / "cache" / "blender_bridge"
+    base.mkdir(parents=True, exist_ok=True)
+    if os.name == "posix":
+        try:
+            os.chmod(base, 0o700)
+        except OSError:
+            pass
+    return tempfile.mkdtemp(prefix="session_", dir=str(base))
 
 
 def export_standalone_blender_bundle(canvas: object, sync_dir: str) -> Tuple[str, str]:

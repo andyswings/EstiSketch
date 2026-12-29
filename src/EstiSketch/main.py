@@ -3227,7 +3227,13 @@ class EstimatorApp(Gtk.Application):
 
         port = int(getattr(self.config, "MCP_PORT", 8765) or 8765)
         read_only = bool(getattr(self.config, "MCP_READ_ONLY", False))
-        auth_token = str(getattr(self.config, "MCP_AUTH_TOKEN", "") or "")
+        auth_token = str(getattr(self.config, "MCP_AUTH_TOKEN", "") or "").strip()
+        if not auth_token:
+            from .mcp.transports import generate_auth_token
+
+            auth_token = generate_auth_token()
+            self.config.MCP_AUTH_TOKEN = auth_token
+            config.save_config(self.config.__dict__)
         session = McpSession(
             canvas=self.canvas,
             app=self,

@@ -15,6 +15,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..security_utils import parse_xml_file_safe
+
 INCH_TO_M: float = 0.0254
 
 Point2D = tuple[float, float]
@@ -647,8 +649,7 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
     Returns:
         A ``ParsedProject`` whose dimensions are stored in EstiSketch inches.
     """
-    tree = ET.parse(xml_path)
-    root = tree.getroot()
+    root = parse_xml_file_safe(xml_path)
 
     levels: list[ParsedLevel] = []
     levels_elem = root.find("Levels")

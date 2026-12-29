@@ -160,11 +160,27 @@ class PluginManager:
     def discover_entry_points(
         self,
         group: str = PLUGIN_ENTRY_POINT_GROUP,
+        *,
+        disabled_plugins: set[str] | None = None,
     ) -> list[tuple[str, EstiSketchPlugin]]:
-        """Discover and instantiate plugins advertised via Python entry points."""
+        """Discover and instantiate enabled plugins advertised via Python entry points."""
         discovered: list[tuple[str, EstiSketchPlugin]] = []
+        disabled_set = set(disabled_plugins or ())
         eps = importlib_metadata.entry_points(group=group)
         for ep in eps:
+            if ep.name in disabled_set:
+                self._records[ep.name] = PluginRecord(
+                    plugin_id=ep.name,
+                    name=ep.name,
+                    version="",
+                    description="",
+                    source="entry_point",
+                    install_path=None,
+                    enabled=False,
+                    loaded=False,
+                    error=None,
+                )
+                continue
             source = f"entry_point:{ep.name}"
             try:
                 loaded_obj = ep.load()
@@ -202,13 +218,13 @@ class PluginManager:
             raise ImportError(compat_error)
         base_resolved = bundle_dir.resolve()
         inserted_path = False
-        for rel_path in reversed(manifest.python_paths):
+        for rel_path in manifest.python_paths:
             candidate = (bundle_dir / rel_path).resolve()
             is_inside = candidate == base_resolved or base_resolved in candidate.parents
             if is_inside and candidate.is_dir():
                 cand_str = str(candidate)
                 if cand_str not in sys.path:
-                    sys.path.insert(0, cand_str)
+                    sys.path.append(cand_str)
                     inserted_path = True
         if inserted_path:
             importlib.invalidate_caches()
@@ -230,21 +246,88 @@ class PluginManager:
                 plugins.append(plugin)
         return plugins
 
+    @staticmethod
+    def _static_disabled_plugin_record(
+        entry: Path,
+        has_bundle_meta: bool,
+        disabled_set: set[str],
+    ) -> PluginRecord | None:
+        """Return a disabled ``PluginRecord`` without importing/executing plugin code."""
+        if not disabled_set:
+            return None
+        if entry.is_file() and entry.suffix == ".py":
+            if entry.stem in disabled_set:
+                return PluginRecord(
+                    plugin_id=entry.stem,
+                    name=entry.stem,
+                    version="",
+                    description="",
+                    source="user",
+                    install_path=entry,
+                    enabled=False,
+                    loaded=False,
+                    error=None,
+                )
+            return None
+        if not entry.is_dir():
+            return None
+        if has_bundle_meta:
+            try:
+                manifest = inspect_addon_directory(entry)
+            except (ValueError, OSError, json.JSONDecodeError):
+                return None
+            ep_names = set(manifest.entry_points.keys())
+            id_disabled = manifest.addon_id in disabled_set
+            eps_disabled = bool(ep_names) and ep_names.issubset(disabled_set)
+            if id_disabled or eps_disabled:
+                return PluginRecord(
+                    plugin_id=manifest.addon_id,
+                    name=manifest.name,
+                    version=manifest.version,
+                    description=manifest.description,
+                    source="user",
+                    install_path=entry,
+                    enabled=False,
+                    loaded=False,
+                    error=None,
+                )
+            return None
+        if entry.name in disabled_set:
+            return PluginRecord(
+                plugin_id=entry.name,
+                name=entry.name,
+                version="",
+                description="",
+                source="user",
+                install_path=entry,
+                enabled=False,
+                loaded=False,
+                error=None,
+            )
+        return None
+
     def discover_user_plugins(
         self,
         plugins_dir: Path | None = None,
+        *,
+        disabled_plugins: set[str] | None = None,
     ) -> list[tuple[str, EstiSketchPlugin]]:
-        """Discover and instantiate plugins located in ``plugins_dir``."""
+        """Discover and instantiate enabled plugins located in ``plugins_dir``."""
         target_dir = plugins_dir if plugins_dir is not None else get_user_plugins_dir()
         if not target_dir.is_dir():
             return []
 
+        disabled_set = set(disabled_plugins or ())
         discovered: list[tuple[str, EstiSketchPlugin]] = []
         for entry in sorted(target_dir.iterdir(), key=lambda p: p.name):
             if entry.name.startswith("_"):
                 continue
             source = str(entry)
             if entry.is_file() and entry.suffix == ".py":
+                disabled_rec = self._static_disabled_plugin_record(entry, False, disabled_set)
+                if disabled_rec is not None:
+                    self._records[disabled_rec.plugin_id] = disabled_rec
+                    continue
                 mod_name = f"estisketch_user_plugin_{entry.stem}"
                 try:
                     plugin = self._load_module_plugin(entry, mod_name)
@@ -262,6 +345,12 @@ class PluginManager:
                 (entry / "pyproject.toml").is_file(),
                 any(p.is_dir() and p.name.endswith(".dist-info") for p in entry.iterdir()),
             ))
+            disabled_rec = self._static_disabled_plugin_record(
+                entry, has_bundle_meta, disabled_set
+            )
+            if disabled_rec is not None:
+                self._records[disabled_rec.plugin_id] = disabled_rec
+                continue
             if has_bundle_meta:
                 try:
                     for plugin in self._load_bundle_plugins(entry):
@@ -346,9 +435,14 @@ class PluginManager:
         disabled_set = set(disabled_plugins or ())
         candidates: list[tuple[str, EstiSketchPlugin]] = []
         if include_entry_points:
-            candidates.extend(self.discover_entry_points())
+            candidates.extend(self.discover_entry_points(disabled_plugins=disabled_set))
         if include_user_dir:
-            candidates.extend(self.discover_user_plugins(plugins_dir=plugins_dir))
+            candidates.extend(
+                self.discover_user_plugins(
+                    plugins_dir=plugins_dir,
+                    disabled_plugins=disabled_set,
+                )
+            )
 
         seen_paths: set[str] = set()
         for source, plugin in candidates:

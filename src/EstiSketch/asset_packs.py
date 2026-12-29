@@ -17,6 +17,11 @@ import zipfile
 
 from .config import CONFIG_FILE, get_config_dir, load_config, save_config
 from .plugins.installer import check_host_version_compatibility
+from .security_utils import (
+    extract_zip_member_bounded,
+    read_zip_member_bounded,
+    validate_zip_metadata,
+)
 from .version import __version__
 
 CANONICAL_MATERIAL_SLOTS: tuple[str, ...] = (
@@ -225,6 +230,11 @@ def validate_esk_pack_zip(
 
     try:
         with zipfile.ZipFile(src, "r") as zf:
+            try:
+                validate_zip_metadata(zf)
+            except ValueError as exc:
+                return PackValidationResult(valid=False, errors=(str(exc),))
+            running_total = [0]
             raw_names = zf.namelist()
             names: set[str] = set()
             for raw_name in raw_names:
@@ -242,7 +252,11 @@ def validate_esk_pack_zip(
                 return PackValidationResult(valid=False, errors=tuple(errors))
 
             try:
-                pack_doc = json.loads(zf.read("pack.json").decode("utf-8"))
+                pack_doc = json.loads(
+                    read_zip_member_bounded(zf, "pack.json", running_total=running_total).decode(
+                        "utf-8"
+                    )
+                )
             except (UnicodeDecodeError, ValueError) as exc:
                 return PackValidationResult(
                     valid=False, errors=(f"Invalid pack.json: {exc}",)
@@ -280,7 +294,11 @@ def validate_esk_pack_zip(
                     )
 
             try:
-                manifest_doc = json.loads(zf.read("manifest.json").decode("utf-8"))
+                manifest_doc = json.loads(
+                    read_zip_member_bounded(
+                        zf, "manifest.json", running_total=running_total
+                    ).decode("utf-8")
+                )
             except (UnicodeDecodeError, ValueError) as exc:
                 return PackValidationResult(
                     valid=False, errors=(f"Invalid manifest.json: {exc}",)
@@ -318,7 +336,16 @@ def validate_esk_pack_zip(
                                 f"Asset '{sym}' references missing GLB '{safe_glb}'."
                             )
 
-            licenses_text = zf.read("LICENSES.md").decode("utf-8", errors="replace").strip()
+            try:
+                licenses_text = (
+                    read_zip_member_bounded(
+                        zf, "LICENSES.md", running_total=running_total
+                    )
+                    .decode("utf-8", errors="replace")
+                    .strip()
+                )
+            except ValueError as exc:
+                return PackValidationResult(valid=False, errors=(str(exc),))
             if not licenses_text:
                 errors.append("LICENSES.md cannot be empty.")
 
@@ -417,13 +444,19 @@ def install_esk_pack(
 
     try:
         with zipfile.ZipFile(zip_path, "r") as zf:
-            for member in zf.namelist():
-                if member.endswith("/"):
+            validate_zip_metadata(zf)
+            running_total = [0]
+            for info in zf.infolist():
+                if info.is_dir():
                     continue
-                safe_rel = _sanitize_zip_member(member)
+                safe_rel = _sanitize_zip_member(info.filename)
                 out_file = staging_dir / safe_rel
-                out_file.parent.mkdir(parents=True, exist_ok=True)
-                out_file.write_bytes(zf.read(member))
+                extract_zip_member_bounded(
+                    zf,
+                    info,
+                    out_file,
+                    running_total=running_total,
+                )
 
         if target_dir.exists():
             shutil.rmtree(target_dir)

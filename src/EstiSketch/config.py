@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 from .measurement_utils import detect_locale_unit_system
+from .security_utils import write_private_file
 from .settings_schema import normalize_settings
 
 
@@ -183,7 +184,5 @@ def load_config() -> dict[str, object]:
 
 
 def save_config(settings: dict[str, object]) -> None:
-    """Persist user settings JSON to the writable ``CONFIG_FILE``."""
-    os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
-    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(settings, f, indent=4)
+    """Persist user settings JSON atomically with owner-only permissions on POSIX."""
+    write_private_file(Path(CONFIG_FILE), json.dumps(settings, indent=4))

@@ -827,7 +827,9 @@ class AddonManagerDialog(Gtk.Window):
         install_btn.set_valign(Gtk.Align.CENTER)
         install_btn.connect(
             "clicked",
-            lambda btn, url=entry.download_url: self._start_url_install(url, trigger_btn=btn),
+            lambda btn, url=entry.download_url, digest=entry.sha256: self._start_url_install(
+                url, trigger_btn=btn, expected_sha256=digest
+            ),
         )
         row_box.append(install_btn)
         return row_box
@@ -839,13 +841,23 @@ class AddonManagerDialog(Gtk.Window):
             return
         self._start_url_install(url, trigger_btn=self._direct_url_btn)
 
-    def _start_url_install(self, url: str, *, trigger_btn: Gtk.Button) -> None:
+    def _start_url_install(
+        self,
+        url: str,
+        *,
+        trigger_btn: Gtk.Button,
+        expected_sha256: str = "",
+    ) -> None:
         trigger_btn.set_sensitive(False)
         self._set_status(f"Downloading add-on from {url}...")
 
         def worker() -> None:
             try:
-                res = install_from_url(url, plugins_dir=self._plugins_dir)
+                res = install_from_url(
+                    url,
+                    plugins_dir=self._plugins_dir,
+                    expected_sha256=expected_sha256,
+                )
                 GLib.idle_add(self._on_url_install_finished, trigger_btn, res, None)
             except Exception as exc:
                 GLib.idle_add(self._on_url_install_finished, trigger_btn, None, str(exc))
