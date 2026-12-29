@@ -725,3 +725,18 @@ class ProjectOverviewCardsBox(Gtk.Box):
 
         self.set_visible(bool(rendered_ids))
         return rendered_ids
+
+
+def _notify_canvas_changed(canvas: object | None) -> None:
+    """Sync associative dimensions, emit ``content-changed``, and queue a redraw."""
+    if canvas is None:
+        return
+    from ..geometry.annotations import sync_associative_dimensions
+
+    sync_associative_dimensions(canvas)
+    emit_fn = getattr(canvas, "emit", None)
+    if callable(emit_fn):
+        emit_fn("content-changed")
+    queue_fn = getattr(canvas, "queue_draw", None)
+    if callable(queue_fn):
+        queue_fn()

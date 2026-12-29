@@ -1958,7 +1958,7 @@ def load_project_xml_root(
             )
 
             # Re-extract roof planes for takeoff if lines exist
-            from .Canvas.roof_solver import extract_3d_roof_planes, slope_multiplier
+            from .geometry.roof_topology import extract_3d_roof_planes, slope_multiplier
             from .geometry.shed_roof import polygon_signed_area
             if roof.roof_type == "shed" and len(outline_points) >= 3:
                 area_2d_sqft = abs(polygon_signed_area(outline_points)) / 144.0

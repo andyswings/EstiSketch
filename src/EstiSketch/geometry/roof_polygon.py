@@ -762,8 +762,8 @@ def solve_polygon_roof_2d(
         if len(tie_idx) == 2 and len(eave_idx) == 2 and (tie_idx[1] - tie_idx[0]) % 4 in (1, 3):
             return _solve_inside_corner_porch(pts, norm_edges, edge_offsets, pitch_rise, pitch_run)
 
-    from ..Canvas.complex_roof import calculate_complex_roof_geometry
-    from ..Canvas.roof_solver import extract_3d_roof_planes
+    from .roof_complex import calculate_complex_roof_geometry
+    from .roof_topology import extract_3d_roof_planes
     from ..roof_components import RoofLine
 
     synth_walls: list[_SyntheticWall] = []
@@ -889,7 +889,7 @@ def convert_wall_roof_to_polygon(
     if not bound_walls or any(getattr(w, "is_curved", False) for w in bound_walls):
         return False
 
-    from ..Canvas.complex_roof import order_walls_into_loop
+    from .roof_complex import order_walls_into_loop
 
     markings = {wid: e.edge_type for wid, e in edge_by_wid.items()}
     ordered = order_walls_into_loop(bound_walls, markings)

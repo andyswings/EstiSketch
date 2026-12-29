@@ -9,6 +9,8 @@ Provides UI for:
 - Adding and removing layers
 """
 
+from __future__ import annotations
+
 from gi.repository import Gdk, Gtk, GObject, Pango, GLib
 
 from .. import config

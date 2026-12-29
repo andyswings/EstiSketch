@@ -1518,3 +1518,26 @@ def resolve_context_actions(
 
     badge = _build_selection_badge(sel_groups, buckets, len(distinct_ids))
     return ContextBarState(badge=badge, actions=tuple(actions))
+
+
+def resolve_context_menu_actions(
+    canvas: object,
+    *,
+    exclude_ids: frozenset[str] = frozenset(),
+    categories: frozenset[str] | None = None,
+) -> tuple[ContextActionSpec, ...]:
+    """Return enabled contextual actions suitable for right-click context menus.
+
+    Bridges the shared :func:`resolve_context_actions` registry so right-click
+    popovers stay synchronized with the Contextual Action Bar,
+    ``ObjectQuickActionsBar``, and ``Ctrl+K`` Command Palette.
+    """
+    state = resolve_context_actions(canvas)
+    out: list[ContextActionSpec] = []
+    for spec in state.actions:
+        if not spec.enabled or spec.action_id in exclude_ids:
+            continue
+        if categories is not None and spec.category not in categories:
+            continue
+        out.append(spec)
+    return tuple(out)

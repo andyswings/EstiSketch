@@ -127,7 +127,7 @@ def test_stroke_utils_color_by_layer_line_styles_and_weights() -> None:
 
 
 def test_settings_schema_and_xml_roundtrip_layer_and_line_meta(tmp_path: Path) -> None:
-    assert len(SETTINGS_PAGES) == 5
+    assert len(SETTINGS_PAGES) == 6
     for key in (
         "UI_THEME",
         "CANVAS_THEME",
