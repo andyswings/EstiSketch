@@ -20,6 +20,11 @@ from .measurement_utils import (
     metric_spin_step_digits,
     unit_label,
 )
+from .ui.workspace_prefs import (
+    DOCK_SIDES,
+    FLYOUT_GROUP_CHOICES,
+    TOOLBAR_DENSITIES,
+)
 
 SettingKind = Literal["int", "float", "bool", "choice", "string", "file_path"]
 
@@ -286,6 +291,84 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=500,
                         step=5,
                         depends_on="ENABLE_UNDO_REDO_LIMIT",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    SettingsPage(
+        page_id="workspace_ui",
+        title="Workspace / UI",
+        icon_name="preferences-desktop-apps-symbolic",
+        groups=(
+            SettingGroup(
+                title="Dock & Toolbar Layout",
+                description=(
+                    "Customize where the Layers & Properties dock sits, its default "
+                    "width, and toolbar icon density."
+                ),
+                fields=(
+                    SettingField(
+                        key="DOCK_POSITION",
+                        label="Properties dock position",
+                        kind="choice",
+                        tooltip="Dock the Layers & Properties panel on the left or right side.",
+                        choices=DOCK_SIDES,
+                    ),
+                    SettingField(
+                        key="SIDEBAR_WIDTH",
+                        label="Default dock width (px)",
+                        kind="int",
+                        tooltip="Preferred width in pixels for the Layers & Properties dock.",
+                        min_value=220,
+                        max_value=560,
+                        step=10,
+                    ),
+                    SettingField(
+                        key="TOOLBAR_DENSITY",
+                        label="Toolbar density",
+                        kind="choice",
+                        tooltip="Choose standard (24 px) or compact (20 px) toolbar icons.",
+                        choices=TOOLBAR_DENSITIES,
+                    ),
+                ),
+            ),
+            SettingGroup(
+                title="Toolbar Flyout Defaults",
+                description=(
+                    "Select which tool is shown by default inside each grouped "
+                    "toolbar flyout button."
+                ),
+                fields=(
+                    SettingField(
+                        key="FLYOUT_DEFAULT_STRUCTURAL",
+                        label="Structural flyout default",
+                        kind="choice",
+                        choices=FLYOUT_GROUP_CHOICES["structural"],
+                    ),
+                    SettingField(
+                        key="FLYOUT_DEFAULT_INTERIOR",
+                        label="Interior & Cabinets flyout default",
+                        kind="choice",
+                        choices=FLYOUT_GROUP_CHOICES["interior"],
+                    ),
+                    SettingField(
+                        key="FLYOUT_DEFAULT_ROOF",
+                        label="Roof Tools flyout default",
+                        kind="choice",
+                        choices=FLYOUT_GROUP_CHOICES["roof"],
+                    ),
+                    SettingField(
+                        key="FLYOUT_DEFAULT_ANNOTATE",
+                        label="Annotation Tools flyout default",
+                        kind="choice",
+                        choices=FLYOUT_GROUP_CHOICES["annotate"],
+                    ),
+                    SettingField(
+                        key="FLYOUT_DEFAULT_SHAPES",
+                        label="2D Drafting & Shapes flyout default",
+                        kind="choice",
+                        choices=FLYOUT_GROUP_CHOICES["shapes"],
                     ),
                 ),
             ),

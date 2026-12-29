@@ -30,7 +30,6 @@
 
 - [ ] 3D Asset Library Phases A4–A5 (`docs/3d_asset_library_plan.md`: 4-step `.glb`/`.obj` Import Wizard with zero Blender dependency + `.esk` asset embedding + `.esk-pack` Pack Manager & initial downloadable release packs). *(UI flow: Upgrade `File → Import → 3D Fixture / Model...` to the 4-step wizard; surface `.esk-pack` Pack Manager inside `Fixture Browser`, `☰ → Add-on Manager`, and `Ctrl+K`—no new main toolbar button.)*
 - [ ] Photorealistic in-app 3D rendering polish (optional; real-time SSAO + one-click live Blender sync already complete). *(UI flow: Keep inside existing 3D `Display` HUD popover and `PhotoRenderDialog` via 3D `Render` button / `File → Export`.)*
-- [ ] Customizable UI. *(UI flow: Configure flyout defaults, dock layout, and pinned shortcuts inside `Settings → Workspace / UI` + `Ctrl+K`.)*
 - [ ] Parametric objects with general user-defined rules & constraints (doors/windows/stairs/roofs/cabinets are already parametric). *(UI flow: Surface constraint actions on multi-selection in the Contextual Action Bar and list/edit active constraints in `PropertiesDock`.)*
 - [ ] Clean up and split oversized codebase modules (`Dialogs/properties_dock.py`, `Canvas/events_selection.py`, `Canvas/canvas_draw.py`, and legacy roof solver wrappers). *(UI flow: Align `properties_dock.py` and `events_selection.py` splits around a shared action registry powering Contextual Action Bar, Properties Dock, right-click menu, and `Ctrl+K`.)*
 
@@ -114,6 +113,12 @@
 _None currently tracked._
 
 ## Done ✅ (latest first)
+
+- [x] **Implemented Stage 5 — Customizable UI (2026-12-28)**:
+  - **Headless workspace prefs** (`ui/workspace_prefs.py`): Added `DOCK_SIDES`, `TOOLBAR_DENSITIES`, `FLYOUT_SETTING_KEYS`, `FLYOUT_GROUP_CHOICES`, `PINNABLE_SHORTCUT_COMMANDS`, `WORKSPACE_UI_DEFAULTS`, normalizers, `resolve_flyout_defaults`, `toolbar_icon_pixel_size`, and `merge_pinned_commands` (preserving custom `Ctrl+D` pins).
+  - **Settings page & pinned shortcuts** (`config.py`, `settings_schema.py`, `Dialogs/settings_ui.py`): Added `DOCK_POSITION`, `SIDEBAR_WIDTH`, `TOOLBAR_DENSITY`, and 5 `FLYOUT_DEFAULT_*` keys plus the new `Settings → Workspace / UI` page with a curated `Pinned Quick-Access Shortcuts (Ctrl+K)` checklist and `Clear Pinned Shortcuts` button.
+  - **Live toolbar, dock layout & `Ctrl+K` commands** (`toolbar.py`, `main.py`, `ui/command_registry.py`): Applied configured flyout defaults and `20 px` / `24 px` toolbar density live via `toolset_info["apply_workspace_ui"]`, enabled left/right `PropertiesDock` placement and width persistence in `main_paned` (`apply_workspace_ui_from_config`, `on_sidebar_toggled`, `on_window_destroy`, `_save_settings`), and added `ui.dock.*`, `ui.toolbar.*`, and `ui.workspace.reset` commands to the Command Palette.
+  - Added `tests/test_stage5_customizable_ui.py` and updated `tests/test_settings_and_schema.py`.
 
 - [x] **Implemented Stage 5 — Favorites / Palette & Inline Modeless Measurement Input (2026-12-28)**:
   - **Favorites / palette**: Added `FAVORITE_COMMANDS` setting (`config.py`), `fixture.place.*` quick-place entries for `FAVORITE_FIXTURES` in `ui/command_registry.py`, pinned `★ PINNED FAVORITES` section + row star buttons + `Ctrl+D` pin toggle in `ui/command_palette.py`, 1-click `★ Favorites` toggle button synced with `source_combo` and `canvas.config.FAVORITE_FIXTURES` in `Dialogs/fixture_browser.py`, and host persistence hooks in `main.py`.

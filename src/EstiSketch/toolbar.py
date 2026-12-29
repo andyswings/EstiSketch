@@ -18,6 +18,10 @@ from .ui.icons import (  # noqa: E402
     create_ui_icon,
     ensure_icon_theme_registered,
 )
+from .ui.workspace_prefs import (  # noqa: E402
+    resolve_flyout_defaults,
+    toolbar_icon_pixel_size,
+)
 
 _FLYOUT_CSS = """
 .toolbar-flyout-header {
@@ -81,7 +85,9 @@ def create_toolbar(
     """Build the unified 2D drafting toolbar without hidden workbench modes."""
     if callbacks is None:
         callbacks = {}
-    tb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+    icon_px = toolbar_icon_pixel_size(getattr(config_constants, "TOOLBAR_DENSITY", "normal"))
+    tb_spacing = 4 if icon_px <= 20 else 6
+    tb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=tb_spacing)
     display = tb.get_display() or Gdk.Display.get_default()
     _ensure_flyout_css(display)
     ensure_icon_theme_registered(display)
@@ -93,16 +99,22 @@ def create_toolbar(
 
     tb.connect("realize", _on_toolbar_realize)
     tool_buttons: dict[str, Gtk.Widget] = {}
+    toolbar_icons: list[Gtk.Widget] = []
+    flyout_defaults = resolve_flyout_defaults(config_constants)
 
     def create_icon_button(icon_name: str, tooltip: str) -> Gtk.Button:
         button = Gtk.Button()
-        button.set_child(create_ui_icon(icon_name, pixel_size=24))
+        icon = create_ui_icon(icon_name, pixel_size=icon_px)
+        toolbar_icons.append(icon)
+        button.set_child(icon)
         button.set_tooltip_text(tooltip)
         return button
 
     def create_icon_toggle_button(icon_name: str, tooltip: str) -> Gtk.ToggleButton:
         button = Gtk.ToggleButton()
-        button.set_child(create_ui_icon(icon_name, pixel_size=24))
+        icon = create_ui_icon(icon_name, pixel_size=icon_px)
+        toolbar_icons.append(icon)
+        button.set_child(icon)
         button.set_tooltip_text(tooltip)
         return button
 
@@ -304,15 +316,16 @@ def create_toolbar(
 
         slot_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         group_keys = [item[0] for item in items]
-        default_key = group_keys[0]
+        configured_default = flyout_defaults.get(group_id, group_keys[0])
+        default_key = configured_default if configured_default in group_keys else group_keys[0]
 
         def _show_featured(active_key: str) -> None:
             for gk in group_keys:
                 tool_buttons[gk].set_visible(gk == active_key)
 
-        for idx, (tool_key, _icon, _tip, _lbl) in enumerate(items):
+        for tool_key, _icon, _tip, _lbl in items:
             btn = tool_buttons[tool_key]
-            btn.set_visible(idx == 0)
+            btn.set_visible(tool_key == default_key)
             slot_box.append(btn)
 
             def _on_group_btn_toggled(
@@ -427,14 +440,19 @@ def create_toolbar(
             child = next_child
 
         ordered_plugins = sorted(buttons, key=lambda b: (b.order, b.button_id))
+        cur_icon_px = toolbar_icon_pixel_size(
+            getattr(config_constants, "TOOLBAR_DENSITY", "normal")
+        )
         for spec in ordered_plugins:
             button = Gtk.Button()
             if spec.icon_path and os.path.isfile(spec.icon_path):
-                image = create_icon_from_path(spec.icon_path, pixel_size=24)
+                image = create_icon_from_path(spec.icon_path, pixel_size=cur_icon_px)
+                toolbar_icons.append(image)
                 button.set_child(image)
             elif spec.icon_name:
                 image = Gtk.Image.new_from_icon_name(spec.icon_name)
-                image.set_pixel_size(24)
+                image.set_pixel_size(cur_icon_px)
+                toolbar_icons.append(image)
                 button.set_child(image)
             else:
                 button.set_label(spec.label)
@@ -464,11 +482,30 @@ def create_toolbar(
         if key in tool_buttons and isinstance(tool_buttons[key], Gtk.ToggleButton):
             tool_buttons[key].connect("toggled", callback)
 
+    def apply_workspace_ui(cfg: object) -> None:
+        """Apply toolbar icon density and flyout default featured tools from ``cfg``."""
+        new_px = toolbar_icon_pixel_size(getattr(cfg, "TOOLBAR_DENSITY", "normal"))
+        tb.set_spacing(4 if new_px <= 20 else 6)
+        for icon in toolbar_icons:
+            setter = getattr(icon, "set_pixel_size", None)
+            if callable(setter):
+                setter(new_px)
+        new_defaults = resolve_flyout_defaults(cfg)
+        for gid, ginfo in flyout_groups.items():
+            chosen = new_defaults.get(gid)
+            gkeys = ginfo.get("keys", ())
+            if chosen and chosen in gkeys:
+                ginfo["featured"] = chosen
+                show_fn = ginfo.get("show_featured")
+                if callable(show_fn):
+                    show_fn(chosen)
+
     toolset_info = {
         "dropdown": None,
         "definitions": {},
         "set_visibility": lambda _toolset_name: None,
         "refresh_plugin_buttons": populate_plugin_buttons,
+        "apply_workspace_ui": apply_workspace_ui,
         "flyout_groups": flyout_groups,
     }
 

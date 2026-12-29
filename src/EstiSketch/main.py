@@ -1168,15 +1168,14 @@ class EstimatorApp(Gtk.Application):
             main_paned.set_shrink_start_child(True)
 
             def set_initial_position(*_args):
-                width = self.window.get_width()
-                if width > 0:
-                    main_paned.set_position(width - 320)
+                self.apply_workspace_ui_from_config()
                 return False
 
             self.window.connect("map", set_initial_position)
             self.properties_dock.connect(
                 "sidebar-toggled", self.on_sidebar_toggled
             )
+            self.apply_workspace_ui_from_config()
 
         vbox.append(main_paned)
 
@@ -3132,6 +3131,7 @@ class EstimatorApp(Gtk.Application):
             self._sync_units_dropdown()
             self._sync_snap_popover()
             self.apply_theme_from_config()
+            self.apply_workspace_ui_from_config()
             self._configure_autosave_timer()
             self.configure_mcp_server()
         if getattr(self, "_settings_dialog", None) is dialog:
@@ -4507,6 +4507,104 @@ class EstimatorApp(Gtk.Application):
 
         return True
 
+    def apply_workspace_ui_from_config(self) -> None:
+        """Apply toolbar density, flyout defaults, and dock side/width from ``self.config``."""
+        from .ui.workspace_prefs import normalize_dock_side, normalize_dock_width
+
+        tinfo = getattr(self, "toolset_info", None)
+        if isinstance(tinfo, dict):
+            apply_fn = tinfo.get("apply_workspace_ui")
+            if callable(apply_fn):
+                apply_fn(self.config)
+
+        paned = getattr(self, "main_paned", None)
+        dock = getattr(self, "properties_dock", None)
+        ws = getattr(self, "workspace_paned", None)
+        if paned is None or dock is None or ws is None:
+            return
+
+        side = normalize_dock_side(getattr(self.config, "DOCK_POSITION", "right"))
+        dock_w = normalize_dock_width(getattr(self.config, "SIDEBAR_WIDTH", 320))
+        win = getattr(self, "window", None)
+        total_w = int(win.get_width()) if win is not None and hasattr(win, "get_width") else 0
+        if total_w <= 0 and win is not None and hasattr(win, "get_allocated_width"):
+            total_w = int(win.get_allocated_width())
+
+        cur_start = paned.get_start_child()
+        want_left = side == "left"
+        if (want_left and cur_start is not dock) or (not want_left and cur_start is not ws):
+            paned.set_start_child(None)
+            paned.set_end_child(None)
+            if want_left:
+                paned.set_start_child(dock)
+                paned.set_end_child(ws)
+                paned.set_resize_start_child(False)
+                paned.set_shrink_start_child(False)
+                paned.set_resize_end_child(True)
+                paned.set_shrink_end_child(True)
+            else:
+                paned.set_start_child(ws)
+                paned.set_end_child(dock)
+                paned.set_resize_start_child(True)
+                paned.set_shrink_start_child(True)
+                paned.set_resize_end_child(False)
+                paned.set_shrink_end_child(False)
+
+        if total_w > 0:
+            if want_left:
+                paned.set_position(dock_w)
+            else:
+                paned.set_position(max(200, total_w - dock_w))
+
+    def set_dock_position(self, side: str) -> None:
+        """Move the Layers & Properties dock to ``'left'`` or ``'right'`` and persist."""
+        from .ui.workspace_prefs import normalize_dock_side
+
+        norm = normalize_dock_side(side)
+        self.config.DOCK_POSITION = norm
+        self.apply_workspace_ui_from_config()
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+
+    def toggle_dock_position(self) -> None:
+        """Switch the Layers & Properties dock between left and right sides."""
+        from .ui.workspace_prefs import normalize_dock_side
+
+        cur = normalize_dock_side(getattr(self.config, "DOCK_POSITION", "right"))
+        self.set_dock_position("left" if cur == "right" else "right")
+
+    def toggle_properties_dock(self) -> None:
+        """Toggle visibility of the Layers & Properties dock panel."""
+        dock = getattr(self, "properties_dock", None)
+        if dock is None:
+            return
+        vis = bool(dock.stack.get_visible()) if hasattr(dock, "stack") else bool(dock.get_visible())
+        if hasattr(dock, "stack"):
+            dock.stack.set_visible(not vis)
+        self.on_sidebar_toggled(dock, not vis)
+
+    def set_toolbar_density(self, density: str) -> None:
+        """Switch toolbar icon density between ``'normal'`` and ``'compact'``."""
+        from .ui.workspace_prefs import normalize_toolbar_density
+
+        self.config.TOOLBAR_DENSITY = normalize_toolbar_density(density)
+        self.apply_workspace_ui_from_config()
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+
+    def reset_workspace_ui(self) -> None:
+        """Reset dock position, width, toolbar density, and flyout defaults."""
+        from .ui.workspace_prefs import WORKSPACE_UI_DEFAULTS
+
+        for key, value in WORKSPACE_UI_DEFAULTS.items():
+            setattr(self.config, key, value)
+        self.apply_workspace_ui_from_config()
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+
     def on_sidebar_toggled(self, dock: Gtk.Box, visible: bool) -> None:
         """
         Handle visibility changes for the properties sidebar.
@@ -4515,14 +4613,16 @@ class EstimatorApp(Gtk.Application):
         collapses it to the minimal icon-bar width when hidden by adjusting
         the Gtk.Paned divider position.
         """
+        from .ui.workspace_prefs import normalize_dock_side, normalize_dock_width
+
+        side = normalize_dock_side(getattr(self.config, "DOCK_POSITION", "right"))
+        total_w = self.window.get_allocated_width()
         if visible:
-            # Restore previous width if known, else default
-            width = getattr(self.config, 'SIDEBAR_WIDTH', 300)
-            target_pos = self.window.get_allocated_width() - width
+            width = normalize_dock_width(getattr(self.config, "SIDEBAR_WIDTH", 320))
+            target_pos = width if side == "left" else total_w - width
             self.main_paned.set_position(target_pos)
         else:
-            # When hiding, we want it to be minimum size (icon bar only)
-            target_pos = self.window.get_allocated_width() - 40
+            target_pos = 40 if side == "left" else total_w - 40
             self.main_paned.set_position(target_pos)
 
     def on_window_destroy(self, widget: Gtk.Window) -> bool:
@@ -4540,7 +4640,11 @@ class EstimatorApp(Gtk.Application):
             if hasattr(
                     self,
                     'properties_dock') and self.properties_dock.stack.get_visible():
-                width = self.window.get_allocated_width() - self.main_paned.get_position()
+                from .ui.workspace_prefs import normalize_dock_side
+
+                side = normalize_dock_side(getattr(self.config, "DOCK_POSITION", "right"))
+                pos = self.main_paned.get_position()
+                width = pos if side == "left" else self.window.get_allocated_width() - pos
                 if width > 50:  # Sanity check
                     self.config.SIDEBAR_WIDTH = width
             
@@ -4586,7 +4690,15 @@ class EstimatorApp(Gtk.Application):
             "SIDEBAR_WIDTH": getattr(
                 self.config,
                 "SIDEBAR_WIDTH",
-                300),
+                320),
+            "DOCK_POSITION": getattr(
+                self.config,
+                "DOCK_POSITION",
+                "right"),
+            "TOOLBAR_DENSITY": getattr(
+                self.config,
+                "TOOLBAR_DENSITY",
+                "normal"),
             "LAYERS_PROPERTIES_SPLIT": getattr(
                 self.config,
                 "LAYERS_PROPERTIES_SPLIT",

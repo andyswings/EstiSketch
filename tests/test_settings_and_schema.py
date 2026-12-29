@@ -46,7 +46,7 @@ def _reset_units_fixture() -> Iterator[None]:
 
 def test_settings_schema_keys_exist_and_dead_keys_excluded() -> None:
     exposed = all_exposed_setting_keys()
-    assert len(SETTINGS_PAGES) == 5
+    assert len(SETTINGS_PAGES) == 6
     for key in exposed:
         assert key in config.DEFAULT_SETTINGS, f"{key} missing from DEFAULT_SETTINGS"
 

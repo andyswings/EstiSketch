@@ -652,6 +652,70 @@ def _append_view_and_3d_commands(app: object, commands: list[CommandSpec]) -> No
             )
         )
 
+    workspace_defs: tuple[tuple[str, str, str, tuple[str, ...], Callable[[], None]], ...] = (
+        (
+            "ui.dock.toggle_side",
+            "Dock: Swap Left / Right Side",
+            "Move the Layers & Properties dock between left and right sides",
+            ("dock", "sidebar", "left", "right", "workspace", "layout"),
+            lambda: _call_if_present(app, "toggle_dock_position"),
+        ),
+        (
+            "ui.dock.left",
+            "Dock: Move to Left Side",
+            "Place the Layers & Properties dock on the left edge",
+            ("dock", "sidebar", "left", "workspace"),
+            lambda: _call_if_present(app, "set_dock_position", "left"),
+        ),
+        (
+            "ui.dock.right",
+            "Dock: Move to Right Side",
+            "Place the Layers & Properties dock on the right edge",
+            ("dock", "sidebar", "right", "workspace"),
+            lambda: _call_if_present(app, "set_dock_position", "right"),
+        ),
+        (
+            "ui.dock.toggle_visible",
+            "Dock: Toggle Visibility",
+            "Show or collapse the Layers & Properties dock panel",
+            ("dock", "sidebar", "hide", "show", "toggle", "workspace"),
+            lambda: _call_if_present(app, "toggle_properties_dock"),
+        ),
+        (
+            "ui.toolbar.normal",
+            "Toolbar Density: Standard (24 px)",
+            "Use standard 24 px toolbar icons and spacing",
+            ("toolbar", "density", "normal", "standard", "icons"),
+            lambda: _call_if_present(app, "set_toolbar_density", "normal"),
+        ),
+        (
+            "ui.toolbar.compact",
+            "Toolbar Density: Compact (20 px)",
+            "Use compact 20 px toolbar icons and tighter spacing",
+            ("toolbar", "density", "compact", "small", "icons"),
+            lambda: _call_if_present(app, "set_toolbar_density", "compact"),
+        ),
+        (
+            "ui.workspace.reset",
+            "Workspace UI: Reset Layout Defaults",
+            "Reset dock side, width, toolbar density, and flyout defaults",
+            ("workspace", "reset", "layout", "toolbar", "dock"),
+            lambda: _call_if_present(app, "reset_workspace_ui"),
+        ),
+    )
+    for w_idx, (cid, lbl, desc, kws, cb) in enumerate(workspace_defs, start=90):
+        commands.append(
+            CommandSpec(
+                command_id=cid,
+                label=lbl,
+                category="Settings",
+                description=desc,
+                keywords=kws,
+                order=w_idx,
+                callback=cb,
+            )
+        )
+
     if viewport is None:
         return
 
