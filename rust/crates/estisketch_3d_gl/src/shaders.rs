@@ -49,32 +49,60 @@ uniform mat4 u_inv_vp;
 uniform vec3 u_cam_pos;
 uniform vec3 u_sun_dir;
 uniform int u_render_style;
+uniform float u_dusk_factor;
+
+void sky_palette(vec3 sun_dir, int style, out vec3 zenith, out vec3 horizon, out vec3 sun_col) {
+    if (style == 2) {
+        zenith = vec3(0.11, 0.22, 0.38);
+        horizon = vec3(0.16, 0.31, 0.50);
+        sun_col = vec3(0.55, 0.72, 0.95);
+        return;
+    }
+    float sz = sun_dir.z;
+    float golden = smoothstep(0.36, 0.06, sz) * smoothstep(-0.14, 0.02, sz);
+    float night = smoothstep(0.06, -0.14, sz);
+    vec3 z_day = vec3(0.38, 0.61, 0.88);
+    vec3 h_day = vec3(0.86, 0.89, 0.93);
+    vec3 z_gold = vec3(0.24, 0.36, 0.62);
+    vec3 h_gold = vec3(0.98, 0.62, 0.38);
+    vec3 z_night = vec3(0.03, 0.05, 0.12);
+    vec3 h_night = vec3(0.09, 0.13, 0.24);
+    zenith = mix(mix(z_day, z_gold, golden), z_night, night);
+    horizon = mix(mix(h_day, h_gold, golden), h_night, night);
+    sun_col = mix(mix(vec3(1.0, 0.95, 0.84), vec3(1.0, 0.56, 0.28), golden), vec3(0.28, 0.36, 0.55), night);
+}
 
 void main() {
     vec4 near_w = u_inv_vp * vec4(v_ndc, -1.0, 1.0);
     vec4 far_w  = u_inv_vp * vec4(v_ndc,  1.0, 1.0);
     vec3 ray = normalize(far_w.xyz / far_w.w - near_w.xyz / near_w.w);
+    vec3 sun_n = normalize(u_sun_dir);
     frag_normal = vec4(0.5, 0.5, 0.5, 0.0);
+
+    vec3 zenith;
+    vec3 horizon;
+    vec3 sun_col;
+    sky_palette(sun_n, u_render_style, zenith, horizon, sun_col);
 
     if (ray.z >= -0.002) {
         float h = clamp(ray.z, 0.0, 1.0);
-        vec3 zenith = (u_render_style == 2) ? vec3(0.11, 0.22, 0.38) : vec3(0.46, 0.67, 0.89);
-        vec3 horizon = (u_render_style == 2) ? vec3(0.16, 0.31, 0.50) : vec3(0.89, 0.91, 0.93);
-        vec3 col = mix(horizon, zenith, pow(h, 0.55));
-        float sun_dot = max(dot(ray, normalize(u_sun_dir)), 0.0);
-        col += vec3(1.0, 0.93, 0.78) * pow(sun_dot, 64.0) * 0.45;
+        vec3 col = mix(horizon, zenith, pow(h, 0.52));
+        float sun_dot = max(dot(ray, sun_n), 0.0);
+        float glow = (1.0 - smoothstep(0.08, 0.45, sun_n.z)) * pow(sun_dot, 8.0) * 0.28 * (1.0 - u_dusk_factor * 0.5);
+        float disc = pow(sun_dot, 96.0) * mix(0.65, 0.08, smoothstep(0.02, -0.08, sun_n.z));
+        col += sun_col * (disc + glow);
         frag_color = vec4(col, 1.0);
     } else {
         float t = -u_cam_pos.z / min(ray.z, -0.002);
         vec2 hit = u_cam_pos.xy + ray.xy * min(t, 250.0);
+        vec3 day_g = (u_render_style == 1) ? vec3(0.88, 0.87, 0.84) : vec3(0.76, 0.78, 0.72);
         vec3 base_g = (u_render_style == 2)
             ? vec3(0.14, 0.26, 0.43)
-            : (u_render_style == 1 ? vec3(0.88, 0.87, 0.84) : vec3(0.76, 0.78, 0.72));
+            : mix(day_g, day_g * vec3(0.24, 0.28, 0.38), u_dusk_factor * 0.85);
         vec2 grid = abs(fract(hit - 0.5) - 0.5) / max(fwidth(hit), vec2(0.001));
         float line = 1.0 - min(min(grid.x, grid.y), 1.0);
         float fade = exp(-length(hit - u_cam_pos.xy) * 0.025);
         vec3 col = mix(base_g, base_g * 0.84, line * 0.35 * fade);
-        vec3 horizon = (u_render_style == 2) ? vec3(0.16, 0.31, 0.50) : vec3(0.89, 0.91, 0.93);
         col = mix(horizon, col, fade);
         frag_color = vec4(col, 1.0);
     }
@@ -136,6 +164,8 @@ uniform int u_highlight_mode;
 uniform vec3 u_emission;
 uniform int u_section_enabled;
 uniform vec4 u_section_plane;
+uniform int u_quality_tier;
+uniform float u_dusk_factor;
 
 const int MAX_POINT_LIGHTS = 32;
 uniform int u_num_point_lights;
@@ -467,13 +497,44 @@ float calc_shadow(vec4 light_pos, vec3 n, vec3 l) {
     float bias = max(0.0018 * (1.0 - max(dot(n, l), 0.0)), 0.0005);
     vec2 texel = 1.0 / vec2(textureSize(u_shadow_map, 0));
     float shadow = 0.0;
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            float d = texture(u_shadow_map, proj.xy + vec2(x, y) * texel).r;
+    if (u_quality_tier >= 2) {
+        const vec2 POISSON[16] = vec2[16](
+            vec2(-0.94201624, -0.39906216), vec2( 0.94558609, -0.76890725),
+            vec2(-0.09418410, -0.92938870), vec2( 0.34495938,  0.29387760),
+            vec2(-0.91588581,  0.45771432), vec2(-0.81544232, -0.87912464),
+            vec2(-0.38277543,  0.27676845), vec2( 0.97484398,  0.75648379),
+            vec2( 0.44323325, -0.97511554), vec2( 0.53742981, -0.47373420),
+            vec2(-0.26496911, -0.41893023), vec2( 0.79197514,  0.19090188),
+            vec2(-0.24188840,  0.99706507), vec2(-0.81409955,  0.91437590),
+            vec2( 0.19984126,  0.78641367), vec2( 0.14383161, -0.14100790)
+        );
+        float ang = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.283185;
+        float ca = cos(ang);
+        float sa = sin(ang);
+        mat2 rot = mat2(ca, -sa, sa, ca);
+        for (int i = 0; i < 16; ++i) {
+            vec2 off = (rot * POISSON[i]) * texel * 2.15;
+            float d = texture(u_shadow_map, proj.xy + off).r;
             shadow += (proj.z - bias > d) ? 1.0 : 0.0;
         }
+        return shadow / 16.0;
+    } else if (u_quality_tier == 1) {
+        for (int x = -1; x <= 1; ++x) {
+            for (int y = -1; y <= 1; ++y) {
+                float d = texture(u_shadow_map, proj.xy + vec2(x, y) * texel).r;
+                shadow += (proj.z - bias > d) ? 1.0 : 0.0;
+            }
+        }
+        return shadow / 9.0;
     }
-    return shadow / 9.0;
+    const vec2 TAPS4[4] = vec2[4](
+        vec2(-0.5, -0.5), vec2(0.5, -0.5), vec2(-0.5, 0.5), vec2(0.5, 0.5)
+    );
+    for (int i = 0; i < 4; ++i) {
+        float d = texture(u_shadow_map, proj.xy + TAPS4[i] * texel).r;
+        shadow += (proj.z - bias > d) ? 1.0 : 0.0;
+    }
+    return shadow * 0.25;
 }
 
 float distribution_ggx(vec3 n, vec3 h, float roughness) {
@@ -507,14 +568,17 @@ vec3 fresnel_schlick_roughness(float cos_theta, vec3 f0, float roughness) {
 
 vec3 env_radiance(vec3 r_dir, vec3 sun_dir) {
     float sky_mix = clamp(r_dir.z * 0.5 + 0.5, 0.0, 1.0);
-    vec3 ground_col = vec3(0.42, 0.41, 0.38);
-    vec3 horizon_col = vec3(0.84, 0.87, 0.90);
-    vec3 zenith_col = vec3(0.46, 0.65, 0.86);
+    float golden = smoothstep(0.36, 0.06, sun_dir.z) * smoothstep(-0.14, 0.02, sun_dir.z);
+    float night = smoothstep(0.06, -0.14, sun_dir.z);
+    vec3 ground_col = mix(vec3(0.42, 0.41, 0.36), vec3(0.11, 0.12, 0.16), night);
+    vec3 horizon_col = mix(mix(vec3(0.84, 0.87, 0.90), vec3(0.98, 0.62, 0.38), golden), vec3(0.09, 0.13, 0.24), night);
+    vec3 zenith_col = mix(mix(vec3(0.40, 0.62, 0.88), vec3(0.24, 0.36, 0.62), golden), vec3(0.03, 0.05, 0.12), night);
     vec3 col = (r_dir.z >= 0.0)
-        ? mix(horizon_col, zenith_col, pow(clamp(r_dir.z, 0.0, 1.0), 0.55))
+        ? mix(horizon_col, zenith_col, pow(clamp(r_dir.z, 0.0, 1.0), 0.52))
         : mix(ground_col, horizon_col, smoothstep(-0.35, 0.05, r_dir.z));
-    float sun_glint = pow(max(dot(r_dir, sun_dir), 0.0), 28.0) * 0.55;
-    return col * mix(0.85, 1.05, sky_mix) + vec3(1.0, 0.95, 0.85) * sun_glint;
+    float sun_glint = pow(max(dot(r_dir, sun_dir), 0.0), 32.0) * mix(0.62, 0.08, night);
+    vec3 glint_col = mix(vec3(1.0, 0.95, 0.85), vec3(1.0, 0.56, 0.28), golden);
+    return col * mix(0.82, 1.08, sky_mix) + glint_col * sun_glint;
 }
 
 void main() {
@@ -576,18 +640,32 @@ void main() {
     float spec_den = 4.0 * ndotv * max(ndotl, 0.001);
     vec3 specular = (spec_num / spec_den) * ndotl;
     vec3 kd = (vec3(1.0) - fres) * (1.0 - metallic);
-    vec3 sun_radiance = vec3(1.05, 0.99, 0.90) * 1.45;
+    vec3 sun_radiance;
+    vec3 hemi;
+    {
+        float golden = smoothstep(0.36, 0.06, l.z) * smoothstep(-0.14, 0.02, l.z);
+        float night = smoothstep(0.06, -0.14, l.z);
+        vec3 s_day = vec3(1.05, 0.99, 0.90) * 1.48;
+        vec3 s_gold = vec3(1.12, 0.66, 0.34) * 1.15;
+        vec3 s_night = vec3(0.24, 0.32, 0.52) * 0.14;
+        sun_radiance = mix(mix(s_day, s_gold, golden), s_night, night);
+        float sun_up = smoothstep(-0.04, 0.10, l.z);
+        sun_radiance *= mix(0.18, 1.0, sun_up);
+        vec3 h_gnd = mix(vec3(0.33, 0.33, 0.35), vec3(0.09, 0.10, 0.15), night);
+        vec3 h_sky = mix(mix(vec3(0.58, 0.65, 0.76), vec3(0.62, 0.48, 0.50), golden), vec3(0.14, 0.20, 0.34), night);
+        hemi = mix(h_gnd, h_sky, n.z * 0.5 + 0.5);
+    }
     vec3 direct_lit = (kd * (albedo / PI) * ndotl + specular) * sun_radiance * (1.0 - shadow * 0.72);
 
-    // Hemisphere diffuse + soft environment specular reflection
-    vec3 hemi = mix(vec3(0.33, 0.34, 0.38), vec3(0.60, 0.65, 0.73), n.z * 0.5 + 0.5);
+    // Hemisphere diffuse + upgraded Fresnel sky/ground-bounce reflections
     vec3 env_f = fresnel_schlick_roughness(ndotv, f0, roughness);
     vec3 kd_env = (vec3(1.0) - env_f) * (1.0 - metallic);
     vec3 refl_dir = normalize(mix(reflect(-v, n), n, roughness * roughness));
-    vec3 env_spec = env_radiance(refl_dir, l) * env_f * mix(0.85, 0.18, roughness);
+    float refl_gain = (u_quality_tier >= 2) ? mix(1.05, 0.24, roughness) : mix(0.85, 0.18, roughness);
+    vec3 env_spec = env_radiance(refl_dir, l) * env_f * refl_gain;
     // Subtle sheen on soft woven fabrics at grazing angles
     float cloth_sheen = (u_mat_style == 19) ? pow(1.0 - ndotv, 3.0) * 0.10 : 0.0;
-    vec3 lit = direct_lit + kd_env * albedo * hemi * 0.76 + env_spec + albedo * cloth_sheen;
+    vec3 lit = direct_lit + kd_env * albedo * hemi * mix(0.76, 0.52, u_dusk_factor) + env_spec + albedo * cloth_sheen;
 
     // Interior artificial point lights (skipped in Sketch/Blueprint style)
     if (u_render_style != 2 && u_num_point_lights > 0) {
@@ -618,7 +696,19 @@ void main() {
         }
     }
     if (u_render_style != 2) {
-        lit += clamp(u_emission * 0.12, vec3(0.0), vec3(1.6));
+        // Emit HDR > 1.0 on interior fixtures so bloom forms soft halos at dusk/night
+        float emissive_gain = mix(0.28, 0.95, u_dusk_factor);
+        lit += clamp(u_emission * emissive_gain, vec3(0.0), vec3(3.2));
+    }
+
+    // Subtle atmospheric horizon haze at Standard/Studio quality
+    if (u_quality_tier >= 1 && u_render_style != 2) {
+        float cam_dist = length(v_world_pos - u_cam_pos);
+        float haze = 1.0 - exp(-max(cam_dist - 32.0, 0.0) * 0.0085);
+        float golden_h = smoothstep(0.36, 0.06, l.z) * smoothstep(-0.14, 0.02, l.z);
+        float night_h = smoothstep(0.06, -0.14, l.z);
+        vec3 haze_col = mix(mix(vec3(0.86, 0.89, 0.93), vec3(0.98, 0.62, 0.38), golden_h), vec3(0.09, 0.13, 0.24), night_h);
+        lit = mix(lit, haze_col, clamp(haze * 0.65, 0.0, 0.65));
     }
 
     // Edge/crease accent via derivative discontinuity of geometric normal
@@ -690,6 +780,8 @@ uniform int u_has_roughness_tex;
 uniform vec3 u_cam_pos;
 uniform vec3 u_sun_dir;
 uniform int u_render_style;
+uniform int u_quality_tier;
+uniform float u_dusk_factor;
 
 const float PI = 3.14159265359;
 
@@ -737,13 +829,44 @@ float calc_shadow(vec4 light_pos, vec3 n, vec3 l) {
     float bias = max(0.0018 * (1.0 - max(dot(n, l), 0.0)), 0.0005);
     vec2 texel = 1.0 / vec2(textureSize(u_shadow_map, 0));
     float shadow = 0.0;
-    for (int x = -1; x <= 1; ++x) {
-        for (int y = -1; y <= 1; ++y) {
-            float d = texture(u_shadow_map, proj.xy + vec2(x, y) * texel).r;
+    if (u_quality_tier >= 2) {
+        const vec2 POISSON[16] = vec2[16](
+            vec2(-0.94201624, -0.39906216), vec2( 0.94558609, -0.76890725),
+            vec2(-0.09418410, -0.92938870), vec2( 0.34495938,  0.29387760),
+            vec2(-0.91588581,  0.45771432), vec2(-0.81544232, -0.87912464),
+            vec2(-0.38277543,  0.27676845), vec2( 0.97484398,  0.75648379),
+            vec2( 0.44323325, -0.97511554), vec2( 0.53742981, -0.47373420),
+            vec2(-0.26496911, -0.41893023), vec2( 0.79197514,  0.19090188),
+            vec2(-0.24188840,  0.99706507), vec2(-0.81409955,  0.91437590),
+            vec2( 0.19984126,  0.78641367), vec2( 0.14383161, -0.14100790)
+        );
+        float ang = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) * 6.283185;
+        float ca = cos(ang);
+        float sa = sin(ang);
+        mat2 rot = mat2(ca, -sa, sa, ca);
+        for (int i = 0; i < 16; ++i) {
+            vec2 off = (rot * POISSON[i]) * texel * 2.15;
+            float d = texture(u_shadow_map, proj.xy + off).r;
             shadow += (proj.z - bias > d) ? 1.0 : 0.0;
         }
+        return shadow / 16.0;
+    } else if (u_quality_tier == 1) {
+        for (int x = -1; x <= 1; ++x) {
+            for (int y = -1; y <= 1; ++y) {
+                float d = texture(u_shadow_map, proj.xy + vec2(x, y) * texel).r;
+                shadow += (proj.z - bias > d) ? 1.0 : 0.0;
+            }
+        }
+        return shadow / 9.0;
     }
-    return shadow / 9.0;
+    const vec2 TAPS4[4] = vec2[4](
+        vec2(-0.5, -0.5), vec2(0.5, -0.5), vec2(-0.5, 0.5), vec2(0.5, 0.5)
+    );
+    for (int i = 0; i < 4; ++i) {
+        float d = texture(u_shadow_map, proj.xy + TAPS4[i] * texel).r;
+        shadow += (proj.z - bias > d) ? 1.0 : 0.0;
+    }
+    return shadow * 0.25;
 }
 
 float distribution_ggx(vec3 n, vec3 h, float roughness) {
@@ -774,7 +897,10 @@ vec3 fresnel_schlick(float cos_theta, vec3 f0) {
 void main() {
     float dist_xy = length(v_world_pos.xy - u_cam_pos.xy);
     float fade = exp(-max(dist_xy - 18.0, 0.0) * 0.025);
-    vec3 horizon = (u_render_style == 2) ? vec3(0.16, 0.31, 0.50) : vec3(0.89, 0.91, 0.93);
+    float golden_g = smoothstep(0.36, 0.06, u_sun_dir.z) * smoothstep(-0.14, 0.02, u_sun_dir.z);
+    float night_g = smoothstep(0.06, -0.14, u_sun_dir.z);
+    vec3 sky_horizon = mix(mix(vec3(0.86, 0.89, 0.93), vec3(0.98, 0.62, 0.38), golden_g), vec3(0.09, 0.13, 0.24), night_g);
+    vec3 horizon = (u_render_style == 2) ? vec3(0.16, 0.31, 0.50) : sky_horizon;
 
     if (u_render_style == 2) {
         vec3 base_g = vec3(0.14, 0.26, 0.43);
@@ -841,10 +967,13 @@ void main() {
     float spec_den = 4.0 * ndotv * max(ndotl, 0.001);
     vec3 specular = (spec_num / spec_den) * ndotl;
     vec3 kd = vec3(1.0) - fres;
-    vec3 sun_radiance = vec3(1.05, 0.99, 0.90) * 1.45;
+    vec3 sun_radiance = mix(mix(vec3(1.05, 0.99, 0.90) * 1.48, vec3(1.12, 0.66, 0.34) * 1.15, golden_g), vec3(0.24, 0.32, 0.52) * 0.14, night_g);
+    sun_radiance *= mix(0.18, 1.0, smoothstep(-0.04, 0.10, l.z));
     vec3 direct_lit = (kd * (albedo / PI) * ndotl + specular) * sun_radiance * (1.0 - shadow * 0.72);
-    vec3 hemi = mix(vec3(0.33, 0.34, 0.38), vec3(0.60, 0.65, 0.73), n.z * 0.5 + 0.5);
-    vec3 lit = direct_lit + kd * albedo * hemi * 0.76;
+    vec3 h_gnd = mix(vec3(0.33, 0.33, 0.35), vec3(0.09, 0.10, 0.15), night_g);
+    vec3 h_sky = mix(mix(vec3(0.58, 0.65, 0.76), vec3(0.62, 0.48, 0.50), golden_g), vec3(0.14, 0.20, 0.34), night_g);
+    vec3 hemi = mix(h_gnd, h_sky, n.z * 0.5 + 0.5);
+    vec3 lit = direct_lit + kd * albedo * hemi * mix(0.76, 0.52, u_dusk_factor);
     lit = mix(horizon, lit, fade);
 
     frag_color = vec4(lit, 1.0);
@@ -991,6 +1120,44 @@ void main() {
 }
 "#;
 
+pub const BLOOM_EXTRACT_FRAG: &str = r#"#version 330 core
+in vec2 v_uv;
+out vec4 frag_color;
+
+uniform sampler2D u_color_tex;
+
+void main() {
+    vec3 c = max(texture(u_color_tex, v_uv).rgb, vec3(0.0));
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float threshold = 1.05;
+    float knee = 0.45;
+    float soft = clamp(lum - threshold + knee, 0.0, 2.0 * knee);
+    soft = (soft * soft) / max(4.0 * knee, 1e-4);
+    float contrib = max(soft, lum - threshold) / max(lum, 1e-4);
+    frag_color = vec4(c * clamp(contrib, 0.0, 1.0), 1.0);
+}
+"#;
+
+pub const BLOOM_BLUR_FRAG: &str = r#"#version 330 core
+in vec2 v_uv;
+out vec4 frag_color;
+
+uniform sampler2D u_tex;
+uniform vec2 u_dir;
+uniform vec2 u_texel_size;
+
+void main() {
+    const float W[5] = float[5](0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
+    vec3 acc = texture(u_tex, v_uv).rgb * W[0];
+    vec2 step_uv = u_dir * u_texel_size;
+    for (int i = 1; i < 5; ++i) {
+        acc += texture(u_tex, clamp(v_uv + step_uv * float(i), vec2(0.0), vec2(1.0))).rgb * W[i];
+        acc += texture(u_tex, clamp(v_uv - step_uv * float(i), vec2(0.0), vec2(1.0))).rgb * W[i];
+    }
+    frag_color = vec4(acc, 1.0);
+}
+"#;
+
 pub const COMPOSITE_FRAG: &str = r#"#version 330 core
 in vec2 v_uv;
 out vec4 frag_color;
@@ -999,25 +1166,91 @@ uniform sampler2D u_color_tex;
 uniform sampler2D u_ssao_tex;
 uniform sampler2D u_normal_tex;
 uniform sampler2D u_depth_tex;
+uniform sampler2D u_bloom_tex;
 uniform vec2 u_texel_size;
 uniform int u_render_style;
 uniform int u_ssao_enabled;
+uniform int u_bloom_enabled;
+uniform float u_exposure_ev;
+uniform int u_tone_mapper;
+uniform float u_crease_strength;
+uniform int u_fxaa_enabled;
 
-void main() {
-    vec4 base = texture(u_color_tex, v_uv);
-    vec4 n_center = texture(u_normal_tex, v_uv);
-    vec3 col = base.rgb;
+vec3 aces_filmic(vec3 rgb) {
+    mat3 m_in = mat3(
+        vec3(0.59719, 0.07600, 0.02840),
+        vec3(0.35458, 0.90834, 0.13383),
+        vec3(0.04823, 0.01566, 0.83777)
+    );
+    mat3 m_out = mat3(
+        vec3(1.60475, -0.10208, -0.00327),
+        vec3(-0.53108, 1.10813, -0.07276),
+        vec3(-0.07367, -0.00605, 1.07602)
+    );
+    vec3 v = m_in * max(rgb, vec3(0.0));
+    vec3 a = v * (v + vec3(0.0245786)) - vec3(0.0000905);
+    vec3 b = v * (0.983729 * v + vec3(0.432951)) + vec3(0.238081);
+    return clamp(m_out * (a / b), 0.0, 1.0);
+}
+
+vec3 agx_filmic(vec3 rgb) {
+    const float MIN_EV = -12.47393;
+    const float MAX_EV = 4.026069;
+    mat3 m_in = mat3(
+        vec3(0.842479, 0.0423282, 0.0423757),
+        vec3(0.0784336, 0.878469, 0.0784336),
+        vec3(0.0792237, 0.0791661, 0.879143)
+    );
+    mat3 m_out = mat3(
+        vec3(1.19688, -0.0528969, -0.0529716),
+        vec3(-0.0980209, 1.1519, -0.0980435),
+        vec3(-0.0990297, -0.0989612, 1.15107)
+    );
+    vec3 val = max(m_in * max(rgb, vec3(0.0)), vec3(1e-10));
+    vec3 x = clamp((log2(val) - MIN_EV) / (MAX_EV - MIN_EV), 0.0, 1.0);
+    vec3 x2 = x * x;
+    vec3 x4 = x2 * x2;
+    vec3 curved = clamp(
+        15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x
+            - vec3(0.00232),
+        0.0,
+        1.0
+    );
+    vec3 srgb_enc = clamp(m_out * curved, 0.0, 1.0);
+    return pow(srgb_enc, vec3(2.2));
+}
+
+vec3 tone_map(vec3 hdr) {
+    float gain = pow(2.0, clamp(u_exposure_ev, -4.0, 4.0)) * 1.38;
+    vec3 lin = pow(max(hdr, vec3(0.0)), vec3(2.2)) * gain;
+    vec3 mapped;
+    if (u_tone_mapper == 1) {
+        mapped = agx_filmic(lin);
+    } else if (u_tone_mapper == 2) {
+        mapped = lin / (vec3(1.0) + lin);
+    } else {
+        mapped = aces_filmic(lin);
+    }
+    return pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2));
+}
+
+float luma_of(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+vec3 sample_scene_graded(vec2 uv) {
+    vec3 col = texture(u_color_tex, uv).rgb;
+    vec4 n_center = texture(u_normal_tex, uv);
 
     if (n_center.a > 0.5) {
         if (u_ssao_enabled != 0 && u_render_style != 3) {
-            float ao = texture(u_ssao_tex, v_uv).r;
+            float ao = texture(u_ssao_tex, uv).r;
             float strength = (u_render_style == 1) ? 1.0 : (u_render_style == 2 ? 0.65 : 0.85);
             col *= mix(1.0, ao, strength);
         }
 
-        // Screen-space normal + depth crease silhouette lines (skip ground plane a=0.75)
         if (n_center.a > 0.9) {
-            float d_c = texture(u_depth_tex, v_uv).r;
+            float d_c = texture(u_depth_tex, uv).r;
             vec3 nc = n_center.xyz * 2.0 - 1.0;
             float norm_edge = 0.0;
             float depth_edge = 0.0;
@@ -1028,7 +1261,7 @@ void main() {
                 vec2( 0.0, -1.0)
             );
             for (int i = 0; i < 4; ++i) {
-                vec2 suv = clamp(v_uv + OFF[i] * u_texel_size, vec2(0.0), vec2(1.0));
+                vec2 suv = clamp(uv + OFF[i] * u_texel_size, vec2(0.0), vec2(1.0));
                 vec4 n_s = texture(u_normal_tex, suv);
                 float d_s = texture(u_depth_tex, suv).r;
                 if (n_s.a > 0.5) {
@@ -1044,14 +1277,56 @@ void main() {
                 0.0,
                 1.0
             );
-            float ink_strength = (u_render_style == 2) ? 0.78 : (u_render_style == 1 ? 0.38 : 0.18);
+            float ink_strength = (u_render_style == 2)
+                ? 0.78
+                : (u_render_style == 1 ? 0.38 : (u_render_style == 3 ? 0.0 : clamp(u_crease_strength, 0.0, 1.0)));
             vec3 ink_col = (u_render_style == 2) ? vec3(0.08, 0.18, 0.36) : vec3(0.14, 0.13, 0.12);
             col = mix(col, ink_col, edge * ink_strength);
         }
     }
 
-    // Gentle highlight compression so bright sunlight plaster stays nuanced
-    col = col / (vec3(1.0) + max(col - vec3(0.92), vec3(0.0)) * 0.35);
-    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+    if (u_bloom_enabled != 0) {
+        col += texture(u_bloom_tex, uv).rgb * 0.28;
+    }
+    return tone_map(col);
+}
+
+void main() {
+    vec3 col_m = sample_scene_graded(v_uv);
+    if (u_fxaa_enabled == 0) {
+        frag_color = vec4(col_m, 1.0);
+        return;
+    }
+
+    // Fast single-pass FXAA-style luma edge anti-aliasing over rooflines, mullions & creases
+    vec3 col_nw = sample_scene_graded(clamp(v_uv + vec2(-1.0, -1.0) * u_texel_size, vec2(0.0), vec2(1.0)));
+    vec3 col_ne = sample_scene_graded(clamp(v_uv + vec2( 1.0, -1.0) * u_texel_size, vec2(0.0), vec2(1.0)));
+    vec3 col_sw = sample_scene_graded(clamp(v_uv + vec2(-1.0,  1.0) * u_texel_size, vec2(0.0), vec2(1.0)));
+    vec3 col_se = sample_scene_graded(clamp(v_uv + vec2( 1.0,  1.0) * u_texel_size, vec2(0.0), vec2(1.0)));
+
+    float lm = luma_of(col_m);
+    float lnw = luma_of(col_nw);
+    float lne = luma_of(col_ne);
+    float lsw = luma_of(col_sw);
+    float lse = luma_of(col_se);
+    float lmin = min(lm, min(min(lnw, lne), min(lsw, lse)));
+    float lmax = max(lm, max(max(lnw, lne), max(lsw, lse)));
+
+    vec2 dir = vec2(-((lnw + lne) - (lsw + lse)), (lnw + lsw) - (lne + lse));
+    float dir_reduce = max((lnw + lne + lsw + lse) * 0.25 * 0.125, 1.0 / 128.0);
+    float rcp_min = 1.0 / (min(abs(dir.x), abs(dir.y)) + dir_reduce);
+    dir = clamp(dir * rcp_min, vec2(-8.0), vec2(8.0)) * u_texel_size;
+
+    vec3 rgb_a = 0.5 * (
+        sample_scene_graded(clamp(v_uv + dir * (1.0 / 3.0 - 0.5), vec2(0.0), vec2(1.0)))
+        + sample_scene_graded(clamp(v_uv + dir * (2.0 / 3.0 - 0.5), vec2(0.0), vec2(1.0)))
+    );
+    vec3 rgb_b = rgb_a * 0.5 + 0.25 * (
+        sample_scene_graded(clamp(v_uv - dir * 0.5, vec2(0.0), vec2(1.0)))
+        + sample_scene_graded(clamp(v_uv + dir * 0.5, vec2(0.0), vec2(1.0)))
+    );
+    float lb = luma_of(rgb_b);
+    vec3 out_col = (lb < lmin || lb > lmax) ? rgb_a : rgb_b;
+    frag_color = vec4(clamp(out_col, 0.0, 1.0), 1.0);
 }
 "#;

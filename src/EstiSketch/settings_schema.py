@@ -236,6 +236,20 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                             "(disable for uniform thin drafting lines)."
                         ),
                     ),
+                    SettingField(
+                        key="RENDER_QUALITY_3D",
+                        label="3D render quality",
+                        kind="choice",
+                        tooltip=(
+                            "Shadow filter quality and post-processing tier for the live "
+                            "3D viewport (Performance, Standard, or Studio)."
+                        ),
+                        choices=(
+                            ("performance", "Performance"),
+                            ("standard", "Standard"),
+                            ("studio", "Studio"),
+                        ),
+                    ),
                 ),
             ),
             SettingGroup(

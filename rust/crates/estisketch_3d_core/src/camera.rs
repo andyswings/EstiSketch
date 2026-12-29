@@ -26,6 +26,9 @@ pub struct CameraState {
     pub walk_pitch_rad: f32,
     /// Vertical field of view in **degrees**.
     pub fov_deg: f32,
+    /// Enable architectural 2-point perspective (keeps vertical world edges strictly parallel).
+    #[serde(default)]
+    pub two_point_perspective: bool,
 }
 
 /// Navigation mode for the 3D viewport and ray-tracing camera.
@@ -82,6 +85,8 @@ pub struct Camera3D {
     pub walk_pitch_rad: f32,
     /// Vertical field of view in **degrees**.
     pub fov_deg: f32,
+    /// Enable architectural 2-point perspective (keeps vertical world edges strictly parallel).
+    pub two_point_perspective: bool,
 }
 
 impl Default for Camera3D {
@@ -96,6 +101,7 @@ impl Default for Camera3D {
             walk_yaw_rad: std::f32::consts::FRAC_PI_2,
             walk_pitch_rad: 0.0,
             fov_deg: 45.0,
+            two_point_perspective: false,
         }
     }
 }
@@ -148,9 +154,33 @@ impl Camera3D {
         self.mode == CameraMode::Orbit && self.pitch_rad > 0.55
     }
 
+    /// Compute `(horizontal_forward, tan_pitch)` when 2-point perspective is active and safe.
+    fn effective_two_point_shift(&self) -> Option<(Vec3, f32)> {
+        if !self.two_point_perspective {
+            return None;
+        }
+        let dir = match self.mode {
+            CameraMode::Orbit => (self.target - self.eye_pos()).normalize_or_zero(),
+            CameraMode::Walkthrough => self.walk_forward(),
+        };
+        if dir.z.abs() >= 0.85 {
+            return None;
+        }
+        let horiz = dir.x.hypot(dir.y);
+        if horiz <= 1e-4 {
+            return None;
+        }
+        let fwd_h = Vec3::new(dir.x / horiz, dir.y / horiz, 0.0);
+        let tan_pitch = (dir.z / horiz).clamp(-1.5, 1.5);
+        Some((fwd_h, tan_pitch))
+    }
+
     /// Compute the Z-up right-handed view matrix.
     pub fn view_matrix(&self) -> Mat4 {
         let eye = self.eye_pos();
+        if let Some((fwd_h, _)) = self.effective_two_point_shift() {
+            return Mat4::look_at_rh(eye, eye + fwd_h, Vec3::Z);
+        }
         match self.mode {
             CameraMode::Orbit => {
                 let up = if self.pitch_rad.abs() > 1.48 {
@@ -170,7 +200,12 @@ impl Camera3D {
 
     /// Compute the perspective projection matrix for OpenGL clip space (`-1..1`).
     pub fn proj_matrix(&self, aspect: f32) -> Mat4 {
-        Mat4::perspective_rh_gl(self.fov_deg.to_radians(), aspect.max(0.05), 0.05, 500.0)
+        let mut proj =
+            Mat4::perspective_rh_gl(self.fov_deg.to_radians(), aspect.max(0.05), 0.05, 500.0);
+        if let Some((_, tan_pitch)) = self.effective_two_point_shift() {
+            proj.z_axis.y = proj.y_axis.y * tan_pitch;
+        }
+        proj
     }
 
     /// Unproject OpenGL NDC coordinates `(ndc_x, ndc_y)` in `[-1, 1]` into `(origin_m, dir_m)`.
@@ -291,6 +326,7 @@ impl Camera3D {
             walk_yaw_rad: self.walk_yaw_rad,
             walk_pitch_rad: self.walk_pitch_rad,
             fov_deg: self.fov_deg,
+            two_point_perspective: self.two_point_perspective,
         }
     }
 
@@ -324,6 +360,7 @@ impl Camera3D {
             walk_yaw_rad: state.walk_yaw_rad,
             walk_pitch_rad: state.walk_pitch_rad.clamp(-1.35, 1.35),
             fov_deg: state.fov_deg.clamp(15.0, 110.0),
+            two_point_perspective: state.two_point_perspective,
         })
     }
 
@@ -360,12 +397,14 @@ impl Camera3D {
 }
 
 /// Compute normalized Z-up unit direction toward the sun from plan north (`degrees`) and local
-/// time of day (`6.0..=20.0` hours), matching the OpenGL viewport directional light.
+/// time of day (`5.0..=22.0` hours), allowing sunrise, golden hour, twilight, and night elevations.
 pub fn sun_direction_from_time(north_angle_deg: f64, time_of_day_hour: f32) -> Vec3 {
-    let h = time_of_day_hour.clamp(6.0, 20.0);
-    let t = (h - 6.0) / 14.0;
-    let elev = (std::f32::consts::PI * t).sin() * 0.92 + 0.22;
-    let az = (-north_angle_deg as f32).to_radians() + (-2.2 + t * 4.4);
+    let h = time_of_day_hour.clamp(5.0, 22.0);
+    // Midday peaks near 13:00; 05:00-06:15 and 19:45-22:00 dip below horizon for twilight/night.
+    let solar_angle = (h - 13.0) / 6.8 * std::f32::consts::FRAC_PI_2;
+    let elev = solar_angle.cos() * 1.18 - 0.08;
+    let t = (h - 5.0) / 17.0;
+    let az = (-north_angle_deg as f32).to_radians() + (-2.45 + t * 4.9);
     Vec3::new(elev.cos() * az.cos(), elev.cos() * az.sin(), elev.sin()).normalize_or_zero()
 }
 
@@ -483,5 +522,38 @@ mod tests {
         let mut nan_st = walk_st;
         nan_st.distance_m = f32::NAN;
         assert!(Camera3D::from_state(&nan_st).is_err());
+
+        // Legacy JSON without two_point_perspective defaults to false
+        let legacy_json = json.replace(",\"two_point_perspective\":false", "");
+        let legacy_parsed: CameraState = serde_json::from_str(&legacy_json).unwrap();
+        assert!(!legacy_parsed.two_point_perspective);
+    }
+
+    #[test]
+    fn two_point_perspective_keeps_verticals_parallel_and_target_centered() {
+        let mut cam = Camera3D::default();
+        cam.set_preset(CameraPreset::Iso, [-6.0, -5.0, 0.0], [6.0, 5.0, 4.5]);
+        cam.two_point_perspective = true;
+        let vp = cam.proj_matrix(16.0 / 9.0) * cam.view_matrix();
+
+        let p_bot = vp * Vec4::new(3.0, 2.0, 0.0, 1.0);
+        let p_top = vp * Vec4::new(3.0, 2.0, 3.0, 1.0);
+        let ndc_x_bot = p_bot.x / p_bot.w;
+        let ndc_x_top = p_top.x / p_top.w;
+        assert!(
+            (ndc_x_bot - ndc_x_top).abs() < 1e-4,
+            "Vertical edge leaned: {ndc_x_bot} vs {ndc_x_top}"
+        );
+
+        let tgt = vp * cam.target.extend(1.0);
+        let tgt_ndc_y = tgt.y / tgt.w;
+        assert!(
+            tgt_ndc_y.abs() < 1e-3,
+            "Look target shifted vertically: {tgt_ndc_y}"
+        );
+
+        // Evening/night hours dip below horizon cleanly
+        assert!(sun_direction_from_time(0.0, 5.0).z < 0.0);
+        assert!(sun_direction_from_time(0.0, 21.5).z < 0.0);
     }
 }

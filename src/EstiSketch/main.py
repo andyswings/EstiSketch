@@ -3170,6 +3170,11 @@ class EstimatorApp(Gtk.Application):
             self._sync_snap_popover()
             self.apply_theme_from_config()
             self.apply_workspace_ui_from_config()
+            viewport_3d = getattr(self, "viewport_3d", None)
+            if viewport_3d is not None and hasattr(
+                viewport_3d, "sync_render_quality_from_config"
+            ):
+                viewport_3d.sync_render_quality_from_config()
             self._configure_autosave_timer()
             self.configure_mcp_server()
         if getattr(self, "_settings_dialog", None) is dialog:

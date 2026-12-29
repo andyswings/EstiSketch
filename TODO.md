@@ -28,7 +28,7 @@
 
 *Goal: User-extensible 3D asset ecosystem (`A4–A5`), studio drafting/UI polish, and codebase modularization.*
 
-- [ ] Photorealistic in-app 3D rendering polish (optional; real-time SSAO + one-click live Blender sync already complete). *(UI flow: Keep inside existing 3D `Display` HUD popover and `PhotoRenderDialog` via 3D `Render` button / `File → Export`.)*
+*(No open Stage 5 backlog items — see **Done** below.)*
 
 ## ⚡ Stage 6 — v2.0 Free Version Upgrade
 
@@ -111,6 +111,11 @@ _None currently tracked._
 
 ## Done ✅ (latest first)
 
+- [x] **Implemented Stage 5 — Photorealistic In-App 3D Rendering Polish (2026-12-28)**:
+  - **Camera & dynamic solar time (`estisketch_3d_core`, `estisketch_3d_rt`)**: Added `two_point_perspective` architectural projection (parallel vertical edges with centered look target) to `CameraState` and `Camera3D`, and widened solar time-of-day across Rust and Python from `06:00–20:00` to `05:00–22:00` covering sunrise, golden hour, twilight, and night.
+  - **OpenGL 3.3 & software fallback upgrades (`estisketch_3d_gl`)**: Added `RenderQuality` tiers (`Performance`, `Standard`, `Studio`) driving 4-tap / 9-tap PCF / 16-tap rotated-Poisson soft shadows; dynamic sky palette, atmospheric horizon haze, Fresnel sky/ground-bounce reflections, and automatic dusk/night warm interior light boost; `RGBA16F` HDR color target (with `RGBA8` fallback) and half-res bloom ping-pong pass with full GL teardown; adjustable `u_crease_strength` (`10%` default in Textured mode); ACES Filmic / AgX / Reinhard tone mapping with live EV exposure; single-pass FXAA anti-aliasing; and mirrored software fallback parity.
+  - **Path tracer & backwards-compatible PyO3 API (`estisketch_3d_rt`, `estisketch_3d_py`, `native_3d.py`)**: Added `PostProcessSettings` (`bloom_strength`, `warmth`, `contrast`) and `copy_tonemapped_rgba_post` for instant zero-rerender grading, plus `interior_light_boost` and `two_point_perspective` on `RenderConfig`/`start_photo_render`/`render_raytrace_rgba` as trailing optional defaults preserving EstiSketch Pro Render Studio compatibility.
+  - **UI, settings & persistence (`config.py`, `settings_schema.py`, `main.py`, `View3D/viewport.py`, `View3D/photo_render_dialog.py`)**: Added `RENDER_QUALITY_3D` (default `"studio"`) in global settings (`General & Canvas`), live `Display` HUD controls (`Quality`, `Exposure`, `Crease Ink`, `2-Point Perspective`, `05:00–22:00` Sun Time), `views.json` persistence for `exposure_ev`, `tone_mapper`, `crease_strength`, and `two_point_perspective`, and upgraded `PhotoRenderDialog` with live Bloom/Warmth/Contrast grading, local non-destructive Sun Time/Interior Lights/2-Point controls, and one-click `Apply to Viewport` (`tests/test_stage5_3d_render_polish.py`).
 - [x] **Implemented Stage 5 — Clean Up & Split Oversized Codebase Modules (2026-12-28)**:
   - **Roof solver consolidation** (`geometry/roof_complex.py`, `geometry/roof_topology.py`, `geometry/__init__.py`, `geometry/roof_solver.py`, `geometry/roof_polygon.py`, `project_io.py`, `Canvas/events_roof.py`): Moved pure roof solvers out of `Canvas/` into headless `geometry/` (eliminating all `geometry/ → Canvas/` upward imports) and converted `Canvas/roof_solver.py` and `Canvas/complex_roof.py` into thin explicit re-export shims.
   - **Split `Dialogs/properties_dock.py`** (`7,180 → 1,030` lines): Moved `_notify_canvas_changed` into `properties_chrome.py` and extracted 8 cohesive widget modules (`properties_roof.py`, `properties_wall.py`, `properties_annotations.py`, `properties_openings.py`, `properties_shapes.py`, `properties_room.py`, `properties_fixture.py`, `properties_group.py`) while explicitly re-exporting all 16 widget classes and `_notify_canvas_changed` from `properties_dock.py`.

@@ -84,6 +84,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "UI_THEME": "system",
     "CANVAS_THEME": "auto",
     "RENDER_STYLE_2D": "standard",
+    "RENDER_QUALITY_3D": "studio",
     "COLOR_BY_LAYER": False,
     "SHOW_LINE_WEIGHTS": True,
     "FONT": "Sans 10",

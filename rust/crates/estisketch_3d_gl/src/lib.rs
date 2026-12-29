@@ -47,6 +47,39 @@ impl RenderStyle {
     }
 }
 
+/// Real-time 3D rendering quality tier controlling shadows, SSAO, bloom, and haze.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub enum RenderQuality {
+    /// Fastest preset for integrated GPUs (FXAA + ACES + 4-tap PCF; SSAO & bloom off).
+    Performance = 0,
+    /// Balanced preset (FXAA + ACES + SSAO + dynamic sky & haze + 9-tap PCF).
+    Standard = 1,
+    /// Full Studio preset (16-tap rotated Poisson shadows, emissive bloom, full reflections).
+    #[default]
+    Studio = 2,
+}
+
+impl RenderQuality {
+    /// Parse a quality tier identifier case-insensitively (`performance`, `standard`, `studio`).
+    pub fn parse(name: &str) -> Result<Self, String> {
+        match name.trim().to_lowercase().as_str() {
+            "performance" | "perf" | "fast" | "low" => Ok(Self::Performance),
+            "standard" | "balanced" | "medium" => Ok(Self::Standard),
+            "studio" | "high" | "ultra" => Ok(Self::Studio),
+            other => Err(format!("Unknown render quality '{other}'")),
+        }
+    }
+
+    /// Return the canonical lowercase preset key.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Performance => "performance",
+            Self::Standard => "standard",
+            Self::Studio => "studio",
+        }
+    }
+}
+
 /// Lightweight renderer state snapshot usable without a live GL context.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RendererStatus {
@@ -116,6 +149,10 @@ struct PostTargets {
     ssao_tex: glow::Texture,
     ssao_blur_fbo: glow::Framebuffer,
     ssao_blur_tex: glow::Texture,
+    bloom_fbo_a: glow::Framebuffer,
+    bloom_tex_a: glow::Texture,
+    bloom_fbo_b: glow::Framebuffer,
+    bloom_tex_b: glow::Texture,
 }
 
 unsafe fn create_tex_2d(
@@ -171,13 +208,13 @@ impl PostTargets {
             let raw_prev_fbo = gl.get_parameter_i32(glow::FRAMEBUFFER_BINDING) as u32;
             let prev_fbo = NonZeroU32::new(raw_prev_fbo).map(glow::NativeFramebuffer);
 
-            let scene_color_tex = create_tex_2d(
+            let mut scene_color_tex = create_tex_2d(
                 gl,
-                glow::RGBA8 as i32,
+                glow::RGBA16F as i32,
                 w as i32,
                 h as i32,
                 glow::RGBA,
-                glow::UNSIGNED_BYTE,
+                glow::HALF_FLOAT,
                 glow::LINEAR as i32,
             )?;
             let scene_normal_tex = create_tex_2d(
@@ -224,7 +261,28 @@ impl PostTargets {
                 0,
             );
             gl.draw_buffers(&[glow::COLOR_ATTACHMENT0, glow::COLOR_ATTACHMENT1]);
-            let scene_status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+            let mut scene_status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+            // Fall back to RGBA8 on constrained GL drivers rejecting RGBA16F color attachment
+            if scene_status != glow::FRAMEBUFFER_COMPLETE {
+                gl.delete_texture(scene_color_tex);
+                scene_color_tex = create_tex_2d(
+                    gl,
+                    glow::RGBA8 as i32,
+                    w as i32,
+                    h as i32,
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::LINEAR as i32,
+                )?;
+                gl.framebuffer_texture_2d(
+                    glow::FRAMEBUFFER,
+                    glow::COLOR_ATTACHMENT0,
+                    glow::TEXTURE_2D,
+                    Some(scene_color_tex),
+                    0,
+                );
+                scene_status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+            }
 
             let ssao_tex = create_tex_2d(
                 gl,
@@ -269,6 +327,50 @@ impl PostTargets {
                 0,
             );
             let blur_status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+
+            let bloom_tex_a = create_tex_2d(
+                gl,
+                glow::RGBA16F as i32,
+                hw as i32,
+                hh as i32,
+                glow::RGBA,
+                glow::HALF_FLOAT,
+                glow::LINEAR as i32,
+            )?;
+            let bloom_fbo_a = gl
+                .create_framebuffer()
+                .map_err(|e| format!("create bloom fbo a: {e}"))?;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(bloom_fbo_a));
+            gl.framebuffer_texture_2d(
+                glow::FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(bloom_tex_a),
+                0,
+            );
+            let bloom_a_status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
+
+            let bloom_tex_b = create_tex_2d(
+                gl,
+                glow::RGBA16F as i32,
+                hw as i32,
+                hh as i32,
+                glow::RGBA,
+                glow::HALF_FLOAT,
+                glow::LINEAR as i32,
+            )?;
+            let bloom_fbo_b = gl
+                .create_framebuffer()
+                .map_err(|e| format!("create bloom fbo b: {e}"))?;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(bloom_fbo_b));
+            gl.framebuffer_texture_2d(
+                glow::FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(bloom_tex_b),
+                0,
+            );
+            let bloom_b_status = gl.check_framebuffer_status(glow::FRAMEBUFFER);
             gl.bind_framebuffer(glow::FRAMEBUFFER, prev_fbo);
 
             let out = Self {
@@ -282,14 +384,20 @@ impl PostTargets {
                 ssao_tex,
                 ssao_blur_fbo,
                 ssao_blur_tex,
+                bloom_fbo_a,
+                bloom_tex_a,
+                bloom_fbo_b,
+                bloom_tex_b,
             };
             if scene_status != glow::FRAMEBUFFER_COMPLETE
                 || ssao_status != glow::FRAMEBUFFER_COMPLETE
                 || blur_status != glow::FRAMEBUFFER_COMPLETE
+                || bloom_a_status != glow::FRAMEBUFFER_COMPLETE
+                || bloom_b_status != glow::FRAMEBUFFER_COMPLETE
             {
                 out.destroy(gl);
                 return Err(format!(
-                    "Incomplete post-process framebuffer (scene=0x{scene_status:x}, ssao=0x{ssao_status:x}, blur=0x{blur_status:x})"
+                    "Incomplete post-process framebuffer (scene=0x{scene_status:x}, ssao=0x{ssao_status:x}, blur=0x{blur_status:x}, bloom_a=0x{bloom_a_status:x}, bloom_b=0x{bloom_b_status:x})"
                 ));
             }
             Ok(out)
@@ -302,11 +410,15 @@ impl PostTargets {
             gl.delete_framebuffer(self.scene_fbo);
             gl.delete_framebuffer(self.ssao_fbo);
             gl.delete_framebuffer(self.ssao_blur_fbo);
+            gl.delete_framebuffer(self.bloom_fbo_a);
+            gl.delete_framebuffer(self.bloom_fbo_b);
             gl.delete_texture(self.scene_color_tex);
             gl.delete_texture(self.scene_normal_tex);
             gl.delete_texture(self.scene_depth_tex);
             gl.delete_texture(self.ssao_tex);
             gl.delete_texture(self.ssao_blur_tex);
+            gl.delete_texture(self.bloom_tex_a);
+            gl.delete_texture(self.bloom_tex_b);
         }
     }
 }
@@ -340,6 +452,8 @@ struct GlGpuState {
     scene_prog: glow::Program,
     ssao_prog: glow::Program,
     ssao_blur_prog: glow::Program,
+    bloom_extract_prog: glow::Program,
+    bloom_blur_prog: glow::Program,
     composite_prog: glow::Program,
     shadow_fbo: glow::Framebuffer,
     shadow_tex: glow::Texture,
@@ -363,6 +477,9 @@ impl GlGpuState {
         let scene_prog = compile_program(&gl, shaders::SCENE_VERT, shaders::SCENE_FRAG)?;
         let ssao_prog = compile_program(&gl, shaders::POST_VERT, shaders::SSAO_FRAG)?;
         let ssao_blur_prog = compile_program(&gl, shaders::POST_VERT, shaders::SSAO_BLUR_FRAG)?;
+        let bloom_extract_prog =
+            compile_program(&gl, shaders::POST_VERT, shaders::BLOOM_EXTRACT_FRAG)?;
+        let bloom_blur_prog = compile_program(&gl, shaders::POST_VERT, shaders::BLOOM_BLUR_FRAG)?;
         let composite_prog = compile_program(&gl, shaders::POST_VERT, shaders::COMPOSITE_FRAG)?;
 
         // SAFETY: Active GL 3.3 context is current inside Gtk.GLArea realize; resources are
@@ -481,6 +598,8 @@ impl GlGpuState {
                 scene_prog,
                 ssao_prog,
                 ssao_blur_prog,
+                bloom_extract_prog,
+                bloom_blur_prog,
                 composite_prog,
                 shadow_fbo,
                 shadow_tex,
@@ -666,6 +785,8 @@ impl GlGpuState {
             self.gl.delete_program(self.scene_prog);
             self.gl.delete_program(self.ssao_prog);
             self.gl.delete_program(self.ssao_blur_prog);
+            self.gl.delete_program(self.bloom_extract_prog);
+            self.gl.delete_program(self.bloom_blur_prog);
             self.gl.delete_program(self.composite_prog);
         }
     }
@@ -683,7 +804,17 @@ pub struct GlRenderer {
     pub camera: Camera3D,
     /// Active presentation style.
     pub render_style: RenderStyle,
-    /// Daylight hour (`6.0..=20.0`) modulating sun position.
+    /// Real-time quality preset (`Performance`, `Standard`, or `Studio`).
+    pub render_quality: RenderQuality,
+    /// Live exposure compensation in photographic stops (`EV`, default `0.0`).
+    pub exposure_ev: f32,
+    /// Active filmic tone mapper (`"aces"`, `"agx"`, or `"reinhard"`).
+    pub tone_mapper: String,
+    /// Adjustable crease outline ink strength (`0.0..=1.0`, default `0.10` in Textured mode).
+    pub crease_strength: f32,
+    /// Interior artificial light intensity multiplier (`0.0..=4.0`, default `1.0`).
+    pub interior_light_boost: f32,
+    /// Daylight hour (`5.0..=22.0`) modulating sun position and sky ramp.
     pub time_of_day_hour: f32,
     /// Optional explicit compass `(azimuth_deg, elevation_deg)` overriding `time_of_day_hour`.
     pub sun_angles_override: Option<(f64, f64)>,
@@ -745,6 +876,11 @@ impl GlRenderer {
             mesh_dirty: false,
             camera: Camera3D::default(),
             render_style: RenderStyle::Textured,
+            render_quality: RenderQuality::Studio,
+            exposure_ev: 0.0,
+            tone_mapper: "aces".to_string(),
+            crease_strength: 0.10,
+            interior_light_boost: 1.0,
             time_of_day_hour: 13.5,
             sun_angles_override: None,
             sky_turbidity: 2.5,
@@ -990,6 +1126,22 @@ impl GlRenderer {
         self.part_highlight_mode_ids(&part.entity_id, &part.sub_part)
     }
 
+    /// Return dusk/night factor in `[0.0, 1.0]` (`0.0` midday -> `1.0` twilight/night).
+    pub fn effective_dusk_factor(&self) -> f32 {
+        let sz = self.active_sun_direction().z;
+        let t = ((0.28 - sz) / (0.28 - 0.02)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    /// Return tone mapper shader index (`0=aces`, `1=agx`, `2=reinhard`).
+    pub fn tone_mapper_index(&self) -> i32 {
+        match self.tone_mapper.trim().to_lowercase().as_str() {
+            "agx" => 1,
+            "reinhard" => 2,
+            _ => 0,
+        }
+    }
+
     /// Render shadow pass, backdrop, opaque geometry, and transparent glass into `Gtk.GLArea` FBO.
     pub fn render_gl(&mut self) -> Result<(), String> {
         let Some(mut gpu) = self.gpu.take() else {
@@ -1135,6 +1287,15 @@ impl GlRenderer {
             if let Some(loc) = gl.get_uniform_location(gpu.sky_prog, "u_render_style") {
                 gl.uniform_1_i32(Some(&loc), style_int);
             }
+            let dusk = self.effective_dusk_factor();
+            let quality_tier = self.render_quality as i32;
+            let eff_ssao = self.ssao_enabled && self.render_quality != RenderQuality::Performance;
+            let eff_bloom = self.render_quality == RenderQuality::Studio
+                && self.render_style == RenderStyle::Textured;
+            let eff_light_boost = self.interior_light_boost.clamp(0.0, 4.0) * (1.0 + 1.4 * dusk);
+            if let Some(loc) = gl.get_uniform_location(gpu.sky_prog, "u_dusk_factor") {
+                gl.uniform_1_f32(Some(&loc), dusk);
+            }
             gl.bind_vertex_array(Some(gpu.sky_vao));
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
 
@@ -1163,6 +1324,12 @@ impl GlRenderer {
                 }
                 if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_render_style") {
                     gl.uniform_1_i32(Some(&loc), style_int);
+                }
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_quality_tier") {
+                    gl.uniform_1_i32(Some(&loc), quality_tier);
+                }
+                if let Some(loc) = gl.get_uniform_location(gpu.ground_prog, "u_dusk_factor") {
+                    gl.uniform_1_f32(Some(&loc), dusk);
                 }
                 gl.active_texture(glow::TEXTURE0);
                 gl.bind_texture(glow::TEXTURE_2D, Some(gpu.shadow_tex));
@@ -1213,6 +1380,12 @@ impl GlRenderer {
             if let Some(loc) = gl.get_uniform_location(gpu.scene_prog, "u_render_style") {
                 gl.uniform_1_i32(Some(&loc), style_int);
             }
+            if let Some(loc) = gl.get_uniform_location(gpu.scene_prog, "u_quality_tier") {
+                gl.uniform_1_i32(Some(&loc), quality_tier);
+            }
+            if let Some(loc) = gl.get_uniform_location(gpu.scene_prog, "u_dusk_factor") {
+                gl.uniform_1_f32(Some(&loc), dusk);
+            }
             if let Some(loc) = gl.get_uniform_location(gpu.scene_prog, "u_section_enabled") {
                 gl.uniform_1_i32(Some(&loc), sec_enabled);
             }
@@ -1232,6 +1405,7 @@ impl GlRenderer {
                 &filter,
                 cam_pos,
                 self.interior_lights_enabled,
+                eff_light_boost,
             );
             gl.active_texture(glow::TEXTURE0);
             gl.bind_texture(glow::TEXTURE_2D, Some(gpu.shadow_tex));
@@ -1305,7 +1479,7 @@ impl GlRenderer {
             gl.disable(glow::DEPTH_TEST);
 
             // 6. Half-resolution SSAO + Depth-aware bilateral blur
-            if self.ssao_enabled {
+            if eff_ssao {
                 gl.bind_framebuffer(glow::FRAMEBUFFER, Some(post.ssao_fbo));
                 gl.viewport(0, 0, half_w, half_h);
                 gl.use_program(Some(gpu.ssao_prog));
@@ -1351,7 +1525,43 @@ impl GlRenderer {
                 gl.draw_arrays(glow::TRIANGLES, 0, 3);
             }
 
-            // 7. Composite SSAO + silhouette crease outlines into caller's target FBO
+            // 6b. Half-resolution HDR emissive bloom (extract + 2-pass separable Gaussian blur)
+            if eff_bloom {
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(post.bloom_fbo_a));
+                gl.viewport(0, 0, half_w, half_h);
+                gl.use_program(Some(gpu.bloom_extract_prog));
+                gl.active_texture(glow::TEXTURE0);
+                gl.bind_texture(glow::TEXTURE_2D, Some(post.scene_color_tex));
+                if let Some(loc) = gl.get_uniform_location(gpu.bloom_extract_prog, "u_color_tex") {
+                    gl.uniform_1_i32(Some(&loc), 0);
+                }
+                gl.bind_vertex_array(Some(gpu.sky_vao));
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+
+                gl.use_program(Some(gpu.bloom_blur_prog));
+                if let Some(loc) = gl.get_uniform_location(gpu.bloom_blur_prog, "u_texel_size") {
+                    gl.uniform_2_f32(Some(&loc), 1.0 / (half_w as f32), 1.0 / (half_h as f32));
+                }
+                if let Some(loc) = gl.get_uniform_location(gpu.bloom_blur_prog, "u_tex") {
+                    gl.uniform_1_i32(Some(&loc), 0);
+                }
+                // Horizontal blur: A -> B
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(post.bloom_fbo_b));
+                gl.bind_texture(glow::TEXTURE_2D, Some(post.bloom_tex_a));
+                if let Some(loc) = gl.get_uniform_location(gpu.bloom_blur_prog, "u_dir") {
+                    gl.uniform_2_f32(Some(&loc), 1.0, 0.0);
+                }
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+                // Vertical blur: B -> A
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(post.bloom_fbo_a));
+                gl.bind_texture(glow::TEXTURE_2D, Some(post.bloom_tex_b));
+                if let Some(loc) = gl.get_uniform_location(gpu.bloom_blur_prog, "u_dir") {
+                    gl.uniform_2_f32(Some(&loc), 0.0, 1.0);
+                }
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            }
+
+            // 7. Composite SSAO + bloom + crease outlines + ACES/AgX + FXAA into caller's FBO
             gl.bind_framebuffer(glow::FRAMEBUFFER, target_fbo);
             gl.viewport(0, 0, vp_w, vp_h);
             gl.use_program(Some(gpu.composite_prog));
@@ -1375,6 +1585,11 @@ impl GlRenderer {
             if let Some(loc) = gl.get_uniform_location(gpu.composite_prog, "u_depth_tex") {
                 gl.uniform_1_i32(Some(&loc), 3);
             }
+            gl.active_texture(glow::TEXTURE4);
+            gl.bind_texture(glow::TEXTURE_2D, Some(post.bloom_tex_a));
+            if let Some(loc) = gl.get_uniform_location(gpu.composite_prog, "u_bloom_tex") {
+                gl.uniform_1_i32(Some(&loc), 4);
+            }
             if let Some(loc) = gl.get_uniform_location(gpu.composite_prog, "u_texel_size") {
                 gl.uniform_2_f32(Some(&loc), 1.0 / (vp_w as f32), 1.0 / (vp_h as f32));
             }
@@ -1382,7 +1597,22 @@ impl GlRenderer {
                 gl.uniform_1_i32(Some(&loc), style_int);
             }
             if let Some(loc) = gl.get_uniform_location(gpu.composite_prog, "u_ssao_enabled") {
-                gl.uniform_1_i32(Some(&loc), i32::from(self.ssao_enabled));
+                gl.uniform_1_i32(Some(&loc), i32::from(eff_ssao));
+            }
+            if let Some(loc) = gl.get_uniform_location(gpu.composite_prog, "u_bloom_enabled") {
+                gl.uniform_1_i32(Some(&loc), i32::from(eff_bloom));
+            }
+            if let Some(loc) = gl.get_uniform_location(gpu.composite_prog, "u_exposure_ev") {
+                gl.uniform_1_f32(Some(&loc), self.exposure_ev.clamp(-4.0, 4.0));
+            }
+            if let Some(loc) = gl.get_uniform_location(gpu.composite_prog, "u_tone_mapper") {
+                gl.uniform_1_i32(Some(&loc), self.tone_mapper_index());
+            }
+            if let Some(loc) = gl.get_uniform_location(gpu.composite_prog, "u_crease_strength") {
+                gl.uniform_1_f32(Some(&loc), self.crease_strength.clamp(0.0, 1.0));
+            }
+            if let Some(loc) = gl.get_uniform_location(gpu.composite_prog, "u_fxaa_enabled") {
+                gl.uniform_1_i32(Some(&loc), 1);
             }
             gl.bind_vertex_array(Some(gpu.sky_vao));
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
@@ -1551,6 +1781,7 @@ unsafe fn upload_point_lights(
     filter: &PickFilter,
     cam_pos: Vec3,
     enabled: bool,
+    boost: f32,
 ) {
     if !enabled || lights.is_empty() {
         if let Some(loc) = gl.get_uniform_location(prog, "u_num_point_lights") {
@@ -1589,7 +1820,7 @@ unsafe fn upload_point_lights(
     let mut col_data: Vec<f32> = Vec::with_capacity(visible.len() * 4);
     for l in visible {
         pos_data.extend_from_slice(&[l.pos.x, l.pos.y, l.pos.z, l.range_m]);
-        col_data.extend_from_slice(&[l.color.x, l.color.y, l.color.z, 1.0]);
+        col_data.extend_from_slice(&[l.color.x * boost, l.color.y * boost, l.color.z * boost, 1.0]);
     }
     if let Some(loc) = gl.get_uniform_location(prog, "u_point_light_pos") {
         gl.uniform_4_f32_slice(Some(&loc), &pos_data);
@@ -1823,5 +2054,36 @@ mod tests {
         assert!(ids_empty_with_ground.contains("builtin/grass/albedo"));
         assert!(ids_empty_with_ground.contains("builtin/grass/normal"));
         assert!(ids_empty_with_ground.contains("builtin/grass/roughness"));
+    }
+
+    #[test]
+    fn render_quality_dusk_factor_and_shader_polish_invariants() {
+        assert_eq!(
+            RenderQuality::parse("performance").unwrap(),
+            RenderQuality::Performance
+        );
+        assert_eq!(
+            RenderQuality::parse("standard").unwrap(),
+            RenderQuality::Standard
+        );
+        assert_eq!(
+            RenderQuality::parse("studio").unwrap(),
+            RenderQuality::Studio
+        );
+        assert!(RenderQuality::parse("invalid_tier").is_err());
+
+        let mut r = GlRenderer::new(800, 600);
+        assert_eq!(r.render_quality, RenderQuality::Studio);
+        r.sun_angles_override = Some((180.0, 55.0));
+        assert!(r.effective_dusk_factor() < 0.01);
+        r.sun_angles_override = Some((180.0, -5.0));
+        assert!(r.effective_dusk_factor() > 0.99);
+
+        assert!(shaders::SCENE_FRAG.contains("POISSON"));
+        assert!(shaders::COMPOSITE_FRAG.contains("aces_filmic"));
+        assert!(shaders::COMPOSITE_FRAG.contains("agx_filmic"));
+        assert!(shaders::COMPOSITE_FRAG.contains("FXAA"));
+        assert!(shaders::BLOOM_EXTRACT_FRAG.contains("threshold"));
+        assert!(shaders::BLOOM_BLUR_FRAG.contains("u_dir"));
     }
 }

@@ -37,4 +37,7 @@ pub use procedural::evaluate_procedural_srgb;
 pub use rng::{orthonormal_basis, Rng};
 pub use sky::{PreethamSky, SkyConfig, SunConfig};
 pub use textures::{transform_uv, CpuTexture, TextureLibrary};
-pub use tonemap::{aces_filmic, agx, apply_tone_map, encode_rgba8, reinhard, ToneMapper};
+pub use tonemap::{
+    aces_filmic, agx, apply_tone_map, encode_rgba8, encode_rgba8_post, reinhard,
+    PostProcessSettings, ToneMapper,
+};

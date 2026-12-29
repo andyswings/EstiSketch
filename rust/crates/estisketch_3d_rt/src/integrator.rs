@@ -81,6 +81,10 @@ impl RtScene {
     }
 }
 
+fn default_interior_light_boost() -> f32 {
+    1.0
+}
+
 /// Configuration for [`render_image`] and [`render_image_cancellable`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RenderConfig {
@@ -110,6 +114,9 @@ pub struct RenderConfig {
     pub firefly_clamp: f32,
     /// Render an infinite shadow-receiving ground plane at `scene.ground_z_m` (`default true`).
     pub ground_plane: bool,
+    /// Multiplier for interior emissive light fixtures (`default 1.0`, auto-boosted at dusk/night).
+    #[serde(default = "default_interior_light_boost")]
+    pub interior_light_boost: f32,
     /// Optional maximum worker threads (`None` or `Some(0)` uses gentle auto allocation
     /// reserving 1–2 cores for the UI thread).
     #[serde(default)]
@@ -136,6 +143,7 @@ impl Default for RenderConfig {
             sky_ambient_strength: 0.0,
             firefly_clamp: 30.0,
             ground_plane: true,
+            interior_light_boost: 1.0,
             max_threads: None,
             seed: 0,
             sky: SkyConfig::default(),
@@ -596,8 +604,12 @@ pub fn trace_path_with_aov(
             aov_normal = shading_n.normalize_or_zero();
             recorded_aov = true;
         }
+        let dusk_t = ((0.28 - sky.sun_direction().z) / (0.28 - 0.02)).clamp(0.0, 1.0);
+        let dusk_factor = dusk_t * dusk_t * (3.0 - 2.0 * dusk_t);
+        let eff_light_boost =
+            config.interior_light_boost.clamp(0.0, 4.0) * (1.0 + 1.4 * dusk_factor);
         if let Some(emit) = self_emission {
-            accum += throughput * emit;
+            accum += throughput * emit * eff_light_boost;
         }
 
         let v = -ray.dir;
@@ -670,6 +682,7 @@ pub fn trace_path_with_aov(
                                 accum += throughput
                                     * brdf
                                     * sample.emission
+                                    * eff_light_boost
                                     * vis
                                     * (cos_surf / pdf_solid_angle)
                                     * inv_n;

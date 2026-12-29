@@ -22,7 +22,7 @@ use crate::integrator::{
 use crate::rng::Rng;
 use crate::sky::PreethamSky;
 use crate::textures::TextureLibrary;
-use crate::tonemap::{encode_rgba8, ToneMapper};
+use crate::tonemap::{encode_rgba8, encode_rgba8_post, PostProcessSettings, ToneMapper};
 
 /// Thread-safe progress snapshot returned by [`RenderJob::poll`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -418,6 +418,29 @@ impl RenderJob {
                 .collect()
         };
         encode_rgba8(&normalized, tone_mapper, exposure_ev)
+    }
+
+    /// Snapshot, normalize, and encode HDR buffer with live bloom, warmth, and contrast grading.
+    pub fn copy_tonemapped_rgba_post(&self, post: &PostProcessSettings) -> Vec<u8> {
+        let (width, height, normalized) = {
+            let mut st = lock_unpoisoned(&self.shared);
+            st.dirty = false;
+            let norm: Vec<[f32; 3]> = st
+                .accum_hdr
+                .iter()
+                .zip(st.sample_counts.iter())
+                .map(|(&sum, &cnt)| {
+                    if cnt == 0 {
+                        [0.0, 0.0, 0.0]
+                    } else {
+                        let inv = 1.0 / (cnt as f32);
+                        [sum[0] * inv, sum[1] * inv, sum[2] * inv]
+                    }
+                })
+                .collect();
+            (self.width as usize, self.height as usize, norm)
+        };
+        encode_rgba8_post(&normalized, width, height, post)
     }
 
     /// Snapshot normalized linear HDR RGB, first-hit Albedo AOV, and unit World Normal AOV

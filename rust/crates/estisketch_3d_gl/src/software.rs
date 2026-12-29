@@ -156,6 +156,11 @@ pub fn render_software(
     let mut part_metas: Vec<SwPartMeta<'_>> = Vec::new();
     let mut point_lights: Vec<GpuPointLight> = Vec::new();
 
+    let dusk = renderer.effective_dusk_factor();
+    let eff_light_boost = renderer.interior_light_boost.clamp(0.0, 4.0) * (1.0 + 1.4 * dusk);
+    let exposure_gain = 2.0_f32.powf(renderer.exposure_ev.clamp(-4.0, 4.0));
+    let tone_mapper_idx = renderer.tone_mapper_index();
+    let crease_strength = renderer.crease_strength.clamp(0.0, 1.0);
     let shadow_map = if let Some(ref mesh) = renderer.scene_mesh {
         if renderer.interior_lights_enabled && style != RenderStyle::Sketch {
             let mut lights: Vec<GpuPointLight> = extract_point_lights(mesh)
@@ -168,6 +173,10 @@ pub fn render_software(
                         l.z_max_m,
                         &filter,
                     )
+                })
+                .map(|mut l| {
+                    l.color *= eff_light_boost;
+                    l
                 })
                 .collect();
             lights.sort_by(|a, b| {
@@ -374,6 +383,10 @@ pub fn render_software(
         opaque_tris: &opaque_tris,
         trans_tris: &trans_tris,
         use_edge_ink,
+        dusk_factor: dusk,
+        exposure_gain,
+        tone_mapper_idx,
+        crease_strength,
     };
 
     tile_rows_chunks
@@ -439,14 +452,13 @@ pub fn render_software(
                     );
                 }
 
-                // 5. Highlight compression and write RGBA8 rows into shared slice
+                // 5. Exposure + ACES/AgX/Reinhard tone mapping and write RGBA8 rows
                 for ly in 0..tile_h {
                     let dst_row = ly * w * 4 + x0 * 4;
                     let src_row = ly * TILE_SIZE;
                     for lx in 0..tile_w {
                         let c = color[src_row + lx];
-                        let over = (c - Vec3::splat(0.92)).max(Vec3::ZERO) * 0.35;
-                        let mapped = (c / (Vec3::ONE + over)).clamp(Vec3::ZERO, Vec3::ONE);
+                        let mapped = tone_map_sw(c, ctx.exposure_gain, ctx.tone_mapper_idx);
                         let p = dst_row + lx * 4;
                         row_slice[p] = (mapped.x * 255.0 + 0.5) as u8;
                         row_slice[p + 1] = (mapped.y * 255.0 + 0.5) as u8;
@@ -482,6 +494,96 @@ struct ShadeContext<'a> {
     opaque_tris: &'a [ProjectedTri],
     trans_tris: &'a [ProjectedTri],
     use_edge_ink: bool,
+    dusk_factor: f32,
+    exposure_gain: f32,
+    tone_mapper_idx: i32,
+    crease_strength: f32,
+}
+
+#[inline]
+fn sky_palette_sw(sun_dir: Vec3, style: RenderStyle) -> (Vec3, Vec3, Vec3) {
+    if style == RenderStyle::Sketch {
+        return (
+            Vec3::new(0.11, 0.22, 0.38),
+            Vec3::new(0.16, 0.31, 0.50),
+            Vec3::new(0.55, 0.72, 0.95),
+        );
+    }
+    let sz = sun_dir.z;
+    let golden = smoothstep(0.36, 0.06, sz) * smoothstep(-0.14, 0.02, sz);
+    let night = smoothstep(0.06, -0.14, sz);
+    let zenith = Vec3::new(0.38, 0.61, 0.88)
+        .lerp(Vec3::new(0.24, 0.36, 0.62), golden)
+        .lerp(Vec3::new(0.03, 0.05, 0.12), night);
+    let horizon = Vec3::new(0.86, 0.89, 0.93)
+        .lerp(Vec3::new(0.98, 0.62, 0.38), golden)
+        .lerp(Vec3::new(0.09, 0.13, 0.24), night);
+    let sun_col = Vec3::new(1.0, 0.95, 0.84)
+        .lerp(Vec3::new(1.0, 0.56, 0.28), golden)
+        .lerp(Vec3::new(0.28, 0.36, 0.55), night);
+    (zenith, horizon, sun_col)
+}
+
+#[inline]
+fn tone_map_sw(rgb: Vec3, exposure_gain: f32, mapper_idx: i32) -> Vec3 {
+    let clean = rgb.max(Vec3::ZERO);
+    let gain = 1.38 * exposure_gain;
+    let lin = Vec3::new(clean.x.powf(2.2), clean.y.powf(2.2), clean.z.powf(2.2)) * gain;
+    let mapped = match mapper_idx {
+        1 => {
+            const MIN_EV: f32 = -12.47393;
+            const MAX_EV: f32 = 4.026069;
+            let inset = glam::Mat3::from_cols(
+                Vec3::new(0.842479, 0.0423282, 0.0423757),
+                Vec3::new(0.0784336, 0.878469, 0.0784336),
+                Vec3::new(0.0792237, 0.0791661, 0.879143),
+            );
+            let outset = glam::Mat3::from_cols(
+                Vec3::new(1.19688, -0.0528969, -0.0529716),
+                Vec3::new(-0.0980209, 1.1519, -0.0980435),
+                Vec3::new(-0.0990297, -0.0989612, 1.15107),
+            );
+            let val = (inset * lin).max(Vec3::splat(1e-10));
+            let x = Vec3::new(
+                (val.x.log2() - MIN_EV) / (MAX_EV - MIN_EV),
+                (val.y.log2() - MIN_EV) / (MAX_EV - MIN_EV),
+                (val.z.log2() - MIN_EV) / (MAX_EV - MIN_EV),
+            )
+            .clamp(Vec3::ZERO, Vec3::ONE);
+            let x2 = x * x;
+            let x4 = x2 * x2;
+            let curved = (15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x
+                + 0.4298 * x2
+                + 0.1191 * x
+                - Vec3::splat(0.00232))
+            .clamp(Vec3::ZERO, Vec3::ONE);
+            let enc = (outset * curved).clamp(Vec3::ZERO, Vec3::ONE);
+            Vec3::new(enc.x.powf(2.2), enc.y.powf(2.2), enc.z.powf(2.2))
+        }
+        2 => (lin / (Vec3::ONE + lin)).clamp(Vec3::ZERO, Vec3::ONE),
+        _ => {
+            let m_in = glam::Mat3::from_cols(
+                Vec3::new(0.59719, 0.07600, 0.02840),
+                Vec3::new(0.35458, 0.90834, 0.13383),
+                Vec3::new(0.04823, 0.01566, 0.83777),
+            );
+            let m_out = glam::Mat3::from_cols(
+                Vec3::new(1.60475, -0.10208, -0.00327),
+                Vec3::new(-0.53108, 1.10813, -0.07276),
+                Vec3::new(-0.07367, -0.00605, 1.07602),
+            );
+            let v = m_in * lin;
+            let a = v * (v + Vec3::splat(0.0245786)) - Vec3::splat(0.0000905);
+            let b = v * (0.983729 * v + Vec3::splat(0.432951)) + Vec3::splat(0.238081);
+            (m_out * (a / b)).clamp(Vec3::ZERO, Vec3::ONE)
+        }
+    };
+    let clamped = mapped.clamp(Vec3::ZERO, Vec3::ONE);
+    Vec3::new(
+        clamped.x.powf(1.0 / 2.2),
+        clamped.y.powf(1.0 / 2.2),
+        clamped.z.powf(1.0 / 2.2),
+    )
 }
 
 #[inline]
@@ -815,16 +917,7 @@ fn render_tile_backdrop(
 ) {
     let w_f = ctx.w as f32;
     let h_f = ctx.h as f32;
-    let horizon = if ctx.style == RenderStyle::Sketch {
-        Vec3::new(0.16, 0.31, 0.50)
-    } else {
-        Vec3::new(0.89, 0.91, 0.93)
-    };
-    let zenith = if ctx.style == RenderStyle::Sketch {
-        Vec3::new(0.11, 0.22, 0.38)
-    } else {
-        Vec3::new(0.46, 0.67, 0.89)
-    };
+    let (zenith, horizon, sun_col) = sky_palette_sw(ctx.sun_dir, ctx.style);
 
     for ly in 0..tile_h {
         let py = y0 + ly;
@@ -843,9 +936,15 @@ fn render_tile_backdrop(
 
             if ray.z >= -0.002 {
                 let h_t = ray.z.clamp(0.0, 1.0);
-                let mut col = horizon.lerp(zenith, h_t.powf(0.55));
+                let mut col = horizon.lerp(zenith, h_t.powf(0.52));
                 let sun_dot = ray.dot(ctx.sun_dir).max(0.0);
-                col += Vec3::new(1.0, 0.93, 0.78) * sun_dot.powf(64.0) * 0.45;
+                let glow = (1.0 - smoothstep(0.08, 0.45, ctx.sun_dir.z))
+                    * sun_dot.powf(8.0)
+                    * 0.28
+                    * (1.0 - ctx.dusk_factor * 0.5);
+                let disc =
+                    sun_dot.powf(96.0) * (0.65 - 0.57 * smoothstep(0.02, -0.08, ctx.sun_dir.z));
+                col += sun_col * (disc + glow);
                 color[idx] = col;
                 depth[idx] = 1.0;
                 normals[idx] = Vec3::ZERO;
@@ -936,7 +1035,13 @@ fn shade_ground_pixel(ctx: &ShadeContext<'_>, hit: Vec3, horizon: Vec3) -> Vec3 
     let shadow = ctx
         .shadow_map
         .map_or(0.0, |sm| sm.sample_pcf(hit, Vec3::Z, l));
-    let sun_radiance = Vec3::new(1.05, 0.99, 0.90) * 1.45;
+    let sun_golden = smoothstep(0.36, 0.06, ctx.sun_dir.z) * smoothstep(-0.14, 0.02, ctx.sun_dir.z);
+    let sun_night = smoothstep(0.06, -0.14, ctx.sun_dir.z);
+    let sun_up = smoothstep(-0.04, 0.10, ctx.sun_dir.z);
+    let sun_radiance = (Vec3::new(1.05, 0.99, 0.90) * 1.48)
+        .lerp(Vec3::new(1.12, 0.66, 0.34) * 1.15, sun_golden)
+        .lerp(Vec3::new(0.24, 0.32, 0.52) * 0.14, sun_night)
+        * (0.18 + 0.82 * sun_up);
     let direct_lit = (albedo / PI) * ndotl * sun_radiance * (1.0 - shadow * 0.72);
     let hemi = Vec3::new(0.60, 0.65, 0.73);
     let lit = direct_lit + albedo * hemi * 0.76;
@@ -1172,7 +1277,13 @@ fn shade_opaque_pixel(
     let fres = fresnel_schlick(h_vec.dot(v).max(0.0), f0);
     let spec = (ndf * geom * fres) / (4.0 * ndotv * ndotl.max(0.001)) * ndotl;
     let kd = (Vec3::ONE - fres) * (1.0 - metallic);
-    let sun_radiance = Vec3::new(1.05, 0.99, 0.90) * 1.45;
+    let sun_golden = smoothstep(0.36, 0.06, ctx.sun_dir.z) * smoothstep(-0.14, 0.02, ctx.sun_dir.z);
+    let sun_night = smoothstep(0.06, -0.14, ctx.sun_dir.z);
+    let sun_up = smoothstep(-0.04, 0.10, ctx.sun_dir.z);
+    let sun_radiance = (Vec3::new(1.05, 0.99, 0.90) * 1.48)
+        .lerp(Vec3::new(1.12, 0.66, 0.34) * 1.15, sun_golden)
+        .lerp(Vec3::new(0.24, 0.32, 0.52) * 0.14, sun_night)
+        * (0.18 + 0.82 * sun_up);
     let direct_lit = (kd * (albedo / PI) * ndotl + spec) * sun_radiance * (1.0 - shadow * 0.72);
 
     let hemi = Vec3::new(0.33, 0.34, 0.38).lerp(Vec3::new(0.60, 0.65, 0.73), n.z * 0.5 + 0.5);
@@ -1235,12 +1346,11 @@ fn apply_tile_edge_ink(
     normals: &[Vec3; TILE_PIXELS],
     kind: &[u8; TILE_PIXELS],
 ) {
-    let ink_strength = if ctx.style == RenderStyle::Sketch {
-        0.78
-    } else if ctx.style == RenderStyle::Clay {
-        0.38
-    } else {
-        0.18
+    let ink_strength = match ctx.style {
+        RenderStyle::Sketch => 0.78,
+        RenderStyle::Clay => 0.38,
+        RenderStyle::XRay => 0.0,
+        RenderStyle::Textured => ctx.crease_strength,
     };
     let ink_col = if ctx.style == RenderStyle::Sketch {
         Vec3::new(0.08, 0.18, 0.36)
@@ -1338,16 +1448,23 @@ fn fresnel_schlick_roughness(cos_theta: f32, f0: Vec3, roughness: f32) -> Vec3 {
 #[inline]
 fn env_radiance(r_dir: Vec3, sun_dir: Vec3) -> Vec3 {
     let sky_mix = (r_dir.z * 0.5 + 0.5).clamp(0.0, 1.0);
-    let ground_col = Vec3::new(0.42, 0.41, 0.38);
-    let horizon_col = Vec3::new(0.84, 0.87, 0.90);
-    let zenith_col = Vec3::new(0.46, 0.65, 0.86);
+    let golden = smoothstep(0.36, 0.06, sun_dir.z) * smoothstep(-0.14, 0.02, sun_dir.z);
+    let night = smoothstep(0.06, -0.14, sun_dir.z);
+    let ground_col = Vec3::new(0.42, 0.41, 0.36).lerp(Vec3::new(0.11, 0.12, 0.16), night);
+    let horizon_col = Vec3::new(0.84, 0.87, 0.90)
+        .lerp(Vec3::new(0.98, 0.62, 0.38), golden)
+        .lerp(Vec3::new(0.09, 0.13, 0.24), night);
+    let zenith_col = Vec3::new(0.40, 0.62, 0.88)
+        .lerp(Vec3::new(0.24, 0.36, 0.62), golden)
+        .lerp(Vec3::new(0.03, 0.05, 0.12), night);
     let col = if r_dir.z >= 0.0 {
-        horizon_col.lerp(zenith_col, r_dir.z.clamp(0.0, 1.0).powf(0.55))
+        horizon_col.lerp(zenith_col, r_dir.z.clamp(0.0, 1.0).powf(0.52))
     } else {
         ground_col.lerp(horizon_col, smoothstep(-0.35, 0.05, r_dir.z))
     };
-    let sun_glint = r_dir.dot(sun_dir).max(0.0).powf(28.0) * 0.55;
-    col * (0.85 + 0.20 * sky_mix) + Vec3::new(1.0, 0.95, 0.85) * sun_glint
+    let glint_col = Vec3::new(1.0, 0.95, 0.85).lerp(Vec3::new(1.0, 0.56, 0.28), golden);
+    let sun_glint = r_dir.dot(sun_dir).max(0.0).powf(32.0) * (0.62 - 0.54 * night);
+    col * (0.82 + 0.26 * sky_mix) + glint_col * sun_glint
 }
 
 #[inline]
@@ -1662,5 +1779,25 @@ mod tests {
             clip_section_plane(&[inside, outside, outside], [1.0, 0.0, 0.0], 0.0, &mut out),
             3
         );
+    }
+
+    #[test]
+    fn software_render_reflects_exposure_dusk_and_two_point_perspective() {
+        let mut r = make_test_renderer();
+        let day = r.render_software_rgba(128, 96, false).unwrap();
+
+        r.exposure_ev = 1.2;
+        let bright = r.render_software_rgba(128, 96, false).unwrap();
+        assert!(pixel_diff(&day.rgba, &bright.rgba) > 100);
+        r.exposure_ev = 0.0;
+
+        r.sun_angles_override = Some((200.0, -4.0));
+        let dusk = r.render_software_rgba(128, 96, false).unwrap();
+        assert!(pixel_diff(&day.rgba, &dusk.rgba) > 100);
+        r.sun_angles_override = None;
+
+        r.camera.two_point_perspective = true;
+        let two_pt = r.render_software_rgba(128, 96, false).unwrap();
+        assert!(pixel_diff(&day.rgba, &two_pt.rgba) > 100);
     }
 }

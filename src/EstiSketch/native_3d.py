@@ -202,6 +202,9 @@ class PyRenderJobProtocol(Protocol):
         self,
         exposure_ev: float | None = None,
         tone_mapper: str | None = None,
+        bloom_strength: float = 0.0,
+        warmth: float = 0.0,
+        contrast: float = 1.0,
     ) -> bytes:
         """Copy tone-mapped sRGB RGBA8 pixels from the current accumulation buffer."""
         ...
@@ -411,6 +414,30 @@ class NativeSceneSessionProtocol(Protocol):
         """Return whether the shadow-receiving ground plane is enabled."""
         ...
 
+    def set_render_quality(self, quality: str) -> None:
+        """Set real-time 3D quality tier (``performance``, ``standard``, or ``studio``)."""
+        ...
+
+    def set_exposure_ev(self, ev: float) -> None:
+        """Set live photographic exposure compensation in stops (EV)."""
+        ...
+
+    def set_tone_mapper(self, mapper: str) -> None:
+        """Set active filmic tone mapper (``aces``, ``agx``, or ``reinhard``)."""
+        ...
+
+    def set_crease_strength(self, strength: float) -> None:
+        """Set architectural crease ink strength (``0.0..1.0``) in Textured mode."""
+        ...
+
+    def set_two_point_perspective(self, enabled: bool) -> None:
+        """Toggle architectural 2-point perspective (straight vertical edges)."""
+        ...
+
+    def set_interior_light_boost(self, boost: float) -> None:
+        """Set interior emissive point-light intensity multiplier (``0.0..4.0``)."""
+        ...
+
     def render_offscreen_rgba(self, width: int, height: int) -> bytes:
         """Render the loaded 3D scene headlessly via EGL to tightly packed RGBA8 ``bytes``."""
         ...
@@ -439,6 +466,8 @@ class NativeSceneSessionProtocol(Protocol):
         sun_elevation_deg: float | None = None,
         sky_turbidity: float | None = None,
         camera_state_json: str | None = None,
+        interior_light_boost: float = 1.0,
+        two_point_perspective: bool | None = None,
     ) -> bytes:
         """Render the active 3D view via ``estisketch_3d_rt`` CPU path tracing to RGBA8 ``bytes``."""
         ...
@@ -459,6 +488,8 @@ class NativeSceneSessionProtocol(Protocol):
         sun_elevation_deg: float | None = None,
         sky_turbidity: float | None = None,
         camera_state_json: str | None = None,
+        interior_light_boost: float = 1.0,
+        two_point_perspective: bool | None = None,
     ) -> PyRenderJobProtocol:
         """Launch a progressive foreground CPU path-tracing job for the active 3D view."""
         ...

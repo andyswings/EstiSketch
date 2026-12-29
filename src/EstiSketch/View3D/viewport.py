@@ -25,7 +25,7 @@ from ..Canvas.utils import (  # noqa: E402
     pinch_scale_to_3d_delta,
 )
 from ..components import WALL_FINISH_OPTIONS  # noqa: E402
-from ..config import get_config_dir  # noqa: E402
+from ..config import get_config_dir, load_config, save_config  # noqa: E402
 from ..geometry.ceilings import CEILING_PATTERNS  # noqa: E402
 from ..geometry.moldings import (  # noqa: E402
     BASEBOARD_PROFILES,
@@ -78,6 +78,23 @@ _FLOOR_PATTERN_IDS: tuple[str, ...] = tuple(pid for pid, _label in FLOOR_PATTERN
 _FLOOR_PATTERN_LABELS: list[str] = [label for _pid, label in FLOOR_PATTERNS]
 _CEILING_PATTERN_IDS: tuple[str, ...] = tuple(pid for pid, _label in CEILING_PATTERNS)
 _CEILING_PATTERN_LABELS: list[str] = [label for _pid, label in CEILING_PATTERNS]
+_RENDER_QUALITY_PRESETS: tuple[tuple[str, str], ...] = (
+    ("performance", "Performance"),
+    ("standard", "Standard"),
+    ("studio", "Studio"),
+)
+_RENDER_QUALITY_IDS: tuple[str, ...] = tuple(qid for qid, _label in _RENDER_QUALITY_PRESETS)
+_RENDER_QUALITY_LABELS: list[str] = [label for _qid, label in _RENDER_QUALITY_PRESETS]
+_SUN_TIME_MIN_HOUR: float = 5.0
+_SUN_TIME_MAX_HOUR: float = 22.0
+
+
+def _normalize_render_quality(raw: object) -> str:
+    """Normalize a 3D render quality string to ``performance``, ``standard``, or ``studio``."""
+    norm = str(raw or "studio").strip().lower()
+    if norm in _RENDER_QUALITY_IDS:
+        return norm
+    return "studio"
 _WALL_TILE_PATTERN_IDS: tuple[str, ...] = tuple(pid for pid, _label in WALL_TILE_PATTERNS)
 _WALL_TILE_PATTERN_LABELS: list[str] = [label for _pid, label in WALL_TILE_PATTERNS]
 _WALL_TILE_ZONE_IDS: tuple[str, ...] = tuple(zid for zid, _label in WALL_TILE_ZONES)
@@ -168,6 +185,9 @@ class Viewport3DWidget(Gtk.Overlay):
         self._sky_turbidity: float = 2.5
         self._lighting_exposure_ev: float = 0.0
         self._lighting_tone_mapper: str = "aces"
+        self._render_quality: str = self._read_configured_render_quality()
+        self._crease_strength: float = 0.10
+        self._two_point_perspective: bool = False
         self._on_lighting_changed: Callable[[dict[str, object]], None] | None = None
         self._camera_bookmark_provider: object | None = camera_bookmark_provider
         self._camera_bookmarks: list[dict[str, object]] = []
@@ -1359,6 +1379,19 @@ class Viewport3DWidget(Gtk.Overlay):
         self._style_combo.connect("notify::selected", self._on_style_changed)
         box.append(self._labeled_row("Visual Style:", self._style_combo))
 
+        self._quality_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_RENDER_QUALITY_LABELS)
+        )
+        self._quality_combo.set_selected(
+            _RENDER_QUALITY_IDS.index(self._render_quality)
+        )
+        self._quality_combo.set_hexpand(True)
+        self._quality_combo.set_tooltip_text(
+            "3D shadow filter and post-processing quality preset (saved globally)"
+        )
+        self._quality_combo.connect("notify::selected", self._on_quality_changed)
+        box.append(self._labeled_row("Quality:", self._quality_combo))
+
         self._ssao_btn = Gtk.CheckButton(label="Ambient Occlusion (SSAO)")
         self._ssao_btn.set_active(True)
         self._ssao_btn.set_tooltip_text(
@@ -1375,6 +1408,68 @@ class Viewport3DWidget(Gtk.Overlay):
         self._ground_plane_btn.connect("toggled", self._on_ground_plane_toggled)
         box.append(self._ground_plane_btn)
 
+        self._two_point_btn = Gtk.CheckButton(
+            label="2-Point Perspective (Straight Verticals)"
+        )
+        self._two_point_btn.set_active(self._two_point_perspective)
+        self._two_point_btn.set_tooltip_text(
+            "Keep vertical architectural edges parallel regardless of camera tilt"
+        )
+        self._two_point_btn.connect("toggled", self._on_two_point_toggled)
+        box.append(self._two_point_btn)
+
+        exp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        exp_lbl = Gtk.Label(label="Exposure:")
+        exp_lbl.set_xalign(0.0)
+        exp_lbl.set_size_request(100, -1)
+        exp_row.append(exp_lbl)
+
+        self._exposure_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, -2.5, 2.5, 0.1
+        )
+        self._exposure_scale.set_value(self._lighting_exposure_ev)
+        self._exposure_scale.set_size_request(150, -1)
+        self._exposure_scale.set_hexpand(True)
+        self._exposure_scale.set_draw_value(False)
+        self._exposure_scale.set_tooltip_text("Live exposure compensation (-2.5 to +2.5 EV)")
+        self._exposure_scale.connect("value-changed", self._on_exposure_changed)
+        exp_row.append(self._exposure_scale)
+
+        self._exposure_label = Gtk.Label(
+            label=f"{self._lighting_exposure_ev:+.1f} EV"
+        )
+        self._exposure_label.add_css_class("monospace")
+        self._exposure_label.set_width_chars(7)
+        exp_row.append(self._exposure_label)
+        box.append(exp_row)
+
+        crease_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        crease_lbl = Gtk.Label(label="Crease Ink:")
+        crease_lbl.set_xalign(0.0)
+        crease_lbl.set_size_request(100, -1)
+        crease_row.append(crease_lbl)
+
+        self._crease_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 0.0, 100.0, 5.0
+        )
+        self._crease_scale.set_value(round(self._crease_strength * 100.0))
+        self._crease_scale.set_size_request(150, -1)
+        self._crease_scale.set_hexpand(True)
+        self._crease_scale.set_draw_value(False)
+        self._crease_scale.set_tooltip_text(
+            "Subtle architectural crease outline strength (0% = photorealistic)"
+        )
+        self._crease_scale.connect("value-changed", self._on_crease_changed)
+        crease_row.append(self._crease_scale)
+
+        self._crease_label = Gtk.Label(
+            label=f"{int(round(self._crease_strength * 100.0))}%"
+        )
+        self._crease_label.add_css_class("monospace")
+        self._crease_label.set_width_chars(5)
+        crease_row.append(self._crease_label)
+        box.append(crease_row)
+
         sun_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         sun_lbl = Gtk.Label(label="Sun Time:")
         sun_lbl.set_xalign(0.0)
@@ -1382,13 +1477,16 @@ class Viewport3DWidget(Gtk.Overlay):
         sun_row.append(sun_lbl)
 
         self._sun_scale = Gtk.Scale.new_with_range(
-            Gtk.Orientation.HORIZONTAL, 6.0, 20.0, 0.25
+            Gtk.Orientation.HORIZONTAL,
+            _SUN_TIME_MIN_HOUR,
+            _SUN_TIME_MAX_HOUR,
+            0.25,
         )
         self._sun_scale.set_value(13.5)
         self._sun_scale.set_size_request(150, -1)
         self._sun_scale.set_hexpand(True)
         self._sun_scale.set_draw_value(False)
-        self._sun_scale.set_tooltip_text("Time of day (06:00 - 20:00)")
+        self._sun_scale.set_tooltip_text("Time of day (05:00 - 22:00)")
         self._sun_scale.connect("value-changed", self._on_sun_changed)
         sun_row.append(self._sun_scale)
 
@@ -1864,7 +1962,46 @@ class Viewport3DWidget(Gtk.Overlay):
             user_dir = Path(get_config_dir()) / "assets_3d" / "user"
             if user_dir.is_dir():
                 self._registered_asset_roots.add(str(user_dir))
+            self._sync_render_polish_to_session(self._session)
         return self._session
+
+    def _read_configured_render_quality(self) -> str:
+        """Read ``RENDER_QUALITY_3D`` from canvas config or global user settings."""
+        cfg_obj = getattr(self._canvas, "config", None)
+        raw: object = None
+        if isinstance(cfg_obj, dict) and "RENDER_QUALITY_3D" in cfg_obj:
+            raw = cfg_obj.get("RENDER_QUALITY_3D")
+        elif cfg_obj is not None and hasattr(cfg_obj, "RENDER_QUALITY_3D"):
+            raw = getattr(cfg_obj, "RENDER_QUALITY_3D")
+        else:
+            raw = load_config().get("RENDER_QUALITY_3D", "studio")
+        return _normalize_render_quality(raw)
+
+    def _sync_render_polish_to_session(
+        self, session: native_3d.NativeSceneSessionProtocol
+    ) -> None:
+        """Push active quality, tone mapping, exposure, crease ink, and 2-point state."""
+        set_quality = getattr(session, "set_render_quality", None)
+        if callable(set_quality):
+            try:
+                set_quality(self._render_quality)
+            except (ValueError, RuntimeError):
+                pass
+        set_ev = getattr(session, "set_exposure_ev", None)
+        if callable(set_ev):
+            set_ev(float(self._lighting_exposure_ev))
+        set_mapper = getattr(session, "set_tone_mapper", None)
+        if callable(set_mapper):
+            try:
+                set_mapper(self._lighting_tone_mapper)
+            except (ValueError, RuntimeError):
+                pass
+        set_crease = getattr(session, "set_crease_strength", None)
+        if callable(set_crease):
+            set_crease(float(self._crease_strength))
+        set_two_point = getattr(session, "set_two_point_perspective", None)
+        if callable(set_two_point):
+            set_two_point(bool(self._two_point_perspective))
 
     def register_user_asset_roots(self, *, force: bool = False) -> None:
         """Register enabled `.esk-pack`, user-imported, and `.esk`-embedded fixture roots."""
@@ -2666,6 +2803,52 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session.set_ground_plane_enabled(btn.get_active())
             self._queue_render()
 
+    def _on_quality_changed(
+        self, combo: Gtk.DropDown, _pspec: object
+    ) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_RENDER_QUALITY_IDS):
+            self.set_render_quality(_RENDER_QUALITY_IDS[idx], persist=True)
+
+    def _on_exposure_changed(self, scale: Gtk.Scale) -> None:
+        val = max(-2.5, min(2.5, float(scale.get_value())))
+        if hasattr(self, "_exposure_label"):
+            self._exposure_label.set_text(f"{val:+.1f} EV")
+        if self._updating_dropdowns:
+            return
+        self._lighting_exposure_ev = val
+        if self._session is not None:
+            set_ev = getattr(self._session, "set_exposure_ev", None)
+            if callable(set_ev):
+                set_ev(val)
+            self._queue_render()
+        self._notify_lighting_changed()
+
+    def _on_crease_changed(self, scale: Gtk.Scale) -> None:
+        pct = max(0.0, min(100.0, float(scale.get_value())))
+        if hasattr(self, "_crease_label"):
+            self._crease_label.set_text(f"{int(round(pct))}%")
+        if self._updating_dropdowns:
+            return
+        self._crease_strength = pct / 100.0
+        if self._session is not None:
+            set_crease = getattr(self._session, "set_crease_strength", None)
+            if callable(set_crease):
+                set_crease(self._crease_strength)
+            self._queue_render()
+
+    def _on_two_point_toggled(self, btn: Gtk.CheckButton) -> None:
+        if self._updating_dropdowns:
+            return
+        self._two_point_perspective = bool(btn.get_active())
+        if self._session is not None:
+            set_two_point = getattr(self._session, "set_two_point_perspective", None)
+            if callable(set_two_point):
+                set_two_point(self._two_point_perspective)
+            self._queue_render()
+
     def _on_sun_changed(self, scale: Gtk.Scale) -> None:
         val = float(scale.get_value())
         if hasattr(self, "_sun_time_label"):
@@ -2732,6 +2915,7 @@ class Viewport3DWidget(Gtk.Overlay):
             if callable(set_angles):
                 set_angles(None, None)
             session.set_time_of_day(float(self._sun_scale.get_value()))
+        self._sync_render_polish_to_session(session)
         self._queue_render()
 
     def _find_lighting_preset_index(self, preset_id: str) -> int:
@@ -2825,7 +3009,10 @@ class Viewport3DWidget(Gtk.Overlay):
                 return False
 
         preset = self._lighting_presets[idx - 1]
-        hour = max(6.0, min(20.0, float(getattr(preset, "time_of_day_hour", 13.5))))
+        hour = max(
+            _SUN_TIME_MIN_HOUR,
+            min(_SUN_TIME_MAX_HOUR, float(getattr(preset, "time_of_day_hour", 13.5))),
+        )
         raw_az = getattr(preset, "sun_azimuth_deg", None)
         raw_el = getattr(preset, "sun_elevation_deg", None)
         if isinstance(raw_az, (int, float)) and isinstance(raw_el, (int, float)):
@@ -2843,6 +3030,12 @@ class Viewport3DWidget(Gtk.Overlay):
             self._sun_scale.set_value(hour)
             if hasattr(self, "_sun_time_label"):
                 self._sun_time_label.set_text(self._format_sun_time(hour))
+            if hasattr(self, "_exposure_scale"):
+                self._exposure_scale.set_value(
+                    max(-2.5, min(2.5, self._lighting_exposure_ev))
+                )
+            if hasattr(self, "_exposure_label"):
+                self._exposure_label.set_text(f"{self._lighting_exposure_ev:+.1f} EV")
         finally:
             self._updating_dropdowns = False
 
@@ -2875,7 +3068,10 @@ class Viewport3DWidget(Gtk.Overlay):
             if hasattr(self, "_lighting_preset_combo"):
                 self._lighting_preset_combo.set_selected(0)
             if time_of_day is not None:
-                clamped = max(6.0, min(20.0, float(time_of_day)))
+                clamped = max(
+                    _SUN_TIME_MIN_HOUR,
+                    min(_SUN_TIME_MAX_HOUR, float(time_of_day)),
+                )
                 self._sun_scale.set_value(clamped)
                 if hasattr(self, "_sun_time_label"):
                     self._sun_time_label.set_text(self._format_sun_time(clamped))
@@ -3612,9 +3808,139 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._queue_render()
 
     def demo_set_time_of_day(self, hour: float) -> None:
-        """Set sun daylight hour (`6.0` to `20.0`) on the 3D HUD slider."""
-        clamped = max(6.0, min(20.0, float(hour)))
-        self._sun_scale.set_value(clamped)
+        """Set sun daylight hour (``5.0`` to ``22.0``) on the 3D HUD slider."""
+        self.set_sun_time_hour(hour)
+
+    def get_sun_time_hour(self) -> float:
+        """Return the active 3D viewport solar hour (``5.0..22.0``)."""
+        if hasattr(self, "_sun_scale"):
+            return float(self._sun_scale.get_value())
+        return 13.5
+
+    def set_sun_time_hour(self, hour: float) -> None:
+        """Set the 3D viewport solar hour (clamped to ``5.0..22.0``)."""
+        clamped = max(_SUN_TIME_MIN_HOUR, min(_SUN_TIME_MAX_HOUR, float(hour)))
+        if hasattr(self, "_sun_scale"):
+            self._sun_scale.set_value(clamped)
+
+    def get_exposure_ev(self) -> float:
+        """Return the active 3D viewport exposure compensation in EV stops."""
+        return float(self._lighting_exposure_ev)
+
+    def set_exposure_ev(self, ev: float) -> None:
+        """Set 3D viewport exposure compensation (clamped to ``-2.5..+2.5`` EV)."""
+        clamped = max(-2.5, min(2.5, float(ev)))
+        self._lighting_exposure_ev = clamped
+        if hasattr(self, "_exposure_scale"):
+            self._updating_dropdowns = True
+            try:
+                self._exposure_scale.set_value(clamped)
+                if hasattr(self, "_exposure_label"):
+                    self._exposure_label.set_text(f"{clamped:+.1f} EV")
+            finally:
+                self._updating_dropdowns = False
+        if self._session is not None:
+            set_ev = getattr(self._session, "set_exposure_ev", None)
+            if callable(set_ev):
+                set_ev(clamped)
+            self._queue_render()
+        self._notify_lighting_changed()
+
+    def get_tone_mapper(self) -> str:
+        """Return the active 3D tone-mapping curve ID (``aces``, ``agx``, ``reinhard``)."""
+        return str(self._lighting_tone_mapper)
+
+    def set_tone_mapper(self, mapper: str) -> None:
+        """Set the active 3D tone-mapping curve ID and sync to the live session."""
+        norm = str(mapper or "aces").strip().lower()
+        if norm not in ("aces", "agx", "reinhard"):
+            return
+        self._lighting_tone_mapper = norm
+        if self._session is not None:
+            set_mapper = getattr(self._session, "set_tone_mapper", None)
+            if callable(set_mapper):
+                set_mapper(norm)
+            self._queue_render()
+        self._notify_lighting_changed()
+
+    def get_crease_strength(self) -> float:
+        """Return the active architectural crease ink strength (``0.0..1.0``)."""
+        return float(self._crease_strength)
+
+    def set_crease_strength(self, strength: float) -> None:
+        """Set architectural crease ink strength (clamped to ``0.0..1.0``)."""
+        clamped = max(0.0, min(1.0, float(strength)))
+        self._crease_strength = clamped
+        if hasattr(self, "_crease_scale"):
+            self._updating_dropdowns = True
+            try:
+                pct = round(clamped * 100.0)
+                self._crease_scale.set_value(pct)
+                if hasattr(self, "_crease_label"):
+                    self._crease_label.set_text(f"{int(pct)}%")
+            finally:
+                self._updating_dropdowns = False
+        if self._session is not None:
+            set_crease = getattr(self._session, "set_crease_strength", None)
+            if callable(set_crease):
+                set_crease(clamped)
+            self._queue_render()
+
+    def get_two_point_perspective(self) -> bool:
+        """Return whether 2-point architectural perspective (straight verticals) is active."""
+        return bool(self._two_point_perspective)
+
+    def set_two_point_perspective(self, enabled: bool) -> None:
+        """Enable or disable 2-point architectural perspective on the live 3D camera."""
+        flag = bool(enabled)
+        self._two_point_perspective = flag
+        if hasattr(self, "_two_point_btn"):
+            self._updating_dropdowns = True
+            try:
+                self._two_point_btn.set_active(flag)
+            finally:
+                self._updating_dropdowns = False
+        if self._session is not None:
+            set_two_point = getattr(self._session, "set_two_point_perspective", None)
+            if callable(set_two_point):
+                set_two_point(flag)
+            self._queue_render()
+
+    def get_render_quality(self) -> str:
+        """Return the active 3D render quality preset ID."""
+        return str(self._render_quality)
+
+    def set_render_quality(self, quality: str, *, persist: bool = True) -> None:
+        """Set the 3D render quality preset (``performance``, ``standard``, ``studio``)."""
+        norm = _normalize_render_quality(quality)
+        self._render_quality = norm
+        if hasattr(self, "_quality_combo"):
+            self._updating_dropdowns = True
+            try:
+                self._quality_combo.set_selected(_RENDER_QUALITY_IDS.index(norm))
+            finally:
+                self._updating_dropdowns = False
+        cfg_obj = getattr(self._canvas, "config", None)
+        if isinstance(cfg_obj, dict):
+            cfg_obj["RENDER_QUALITY_3D"] = norm
+        elif cfg_obj is not None and hasattr(cfg_obj, "RENDER_QUALITY_3D"):
+            setattr(cfg_obj, "RENDER_QUALITY_3D", norm)
+        if persist:
+            saved_cfg = load_config()
+            saved_cfg["RENDER_QUALITY_3D"] = norm
+            save_config(saved_cfg)
+        if self._session is not None:
+            set_quality = getattr(self._session, "set_render_quality", None)
+            if callable(set_quality):
+                try:
+                    set_quality(norm)
+                except (ValueError, RuntimeError):
+                    pass
+            self._queue_render()
+
+    def sync_render_quality_from_config(self) -> None:
+        """Refresh the 3D quality dropdown and live session from global settings."""
+        self.set_render_quality(self._read_configured_render_quality(), persist=False)
 
     def demo_set_roofs_visible(self, visible: bool) -> None:
         """Toggle visibility on all canvas roofs and immediately resync the 3D scene."""
@@ -3665,6 +3991,10 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._sun_angles_override[1] if self._sun_angles_override is not None else None
             ),
             "sky_turbidity": float(self._sky_turbidity),
+            "exposure_ev": float(self._lighting_exposure_ev),
+            "tone_mapper": str(self._lighting_tone_mapper),
+            "crease_strength": float(self._crease_strength),
+            "two_point_perspective": bool(self._two_point_perspective),
             "section_cut": self._section_state.to_dict(),
         }
         if saved_views:
@@ -3691,10 +4021,29 @@ class Viewport3DWidget(Gtk.Overlay):
         ground_plane = bool(state.get("ground_plane_enabled", True))
         raw_time = state.get("time_of_day", 13.5)
         time_of_day = (
-            float(raw_time)
+            max(_SUN_TIME_MIN_HOUR, min(_SUN_TIME_MAX_HOUR, float(raw_time)))
             if isinstance(raw_time, (int, float))
             else 13.5
         )
+        raw_ev = state.get("exposure_ev", 0.0)
+        exposure_ev = (
+            max(-2.5, min(2.5, float(raw_ev)))
+            if isinstance(raw_ev, (int, float)) and not isinstance(raw_ev, bool)
+            else 0.0
+        )
+        raw_mapper = str(state.get("tone_mapper", "aces") or "aces").strip().lower()
+        tone_mapper = raw_mapper if raw_mapper in ("aces", "agx", "reinhard") else "aces"
+        raw_crease = state.get("crease_strength", 0.10)
+        crease_strength = (
+            max(0.0, min(1.0, float(raw_crease)))
+            if isinstance(raw_crease, (int, float)) and not isinstance(raw_crease, bool)
+            else 0.10
+        )
+        two_point = bool(state.get("two_point_perspective", False))
+        self._lighting_exposure_ev = exposure_ev
+        self._lighting_tone_mapper = tone_mapper
+        self._crease_strength = crease_strength
+        self._two_point_perspective = two_point
         raw_preset_id = str(state.get("lighting_preset_id", "") or "")
         raw_az = state.get("sun_azimuth_deg")
         raw_el = state.get("sun_elevation_deg")
@@ -3734,6 +4083,16 @@ class Viewport3DWidget(Gtk.Overlay):
             self._ssao_btn.set_active(ssao)
             self._ground_plane_btn.set_active(ground_plane)
             self._sun_scale.set_value(time_of_day)
+            if hasattr(self, "_exposure_scale"):
+                self._exposure_scale.set_value(exposure_ev)
+            if hasattr(self, "_exposure_label"):
+                self._exposure_label.set_text(f"{exposure_ev:+.1f} EV")
+            if hasattr(self, "_crease_scale"):
+                self._crease_scale.set_value(round(crease_strength * 100.0))
+            if hasattr(self, "_crease_label"):
+                self._crease_label.set_text(f"{int(round(crease_strength * 100.0))}%")
+            if hasattr(self, "_two_point_btn"):
+                self._two_point_btn.set_active(two_point)
             if hasattr(self, "_lighting_preset_combo"):
                 p_idx = (
                     self._find_lighting_preset_index(raw_preset_id)
