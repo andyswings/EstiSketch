@@ -1867,12 +1867,23 @@ class Viewport3DWidget(Gtk.Overlay):
         return self._session
 
     def register_user_asset_roots(self, *, force: bool = False) -> None:
-        """Register user-imported and `.esk`-embedded fixture roots on the active session."""
+        """Register enabled `.esk-pack`, user-imported, and `.esk`-embedded fixture roots."""
+        from ..asset_packs import enabled_pack_dirs
+
         session = self._ensure_session()
         if session is None:
             return
         if force:
             self._registered_asset_roots.clear()
+            bundled_dir = Path(__file__).resolve().parent.parent / "assets_3d"
+            if bundled_dir.is_dir():
+                session.set_asset_root(str(bundled_dir))
+                self._registered_asset_roots.add(str(bundled_dir))
+        for pack_dir in enabled_pack_dirs():
+            pack_str = str(pack_dir)
+            if pack_str not in self._registered_asset_roots:
+                session.add_asset_root(pack_str)
+                self._registered_asset_roots.add(pack_str)
         user_dir = Path(get_config_dir()) / "assets_3d" / "user"
         if user_dir.is_dir():
             user_str = str(user_dir)
@@ -1882,6 +1893,7 @@ class Viewport3DWidget(Gtk.Overlay):
         esk_dir = str(getattr(self._canvas, "_esk_user_fixtures_dir", "") or "").strip()
         if esk_dir and Path(esk_dir).is_dir() and esk_dir not in self._registered_asset_roots:
             session.add_asset_root(esk_dir)
+            self._registered_asset_roots.add(esk_dir)
             self._registered_asset_roots.add(esk_dir)
 
     def _sync_scene_textures(

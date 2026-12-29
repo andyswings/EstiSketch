@@ -852,19 +852,31 @@ def inspect_3d_asset_with_options(
     *,
     unit_scale: float | None = None,
     z_up_input: bool = False,
+    rotate_x_deg: float = 0.0,
+    rotate_y_deg: float = 0.0,
     rotate_z_deg: float = 0.0,
     target_size_m: tuple[float, float, float] | None = None,
+    max_triangles: int | None = None,
+    crease_detail: float = 1.0,
+    material_slot_map: dict[str, str] | None = None,
 ) -> AssetInspection:
-    """Inspect `.glb`/`.gltf`/`.obj` applying transform options before computing slots & 2D plan."""
+    """Inspect `.glb`/`.gltf`/`.obj` applying transform, decimation & slot options."""
     mod = _require_native()
     opts: dict[str, object] = {
         "z_up_input": bool(z_up_input),
+        "rotate_x_deg": float(rotate_x_deg),
+        "rotate_y_deg": float(rotate_y_deg),
         "rotate_z_deg": float(rotate_z_deg),
+        "crease_detail": float(crease_detail),
     }
     if unit_scale is not None:
         opts["unit_scale"] = float(unit_scale)
     if target_size_m is not None:
         opts["target_size_m"] = [float(c) for c in target_size_m]
+    if max_triangles is not None:
+        opts["max_triangles"] = int(max_triangles)
+    if material_slot_map:
+        opts["material_slot_map"] = {str(k): str(v) for k, v in material_slot_map.items()}
     return _parse_asset_inspection(
         mod.inspect_3d_asset_with_options(str(path), json.dumps(opts))
     )
@@ -886,19 +898,31 @@ def import_3d_asset_with_options(
     *,
     unit_scale: float | None = None,
     z_up_input: bool = False,
+    rotate_x_deg: float = 0.0,
+    rotate_y_deg: float = 0.0,
     rotate_z_deg: float = 0.0,
     target_size_m: tuple[float, float, float] | None = None,
+    max_triangles: int | None = None,
+    crease_detail: float = 1.0,
+    material_slot_map: dict[str, str] | None = None,
 ) -> AssetInspection:
     """Convert `.glb`/`.gltf`/`.obj` with options to normalized `.glb` and return inspection."""
     mod = _require_native()
     opts: dict[str, object] = {
         "z_up_input": bool(z_up_input),
+        "rotate_x_deg": float(rotate_x_deg),
+        "rotate_y_deg": float(rotate_y_deg),
         "rotate_z_deg": float(rotate_z_deg),
+        "crease_detail": float(crease_detail),
     }
     if unit_scale is not None:
         opts["unit_scale"] = float(unit_scale)
     if target_size_m is not None:
         opts["target_size_m"] = [float(c) for c in target_size_m]
+    if max_triangles is not None:
+        opts["max_triangles"] = int(max_triangles)
+    if material_slot_map:
+        opts["material_slot_map"] = {str(k): str(v) for k, v in material_slot_map.items()}
     return _parse_asset_inspection(
         mod.import_3d_asset_with_options(
             str(input_path), str(output_glb_path), json.dumps(opts)

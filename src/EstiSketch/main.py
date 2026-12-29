@@ -2719,16 +2719,54 @@ class EstimatorApp(Gtk.Application):
         self.show_import_3d_asset_dialog()
 
     def show_import_3d_asset_dialog(self, initial_path: str = "") -> None:
-        """Open the interactive editable 3D fixture importer dialog."""
-        from .Dialogs.asset_import_dialog import AssetImportDialog
+        """Open the 4-step `.glb`/`.gltf`/`.obj` Import Wizard dialog."""
+        from .Dialogs.asset_import_wizard import AssetImportWizard
 
-        dlg = AssetImportDialog(
+        dlg = AssetImportWizard(
             self.window,
             canvas=self.canvas,
             initial_path=initial_path,
             on_imported=self._on_fixture_asset_imported,
         )
         present_child_window(dlg, self.window)
+
+    def show_asset_pack_manager_dialog(self) -> None:
+        """Open or focus the non-modal `.esk-pack` Asset Pack Manager dialog."""
+        existing = getattr(self, "_asset_pack_manager_dialog", None)
+        if existing is not None and existing.get_visible():
+            existing.present()
+            return
+        from .Dialogs.asset_pack_manager import AssetPackManagerDialog
+
+        dlg = AssetPackManagerDialog(
+            parent=self.window,
+            config_ns=self.config,
+            on_packs_changed=self._on_asset_packs_changed,
+        )
+
+        def _clear_pack_ref(*_a: object) -> bool:
+            if getattr(self, "_asset_pack_manager_dialog", None) is dlg:
+                self._asset_pack_manager_dialog = None
+            return False
+
+        dlg.connect("close-request", _clear_pack_ref)
+        dlg.connect("destroy", lambda *_a: _clear_pack_ref())
+        self._asset_pack_manager_dialog = dlg
+        present_child_window(dlg, self.window)
+
+    def _on_asset_packs_changed(self) -> None:
+        """Refresh dock combos, browser, and 3D viewport after `.esk-pack` changes."""
+        if hasattr(self, "properties_dock") and self.properties_dock:
+            fp = getattr(self.properties_dock, "fixture_page", None)
+            if fp is not None and hasattr(fp, "refresh_catalog_choices"):
+                fp.refresh_catalog_choices()
+        fb = getattr(self, "_fixture_browser_win", None)
+        if fb is not None and hasattr(fb, "_populate_list"):
+            fb._populate_list()
+        if hasattr(self, "viewport_3d") and self.viewport_3d is not None:
+            if hasattr(self.viewport_3d, "register_user_asset_roots"):
+                self.viewport_3d.register_user_asset_roots(force=True)
+            self.viewport_3d.mark_dirty()
 
     def on_import_material(
         self, action: Gio.SimpleAction, parameter: object
@@ -3230,6 +3268,7 @@ class EstimatorApp(Gtk.Application):
             plugin_manager=self.plugin_manager,
             config_ns=self.config,
             on_plugins_changed=self.reload_plugins,
+            on_packs_changed=self._on_asset_packs_changed,
             on_open_website=self.on_open_website,
         )
 

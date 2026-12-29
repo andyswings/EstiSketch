@@ -210,18 +210,24 @@ def save_esk_project(
         sym = str(getattr(fx, "symbol_type", "") or "").lower()
         cpath = str(getattr(fx, "custom_glb_path", "") or "").strip()
         if cpath and Path(cpath).is_file():
-            rel_glb = f"assets/user_fixtures/{Path(cpath).name}"
-            asset_files[_sanitize_archive_relpath(rel_glb)] = Path(cpath).read_bytes()
+            raw_custom = Path(cpath).read_bytes()
+            sha_prefix = hashlib.sha256(raw_custom).hexdigest()[:12]
+            rel_glb = f"assets/user_fixtures/custom_{sha_prefix}.glb"
+            asset_files[_sanitize_archive_relpath(rel_glb)] = raw_custom
         spec = FIXTURE_CATALOG.get(sym)
-        if spec and spec.get("source_type") == "user":
+        if spec and spec.get("source_type") in ("user", "pack", "project"):
             glb_abs = str(spec.get("glb_abs_path") or "").strip()
             if glb_abs and Path(glb_abs).is_file():
-                rel_glb = f"{sym}/model.glb"
+                raw_glb = Path(glb_abs).read_bytes()
+                sha_prefix = hashlib.sha256(raw_glb).hexdigest()[:12]
+                rel_glb = f"custom_{sha_prefix}.glb"
                 arch_glb = f"assets/user_fixtures/{rel_glb}"
-                asset_files[_sanitize_archive_relpath(arch_glb)] = Path(glb_abs).read_bytes()
+                asset_files[_sanitize_archive_relpath(arch_glb)] = raw_glb
                 user_fx_manifest[sym] = {
                     "label": spec.get("label", sym),
                     "category": spec.get("category", "living_furniture"),
+                    "tags": list(spec.get("tags") or []),
+                    "short_tag": spec.get("short_tag", sym[:4].upper()),
                     "generator": "glb",
                     "glb": rel_glb,
                     "license": spec.get("license", "User Import"),
@@ -232,9 +238,15 @@ def save_esk_project(
                         spec.get("depth", 24.0),
                         spec.get("height", 30.0),
                     ],
+                    "default_elevation_in": float(spec.get("elevation", 0.0) or 0.0),
+                    "mount_surface": spec.get("mount_surface", "auto"),
+                    "aspect_lock": bool(spec.get("aspect_lock", False)),
+                    "tri_count": int(spec.get("tri_count", 0) or 0),
                     "anchor": "bottom_center",
-                    "recolor_slots": spec.get("recolor_slots", []),
-                    "symbol_2d": spec.get("symbol_2d", {"mode": "polylines", "outer": [], "creases": []}),
+                    "recolor_slots": list(spec.get("recolor_slots") or []),
+                    "symbol_2d": spec.get(
+                        "symbol_2d", {"mode": "polylines", "outer": [], "creases": []}
+                    ),
                 }
         mat_ov = getattr(fx, "material_overrides", None)
         if isinstance(mat_ov, dict):

@@ -28,7 +28,6 @@
 
 *Goal: User-extensible 3D asset ecosystem (`A4–A5`), studio drafting/UI polish, and codebase modularization.*
 
-- [ ] 3D Asset Library Phases A4–A5 (`docs/3d_asset_library_plan.md`: 4-step `.glb`/`.obj` Import Wizard with zero Blender dependency + `.esk` asset embedding + `.esk-pack` Pack Manager & initial downloadable release packs). *(UI flow: Upgrade `File → Import → 3D Fixture / Model...` to the 4-step wizard; surface `.esk-pack` Pack Manager inside `Fixture Browser`, `☰ → Add-on Manager`, and `Ctrl+K`—no new main toolbar button.)*
 - [ ] Photorealistic in-app 3D rendering polish (optional; real-time SSAO + one-click live Blender sync already complete). *(UI flow: Keep inside existing 3D `Display` HUD popover and `PhotoRenderDialog` via 3D `Render` button / `File → Export`.)*
 
 ## ⚡ Stage 6 — v2.0 Free Version Upgrade
@@ -112,6 +111,10 @@ _None currently tracked._
 
 ## Done ✅ (latest first)
 
+- [x] **Implemented Stage 5 — 3D Asset Library Phases A4–A5 (2026-12-28)**:
+  - **Rust importer upgrades** (`estisketch_3d_core/src/assets.rs`, `native_3d.py`): Extended `AssetImportOptions` with `rotate_x_deg`, `rotate_y_deg`, `max_triangles` (spatial vertex-clustering simplification), `crease_detail` (`0.0..=2.0` for 2D plan projection), and `material_slot_map` (canonical slot renaming with style inference), verified via `cargo fmt`, `cargo clippy`, `cargo test`, and staged release `_native_3d.abi3.so`.
+  - **`.esk-pack` manager & portable `.esk` embedding** (`asset_packs.py`, `config.py`, `fixtures_catalog.py`, `esk_archive.py`, `View3D/viewport.py`, `tools/asset_pipeline/build_release_packs.py`): Added strict `.esk-pack` ZIP validation/builder/installer/toggle/uninstall backed by `DISABLED_ASSET_PACKS`, enabled pack loading in `reload_fixture_catalog` and `register_user_asset_roots(force=True)`, and SHA-256 deduplicated `.glb` + metadata embedding for `user`, `pack`, and `project` fixtures inside `.esk` archives (zero `..` traversal).
+  - **4-step Import Wizard & Pack Manager UI** (`Dialogs/asset_import_wizard.py`, `Dialogs/asset_import_dialog.py`, `Dialogs/asset_pack_manager.py`, `Dialogs/fixture_browser.py`, `Dialogs/addon_manager_dialog.py`, `main.py`, `ui/command_registry.py`): Upgraded `File → Import 3D Fixture / Model...` to the 4-step wizard (File & Simplify → Orient & Scale → 2D & Material Slots → Metadata), surfaced `Asset Packs` across `Fixture Browser` (filter + `PACK` badge + button), `Add-on Manager` (`Asset Packs` tab), and `Ctrl+K` (`tools.asset_pack_manager`) with zero new main toolbar buttons (`tests/test_stage5_asset_wizard_and_packs.py`).
 - [x] **Implemented Stage 5 — Parametric Objects with General User-Defined Rules & Constraints (2026-12-28)**:
   - **Model & headless solver** (`components.py`, `geometry/constraints.py`): Added `ParametricConstraint` dataclass and pure-Python multi-object constraint solver supporting `align_x`, `align_y`, `equal_spacing_x`, `equal_spacing_y` (auto-distribute and explicit pitch), `fixed_distance` (auto-capture and locked-follower flip), and `equal_size` across fixtures, columns, beams, railings, walls, rooms, circles, and texts while respecting object/layer locks and pruning deleted targets.
   - **Persistence, undo, live drag & overlay** (`project_io.py`, `Canvas/canvas_state.py`, `Canvas/project_reset.py`, `Canvas/canvas_area.py`, `Canvas/events_edit.py`, `Canvas/multi_move.py`, `Canvas/canvas_draw.py`): Added backwards-compatible `<ParametricConstraints>` XML save/load, undo/redo snapshots, fast-guarded live drag solving (walls, columns, fixtures, beams, railings, rooms, circles, texts), and a non-printing Cairo overlay drawing dashed indigo connector lines and compact rule badges.

@@ -1312,6 +1312,15 @@ def _append_file_io_and_dialog_commands(app: object, commands: list[CommandSpec]
             lambda: _call_if_present(app, "on_addon_manager_clicked", None),
         ),
         (
+            "tools.asset_pack_manager",
+            "Manage 3D Asset Packs (.esk-pack)...",
+            "Tools",
+            "",
+            "Install, toggle, or uninstall downloadable .esk-pack 3D model libraries",
+            ("packs", "esk-pack", "library", "assets", "3d", "models"),
+            lambda: _call_if_present(app, "show_asset_pack_manager_dialog"),
+        ),
+        (
             "tools.settings",
             "Open Settings...",
             "Settings",

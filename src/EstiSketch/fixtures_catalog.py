@@ -1210,6 +1210,7 @@ def load_manifest_into_catalog(
     manifest_path: str | Path,
     *,
     source_type: str = "bundled",
+    pack_id: str = "",
 ) -> int:
     """Merge a v1/v2 ``manifest.json`` file into :data:`FIXTURE_CATALOG` cleanly."""
     mpath = Path(manifest_path)
@@ -1290,18 +1291,27 @@ def load_manifest_into_catalog(
                 "tri_count": int(entry.get("tri_count", 0) or 0),
                 "license": str(entry.get("license") or "User Import"),
                 "source": str(entry.get("source") or ""),
+                "pack_id": str(pack_id or entry.get("pack_id") or ""),
             }
         loaded += 1
     return loaded
 
 
 def reload_fixture_catalog(config_dir: str | Path | None = None) -> int:
-    """Reload bundled ``assets_3d/manifest.json`` and user-imported fixture manifests."""
+    """Reload bundled ``assets_3d/manifest.json``, enabled packs, and user imports."""
+    from .asset_packs import enabled_pack_dirs
+
     FIXTURE_CATALOG.clear()
     FIXTURE_CATALOG.update(copy.deepcopy(_BASE_FIXTURE_CATALOG))
     bundled_manifest = Path(__file__).resolve().parent / "assets_3d" / "manifest.json"
     count = load_manifest_into_catalog(bundled_manifest, source_type="bundled")
     cfg = Path(config_dir) if config_dir is not None else Path(get_config_dir())
+    for pack_dir in enabled_pack_dirs(config_dir=cfg):
+        mfile = pack_dir / "manifest.json"
+        if mfile.is_file():
+            count += load_manifest_into_catalog(
+                mfile, source_type="pack", pack_id=pack_dir.name
+            )
     user_root = cfg / "assets_3d" / "user"
     if user_root.is_dir():
         for sub in sorted(user_root.iterdir()):
@@ -1321,9 +1331,14 @@ def import_user_fixture_asset(
     elevation_in: float = 0.0,
     unit_scale: Optional[float] = None,
     z_up_input: bool = False,
+    rotate_x_deg: float = 0.0,
+    rotate_y_deg: float = 0.0,
     rotate_z_deg: float = 0.0,
     target_size_in: Optional[Tuple[float, float, float]] = None,
     aspect_lock: bool = True,
+    max_triangles: Optional[int] = None,
+    crease_detail: float = 1.0,
+    material_slot_map: Optional[Dict[str, str]] = None,
     slot_presets: Optional[Dict[str, Dict[str, object]]] = None,
     config_dir: str | Path | None = None,
 ) -> str:
@@ -1365,8 +1380,13 @@ def import_user_fixture_asset(
         glb_out,
         unit_scale=unit_scale,
         z_up_input=z_up_input,
+        rotate_x_deg=rotate_x_deg,
+        rotate_y_deg=rotate_y_deg,
         rotate_z_deg=rotate_z_deg,
         target_size_m=target_m,
+        max_triangles=max_triangles,
+        crease_detail=crease_detail,
+        material_slot_map=material_slot_map,
     )
 
     thumb_rel = "thumb.png"
