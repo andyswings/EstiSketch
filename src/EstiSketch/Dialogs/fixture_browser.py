@@ -97,8 +97,14 @@ class FixtureBrowserDialog(Gtk.Window):
         self.source_combo.append("bundled", "Built-in Library")
         self.source_combo.append("user", "User Imports")
         self.source_combo.set_active_id("all")
-        self.source_combo.connect("changed", lambda _c: self._populate_list())
+        self._syncing_source_filter = False
+        self.source_combo.connect("changed", self._on_source_combo_changed)
         filter_row.append(self.source_combo)
+
+        self.favorites_only_btn = Gtk.ToggleButton(label="★ Favorites")
+        self.favorites_only_btn.set_tooltip_text("Show only favorited fixtures and assets")
+        self.favorites_only_btn.connect("toggled", self._on_favorites_only_toggled)
+        filter_row.append(self.favorites_only_btn)
         root.append(filter_row)
 
         # Row 2: View controls (Grid/List, 3D/2D Thumbnails, Import OBJ/3D)
@@ -246,12 +252,39 @@ class FixtureBrowserDialog(Gtk.Window):
         btn.connect("clicked", lambda _b, s=sym: self._toggle_favorite(s))
         return btn
 
+    def _on_source_combo_changed(self, _combo: Gtk.ComboBoxText) -> None:
+        if getattr(self, "_syncing_source_filter", False):
+            return
+        self._syncing_source_filter = True
+        try:
+            is_fav = (self.source_combo.get_active_id() or "all") == "favorites"
+            if self.favorites_only_btn.get_active() != is_fav:
+                self.favorites_only_btn.set_active(is_fav)
+        finally:
+            self._syncing_source_filter = False
+        self._populate_list()
+
+    def _on_favorites_only_toggled(self, btn: Gtk.ToggleButton) -> None:
+        if getattr(self, "_syncing_source_filter", False):
+            return
+        self._syncing_source_filter = True
+        try:
+            target = "favorites" if btn.get_active() else "all"
+            if (self.source_combo.get_active_id() or "all") != target:
+                self.source_combo.set_active_id(target)
+        finally:
+            self._syncing_source_filter = False
+        self._populate_list()
+
     def _toggle_favorite(self, sym: str) -> None:
         if sym in self._favorites:
             self._favorites = [s for s in self._favorites if s != sym]
         else:
             self._favorites = [sym] + [s for s in self._favorites if s != sym]
         _save_fixture_pref_list("FAVORITE_FIXTURES", self._favorites)
+        cfg = getattr(self.canvas, "config", None) if self.canvas is not None else None
+        if cfg is not None:
+            setattr(cfg, "FAVORITE_FIXTURES", list(self._favorites))
         self._populate_list()
 
     def _record_recent(self, sym: str) -> None:

@@ -218,6 +218,9 @@ class CanvasArea(Gtk.DrawingArea,
         # Alignment snapping (used for walls and rooms)
         self.alignment_candidate = None
         self.raw_current_end = None
+        from ..geometry.inline_measurement import InlineMeasurementState
+
+        self.inline_measure = InlineMeasurementState()
 
         self.snap_type = "none"
         # Face-flush guide (line_start, line_end, kind) shown while editing

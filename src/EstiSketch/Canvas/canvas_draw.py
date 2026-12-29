@@ -1177,6 +1177,7 @@ class CanvasDrawMixin:
         self.draw_alignment_guide(cr, pixels_per_inch)
         self.draw_polar_tracking_guides(cr, pixels_per_inch)
         self.draw_smart_guides(cr, pixels_per_inch)
+        self.draw_inline_measurement_hud(cr, pixels_per_inch)
         self.draw_snap_indicator(cr, pixels_per_inch)
         self.draw_edit_face_guide(cr, pixels_per_inch)
         self.draw_blueprint_overlays(cr)
@@ -1744,6 +1745,56 @@ class CanvasDrawMixin:
                     self._draw_guide_pill(
                         cr, mx, my, guide.label, scale, stroke_col, text_col
                     )
+        finally:
+            cr.restore()
+
+    def draw_inline_measurement_hud(
+        self,
+        cr: cairo.Context,
+        pixels_per_inch: float,
+        *,
+        printing: bool = False,
+    ) -> None:
+        """Draw a cursor-adjacent readout pill while typing an inline segment length."""
+        if printing:
+            return
+        active_fn = getattr(self, "is_inline_measurement_active", None)
+        if not callable(active_fn) or not bool(active_fn()):
+            return
+        state = getattr(self, "inline_measure", None)
+        if state is None or (not state.buffer and not state.error):
+            return
+        seg_fn = getattr(self, "get_inline_measurement_segment", None)
+        seg = seg_fn() if callable(seg_fn) else None
+        if seg is None:
+            return
+        scale = float(getattr(self, "zoom", 1.0)) * float(pixels_per_inch)
+        if scale <= 1e-9:
+            return
+        _start, end_pt = seg
+        if state.error and not state.buffer:
+            label = f"Length: {state.error}"
+            stroke_col = (0.85, 0.2, 0.2, 0.95)
+            text_col = (0.65, 0.1, 0.1, 1.0)
+        elif state.error:
+            label = f"Length: {state.buffer}  ({state.error})"
+            stroke_col = (0.85, 0.2, 0.2, 0.95)
+            text_col = (0.65, 0.1, 0.1, 1.0)
+        else:
+            label = f"Length: {state.buffer}\u2502  [Enter]"
+            stroke_col = (0.12, 0.48, 0.9, 0.95)
+            text_col = (0.06, 0.24, 0.56, 1.0)
+        cr.save()
+        try:
+            self._draw_guide_pill(
+                cr,
+                end_pt[0] + 42.0 / scale,
+                end_pt[1] - 24.0 / scale,
+                label,
+                scale,
+                stroke_col,
+                text_col,
+            )
         finally:
             cr.restore()
 

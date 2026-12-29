@@ -1911,6 +1911,21 @@ class EstimatorApp(Gtk.Application):
         shift_pressed = bool(state & Gdk.ModifierType.SHIFT_MASK)
         alt_pressed = bool(state & Gdk.ModifierType.ALT_MASK)
 
+        # Route inline modeless measurement keys before Escape or single-letter shortcuts.
+        if all((
+            not ctrl_pressed,
+            not alt_pressed,
+            getattr(self, "view_mode", "2d") != "3d",
+        )):
+            focus_w = self.window.get_focus() if hasattr(self, "window") and self.window else None
+            in_text = isinstance(focus_w, (Gtk.Editable, Gtk.TextView))
+            inline_active_fn = getattr(self.canvas, "is_inline_measurement_active", None)
+            if not in_text and callable(inline_active_fn) and bool(inline_active_fn()):
+                uni = Gdk.keyval_to_unicode(keyval)
+                ch = chr(uni) if uni and uni > 0 else ""
+                if self.canvas.handle_inline_measurement_key(keyname, ch):
+                    return True
+
         # Handle Escape regardless of Shift so holding Shift+Esc still cancels/finishes.
         if keyname == "escape" and not ctrl_pressed:
             if self.canvas.tool_mode in ("calibrate_blueprint", "move_blueprint", "straighten_blueprint"):
@@ -2289,6 +2304,45 @@ class EstimatorApp(Gtk.Application):
         self._command_palette_recent.insert(0, cid)
         del self._command_palette_recent[12:]
 
+    def _get_favorite_command_ids(self) -> list[str]:
+        """Return combined favorite command IDs and favorite fixture quick-place IDs."""
+        cfg = self.config
+        fav_cmds = [
+            str(cid) for cid in (getattr(cfg, "FAVORITE_COMMANDS", None) or []) if cid
+        ]
+        fav_fix = [
+            f"fixture.place.{sym}"
+            for sym in (getattr(cfg, "FAVORITE_FIXTURES", None) or [])
+            if sym
+        ]
+        return list(dict.fromkeys(fav_cmds + fav_fix))
+
+    def _toggle_favorite_command(self, cmd: CommandSpec) -> bool:
+        """Pin or unpin ``cmd`` in ``FAVORITE_COMMANDS`` or ``FAVORITE_FIXTURES``."""
+        cid = cmd.command_id
+        if cid.startswith("fixture.place."):
+            sym = cid[len("fixture.place."):]
+            cur = [str(x) for x in (getattr(self.config, "FAVORITE_FIXTURES", None) or []) if x]
+            if sym in cur:
+                cur = [x for x in cur if x != sym]
+                now_fav = False
+            else:
+                cur.insert(0, sym)
+                now_fav = True
+            self.config.FAVORITE_FIXTURES = cur
+        else:
+            cur = [str(x) for x in (getattr(self.config, "FAVORITE_COMMANDS", None) or []) if x]
+            if cid in cur:
+                cur = [x for x in cur if x != cid]
+                now_fav = False
+            else:
+                cur.insert(0, cid)
+                now_fav = True
+            self.config.FAVORITE_COMMANDS = cur
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        return now_fav
+
     def open_command_palette(self, *_args: object) -> CommandPaletteDialog | None:
         """Open (or toggle closed) the global ``Ctrl+K`` Command Palette dialog."""
         existing = self._command_palette
@@ -2302,6 +2356,8 @@ class EstimatorApp(Gtk.Application):
             getattr(self, "window", None),
             commands,
             recent_ids=self._command_palette_recent,
+            favorite_ids=self._get_favorite_command_ids(),
+            on_toggle_favorite=self._toggle_favorite_command,
             on_executed=self._record_recent_command,
         )
 

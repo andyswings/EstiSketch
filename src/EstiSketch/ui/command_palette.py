@@ -78,6 +78,26 @@ _PALETTE_CSS = """
     opacity: 0.72;
     padding: 6px 12px;
 }
+
+.command-palette-section-header {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    opacity: 0.65;
+    padding: 6px 10px 2px 10px;
+}
+
+.command-palette-star {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 0 4px;
+    opacity: 0.5;
+}
+
+.command-palette-star-active {
+    opacity: 1.0;
+    color: @warning_color;
+}
 """
 _INSTALLED_CSS_DISPLAYS: set[Gdk.Display] = set()
 _MAX_VISIBLE_ROWS: int = 80
@@ -114,6 +134,8 @@ class CommandPaletteDialog(Gtk.Window):
         commands: Sequence[CommandSpec],
         *,
         recent_ids: Sequence[str] = (),
+        favorite_ids: Sequence[str] = (),
+        on_toggle_favorite: Callable[[CommandSpec], bool] | None = None,
         on_executed: Callable[[CommandSpec], None] | None = None,
     ) -> None:
         """Create a zero-chrome Command Palette modal transient for ``parent``.
@@ -122,6 +144,8 @@ class CommandPaletteDialog(Gtk.Window):
             parent: Host application window.
             commands: Full live command catalog resolved for the current app state.
             recent_ids: Recently executed command IDs ordered most-recent first.
+            favorite_ids: Pinned favorite command IDs ordered most-important first.
+            on_toggle_favorite: Optional callback invoked when toggling a favorite star.
             on_executed: Optional callback notified after a command executes.
         """
         super().__init__(
@@ -136,6 +160,8 @@ class CommandPaletteDialog(Gtk.Window):
 
         self._commands: tuple[CommandSpec, ...] = tuple(commands)
         self._recent_ids: tuple[str, ...] = tuple(recent_ids)
+        self._favorite_ids: list[str] = list(favorite_ids)
+        self._on_toggle_favorite = on_toggle_favorite
         self._on_executed = on_executed
         self._matches: list[CommandMatch] = []
         self._rows: list[Gtk.ListBoxRow] = []
@@ -200,7 +226,12 @@ class CommandPaletteDialog(Gtk.Window):
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         footer.add_css_class("command-palette-footer")
 
-        hint_lbl = Gtk.Label(label="↑↓ Navigate · Enter Run · Esc Close")
+        hint_text = (
+            "↑↓ Navigate · Enter Run · Ctrl+D Pin · Esc Close"
+            if self._on_toggle_favorite is not None
+            else "↑↓ Navigate · Enter Run · Esc Close"
+        )
+        hint_lbl = Gtk.Label(label=hint_text)
         hint_lbl.set_xalign(0.0)
         hint_lbl.set_hexpand(True)
         footer.append(hint_lbl)
@@ -246,6 +277,9 @@ class CommandPaletteDialog(Gtk.Window):
             return True
         if keyval == Gdk.KEY_Page_Up:
             self.move_selection(-6)
+            return True
+        if ctrl and keyval in (Gdk.KEY_d, Gdk.KEY_D) and self._on_toggle_favorite is not None:
+            self.toggle_selected_favorite()
             return True
         if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             self.activate_selected()
@@ -303,7 +337,31 @@ class CommandPaletteDialog(Gtk.Window):
             sc_lbl.set_valign(Gtk.Align.CENTER)
             hbox.append(sc_lbl)
 
+        if self._on_toggle_favorite is not None:
+            star_btn = Gtk.Button(label="★" if match.is_favorite else "☆")
+            star_btn.add_css_class("flat")
+            star_btn.add_css_class("command-palette-star")
+            if match.is_favorite:
+                star_btn.add_css_class("command-palette-star-active")
+            star_btn.set_valign(Gtk.Align.CENTER)
+            star_btn.set_tooltip_text("Pin / unpin favorite (Ctrl+D)")
+            star_btn.connect(
+                "clicked",
+                lambda _b, c=cmd: self.toggle_favorite_for_command(c),
+            )
+            hbox.append(star_btn)
+
         row.set_child(hbox)
+        return row
+
+    def _make_section_header(self, text: str) -> Gtk.ListBoxRow:
+        row = Gtk.ListBoxRow()
+        row.set_activatable(False)
+        row.set_selectable(False)
+        lbl = Gtk.Label(label=text)
+        lbl.add_css_class("command-palette-section-header")
+        lbl.set_xalign(0.0)
+        row.set_child(lbl)
         return row
 
     def _rebuild_list(self, query: str) -> None:
@@ -312,6 +370,7 @@ class CommandPaletteDialog(Gtk.Window):
             self._commands,
             query,
             recent_ids=self._recent_ids,
+            favorite_ids=self._favorite_ids,
         )
         self._matches = all_matches[:_MAX_VISIBLE_ROWS]
 
@@ -328,7 +387,16 @@ class CommandPaletteDialog(Gtk.Window):
             self._count_label.set_text("0 commands")
             return
 
+        show_sections = (not query.strip()) and any(m.is_favorite for m in self._matches)
+        added_fav_hdr = False
+        added_all_hdr = False
         for match in self._matches:
+            if show_sections and match.is_favorite and not added_fav_hdr:
+                self._list_box.append(self._make_section_header("★ PINNED FAVORITES"))
+                added_fav_hdr = True
+            elif show_sections and not match.is_favorite and not added_all_hdr:
+                self._list_box.append(self._make_section_header("ALL COMMANDS"))
+                added_all_hdr = True
             row = self._make_row(match)
             self._list_box.append(row)
             self._rows.append(row)
@@ -385,6 +453,26 @@ class CommandPaletteDialog(Gtk.Window):
         new_idx = max(0, min(len(self._rows) - 1, idx + delta))
         self._list_box.select_row(self._rows[new_idx])
         self._scroll_selected_into_view(new_idx)
+
+    def toggle_favorite_for_command(self, cmd: CommandSpec) -> bool:
+        """Toggle pinned favorite state for ``cmd`` and refresh the palette list."""
+        if self._on_toggle_favorite is None:
+            return False
+        now_fav = bool(self._on_toggle_favorite(cmd))
+        cid = cmd.command_id
+        if now_fav:
+            self._favorite_ids = [cid] + [fid for fid in self._favorite_ids if fid != cid]
+        else:
+            self._favorite_ids = [fid for fid in self._favorite_ids if fid != cid]
+        self._rebuild_list(self._search_entry.get_text())
+        return now_fav
+
+    def toggle_selected_favorite(self) -> bool:
+        """Toggle pinned favorite state for the currently highlighted row."""
+        row = self._list_box.get_selected_row()
+        if row is None or row not in self._row_commands:
+            return False
+        return self.toggle_favorite_for_command(self._row_commands[row])
 
     def _execute_command(self, cmd: CommandSpec) -> bool:
         if not cmd.enabled or self._closed:

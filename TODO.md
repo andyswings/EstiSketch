@@ -30,8 +30,6 @@
 
 - [ ] 3D Asset Library Phases A4–A5 (`docs/3d_asset_library_plan.md`: 4-step `.glb`/`.obj` Import Wizard with zero Blender dependency + `.esk` asset embedding + `.esk-pack` Pack Manager & initial downloadable release packs). *(UI flow: Upgrade `File → Import → 3D Fixture / Model...` to the 4-step wizard; surface `.esk-pack` Pack Manager inside `Fixture Browser`, `☰ → Add-on Manager`, and `Ctrl+K`—no new main toolbar button.)*
 - [ ] Photorealistic in-app 3D rendering polish (optional; real-time SSAO + one-click live Blender sync already complete). *(UI flow: Keep inside existing 3D `Display` HUD popover and `PhotoRenderDialog` via 3D `Render` button / `File → Export`.)*
-- [ ] Favorites/palette (quick access to tools & fixtures). *(UI flow: Favorites filter/tab inside `FixtureBrowser` + pinned favorites section at top of `Ctrl+K` Command Palette—avoid adding a second permanent toolbar.)*
-- [ ] Inline modeless measurement input (type exact dimensions directly while drawing; `LengthInputDialog` & chain double-click already exist). *(UI flow: Cursor-adjacent HUD readout + Contextual Action Bar length input while drawing walls/rooms/polylines/beams/railings, replacing modal popups.)*
 - [ ] Customizable UI. *(UI flow: Configure flyout defaults, dock layout, and pinned shortcuts inside `Settings → Workspace / UI` + `Ctrl+K`.)*
 - [ ] Parametric objects with general user-defined rules & constraints (doors/windows/stairs/roofs/cabinets are already parametric). *(UI flow: Surface constraint actions on multi-selection in the Contextual Action Bar and list/edit active constraints in `PropertiesDock`.)*
 - [ ] Clean up and split oversized codebase modules (`Dialogs/properties_dock.py`, `Canvas/events_selection.py`, `Canvas/canvas_draw.py`, and legacy roof solver wrappers). *(UI flow: Align `properties_dock.py` and `events_selection.py` splits around a shared action registry powering Contextual Action Bar, Properties Dock, right-click menu, and `Ctrl+K`.)*
@@ -116,6 +114,11 @@
 _None currently tracked._
 
 ## Done ✅ (latest first)
+
+- [x] **Implemented Stage 5 — Favorites / Palette & Inline Modeless Measurement Input (2026-12-28)**:
+  - **Favorites / palette**: Added `FAVORITE_COMMANDS` setting (`config.py`), `fixture.place.*` quick-place entries for `FAVORITE_FIXTURES` in `ui/command_registry.py`, pinned `★ PINNED FAVORITES` section + row star buttons + `Ctrl+D` pin toggle in `ui/command_palette.py`, 1-click `★ Favorites` toggle button synced with `source_combo` and `canvas.config.FAVORITE_FIXTURES` in `Dialogs/fixture_browser.py`, and host persistence hooks in `main.py`.
+  - **Inline modeless measurement input**: Added headless `geometry/inline_measurement.py` (`InlineMeasurementState`, `parse_inline_length_inches`, `compute_segment_endpoint` — ignores letters when empty so single-letter tool shortcuts remain intact); wired unified `is_inline_measurement_active`, `get_inline_measurement_segment`, `apply_inline_measurement`, and `handle_inline_measurement_key` across walls, rooms, polylines, beams, and railings (`canvas_area.py`, `canvas_tool.py`, `events_wall.py`, `events_room.py`, `events_beam.py`, `events_railing.py`, `events_tools.py`); added non-printing cursor-adjacent Cairo readout pill (`draw_inline_measurement_hud` in `canvas_draw.py`); added modeless `Gtk.Entry` + `Apply` button in `ContextActionBar` (`ui/context_actions.py`, `ui/context_action_bar.py`); and routed typing in `main.py::on_key_pressed`.
+  - Added `tests/test_stage5_favorites_and_inline_measure.py`.
 
 - [x] **Implemented Stage 5 — Smart Guides & Polar Object Snap Tracking (2026-12-28)**:
   - **Headless geometry module** (`geometry/smart_guides.py`): Added `POLAR_ANGLE_PRESETS`, `rotated_aabb`, `compute_equal_spacing_snap` (between-pair centering `A — [item] — B` and repeat spacing before/after adjacent peers on X/Y axes with fast `< 2` peer early-out and `= <length>` labels), and `PolarTracker` (acquires up to 3 snap anchors, projects polar rays along configured angle increments, and solves two-ray `polar_intersect` points).

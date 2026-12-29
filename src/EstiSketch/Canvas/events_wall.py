@@ -551,6 +551,9 @@ class CanvasWallMixin:
         sm = getattr(self, "snap_manager", None)
         if sm is not None and hasattr(sm, "clear_tracking"):
             sm.clear_tracking()
+        inline = getattr(self, "inline_measure", None)
+        if inline is not None and hasattr(inline, "clear"):
+            inline.clear()
         self.update_hint(TOOL_HINTS["draw_walls"])
         if had_walls:
             self.save_state()
@@ -625,20 +628,19 @@ class CanvasWallMixin:
         if self.auto_dimension_mode and self.last_wall_angle is not None:
             angle = self.last_wall_angle + (math.pi / 2)
         else:
-            pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
-            if hasattr(self, "mouse_x") and hasattr(self, "mouse_y"):
+            cur_dx = self.current_wall.end[0] - start_x
+            cur_dy = self.current_wall.end[1] - start_y
+            if math.hypot(cur_dx, cur_dy) > 1e-4:
+                angle = math.atan2(cur_dy, cur_dx)
+            elif hasattr(self, "mouse_x") and hasattr(self, "mouse_y"):
+                pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
                 mx, my = self.device_to_model(
                     self.mouse_x, self.mouse_y, pixels_per_inch)
+                dx = mx - start_x
+                dy = my - start_y
+                angle = 0.0 if (dx == 0 and dy == 0) else math.atan2(dy, dx)
             else:
-                # Fallback if mouse hasn't moved yet? uses current end
-                mx, my = self.current_wall.end
-
-            dx = mx - start_x
-            dy = my - start_y
-            if dx == 0 and dy == 0:
-                angle = 0
-            else:
-                angle = math.atan2(dy, dx)
+                angle = 0.0
 
         end_x = start_x + length * math.cos(angle)
         end_y = start_y + length * math.sin(angle)

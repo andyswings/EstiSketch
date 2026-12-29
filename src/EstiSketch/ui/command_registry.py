@@ -19,6 +19,7 @@ from .context_actions import resolve_context_actions
 
 _CATEGORY_PRIORITY: dict[str, int] = {
     "Contextual": 0,
+    "Favorites": 5,
     "2D Tools": 10,
     "3D & View": 20,
     "Edit": 30,
@@ -53,6 +54,7 @@ class CommandMatch:
     command: CommandSpec
     score: int
     is_recent: bool = False
+    is_favorite: bool = False
 
 
 def format_shortcut_spec(spec: ShortcutSpec) -> str:
@@ -1530,15 +1532,55 @@ def _append_plugin_commands(app: object, commands: list[CommandSpec]) -> None:
         )
 
 
+def _append_favorite_fixture_commands(app: object, commands: list[CommandSpec]) -> None:
+    """Expose favorited fixtures from ``config.FAVORITE_FIXTURES`` as quick-place commands."""
+    cfg = getattr(app, "config", None)
+    raw_favs = getattr(cfg, "FAVORITE_FIXTURES", None) if cfg is not None else None
+    if not isinstance(raw_favs, (list, tuple)) or not raw_favs:
+        return
+    from ..fixtures_catalog import FIXTURE_CATALOG
+
+    seen: set[str] = set()
+    for idx, sym_obj in enumerate(raw_favs):
+        sym = str(sym_obj or "").strip()
+        if not sym or sym in seen or sym not in FIXTURE_CATALOG:
+            continue
+        seen.add(sym)
+        spec = FIXTURE_CATALOG[sym]
+        label = str(spec.get("label") or sym)
+        cat_label = str(spec.get("category") or "")
+
+        def _place_fav(symbol: str = sym) -> None:
+            canvas = getattr(app, "canvas", None)
+            if canvas is not None:
+                setattr(canvas, "active_fixture_type", symbol)
+            _activate_2d_tool(app, "add_fixture")
+            if canvas is not None:
+                _call_if_present(canvas, "queue_draw")
+
+        commands.append(
+            CommandSpec(
+                command_id=f"fixture.place.{sym}",
+                label=f"Place Fixture: {label}",
+                category="Favorites",
+                description=f"Favorite fixture ({cat_label})" if cat_label else "Favorite fixture",
+                keywords=("favorite", "fixture", "place", sym, cat_label),
+                order=idx,
+                callback=_place_fav,
+            )
+        )
+
+
 def build_command_catalog(app: object) -> list[CommandSpec]:
     """Assemble the full live command catalog for ``app``.
 
-    Includes active contextual selection/tool actions, 2D drafting tools,
-    3D viewport modes/cameras/styles, edit commands, file/import/export
-    dialogs, settings pages, and plugin-registered commands.
+    Includes active contextual selection/tool actions, pinned favorite fixtures,
+    2D drafting tools, 3D viewport modes/cameras/styles, edit commands,
+    file/import/export dialogs, settings pages, and plugin-registered commands.
     """
     commands: list[CommandSpec] = []
     _append_contextual_commands(app, commands)
+    _append_favorite_fixture_commands(app, commands)
     _append_2d_tool_commands(app, commands)
     _append_view_and_3d_commands(app, commands)
     _append_edit_commands(app, commands)
@@ -1614,6 +1656,7 @@ def filter_commands(
     query: str,
     *,
     recent_ids: Sequence[str] = (),
+    favorite_ids: Sequence[str] = (),
     include_disabled: bool = False,
 ) -> list[CommandMatch]:
     """Filter and rank ``commands`` for ``query`` using multi-token fuzzy matching.
@@ -1622,6 +1665,7 @@ def filter_commands(
         commands: Available command catalog.
         query: Raw user search input (whitespace splits independent tokens).
         recent_ids: Recently executed ``command_id``s ordered most-recent first.
+        favorite_ids: Pinned favorite ``command_id``s ordered first.
         include_disabled: When False, omits disabled commands from results.
 
     Returns:
@@ -1631,6 +1675,10 @@ def filter_commands(
     for idx, cid in enumerate(recent_ids):
         if cid not in recent_rank:
             recent_rank[cid] = idx
+    fav_rank: dict[str, int] = {}
+    for idx, cid in enumerate(favorite_ids):
+        if cid not in fav_rank:
+            fav_rank[cid] = idx
 
     tokens = [tok for tok in query.strip().lower().split() if tok]
     matches: list[tuple[tuple[int, int, int, str], CommandMatch]] = []
@@ -1639,22 +1687,36 @@ def filter_commands(
         if not cmd.enabled and not include_disabled:
             continue
         is_recent = cmd.command_id in recent_rank
+        is_favorite = cmd.command_id in fav_rank
         cat_prio = _CATEGORY_PRIORITY.get(cmd.category, 85)
 
         if not tokens:
-            # Empty query: Contextual actions first, then recent commands, then category order.
-            if cmd.category == "Contextual":
+            # Empty query: Pinned favorites first, then Contextual, then recent, then category.
+            if is_favorite:
                 group_rank = 0
+                tie = fav_rank[cmd.command_id]
+            elif cmd.category == "Contextual":
+                group_rank = 1
                 tie = cmd.order
             elif is_recent:
-                group_rank = 1
+                group_rank = 2
                 tie = recent_rank[cmd.command_id]
             else:
-                group_rank = 2 + cat_prio
+                group_rank = 3 + cat_prio
                 tie = cmd.order
             enabled_penalty = 0 if cmd.enabled else 1
             sort_key = (enabled_penalty, group_rank, tie, cmd.label.lower())
-            matches.append((sort_key, CommandMatch(command=cmd, score=0, is_recent=is_recent)))
+            matches.append(
+                (
+                    sort_key,
+                    CommandMatch(
+                        command=cmd,
+                        score=0,
+                        is_recent=is_recent,
+                        is_favorite=is_favorite,
+                    ),
+                )
+            )
             continue
 
         total_score = 0
@@ -1672,13 +1734,23 @@ def filter_commands(
             total_score += 180
         if cmd.category == "Contextual":
             total_score += 45
+        if is_favorite:
+            total_score += 35
         if is_recent:
             total_score += max(5, 30 - recent_rank[cmd.command_id] * 4)
 
         enabled_penalty = 0 if cmd.enabled else 1
         sort_key = (enabled_penalty, -total_score, cat_prio, cmd.label.lower())
         matches.append(
-            (sort_key, CommandMatch(command=cmd, score=total_score, is_recent=is_recent))
+            (
+                sort_key,
+                CommandMatch(
+                    command=cmd,
+                    score=total_score,
+                    is_recent=is_recent,
+                    is_favorite=is_favorite,
+                ),
+            )
         )
 
     matches.sort(key=lambda pair: pair[0])

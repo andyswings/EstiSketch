@@ -258,6 +258,8 @@ class CanvasToolsMixin:
                 self.current_polyline_start = snapped
                 self.polylines = []
                 self.update_hint(TOOL_HINTS["add_polyline_active"])
+                if hasattr(self, "emit"):
+                    self.emit("tool-state-changed")
             else:
                 polyline_identifier = self.generate_identifier(
                     "polyline", self.existing_ids)
@@ -289,8 +291,11 @@ class CanvasToolsMixin:
             self.drawing_polyline = False
             self.current_polyline_start = None
             self.polylines = []
-            self.polylines = []
+            inline = getattr(self, "inline_measure", None)
+            if inline is not None and hasattr(inline, "clear"):
+                inline.clear()
             self.emit('content-changed')
+            self.emit('tool-state-changed')
             self.queue_draw()
             self.current_polyline_preview = None
 

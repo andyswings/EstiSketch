@@ -81,6 +81,8 @@ class ContextActionBar(Gtk.Box):
         self._signal_ids: list[int] = []
         self._refresh_source_id: int | None = None
         self._action_buttons: dict[str, Gtk.Widget] = {}
+        self._inline_length_entry: Gtk.Entry | None = None
+        self._syncing_inline_entry: bool = False
         self.current_state: ContextBarState = ContextBarState(badge="", actions=())
 
         self.set_halign(Gtk.Align.CENTER)
@@ -160,8 +162,45 @@ class ContextActionBar(Gtk.Box):
         tooltip = f"{spec.tooltip} ({spec.shortcut})" if spec.shortcut else spec.tooltip
         btn.set_tooltip_text(tooltip)
         btn.set_sensitive(spec.enabled)
-        btn.connect("clicked", self._on_action_clicked, spec.callback)
+        if spec.action_id == "wall_draw.exact_length":
+            btn.connect("clicked", self._on_focus_inline_length_clicked)
+        else:
+            btn.connect("clicked", self._on_action_clicked, spec.callback)
         return btn
+
+    def _on_focus_inline_length_clicked(self, _btn: Gtk.Widget) -> None:
+        if self._inline_length_entry is not None:
+            self._inline_length_entry.grab_focus()
+        else:
+            fn = getattr(self._canvas, "enter_wall_length", None)
+            if callable(fn):
+                fn()
+
+    def _on_inline_length_changed(self, entry: Gtk.Entry) -> None:
+        if self._syncing_inline_entry:
+            return
+        state = getattr(self._canvas, "inline_measure", None)
+        if state is not None:
+            state.buffer = entry.get_text()
+            state.error = ""
+            queue_fn = getattr(self._canvas, "queue_draw", None)
+            if callable(queue_fn):
+                queue_fn()
+
+    def _on_inline_length_submit(self, *_args: object) -> None:
+        entry = self._inline_length_entry
+        if entry is None:
+            return
+        apply_fn = getattr(self._canvas, "apply_inline_measurement", None)
+        if not callable(apply_fn):
+            return
+        if bool(apply_fn(entry.get_text())):
+            grab_fn = getattr(self._canvas, "grab_focus", None)
+            if callable(grab_fn):
+                grab_fn()
+        else:
+            entry.add_css_class("error")
+            entry.grab_focus()
 
     def _on_action_clicked(
         self,
@@ -198,6 +237,34 @@ class ContextActionBar(Gtk.Box):
             self.append(widget)
             self._action_buttons[spec.action_id] = widget
             rendered_any = True
+
+        self._inline_length_entry = None
+        inline_active_fn = getattr(self._canvas, "is_inline_measurement_active", None)
+        if callable(inline_active_fn) and bool(inline_active_fn()):
+            if rendered_any:
+                self.append(Gtk.Separator.new(Gtk.Orientation.VERTICAL))
+            entry = Gtk.Entry()
+            entry.set_width_chars(13)
+            entry.set_placeholder_text('Length (e.g. 12\' 6")')
+            inline_state = getattr(self._canvas, "inline_measure", None)
+            if inline_state is not None:
+                self._syncing_inline_entry = True
+                try:
+                    entry.set_text(str(getattr(inline_state, "buffer", "") or ""))
+                finally:
+                    self._syncing_inline_entry = False
+                if getattr(inline_state, "error", ""):
+                    entry.add_css_class("error")
+            entry.connect("changed", self._on_inline_length_changed)
+            entry.connect("activate", self._on_inline_length_submit)
+            self.append(entry)
+            self._inline_length_entry = entry
+
+            apply_btn = Gtk.Button(label="Apply")
+            apply_btn.add_css_class("flat")
+            apply_btn.set_tooltip_text("Apply typed length to the active segment (Enter)")
+            apply_btn.connect("clicked", self._on_inline_length_submit)
+            self.append(apply_btn)
 
         self.set_visible(True)
         return state

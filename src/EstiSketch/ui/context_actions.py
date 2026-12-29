@@ -825,6 +825,67 @@ def resolve_context_actions(
     if tool_mode == "draw_walls" and bool(getattr(canvas, "drawing_wall", False)):
         return _resolve_draw_wall_actions(canvas)
 
+    if tool_mode == "draw_rooms" and bool(getattr(canvas, "current_room_points", None)):
+        pts = getattr(canvas, "current_room_points", ()) or ()
+        return ContextBarState(
+            badge="Draw Room",
+            actions=(
+                ContextActionSpec(
+                    action_id="room_draw.finish",
+                    label="Finish Room",
+                    tooltip="Close and create the room polygon",
+                    category="Rooms",
+                    enabled=(len(pts) >= 3),
+                    callback=lambda: _call_if_present(canvas, "finalize_room"),
+                ),
+            ),
+        )
+
+    if tool_mode == "add_polyline" and bool(getattr(canvas, "drawing_polyline", False)):
+        return ContextBarState(
+            badge="Polyline",
+            actions=(
+                ContextActionSpec(
+                    action_id="polyline_draw.hint",
+                    label="Finish (Dbl-Click)",
+                    tooltip="Double-click to finalize polyline or type a length + Enter",
+                    category="Annotations",
+                    enabled=False,
+                    callback=lambda: None,
+                ),
+            ),
+        )
+
+    if tool_mode == "add_beam" and bool(getattr(canvas, "drawing_beam", False)):
+        return ContextBarState(
+            badge="Draw Beam",
+            actions=(
+                ContextActionSpec(
+                    action_id="beam_draw.cancel",
+                    label="Cancel",
+                    tooltip="Cancel beam placement (Esc)",
+                    category="Structure",
+                    shortcut="Esc",
+                    callback=lambda: _call_if_present(canvas, "_reset_beam_interaction_state"),
+                ),
+            ),
+        )
+
+    if tool_mode == "add_railing" and bool(getattr(canvas, "drawing_railing", False)):
+        return ContextBarState(
+            badge="Draw Railing",
+            actions=(
+                ContextActionSpec(
+                    action_id="railing_draw.finish",
+                    label="Finish Run",
+                    tooltip="Finish the railing run (Esc)",
+                    category="Structure",
+                    shortcut="Esc",
+                    callback=lambda: _call_if_present(canvas, "_finish_railing_chain"),
+                ),
+            ),
+        )
+
     if tool_mode in ("add_dimension", "add_radial_dimension") and not selected_items:
         radial_mode = str(getattr(canvas, "radial_dim_mode", "radial") or "radial")
 
