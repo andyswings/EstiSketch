@@ -308,4 +308,50 @@ def test_status_bar_snap_popover_sync_and_callbacks() -> None:
     assert app.snap_polar_angle_dropdown.get_sensitive() is False
 
     app._on_snap_popover_open_settings(None)
+    # Drain GLib idle callback scheduled after popover popdown.
+    from gi.repository import GLib
+
+    ctx = GLib.MainContext.default()
+    while ctx.pending():
+        ctx.iteration(False)
     assert "settings:snapping" in events
+
+
+def test_settings_dialog_reopens_cleanly_after_response_destroy() -> None:
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import GLib, Gtk
+    from EstiSketch.main import EstimatorApp
+
+    cfg = _make_cfg()
+    app = EstimatorApp.__new__(EstimatorApp)
+    app.config = cfg
+    app.plugin_context = None
+    app.window = Gtk.Window(title="Main")
+    app.recent_files = []
+    app.canvas = SimpleNamespace(
+        snap_manager=SnappingManager(snap_enabled=True, snap_threshold=4.0, config=cfg),
+        emit=lambda *_a: None,
+        queue_draw=lambda: None,
+    )
+    app._build_snap_quick_popover()
+
+    try:
+        app.on_settings_clicked(None, initial_page_id="snapping")
+        first = app._settings_dialog
+        assert isinstance(first, Gtk.Dialog)
+        app.on_settings_response(first, Gtk.ResponseType.CANCEL)
+        assert app._settings_dialog is None
+
+        # Reopening via the snapping popover creates a brand new dialog.
+        app._on_snap_popover_open_settings(None)
+        ctx = GLib.MainContext.default()
+        while ctx.pending():
+            ctx.iteration(False)
+        second = app._settings_dialog
+        assert isinstance(second, Gtk.Dialog)
+        assert second is not first
+        app.on_settings_response(second, Gtk.ResponseType.CANCEL)
+        assert app._settings_dialog is None
+    finally:
+        app.window.close()

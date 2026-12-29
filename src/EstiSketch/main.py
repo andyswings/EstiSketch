@@ -1588,7 +1588,9 @@ class EstimatorApp(Gtk.Application):
         pop = getattr(self, "snap_popover", None)
         if pop is not None:
             pop.popdown()
-        self.on_settings_clicked(None, initial_page_id="snapping")
+        GLib.idle_add(
+            lambda: (self.on_settings_clicked(None, initial_page_id="snapping"), False)[1]
+        )
 
     def apply_theme_from_config(self) -> None:
         """Apply ``UI_THEME`` to GTK settings and refresh 2D canvas theme state."""
@@ -3073,12 +3075,14 @@ class EstimatorApp(Gtk.Application):
         """Open or focus the single-instance application settings dialog."""
         existing = getattr(self, "_settings_dialog", None)
         if existing is not None:
-            if initial_page_id:
-                sel = getattr(existing, "select_page", None)
-                if callable(sel):
-                    sel(initial_page_id)
-            existing.present()
-            return
+            if bool(existing.get_visible()):
+                if initial_page_id:
+                    sel = getattr(existing, "select_page", None)
+                    if callable(sel):
+                        sel(initial_page_id)
+                existing.present()
+                return
+            self._settings_dialog = None
         extra_groups = (
             self.plugin_context.settings_groups
             if self.plugin_context is not None
@@ -3122,10 +3126,16 @@ class EstimatorApp(Gtk.Application):
                 self.recent_files = self.recent_files[:max_recent]
                 self.config.RECENT_FILES = self.recent_files
             config.save_config(self.config.__dict__)
+            sm = getattr(self.canvas, "snap_manager", None)
+            if sm is not None and hasattr(sm, "sync_from_config"):
+                sm.sync_from_config()
             self._sync_units_dropdown()
+            self._sync_snap_popover()
             self.apply_theme_from_config()
             self._configure_autosave_timer()
             self.configure_mcp_server()
+        if getattr(self, "_settings_dialog", None) is dialog:
+            self._settings_dialog = None
         dialog.destroy()
 
     def on_mcp_server(self, *_args: object) -> None:
