@@ -363,6 +363,18 @@ def test_bare_studs_finish_shed_room_action_and_3d_meshing() -> None:
                 assert w.left_finish == "Bare Studs"
                 assert w.left_baseboard is False
                 assert w.right_finish == "T-111 Siding"
+                assert w.insulation_type == "None"
+
+            from EstiSketch.Dialogs.properties_wall import WallPropertiesWidget
+
+            wall_w = WallPropertiesWidget()
+            wall_w.canvas = canvas
+            wall_w.set_wall(canvas.wall_sets[0][0])
+            assert wall_w.insulation_combo.get_active_text() == "None"
+
+            canvas.wall_sets[0][0].insulation_type = "fiberglass"
+            wall_w.set_wall(canvas.wall_sets[0][0])
+            assert wall_w.insulation_combo.get_active_text() == "Fiberglass"
     except Exception:
         for w in canvas.wall_sets[0]:
             w.left_finish = "Bare Studs"

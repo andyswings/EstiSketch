@@ -309,7 +309,8 @@ class RoomPropertiesWidget(Gtk.Box):
 
         self.shed_bare_studs_btn = Gtk.Button(label="Set Interior Walls to Bare Studs")
         self.shed_bare_studs_btn.set_tooltip_text(
-            "Leave bordering interior walls uncovered as exposed bare studs (typical for sheds)"
+            "Leave bordering interior walls uncovered as bare studs with no wall insulation "
+            "(typical for sheds)"
         )
         self.shed_bare_studs_btn.connect("clicked", self.on_set_shed_bare_studs_clicked)
         self.shed_bare_studs_btn.set_visible(False)
@@ -624,6 +625,7 @@ class RoomPropertiesWidget(Gtk.Box):
                     continue
                 setattr(wall, finish_attr, "Bare Studs")
                 setattr(wall, f"{side}_baseboard", False)
+                wall.insulation_type = "None"
                 changed = True
         return changed
 

@@ -535,9 +535,9 @@ class WallPropertiesWidget(Gtk.Box):
         ins_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         ins_row.append(Gtk.Label(label="Insulation Type:"))
         self.insulation_combo = Gtk.ComboBoxText()
-        for val in ["Fiberglass", "Spray-in", "Rockwool"]:
+        for val in ["None", "Fiberglass", "Spray-in", "Rockwool"]:
             self.insulation_combo.append_text(val)
-        self.insulation_combo.set_active(0)
+        self.insulation_combo.set_active(1)  # default Fiberglass
         ins_row.append(self.insulation_combo)
         struct_box.append(ins_row)
 
@@ -1778,10 +1778,20 @@ class WallPropertiesWidget(Gtk.Box):
         finally:
             self.custom_stud_spin.handler_unblock(self.custom_stud_handler_id)
         self.custom_stud_row.set_visible(stud_idx == len(self.available_stud_spacings))
+        raw_ins = str(getattr(first_wall, "insulation_type", "") or "").strip().lower()
+        if raw_ins in ("", "none"):
+            ins_label = "None"
+        elif "fiberglass" in raw_ins:
+            ins_label = "Fiberglass"
+        elif "spray" in raw_ins:
+            ins_label = "Spray-in"
+        elif "rockwool" in raw_ins:
+            ins_label = "Rockwool"
+        else:
+            ins_label = "None"
         self.insulation_combo.set_active(
-            self._find_combo_index(
-                self.insulation_combo,
-                first_wall.insulation_type))
+            self._find_combo_index(self.insulation_combo, ins_label)
+        )
         self.fire_combo.set_active(self._find_combo_index(
             self.fire_combo, f"{int(first_wall.fire_rating)}"))
 
