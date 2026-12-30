@@ -1493,8 +1493,8 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
             if elen0 <= 1.0:
                 continue
             in_nx, in_ny = -out_nx, -out_ny
-            left_nx, left_ny = -edy0 / elen0, edx0 / elen0
-            if left_nx * in_nx + left_ny * in_ny < 0.0:
+            mesher_nx, mesher_ny = edy0 / elen0, -edx0 / elen0
+            if mesher_nx * in_nx + mesher_ny * in_ny < 0.0:
                 a, b = b, a
             z_base = default_z_plate
             poly_wall_id = f"{roof.identifier}_gable_{edge_idx}"
@@ -1504,12 +1504,12 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
 
             # Match an underlying aligned wall on the same level to inherit finish/thickness.
             e_ux, e_uy = (b[0] - a[0]) / elen0, (b[1] - a[1]) / elen0
-            best_ov = 0.0
+            best_wall_score: tuple[int, int, float, float] | None = None
             for cand_w in project.walls:
                 if cand_w.symbolic or cand_w.is_curved:
                     continue
-                cand_lvl = cand_w.level_id or roof.level_id
-                if cand_lvl != roof.level_id:
+                cand_lvl = cand_w.level_id or roof_lvl.id
+                if cand_lvl != roof_lvl.id:
                     continue
                 cdx = cand_w.end[0] - cand_w.start[0]
                 cdy = cand_w.end[1] - cand_w.start[1]
@@ -1524,12 +1524,34 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
                 p0 = (cand_w.start[0] - a[0]) * e_ux + (cand_w.start[1] - a[1]) * e_uy
                 p1 = (cand_w.end[0] - a[0]) * e_ux + (cand_w.end[1] - a[1]) * e_uy
                 ov = min(elen0, max(p0, p1)) - max(0.0, min(p0, p1))
-                if ov >= min(12.0, 0.35 * elen0) and ov > best_ov:
-                    best_ov = ov
-                    pw = cand_w
+                if ov >= min(12.0, 0.35 * elen0):
+                    score = (
+                        1 if cand_w.exterior_wall else 0,
+                        1 if perp <= 0.5 * cand_w.width + 2.0 else 0,
+                        ov,
+                        -perp,
+                    )
+                    if best_wall_score is None or score > best_wall_score:
+                        best_wall_score = score
+                        pw = cand_w
             if pw is not None:
                 if abs(pw.height - pw.height_at_end) > 2.0 and _wall_top_max_z(pw) > z_base + 4.0:
                     continue
+                # Project polygon edge onto the matched wall's centerline and match direction
+                # so centered [-T/2, +T/2] gable extrusion aligns flush and keeps left/right finishes.
+                pw_dx = pw.end[0] - pw.start[0]
+                pw_dy = pw.end[1] - pw.start[1]
+                pw_len = math.hypot(pw_dx, pw_dy)
+                if pw_len > 1.0:
+                    pw_ux, pw_uy = pw_dx / pw_len, pw_dy / pw_len
+                    ta = (a[0] - pw.start[0]) * pw_ux + (a[1] - pw.start[1]) * pw_uy
+                    tb = (b[0] - pw.start[0]) * pw_ux + (b[1] - pw.start[1]) * pw_uy
+                    a = (pw.start[0] + ta * pw_ux, pw.start[1] + ta * pw_uy)
+                    b = (pw.start[0] + tb * pw_ux, pw.start[1] + tb * pw_uy)
+                    if tb < ta:
+                        a, b = b, a
+                if abs(_wall_top_max_z(pw) - z_base) <= 2.0:
+                    z_base = _wall_top_max_z(pw)
                 thickness = pw.width
                 level_id_inf = pw.level_id
                 poly_wall_id = pw.identifier
@@ -1538,6 +1560,50 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
                 left_color = pw.left_color
                 right_color = pw.right_color
                 ext_finish = pw.exterior_finish or ext_finish
+            else:
+                matched_beam = None
+                best_beam_score: tuple[float, float] | None = None
+                for bm in project.beams:
+                    bm_lvl = bm.level_id or roof_lvl.id
+                    if bm_lvl != roof_lvl.id:
+                        continue
+                    bdx = bm.end[0] - bm.start[0]
+                    bdy = bm.end[1] - bm.start[1]
+                    blen = math.hypot(bdx, bdy)
+                    if blen <= 1.0:
+                        continue
+                    if abs((bdx / blen) * e_ux + (bdy / blen) * e_uy) < 0.96:
+                        continue
+                    perp = abs((bm.start[0] - a[0]) * (-e_uy) + (bm.start[1] - a[1]) * e_ux)
+                    if perp > max(bm.width, 6.0) + 2.0:
+                        continue
+                    p0 = (bm.start[0] - a[0]) * e_ux + (bm.start[1] - a[1]) * e_uy
+                    p1 = (bm.end[0] - a[0]) * e_ux + (bm.end[1] - a[1]) * e_uy
+                    ov = min(elen0, max(p0, p1)) - max(0.0, min(p0, p1))
+                    if ov >= min(12.0, 0.35 * elen0):
+                        b_score = (ov, -perp)
+                        if best_beam_score is None or b_score > best_beam_score:
+                            best_beam_score = b_score
+                            matched_beam = bm
+                if matched_beam is not None:
+                    bdx = matched_beam.end[0] - matched_beam.start[0]
+                    bdy = matched_beam.end[1] - matched_beam.start[1]
+                    blen = math.hypot(bdx, bdy)
+                    if blen > 1.0:
+                        bux, buy = bdx / blen, bdy / blen
+                        ta = (a[0] - matched_beam.start[0]) * bux + (a[1] - matched_beam.start[1]) * buy
+                        tb = (b[0] - matched_beam.start[0]) * bux + (b[1] - matched_beam.start[1]) * buy
+                        a = (matched_beam.start[0] + ta * bux, matched_beam.start[1] + ta * buy)
+                        b = (matched_beam.start[0] + tb * bux, matched_beam.start[1] + tb * buy)
+                        if tb < ta:
+                            a, b = b, a
+                    thickness = matched_beam.width
+                else:
+                    # No aligned wall or beam: shift inward by half thickness so the outer
+                    # face of the centered infill sits flush with the polygon bearing edge.
+                    half_t = 0.5 * thickness
+                    a = (a[0] + half_t * in_nx, a[1] + half_t * in_ny)
+                    b = (b[0] + half_t * in_nx, b[1] + half_t * in_ny)
         else:
             continue
 
@@ -1593,6 +1659,10 @@ def solve_roof_3d(roof: ParsedRoof, project: ParsedProject) -> SolvedRoofGeometr
                     wall_id=poly_wall_id,
                     exterior_finish=ext_finish,
                     color=left_color or right_color,
+                    left_finish=left_finish,
+                    right_finish=right_finish,
+                    left_color=left_color,
+                    right_color=right_color,
                 )
             continue
 
@@ -1724,6 +1794,10 @@ def _append_vertical_trapezoid_infills(
     wall_id: str,
     exterior_finish: str,
     color: RgbColor | None = None,
+    left_finish: str = "",
+    right_finish: str = "",
+    left_color: RgbColor | None = None,
+    right_color: RgbColor | None = None,
 ) -> None:
     """Append 1 or 2 gable infills covering a vertical trapezoid or triangle (inches).
 
@@ -1737,6 +1811,12 @@ def _append_vertical_trapezoid_infills(
         return
     sloped_bot = abs(z1_bot - z0_bot) > 1e-4
     z_end_bot = z1_bot if sloped_bot else None
+    if not left_finish and not right_finish:
+        eff_left_color = color
+        eff_right_color = color
+    else:
+        eff_left_color = left_color
+        eff_right_color = right_color
 
     if h0 <= 0.25:
         infills.append(
@@ -1750,8 +1830,10 @@ def _append_vertical_trapezoid_infills(
                 thickness=thickness,
                 level_id=level_id,
                 wall_id=wall_id,
-                left_color=color,
-                right_color=color,
+                left_finish=left_finish,
+                right_finish=right_finish,
+                left_color=eff_left_color,
+                right_color=eff_right_color,
                 exterior_finish=exterior_finish,
             )
         )
@@ -1768,8 +1850,10 @@ def _append_vertical_trapezoid_infills(
                 thickness=thickness,
                 level_id=level_id,
                 wall_id=wall_id,
-                left_color=color,
-                right_color=color,
+                left_finish=left_finish,
+                right_finish=right_finish,
+                left_color=eff_left_color,
+                right_color=eff_right_color,
                 exterior_finish=exterior_finish,
             )
         )
@@ -1787,8 +1871,10 @@ def _append_vertical_trapezoid_infills(
             thickness=thickness,
             level_id=level_id,
             wall_id=wall_id,
-            left_color=color,
-            right_color=color,
+            left_finish=left_finish,
+            right_finish=right_finish,
+            left_color=eff_left_color,
+            right_color=eff_right_color,
             exterior_finish=exterior_finish,
         )
     )
@@ -1803,8 +1889,10 @@ def _append_vertical_trapezoid_infills(
             thickness=thickness,
             level_id=level_id,
             wall_id=wall_id,
-            left_color=color,
-            right_color=color,
+            left_finish=left_finish,
+            right_finish=right_finish,
+            left_color=eff_left_color,
+            right_color=eff_right_color,
             exterior_finish=exterior_finish,
         )
     )
@@ -1988,21 +2076,46 @@ def _collect_shed_flat_ceiling_infills(
                 p_start, p_end = b, a
                 z_start, z_end = zb, za
 
-            # Shift 0.06" outward so the siding sits proud of the ceiling slab rim (no z-fighting).
-            face_offset = 0.06
-            p_start_out = (
-                p_start[0] + face_offset * nx_out,
-                p_start[1] + face_offset * ny_out,
-            )
-            p_end_out = (
-                p_end[0] + face_offset * nx_out,
-                p_end[1] + face_offset * ny_out,
-            )
+            thickness = matched_wall.width if matched_wall is not None else 6.0
+            if matched_wall is not None:
+                mw_dx = matched_wall.end[0] - matched_wall.start[0]
+                mw_dy = matched_wall.end[1] - matched_wall.start[1]
+                mw_len = math.hypot(mw_dx, mw_dy)
+                if mw_len > 1.0:
+                    mw_ux, mw_uy = mw_dx / mw_len, mw_dy / mw_len
+                    ts = (p_start[0] - matched_wall.start[0]) * mw_ux + (
+                        p_start[1] - matched_wall.start[1]
+                    ) * mw_uy
+                    te = (p_end[0] - matched_wall.start[0]) * mw_ux + (
+                        p_end[1] - matched_wall.start[1]
+                    ) * mw_uy
+                    p_start_out = (
+                        matched_wall.start[0] + ts * mw_ux,
+                        matched_wall.start[1] + ts * mw_uy,
+                    )
+                    p_end_out = (
+                        matched_wall.start[0] + te * mw_ux,
+                        matched_wall.start[1] + te * mw_uy,
+                    )
+                else:
+                    p_start_out, p_end_out = p_start, p_end
+            else:
+                # Centered [-T/2, +T/2] extrusion: shift inward by T/2 - 0.06" so the outer
+                # face sits 0.06" proud of the ceiling slab rim (no z-fighting).
+                face_offset = 0.06
+                center_shift = face_offset - 0.5 * thickness
+                p_start_out = (
+                    p_start[0] + center_shift * nx_out,
+                    p_start[1] + center_shift * ny_out,
+                )
+                p_end_out = (
+                    p_end[0] + center_shift * nx_out,
+                    p_end[1] + center_shift * ny_out,
+                )
 
             ext_fin, ext_col = _pick_exterior_siding_finish_and_color(
                 project, matched_wall, abutting_wall
             )
-            thickness = matched_wall.width if matched_wall is not None else 6.0
             wall_id = matched_wall.identifier if matched_wall is not None else ""
 
             _append_vertical_trapezoid_infills(
@@ -3116,9 +3229,9 @@ def _iter_shed_main_wall_tie_ins(
 
                 out_sign = 1.0 if (n_wall_x * (-u_shed[0]) + n_wall_y * (-u_shed[1])) >= 0.0 else -1.0
                 out_dir: Point2D = (out_sign * n_wall_x, out_sign * n_wall_y)
-                d_outer = max(0.0, pw.width * out_sign)
-                d_inner = min(0.0, pw.width * out_sign)
-                d_mid = 0.5 * pw.width * out_sign
+                d_outer = 0.5 * pw.width
+                d_inner = -0.5 * pw.width
+                d_mid = 0.0
 
                 min_out_d = min(
                     (pt[0] - pw.start[0]) * out_dir[0] + (pt[1] - pw.start[1]) * out_dir[1]
@@ -3284,9 +3397,9 @@ def _find_adjacent_gable_wall(
         s0 = (proj_pt[0] - main_wall.start[0]) * w_u[0] + (
             proj_pt[1] - main_wall.start[1]
         ) * w_u[1]
-        s1 = s0 + gw.width * (n_gx * w_u[0] + n_gy * w_u[1])
-        s_mid = 0.5 * (s0 + s1)
-        s_outer = min(s0, s1) if at_start else max(s0, s1)
+        half_proj = 0.5 * gw.width * abs(n_gx * w_u[0] + n_gy * w_u[1])
+        s_mid = s0
+        s_outer = s0 - half_proj if at_start else s0 + half_proj
         if best is None or dist < best[0]:
             best = (dist, gw, s_mid, s_outer)
 
@@ -3524,6 +3637,7 @@ def _append_shed_tie_in_cheek_infills(
             ext_z_top = max(wall_top_z, tie.z_shed_at_wall)
 
         for is_start in (True, False):
+            in_s_sign = 1.0 if is_start else -1.0
             is_flush = tie.at_start if is_start else tie.at_end
             if not is_flush and (
                 tie.flat_ceil_z is None or tie.porch_s_range is None
@@ -3533,17 +3647,19 @@ def _append_shed_tie_in_cheek_infills(
             gw: ParsedWall | None = None
             wall_id = tie.wall.identifier
             if is_flush:
-                gw, _s_mid, s_face = _find_adjacent_gable_wall(
+                gw, s_mid, _s_outer = _find_adjacent_gable_wall(
                     project, tie.wall, is_start, tie.w_u, tie.out_dir, default_lvl.id
                 )
                 thick = gw.width if gw is not None else tie.wall.width
                 if gw is not None:
                     wall_id = gw.identifier
+                s_face = s_mid
                 d_end = tie.d_outer
             else:
                 assert tie.porch_s_range is not None
-                s_face = tie.porch_s_range[0] if is_start else tie.porch_s_range[1]
+                s_edge = tie.porch_s_range[0] if is_start else tie.porch_s_range[1]
                 thick = 6.0
+                s_face = s_edge + in_s_sign * 0.5 * thick
                 d_end = (
                     tie.porch_d_near
                     if tie.porch_d_near is not None
