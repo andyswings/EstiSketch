@@ -307,6 +307,14 @@ class RoomPropertiesWidget(Gtk.Box):
         self.gen_shed_roof_btn.connect("clicked", self.on_generate_shed_roof_clicked)
         basic_box.append(self.gen_shed_roof_btn)
 
+        self.shed_bare_studs_btn = Gtk.Button(label="Set Interior Walls to Bare Studs")
+        self.shed_bare_studs_btn.set_tooltip_text(
+            "Leave bordering interior walls uncovered as exposed bare studs (typical for sheds)"
+        )
+        self.shed_bare_studs_btn.connect("clicked", self.on_set_shed_bare_studs_clicked)
+        self.shed_bare_studs_btn.set_visible(False)
+        basic_box.append(self.shed_bare_studs_btn)
+
         # Floor Pattern
         pattern_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         pattern_row.append(Gtk.Label(label="Pattern:"))
@@ -573,9 +581,57 @@ class RoomPropertiesWidget(Gtk.Box):
         if self._block_updates or not self.current_rooms:
             return
         room_type = combo.get_active_text()
+        newly_shed_rooms = []
         for room in self.current_rooms:
+            prev_type = str(getattr(room, "room_type", "") or "").strip().lower()
             room.room_type = room_type
+            if (room_type or "").strip().lower() == "shed" and prev_type != "shed":
+                newly_shed_rooms.append(room)
+        self.shed_bare_studs_btn.set_visible(
+            (room_type or "").strip().lower() == "shed"
+        )
+        if newly_shed_rooms:
+            self._apply_bare_studs_to_rooms(newly_shed_rooms, only_default_drywall=True)
         self.emit_property_changed()
+
+    def _apply_bare_studs_to_rooms(
+        self, rooms, *, only_default_drywall: bool = False
+    ) -> bool:
+        """Set interior faces of unlocked same-level bordering walls to ``Bare Studs``."""
+        canvas = getattr(self, "canvas", None)
+        if not rooms or canvas is None:
+            return False
+        wall_sets = getattr(canvas, "wall_sets", None) or []
+        is_layer_locked = getattr(canvas, "is_object_on_locked_layer", None)
+        changed = False
+        for room in rooms:
+            room_level = self._level_id_for_obj(room)
+            if room_level is not None:
+                filtered_sets = [
+                    [w for w in ws if self._level_id_for_obj(w) in (None, room_level)]
+                    for ws in wall_sets
+                ]
+            else:
+                filtered_sets = list(wall_sets)
+            for wall, side in find_walls_bordering_room(room, filtered_sets):
+                if bool(getattr(wall, "locked", False)):
+                    continue
+                if callable(is_layer_locked) and bool(is_layer_locked(wall)):
+                    continue
+                finish_attr = f"{side}_finish"
+                cur_fin = str(getattr(wall, finish_attr, "Drywall") or "Drywall").strip().lower()
+                if only_default_drywall and cur_fin not in ("drywall", "painted drywall"):
+                    continue
+                setattr(wall, finish_attr, "Bare Studs")
+                setattr(wall, f"{side}_baseboard", False)
+                changed = True
+        return changed
+
+    def on_set_shed_bare_studs_clicked(self, _btn: Gtk.Button) -> None:
+        if not self.current_rooms:
+            return
+        if self._apply_bare_studs_to_rooms(self.current_rooms, only_default_drywall=False):
+            self.emit_property_changed()
 
     def on_floor_changed(self, combo):
         if self._block_updates or not self.current_rooms:
@@ -907,6 +963,9 @@ class RoomPropertiesWidget(Gtk.Box):
             sync_stair_holes(self.canvas)
         self.refresh_unit_labels()
         self.type_combo.set_active(self._find_combo_index(self.type_combo, first_room.room_type or "undefined"))
+        self.shed_bare_studs_btn.set_visible(
+            str(getattr(first_room, "room_type", "") or "").strip().lower() == "shed"
+        )
         self.floor_combo.set_active(self._find_combo_index(self.floor_combo, first_room.floor_type or "default"))
         ctype = normalize_ceiling_type(getattr(first_room, "ceiling_type", "flat"))
         if not self.ceiling_type_combo.set_active_id(ctype):

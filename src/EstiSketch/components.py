@@ -123,6 +123,7 @@ WALL_FINISH_OPTIONS = [
     "Brick",
     "Stone Veneer",
     "Exposed Concrete",
+    "Bare Studs",
     "None",
 ]
 
@@ -135,6 +136,21 @@ EXTERIOR_WALL_FINISHES = {
     "Brick",
     "Stone Veneer",
 }
+
+UNFINISHED_WALL_FINISHES: frozenset[str] = frozenset({
+    "bare studs",
+    "exposed studs",
+    "unfinished",
+    "none",
+})
+
+
+def is_unfinished_wall_finish(finish: str | None) -> bool:
+    """Return True if ``finish`` represents an uncovered/bare-stud wall surface."""
+    if finish is None:
+        return False
+    return str(finish).strip().lower() in UNFINISHED_WALL_FINISHES
+
 
 BARN_DOOR_TYPES: frozenset[str] = frozenset({"barn swing", "double barn swing"})
 DOOR_PANEL_MATERIALS: tuple[str, ...] = ("T-111", "Plywood")

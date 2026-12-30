@@ -67,6 +67,10 @@ fn default_one_f64() -> f64 {
     1.0
 }
 
+fn default_stud_spacing_m() -> f64 {
+    0.4064
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WallSegmentIR {
     pub seg_index: usize,
@@ -116,6 +120,8 @@ pub struct WallSegmentIR {
     pub left_tile_color: Option<RgbColor>,
     #[serde(default)]
     pub right_tile_color: Option<RgbColor>,
+    #[serde(default = "default_stud_spacing_m")]
+    pub stud_spacing_m: f64,
     #[serde(default)]
     pub opening_cuts: Vec<OpeningCutIR>,
 }
@@ -152,6 +158,7 @@ impl Default for WallSegmentIR {
             right_tile_scale: 1.0,
             left_tile_color: None,
             right_tile_color: None,
+            stud_spacing_m: default_stud_spacing_m(),
             opening_cuts: Vec::new(),
         }
     }

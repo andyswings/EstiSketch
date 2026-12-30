@@ -25,8 +25,51 @@ fn with_builtin_pbr(mut mat: MaterialDef, id: &str, tile_scale_m: f32, tint: boo
     mat
 }
 
+/// Return `true` when a wall finish represents uncovered/bare-stud framing.
+pub fn is_bare_studs_finish(finish: &str) -> bool {
+    matches!(
+        finish.trim().to_ascii_lowercase().as_str(),
+        "none" | "bare studs" | "exposed studs" | "unfinished"
+    )
+}
+
+/// Warm SPF dimensional framing lumber material for bare-stud walls.
+pub fn framing_lumber_material() -> MaterialDef {
+    MaterialDef {
+        name: "FramingLumber".to_string(),
+        base_color: [0.78, 0.65, 0.45, 1.0],
+        roughness: 0.74,
+        metallic: 0.0,
+        style: MaterialStyle::WoodFine,
+        pattern_scale: 1.0,
+        pattern_rotation_deg: 0.0,
+        transparent: false,
+        albedo_texture: None,
+        ..MaterialDef::default()
+    }
+}
+
+/// Raw interior plywood/OSB backing visible behind studs on one-sided bare-stud walls.
+pub fn exposed_wall_backing_material() -> MaterialDef {
+    MaterialDef {
+        name: "ExposedWallBacking".to_string(),
+        base_color: [0.64, 0.52, 0.36, 1.0],
+        roughness: 0.86,
+        metallic: 0.0,
+        style: MaterialStyle::WoodFine,
+        pattern_scale: 1.0,
+        pattern_rotation_deg: 0.0,
+        transparent: false,
+        albedo_texture: None,
+        ..MaterialDef::default()
+    }
+}
+
 /// Resolve an EstiSketch wall finish name & optional RGB tint into a [`MaterialDef`].
 pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> MaterialDef {
+    if is_bare_studs_finish(finish) {
+        return exposed_wall_backing_material();
+    }
     let lower = finish.trim().to_lowercase();
     if lower.contains("brick") {
         with_builtin_pbr(

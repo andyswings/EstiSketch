@@ -143,6 +143,7 @@ _WALL_FINISH_PRESETS: Dict[str, Tuple[str, Tuple[float, float, float], Optional[
     "brick": ("TILE", (0.55, 0.24, 0.17), (0.72, 0.70, 0.66), 0.82, {"tile_w": 8 * INCH_TO_M, "tile_h": 2.67 * INCH_TO_M, "running_bond": True, "grout_size": 0.010}),
     "stone veneer": ("STONE", (0.54, 0.52, 0.48), (0.36, 0.34, 0.32), 0.82, {}),
     "exposed concrete": ("SOLID", (0.56, 0.56, 0.55), None, 0.85, {}),
+    "bare studs": ("SOLID", (0.74, 0.61, 0.42), None, 0.78, {}),
     "none": ("SOLID", (0.68, 0.58, 0.42), None, 0.80, {}),
 }
 

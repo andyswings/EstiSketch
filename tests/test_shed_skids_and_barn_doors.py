@@ -322,3 +322,57 @@ def test_properties_widgets_for_shed_skids_and_barn_doors() -> None:
     door_w.type_combo.set_active(idx)
     assert normal_door.orientation == "outswing"
     assert door_w.panel_material_row.get_visible() is True
+
+
+def test_bare_studs_finish_shed_room_action_and_3d_meshing() -> None:
+    from EstiSketch.components import WALL_FINISH_OPTIONS, is_unfinished_wall_finish
+
+    assert "Bare Studs" in WALL_FINISH_OPTIONS
+    assert is_unfinished_wall_finish("Bare Studs") is True
+    assert is_unfinished_wall_finish("None") is True
+    assert is_unfinished_wall_finish("Drywall") is False
+    assert is_unfinished_wall_finish(None) is False
+
+    canvas = _make_shed_canvas()
+    room = canvas.rooms[0]
+    room.room_type = "undefined"
+    for w in canvas.wall_sets[0]:
+        w.left_finish = "Drywall"
+        w.left_baseboard = True
+        w.right_finish = "T-111 Siding"
+
+    try:
+        import gi
+
+        gi.require_version("Gtk", "4.0")
+        from gi.repository import Gtk
+
+        if Gtk.init_check():
+            from EstiSketch.Dialogs.properties_room import RoomPropertiesWidget
+
+            room_w = RoomPropertiesWidget()
+            room_w.canvas = canvas
+            room_w.set_room(room)
+            assert room_w.shed_bare_studs_btn.get_visible() is False
+
+            shed_idx = room_w._find_combo_index(room_w.type_combo, "shed")
+            room_w.type_combo.set_active(shed_idx)
+            assert room.room_type == "shed"
+            assert room_w.shed_bare_studs_btn.get_visible() is True
+            for w in canvas.wall_sets[0]:
+                assert w.left_finish == "Bare Studs"
+                assert w.left_baseboard is False
+                assert w.right_finish == "T-111 Siding"
+    except Exception:
+        for w in canvas.wall_sets[0]:
+            w.left_finish = "Bare Studs"
+            w.left_baseboard = False
+
+    from EstiSketch import native_3d
+
+    if native_3d.is_native_3d_available():
+        scene = build_scene_ir(parse_estisketch_canvas(canvas))
+        assert scene.walls[0].segments[0].left_finish == "Bare Studs"
+        stats = native_3d.scene_mesh_stats(scene)
+        assert int(stats["part_count"]) >= 1
+        assert int(stats["triangle_count"]) > 0

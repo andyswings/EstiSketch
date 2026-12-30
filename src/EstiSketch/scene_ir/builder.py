@@ -483,6 +483,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                     right_tile_scale=pw.right_tile_scale,
                     left_tile_color=pw.left_tile_color,
                     right_tile_color=pw.right_tile_color,
+                    stud_spacing_m=max(0.10, float(pw.stud_spacing or 16.0) * INCH_TO_M),
                     opening_cuts=[],
                 )
             )

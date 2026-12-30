@@ -98,6 +98,7 @@ class WallSegmentIR:
     right_tile_scale: float = 1.0
     left_tile_color: RgbColor | None = None
     right_tile_color: RgbColor | None = None
+    stud_spacing_m: float = 0.4064
     opening_cuts: list[OpeningCutIR] = field(default_factory=list)
 
 

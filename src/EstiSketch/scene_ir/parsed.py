@@ -87,6 +87,7 @@ class ParsedWall:
     footer_left_offset: float = 6.0  # inches
     footer_right_offset: float = 6.0  # inches
     footer_depth: float = 8.0  # inches
+    stud_spacing: float = 16.0  # inches
     unit_id: str = ""
 
 
@@ -783,6 +784,7 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                         footer_left_offset=_elem_float(wall_el, "FooterLeftOffset", 6.0),
                         footer_right_offset=_elem_float(wall_el, "FooterRightOffset", 6.0),
                         footer_depth=_elem_float(wall_el, "FooterDepth", 8.0),
+                        stud_spacing=_elem_float(wall_el, "StudSpacing", 16.0),
                         unit_id=(wall_el.get("unit_id") or "").strip(),
                     )
                 )
@@ -1453,6 +1455,7 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                     footer_left_offset=_coerce_float(
                         getattr(wall, "footer_left_offset", 6.0), 6.0
                     ),
+                    stud_spacing=_coerce_float(getattr(wall, "stud_spacing", 16.0), 16.0),
                     footer_right_offset=_coerce_float(
                         getattr(wall, "footer_right_offset", 6.0), 6.0
                     ),
