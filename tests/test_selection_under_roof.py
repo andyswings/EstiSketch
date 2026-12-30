@@ -85,3 +85,23 @@ def test_room_can_be_dragged_after_click(canvas: CanvasArea) -> None:
     assert canvas.dragging_room is room
     canvas.on_drag_update(gesture, 40.0, 20.0)
     assert room.points[0] != (0, 0)
+
+
+def test_selected_polygon_roof_edge_and_vertex_click_selection(canvas: CanvasArea) -> None:
+    roof = canvas.create_polygon_roof(
+        [(0.0, 0.0), (144.0, 0.0), (144.0, 96.0), (0.0, 96.0)],
+        style="gable",
+    )
+    assert roof is not None
+    canvas.selected_items = [{"type": "roof", "object": roof}]
+
+    _click_model_point(canvas, 72.0, 0.0)
+    assert canvas.selected_items == [
+        {"type": "roof_edge", "object": (roof, 0), "roof": roof}
+    ]
+
+    _click_model_point(canvas, 144.0, 0.0)
+    assert canvas.selected_items == [
+        {"type": "roof_vertex", "object": (roof, 1), "roof": roof}
+    ]
+

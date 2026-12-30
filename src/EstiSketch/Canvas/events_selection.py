@@ -526,7 +526,7 @@ class CanvasSelectionMixin(
                             (fp_pts[(e_idx + 1) % n_fp][0] * T) + self.offset_x,
                             (fp_pts[(e_idx + 1) % n_fp][1] * T) + self.offset_y,
                         )
-                        dist_e = self._point_to_segment_distance(click_pt, pa, pb)
+                        dist_e = self.distance_point_to_segment(click_pt, pa, pb)
                         if dist_e < edge_hit_r and dist_e < best_e_dist:
                             best_e_dist = dist_e
                             selected_item = {
