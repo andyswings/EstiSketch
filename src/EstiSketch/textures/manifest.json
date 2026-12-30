@@ -184,6 +184,19 @@
       "generator": "EstiSketch Procedural NumPy Pipeline",
       "license": "Procedurally generated for EstiSketch (repository license)",
       "description": "Vertical 36-inch ribbed agricultural steel siding with pronounced major and minor ribs."
+    },
+    {
+      "id": "t111_siding",
+      "name": "T-111 Vertical Grooved Siding",
+      "category": "Wall & Exterior",
+      "tile_scale_m": 1.22,
+      "tintable": true,
+      "albedo": "t111_siding/albedo.png",
+      "normal": "t111_siding/normal.png",
+      "roughness": "t111_siding/roughness.png",
+      "generator": "EstiSketch Procedural NumPy Pipeline",
+      "license": "Procedurally generated for EstiSketch (repository license)",
+      "description": "Vertical 48-inch T-111 rough-sawn plywood siding panels with 8-inch on-center grooves."
     }
   ]
 }
