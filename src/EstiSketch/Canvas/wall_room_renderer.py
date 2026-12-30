@@ -12,6 +12,7 @@ from ..geometry.arc_wall import (
 from ..geometry.ceilings import compute_2d_ceiling_overlay
 from ..geometry.room_holes import sync_stair_holes
 from ..geometry.room_summary import format_room_tag_lines, polygon_label_anchor
+from ..geometry.skids import compute_room_skid_runners
 from ..geometry.wall_chain import opening_chain_cut_intervals
 from ..geometry.wall_joins import (
     WallJoinSegment,
@@ -926,6 +927,49 @@ def draw_rooms(self, cr, zoom_transform, printing=False):
                     cr.line_to(offset + (max_y - min_y) + 2 * spacing, max_y + spacing)
                 cr.stroke()
                 cr.restore()
+
+            # Draw dashed timber skid runners for shed/skid-foundation rooms
+            if getattr(room, "foundation_type", "none") == "skids" and room.points:
+                skid_runners = compute_room_skid_runners(
+                    room.points,
+                    skid_size=getattr(room, "skid_size", "4x6"),
+                    skid_spacing_in=float(getattr(room, "skid_spacing", 48.0) or 48.0),
+                    skid_direction=getattr(room, "skid_direction", "auto"),
+                )
+                if skid_runners:
+                    cr.save()
+                    try:
+                        _clip_outside_holes(cr, room)
+                        _poly_path(cr, room.points)
+                        cr.clip()
+                        inv_z = 1.0 / max(0.05, float(zoom_transform or 1.0))
+                        skid_lw = resolve_stroke_width(
+                            self, "footers", 1.0, zoom_transform, factor=0.8
+                        )
+                        for runner in skid_runners:
+                            rx = runner.end[0] - runner.start[0]
+                            ry = runner.end[1] - runner.start[1]
+                            rlen = math.hypot(rx, ry)
+                            if rlen <= 1e-3:
+                                continue
+                            nx = -ry / rlen * (runner.width_in * 0.5)
+                            ny = rx / rlen * (runner.width_in * 0.5)
+                            quad = [
+                                (runner.start[0] + nx, runner.start[1] + ny),
+                                (runner.end[0] + nx, runner.end[1] + ny),
+                                (runner.end[0] - nx, runner.end[1] - ny),
+                                (runner.start[0] - nx, runner.start[1] - ny),
+                            ]
+                            _poly_path(cr, quad)
+                            cr.set_source_rgba(0.46, 0.36, 0.22, opacity * 0.28)
+                            cr.fill_preserve()
+                            cr.set_source_rgba(0.35, 0.26, 0.14, opacity * 0.72)
+                            cr.set_line_width(skid_lw)
+                            cr.set_dash([5.0 * inv_z, 3.0 * inv_z])
+                            cr.stroke()
+                            cr.set_dash([])
+                    finally:
+                        cr.restore()
 
             if not printing and getattr(self, "show_unit_overlay", False):
                 uid = str(getattr(room, "unit_id", "") or "")

@@ -38,6 +38,14 @@ from ..geometry.room_holes import (  # noqa: E402
     sync_stair_holes,
 )
 from ..geometry.room_summary import room_perimeter_feet  # noqa: E402
+from ..geometry.skids import (  # noqa: E402
+    FOUNDATION_TYPES,
+    SKID_DIRECTIONS,
+    SKID_SIZES,
+    normalize_foundation_type,
+    normalize_skid_direction,
+    normalize_skid_size,
+)
 from ..measurement_utils import (  # noqa: E402
     area_unit_label,
     format_area_sqft,
@@ -119,7 +127,18 @@ class RoomPropertiesWidget(Gtk.Box):
         type_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         type_row.append(Gtk.Label(label="Type:"))
         self.type_combo = Gtk.ComboBoxText()
-        for t in ["undefined", "living", "bedroom", "bathroom", "kitchen", "dining", "office", "garage", "storage"]:
+        for t in [
+            "undefined",
+            "living",
+            "bedroom",
+            "bathroom",
+            "kitchen",
+            "dining",
+            "office",
+            "garage",
+            "shed",
+            "storage",
+        ]:
             self.type_combo.append_text(t)
         self.type_combo.set_active(0)
         type_row.append(self.type_combo)
@@ -366,8 +385,8 @@ class RoomPropertiesWidget(Gtk.Box):
         )
         room_trim_box.append(self.apply_room_moldings_btn)
 
-        # Frame - Foundation/Slab Properties
-        slab_frame = Gtk.Frame(label="Foundation (Slab)")
+        # Frame - Foundation Properties (None / Concrete Slab / Skids)
+        slab_frame = Gtk.Frame(label="Foundation")
         slab_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         slab_box.set_margin_top(6)
         slab_box.set_margin_bottom(6)
@@ -376,9 +395,18 @@ class RoomPropertiesWidget(Gtk.Box):
         slab_frame.set_child(slab_box)
         self.append(slab_frame)
 
-        # Use as Slab checkbox
-        self.slab_check = Gtk.CheckButton(label="Use as Slab")
-        slab_box.append(self.slab_check)
+        ft_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        ft_row.append(Gtk.Label(label="Type:"))
+        self.foundation_type_combo = Gtk.ComboBoxText()
+        for ft_id, ft_label in FOUNDATION_TYPES:
+            self.foundation_type_combo.append(ft_id, ft_label)
+        self.foundation_type_combo.set_active_id("none")
+        self.foundation_type_combo.set_hexpand(True)
+        ft_row.append(self.foundation_type_combo)
+        slab_box.append(ft_row)
+
+        # Concrete Slab options
+        self.slab_options_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
 
         # Thickness
         thickness_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -388,7 +416,7 @@ class RoomPropertiesWidget(Gtk.Box):
             self.thickness_combo.append_text(t)
         self.thickness_combo.set_active(0)
         thickness_row.append(self.thickness_combo)
-        slab_box.append(thickness_row)
+        self.slab_options_box.append(thickness_row)
 
         # Reinforcement
         reinforce_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -398,7 +426,7 @@ class RoomPropertiesWidget(Gtk.Box):
             self.reinforce_combo.append_text(r)
         self.reinforce_combo.set_active(0)
         reinforce_row.append(self.reinforce_combo)
-        slab_box.append(reinforce_row)
+        self.slab_options_box.append(reinforce_row)
 
         # Edge Type
         edge_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -408,7 +436,54 @@ class RoomPropertiesWidget(Gtk.Box):
             self.edge_combo.append_text(e)
         self.edge_combo.set_active(0)
         edge_row.append(self.edge_combo)
-        slab_box.append(edge_row)
+        self.slab_options_box.append(edge_row)
+        self.slab_options_box.set_visible(False)
+        slab_box.append(self.slab_options_box)
+
+        # Skid (Runner) options
+        self.skids_options_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+
+        skid_size_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        skid_size_row.append(Gtk.Label(label="Skid Size:"))
+        self.skid_size_combo = Gtk.ComboBoxText()
+        for size_id, _dims in SKID_SIZES:
+            self.skid_size_combo.append(size_id, f"{size_id} PT")
+        self.skid_size_combo.set_active_id("4x6")
+        self.skid_size_combo.set_hexpand(True)
+        skid_size_row.append(self.skid_size_combo)
+        self.skids_options_box.append(skid_size_row)
+
+        skid_spacing_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        skid_spacing_lbl = Gtk.Label(label="Spacing (in):")
+        skid_spacing_row.append(skid_spacing_lbl)
+        self.skid_spacing_spin = Gtk.SpinButton.new_with_range(24.0, 96.0, 6.0)
+        self.skid_spacing_spin.set_digits(1)
+        self.skid_spacing_spin.set_value(48.0)
+        skid_spacing_row.append(self.skid_spacing_spin)
+        self._skid_spacing_adapter = LengthSpinAdapter(
+            self.skid_spacing_spin,
+            24.0,
+            96.0,
+            6.0,
+            1,
+            initial_in=48.0,
+            label=skid_spacing_lbl,
+            label_template="Spacing ({unit}):",
+        )
+        self.skids_options_box.append(skid_spacing_row)
+
+        skid_dir_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        skid_dir_row.append(Gtk.Label(label="Direction:"))
+        self.skid_direction_combo = Gtk.ComboBoxText()
+        for dir_id, dir_label in SKID_DIRECTIONS:
+            self.skid_direction_combo.append(dir_id, dir_label)
+        self.skid_direction_combo.set_active_id("auto")
+        self.skid_direction_combo.set_hexpand(True)
+        skid_dir_row.append(self.skid_direction_combo)
+        self.skids_options_box.append(skid_dir_row)
+
+        self.skids_options_box.set_visible(False)
+        slab_box.append(self.skids_options_box)
 
         # Wire signals
         self.name_entry.connect("changed", self.on_name_changed)
@@ -436,10 +511,13 @@ class RoomPropertiesWidget(Gtk.Box):
         self.pattern_combo.connect("changed", self.on_pattern_changed)
         self.pattern_rotation_spin.connect("value-changed", self.on_pattern_rotation_changed)
         self.pattern_scale_spin.connect("value-changed", self.on_pattern_scale_changed)
-        self.slab_check.connect("toggled", self.on_slab_toggled)
+        self.foundation_type_combo.connect("changed", self.on_foundation_type_changed)
         self.thickness_combo.connect("changed", self.on_thickness_changed)
         self.reinforce_combo.connect("changed", self.on_reinforce_changed)
         self.edge_combo.connect("changed", self.on_edge_changed)
+        self.skid_size_combo.connect("changed", self.on_skid_size_changed)
+        self.skid_spacing_spin.connect("value-changed", self.on_skid_spacing_changed)
+        self.skid_direction_combo.connect("changed", self.on_skid_direction_changed)
         self.apply_room_moldings_btn.connect("clicked", self.on_apply_room_moldings_clicked)
 
     def _find_combo_index(self, combo, value):
@@ -671,6 +749,43 @@ class RoomPropertiesWidget(Gtk.Box):
             room.pattern_scale = val
         self.emit_property_changed()
 
+    def _update_foundation_visibility(self, ftype: str) -> None:
+        self.slab_options_box.set_visible(ftype == "slab")
+        self.skids_options_box.set_visible(ftype == "skids")
+
+    def on_foundation_type_changed(self, combo: Gtk.ComboBoxText) -> None:
+        ftype = normalize_foundation_type(combo.get_active_id() or "none")
+        self._update_foundation_visibility(ftype)
+        if self._block_updates or not self.current_rooms:
+            return
+        for room in self.current_rooms:
+            room.foundation_type = ftype
+        self.emit_property_changed()
+
+    def on_skid_size_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_rooms:
+            return
+        size = normalize_skid_size(combo.get_active_id() or "4x6")
+        for room in self.current_rooms:
+            room.skid_size = size
+        self.emit_property_changed()
+
+    def on_skid_spacing_changed(self, spin: Gtk.SpinButton) -> None:
+        if self._block_updates or not self.current_rooms:
+            return
+        val = max(12.0, float(self._skid_spacing_adapter.get_inches()))
+        for room in self.current_rooms:
+            room.skid_spacing = val
+        self.emit_property_changed()
+
+    def on_skid_direction_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_rooms:
+            return
+        direction = normalize_skid_direction(combo.get_active_id() or "auto")
+        for room in self.current_rooms:
+            room.skid_direction = direction
+        self.emit_property_changed()
+
     def on_slab_toggled(self, button):
         if self._block_updates or not self.current_rooms:
             return
@@ -837,17 +952,32 @@ class RoomPropertiesWidget(Gtk.Box):
         self.pattern_rotation_spin.set_sensitive(pat != "none")
         self.pattern_scale_spin.set_sensitive(pat != "none")
 
-        # Slab properties
-        self.slab_check.set_active(getattr(first_room, 'is_slab', False))
-        
+        # Foundation properties (None / Slab / Skids)
+        ftype = normalize_foundation_type(
+            getattr(first_room, "foundation_type", None),
+            is_slab=bool(getattr(first_room, "is_slab", False)),
+        )
+        self.foundation_type_combo.set_active_id(ftype)
+        self._update_foundation_visibility(ftype)
+
         thickness_str = f'{int(getattr(first_room, "slab_thickness", 4.0))}"'
         self.thickness_combo.set_active(self._find_combo_index(self.thickness_combo, thickness_str))
-        
+
         self.reinforce_combo.set_active(self._find_combo_index(
             self.reinforce_combo, getattr(first_room, 'slab_reinforcement', 'wire_mesh')))
-        
+
         self.edge_combo.set_active(self._find_combo_index(
             self.edge_combo, getattr(first_room, 'slab_edge_type', 'thickened')))
+
+        self.skid_size_combo.set_active_id(
+            normalize_skid_size(getattr(first_room, "skid_size", "4x6"))
+        )
+        self._skid_spacing_adapter.set_inches(
+            float(getattr(first_room, "skid_spacing", 48.0) or 48.0)
+        )
+        self.skid_direction_combo.set_active_id(
+            normalize_skid_direction(getattr(first_room, "skid_direction", "auto"))
+        )
 
         self._block_updates = False
 
@@ -860,6 +990,7 @@ class RoomPropertiesWidget(Gtk.Box):
             self._tray_border_adapter.refresh_units()
             self._vault_pitch_adapter.refresh_units()
             self._vault_peak_adapter.refresh_units()
+            self._skid_spacing_adapter.refresh_units()
         finally:
             self._block_updates = was_blocked
         self.show_area_check.set_label(f"Show Net Area ({area_unit_label()})")

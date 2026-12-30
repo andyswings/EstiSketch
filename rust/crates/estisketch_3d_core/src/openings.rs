@@ -3,7 +3,8 @@
 use glam::{Vec2, Vec3};
 
 use crate::materials::{
-    door_leaf_material, glass_material, hardware_material, trim_material_with_color,
+    barn_door_leaf_material, door_leaf_material, glass_material, hardware_material,
+    trim_material_with_color,
 };
 use crate::mesh::{LightPortal, MeshBuilder, MeshPart, PartFlags};
 use crate::scene_ir::{OpeningIR, WallIR, WallSegmentIR};
@@ -143,13 +144,18 @@ pub fn emit_opening_meshes(
     ) {
         parts.push(p);
     }
+    let leaf_mat = if opening.kind == "door" && opening.style.to_lowercase().contains("barn") {
+        barn_door_leaf_material(&opening.panel_material)
+    } else {
+        door_leaf_material(&opening.style)
+    };
     if let Some(p) = leaf_mb.into_part(
         &opening.id,
         "opening",
         &wall.level_id,
         "Leaf",
         flags,
-        door_leaf_material(&opening.style),
+        leaf_mat,
     ) {
         parts.push(p);
     }
@@ -374,6 +380,208 @@ fn push_shaker_door_leaf(leaf_mb: &mut MeshBuilder, hw_mb: &mut MeshBuilder, lp:
     }
 }
 
+struct ZBraceSpec {
+    origin: Vec3,
+    rot_z: f32,
+    p_a: Vec2,
+    p_b: Vec2,
+    width: f32,
+    y0: f32,
+    y1: f32,
+}
+
+fn push_local_z_brace(mb: &mut MeshBuilder, spec: &ZBraceSpec) {
+    let delta = spec.p_b - spec.p_a;
+    let len = delta.length();
+    if len <= 1e-4 {
+        return;
+    }
+    let u = delta / len;
+    let v = Vec2::new(-u.y, u.x) * (spec.width * 0.5);
+    let (sr, cr) = spec.rot_z.sin_cos();
+    let to_world = |lx: f32, ly: f32, lz: f32| -> Vec3 {
+        spec.origin + Vec3::new(lx * cr - ly * sr, lx * sr + ly * cr, lz)
+    };
+    let c0 = spec.p_a - v;
+    let c1 = spec.p_b - v;
+    let c2 = spec.p_b + v;
+    let c3 = spec.p_a + v;
+    let a0 = to_world(c0.x, spec.y0, c0.y);
+    let a1 = to_world(c1.x, spec.y0, c1.y);
+    let a2 = to_world(c2.x, spec.y0, c2.y);
+    let a3 = to_world(c3.x, spec.y0, c3.y);
+    let b0 = to_world(c0.x, spec.y1, c0.y);
+    let b1 = to_world(c1.x, spec.y1, c1.y);
+    let b2 = to_world(c2.x, spec.y1, c2.y);
+    let b3 = to_world(c3.x, spec.y1, c3.y);
+    // Ensure consistent outward winding regardless of sign of y1 - y0.
+    if spec.y1 >= spec.y0 {
+        mb.push_quad(b0, b1, b2, b3);
+        mb.push_quad(a3, a2, a1, a0);
+        mb.push_quad(a0, a1, b1, b0);
+        mb.push_quad(a1, a2, b2, b1);
+        mb.push_quad(a2, a3, b3, b2);
+        mb.push_quad(a3, a0, b0, b3);
+    } else {
+        mb.push_quad(a0, a1, a2, a3);
+        mb.push_quad(b3, b2, b1, b0);
+        mb.push_quad(b0, b1, a1, a0);
+        mb.push_quad(b1, b2, a2, a1);
+        mb.push_quad(b2, b3, a3, a2);
+        mb.push_quad(b3, b0, a0, a3);
+    }
+}
+
+fn push_barn_swing_door_leaf(
+    leaf_mb: &mut MeshBuilder,
+    hw_mb: &mut MeshBuilder,
+    lp: &LeafPlacement,
+    is_t111: bool,
+) {
+    let slab_t = 0.036f32;
+    let trim_w = 0.089f32; // actual 1x4 width (~3.5")
+    let trim_t = 0.019f32; // actual 1x4 thickness (~3/4")
+    let half_w = lp.leaf_w * 0.5;
+    let left_x = lp.center_x - half_w;
+    let right_x = lp.center_x + half_w;
+
+    // Main plywood or T-111 slab
+    leaf_mb.push_oriented_box(
+        lp.origin,
+        lp.rot_z,
+        Vec3::new(lp.center_x, lp.center_y, lp.leaf_h * 0.5),
+        Vec3::new(lp.leaf_w, slab_t, lp.leaf_h),
+    );
+
+    // Subtle vertical groove accent battens at 8" OC for T-111 panels
+    if is_t111 {
+        let groove_pitch = 0.2032f32;
+        let inner_lo = left_x + trim_w + 0.04;
+        let inner_hi = right_x - trim_w - 0.04;
+        let groove_h = (lp.leaf_h - 2.0 * trim_w).max(0.08);
+        let mut gx = inner_lo + 0.08;
+        while gx < inner_hi {
+            leaf_mb.push_oriented_box(
+                lp.origin,
+                lp.rot_z,
+                Vec3::new(gx, lp.center_y, lp.leaf_h * 0.5),
+                Vec3::new(0.010, slab_t + 0.006, groove_h),
+            );
+            gx += groove_pitch;
+        }
+    }
+
+    let inner_w = (lp.leaf_w - 2.0 * trim_w).max(0.04);
+    let hinge_is_left = lp.handle_on_right;
+    let hinge_x = if hinge_is_left { left_x } else { right_x };
+    let latch_x = if hinge_is_left { right_x } else { left_x };
+    let brace_x_a = if hinge_is_left {
+        left_x + trim_w * 0.7
+    } else {
+        right_x - trim_w * 0.7
+    };
+    let brace_x_b = if hinge_is_left {
+        right_x - trim_w * 0.7
+    } else {
+        left_x + trim_w * 0.7
+    };
+    let brace_z_a = trim_w * 0.8;
+    let brace_z_b = (lp.leaf_h - trim_w * 0.8).max(brace_z_a + 0.05);
+
+    let hinge_count = if lp.leaf_h >= 1.8 { 3usize } else { 2usize };
+    let strap_len = (lp.leaf_w * 0.30).clamp(0.14, 0.26);
+    let hinge_dir = if hinge_is_left { 1.0f32 } else { -1.0f32 };
+    let latch_dir = -hinge_dir;
+
+    for y_sign in [-1.0f32, 1.0f32] {
+        let trim_y = lp.center_y + y_sign * (slab_t * 0.5 + trim_t * 0.5);
+        // Perimeter 1x4 stiles and rails
+        leaf_mb.push_oriented_box(
+            lp.origin,
+            lp.rot_z,
+            Vec3::new(left_x + trim_w * 0.5, trim_y, lp.leaf_h * 0.5),
+            Vec3::new(trim_w, trim_t, lp.leaf_h),
+        );
+        leaf_mb.push_oriented_box(
+            lp.origin,
+            lp.rot_z,
+            Vec3::new(right_x - trim_w * 0.5, trim_y, lp.leaf_h * 0.5),
+            Vec3::new(trim_w, trim_t, lp.leaf_h),
+        );
+        leaf_mb.push_oriented_box(
+            lp.origin,
+            lp.rot_z,
+            Vec3::new(lp.center_x, trim_y, trim_w * 0.5),
+            Vec3::new(inner_w, trim_t, trim_w),
+        );
+        leaf_mb.push_oriented_box(
+            lp.origin,
+            lp.rot_z,
+            Vec3::new(lp.center_x, trim_y, lp.leaf_h - trim_w * 0.5),
+            Vec3::new(inner_w, trim_t, trim_w),
+        );
+        // Diagonal Z-brace board rising from bottom-hinge corner to top-latch corner
+        let y0 = lp.center_y + y_sign * (slab_t * 0.5);
+        let y1 = lp.center_y + y_sign * (slab_t * 0.5 + trim_t);
+        push_local_z_brace(
+            leaf_mb,
+            &ZBraceSpec {
+                origin: lp.origin,
+                rot_z: lp.rot_z,
+                p_a: Vec2::new(brace_x_a, brace_z_a),
+                p_b: Vec2::new(brace_x_b, brace_z_b),
+                width: trim_w * 0.85,
+                y0,
+                y1,
+            },
+        );
+
+        // Black T-strap hinges on the hinge edge
+        let hw_y = lp.center_y + y_sign * (slab_t * 0.5 + trim_t + 0.008);
+        for hi in 0..hinge_count {
+            let frac = match (hinge_count, hi) {
+                (2, 0) => 0.16,
+                (2, _) => 0.84,
+                (_, 0) => 0.14,
+                (_, 1) => 0.50,
+                _ => 0.86,
+            };
+            let hz = lp.leaf_h * frac;
+            // Hinge barrel + vertical T-plate
+            hw_mb.push_oriented_box(
+                lp.origin,
+                lp.rot_z,
+                Vec3::new(hinge_x + hinge_dir * 0.020, hw_y, hz),
+                Vec3::new(0.040, 0.012, 0.13),
+            );
+            // Horizontal tapered strap arm
+            hw_mb.push_oriented_box(
+                lp.origin,
+                lp.rot_z,
+                Vec3::new(hinge_x + hinge_dir * (strap_len * 0.5), hw_y, hz),
+                Vec3::new(strap_len, 0.010, 0.036),
+            );
+        }
+
+        // T-handle / latch bar on the latch side
+        if lp.with_handle {
+            let handle_x = latch_x + latch_dir * (trim_w * 0.55);
+            hw_mb.push_oriented_box(
+                lp.origin,
+                lp.rot_z,
+                Vec3::new(handle_x, hw_y + y_sign * 0.012, 0.96),
+                Vec3::new(0.032, 0.024, 0.10),
+            );
+            hw_mb.push_oriented_box(
+                lp.origin,
+                lp.rot_z,
+                Vec3::new(handle_x, hw_y + y_sign * 0.028, 0.96),
+                Vec3::new(0.11, 0.014, 0.020),
+            );
+        }
+    }
+}
+
 fn build_door(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilders<'_>) {
     let jamb_w = 0.042f32;
     emit_door_casing_and_jambs_with_profile(mb.frame, dims, jamb_w, &opening.casing_profile);
@@ -463,7 +671,59 @@ fn build_door(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilders<
         Vec3::new(inner_w, depth + 0.02, 0.020),
     );
 
-    if style.contains("double") {
+    if style.contains("barn") {
+        let is_t111 = !opening.panel_material.trim().to_lowercase().contains("ply");
+        if style.contains("double") {
+            let half_w = inner_w * 0.5 - 0.004;
+            push_barn_swing_door_leaf(
+                mb.leaf,
+                mb.hw,
+                &LeafPlacement {
+                    origin,
+                    rot_z,
+                    center_x: -inner_w * 0.25,
+                    center_y: 0.0,
+                    leaf_w: half_w,
+                    leaf_h: inner_h,
+                    handle_on_right: true,
+                    with_handle: true,
+                },
+                is_t111,
+            );
+            push_barn_swing_door_leaf(
+                mb.leaf,
+                mb.hw,
+                &LeafPlacement {
+                    origin,
+                    rot_z,
+                    center_x: inner_w * 0.25,
+                    center_y: 0.0,
+                    leaf_w: half_w,
+                    leaf_h: inner_h,
+                    handle_on_right: false,
+                    with_handle: true,
+                },
+                is_t111,
+            );
+        } else {
+            let handle_on_right = !opening.swing.eq_ignore_ascii_case("right");
+            push_barn_swing_door_leaf(
+                mb.leaf,
+                mb.hw,
+                &LeafPlacement {
+                    origin,
+                    rot_z,
+                    center_x: 0.0,
+                    center_y: 0.0,
+                    leaf_w: inner_w,
+                    leaf_h: inner_h,
+                    handle_on_right,
+                    with_handle: true,
+                },
+                is_t111,
+            );
+        }
+    } else if style.contains("double") {
         let half_w = inner_w * 0.5 - 0.004;
         push_shaker_door_leaf(
             mb.leaf,

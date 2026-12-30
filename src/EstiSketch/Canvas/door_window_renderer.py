@@ -369,10 +369,16 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             door_type = "double bi-fold"
         elif door_type == "door frame":
             door_type = "frame"
+        is_barn = door_type in ("barn swing", "double barn swing")
+        render_door_type = (
+            "single"
+            if door_type == "barn swing"
+            else ("double" if door_type == "double barn swing" else door_type)
+        )
 
         preferred_side: Optional[Point] = None
 
-        if door_type == "single":
+        if render_door_type == "single":
 
             if door.orientation == "inswing":
                 current_normal = p
@@ -416,11 +422,32 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             preferred_side = (-current_normal[0], -current_normal[1])
 
             # Draw the door leaf line
-            cr.set_source_rgba(0, 0, 0, opacity)  # Black color
-            cr.set_line_width(opening_lw)
+            if is_barn:
+                cr.set_source_rgba(0.34, 0.20, 0.08, opacity)
+                cr.set_line_width(opening_lw * 1.65)
+            else:
+                cr.set_source_rgba(0, 0, 0, opacity)  # Black color
+                cr.set_line_width(opening_lw)
             cr.move_to(*hinge)
             cr.line_to(*F)
             cr.stroke()
+            if is_barn:
+                # Perpendicular T-strap hinge accent near the hinge end of the leaf.
+                tick_len = min(max(w * 0.14, 2.0), 4.5)
+                t_pos = (
+                    hinge[0] + 0.12 * (F[0] - hinge[0]),
+                    hinge[1] + 0.12 * (F[1] - hinge[1]),
+                )
+                cr.set_line_width(opening_lw * 1.1)
+                cr.move_to(
+                    t_pos[0] - tick_len * 0.5 * d[0],
+                    t_pos[1] - tick_len * 0.5 * d[1],
+                )
+                cr.line_to(
+                    t_pos[0] + tick_len * 0.5 * d[0],
+                    t_pos[1] + tick_len * 0.5 * d[1],
+                )
+                cr.stroke()
 
             # Draw the swing arc
             angle_closed = math.atan2(
@@ -463,7 +490,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.stroke()  # Render the dashed arc
             cr.set_dash([])  # Reset dash pattern
 
-        if door_type == "double":
+        if render_door_type == "double":
             # Double doors always treated as "left" swing since they open both ways
             # Override n to always use left swing direction
             n_override = (-p[0], -p[1])  # Same as left swing
@@ -501,14 +528,35 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
                 swing_normal[1])  # Right leaf
 
             # Draw door leaves
-            cr.set_source_rgba(0, 0, 0, opacity)
-            cr.set_line_width(opening_lw)
+            if is_barn:
+                cr.set_source_rgba(0.34, 0.20, 0.08, opacity)
+                cr.set_line_width(opening_lw * 1.65)
+            else:
+                cr.set_source_rgba(0, 0, 0, opacity)
+                cr.set_line_width(opening_lw)
             cr.move_to(*hinge1)
             cr.line_to(*F1)
             cr.stroke()
             cr.move_to(*hinge2)
             cr.line_to(*F2)
             cr.stroke()
+            if is_barn:
+                tick_len = min(max(w_half * 0.16, 2.0), 4.5)
+                cr.set_line_width(opening_lw * 1.1)
+                for h_pt, f_pt in ((hinge1, F1), (hinge2, F2)):
+                    t_pos = (
+                        h_pt[0] + 0.12 * (f_pt[0] - h_pt[0]),
+                        h_pt[1] + 0.12 * (f_pt[1] - h_pt[1]),
+                    )
+                    cr.move_to(
+                        t_pos[0] - tick_len * 0.5 * d[0],
+                        t_pos[1] - tick_len * 0.5 * d[1],
+                    )
+                    cr.line_to(
+                        t_pos[0] + tick_len * 0.5 * d[0],
+                        t_pos[1] + tick_len * 0.5 * d[1],
+                    )
+                    cr.stroke()
 
             # Draw swing arcs for both leaves
             angle_closed = math.atan2(d[1], d[0])  # Along wall direction

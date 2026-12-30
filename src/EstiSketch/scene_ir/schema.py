@@ -132,6 +132,7 @@ class OpeningIR:
     orientation: str
     casing_profile: str = "standard"
     casing_color: RgbColor | None = None
+    panel_material: str = ""
 
 
 @dataclass

@@ -10,6 +10,11 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
+from ..components import (  # noqa: E402
+    BARN_DOOR_TYPES,
+    DOOR_PANEL_MATERIALS,
+    normalize_door_panel_material,
+)
 from ..geometry.moldings import (  # noqa: E402
     CASING_PROFILES,
     normalize_casing_profile,
@@ -319,6 +324,19 @@ class DoorPropertiesWidget(Gtk.Box):
         row.append(self.orientation_combo)
         box.append(row)
 
+        # Panel Material (for site-built barn swing doors)
+        self.panel_material_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.panel_material_row.append(Gtk.Label(label="Panel Material:"))
+        self.panel_material_combo = Gtk.ComboBoxText()
+        for mat in DOOR_PANEL_MATERIALS:
+            self.panel_material_combo.append(mat, mat)
+        self.panel_material_combo.set_active_id("T-111")
+        self.panel_material_combo.set_hexpand(True)
+        self.panel_material_combo.connect("changed", self.on_panel_material_changed)
+        self.panel_material_row.append(self.panel_material_combo)
+        self.panel_material_row.set_visible(False)
+        box.append(self.panel_material_row)
+
         # Casing Profile
         casing_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         casing_row.append(Gtk.Label(label="Casing:"))
@@ -351,14 +369,50 @@ class DoorPropertiesWidget(Gtk.Box):
             self.pocket_width_label.set_text(f'{format_ft_in(total_w)} ({total_w:g}")')
         self.pocket_width_row.set_visible(True)
 
+    def _update_panel_material_visibility(self) -> None:
+        """Show the panel material selector when a site-built barn swing door is selected."""
+        if not self.current_doors:
+            self.panel_material_row.set_visible(False)
+            return
+        has_barn = any(
+            (getattr(d, "door_type", "") or "").strip().lower().replace("_", " ")
+            in BARN_DOOR_TYPES
+            for _w, d, _r in self.current_doors
+        )
+        self.panel_material_row.set_visible(has_barn)
+
+    def on_panel_material_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self.current_doors:
+            return
+        mat = normalize_door_panel_material(combo.get_active_id() or "T-111")
+        for _wall, door, _ratio in self.current_doors:
+            door.panel_material = mat
+        self.emit_property_changed()
+
     def on_type_changed(self, combo):
         if self._block_updates or not self.current_doors:
             return
         door_type = combo.get_active_text()
         if door_type:
+            norm_new = door_type.strip().lower().replace("_", " ")
+            switched_to_barn = False
             for wall, door, ratio in self.current_doors:
+                prev_norm = (getattr(door, "door_type", "") or "").strip().lower().replace("_", " ")
                 door.door_type = door_type
+                if norm_new in BARN_DOOR_TYPES and prev_norm not in BARN_DOOR_TYPES:
+                    door.orientation = "outswing"
+                    switched_to_barn = True
+            if switched_to_barn:
+                was_blocked = self._block_updates
+                self._block_updates = True
+                try:
+                    self.orientation_combo.set_active(
+                        self._find_combo_index(self.orientation_combo, "outswing")
+                    )
+                finally:
+                    self._block_updates = was_blocked
         self._update_pocket_width_label()
+        self._update_panel_material_visibility()
         self.emit_property_changed()
 
     def on_width_changed(self, combo):
@@ -477,7 +531,11 @@ class DoorPropertiesWidget(Gtk.Box):
         self.casing_profile_combo.set_active_id(
             normalize_casing_profile(getattr(first_door, "casing_profile", "standard"))
         )
+        self.panel_material_combo.set_active_id(
+            normalize_door_panel_material(getattr(first_door, "panel_material", "T-111"))
+        )
 
         self._update_pocket_width_label()
+        self._update_panel_material_visibility()
         self._block_updates = False
 

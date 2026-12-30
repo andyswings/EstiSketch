@@ -15,6 +15,12 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..components import normalize_door_panel_material
+from ..geometry.skids import (
+    normalize_foundation_type,
+    normalize_skid_direction,
+    normalize_skid_size,
+)
 from ..security_utils import parse_xml_file_safe
 
 INCH_TO_M: float = 0.0254
@@ -96,6 +102,10 @@ class ParsedRoom:
     floor_type: str = "default"
     is_slab: bool = False
     slab_thickness: float = 4.0  # inches
+    foundation_type: str = "none"  # none | slab | skids
+    skid_size: str = "4x6"
+    skid_spacing: float = 48.0  # inches
+    skid_direction: str = "auto"  # auto | x | y
     floor_pattern: str = "none"
     pattern_rotation: float = 0.0  # degrees
     pattern_scale: float = 1.0
@@ -130,6 +140,7 @@ class ParsedDoor:
     level_id: str
     casing_profile: str = "standard"
     casing_color: RgbColor | None = None
+    panel_material: str = "T-111"
 
 
 @dataclass
@@ -795,6 +806,10 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                 continue
             layer_id = _elem_text(room_el, "LayerId", "")
             room_id = room_el.get("identifier") or _elem_text(room_el, "Identifier", "")
+            raw_is_slab = _elem_bool(room_el, "IsSlab", False)
+            f_type = normalize_foundation_type(
+                _elem_text(room_el, "FoundationType", ""), is_slab=raw_is_slab
+            )
             rooms.append(
                 ParsedRoom(
                     identifier=room_id or f"room_{room_idx}",
@@ -803,8 +818,18 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                     height=_elem_float(room_el, "Height", 96.0),
                     level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
                     floor_type=_elem_text(room_el, "FloorType", "default"),
-                    is_slab=_elem_bool(room_el, "IsSlab", False),
+                    is_slab=(f_type == "slab"),
                     slab_thickness=_elem_float(room_el, "SlabThickness", 4.0),
+                    foundation_type=f_type,
+                    skid_size=normalize_skid_size(
+                        _elem_text(room_el, "SkidSize", "4x6")
+                    ),
+                    skid_spacing=max(
+                        12.0, _elem_float(room_el, "SkidSpacing", 48.0)
+                    ),
+                    skid_direction=normalize_skid_direction(
+                        _elem_text(room_el, "SkidDirection", "auto")
+                    ),
                     floor_pattern=_elem_text(room_el, "FloorPattern", "none") or "none",
                     pattern_rotation=_elem_float(room_el, "PatternRotation", 0.0),
                     pattern_scale=max(
@@ -880,6 +905,9 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                     level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
                     casing_profile=_elem_text(door_el, "CasingProfile", "standard") or "standard",
                     casing_color=_parse_hex_rgb(_elem_text(door_el, "CasingColor", "")),
+                    panel_material=normalize_door_panel_material(
+                        _elem_text(door_el, "PanelMaterial", "T-111")
+                    ),
                 )
             )
 
@@ -1448,6 +1476,11 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
         pat_scale = max(
             0.25, min(4.0, _coerce_float(getattr(room, "pattern_scale", 1.0), 1.0))
         )
+        raw_is_slab = _coerce_bool(getattr(room, "is_slab", False), False)
+        f_type = normalize_foundation_type(
+            _coerce_str(getattr(room, "foundation_type", ""), ""),
+            is_slab=raw_is_slab,
+        )
         rooms.append(
             ParsedRoom(
                 identifier=room_id,
@@ -1456,8 +1489,18 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 height=_coerce_float(getattr(room, "height", 96.0), 96.0),
                 level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
                 floor_type=_coerce_str(getattr(room, "floor_type", "default"), "default"),
-                is_slab=_coerce_bool(getattr(room, "is_slab", False), False),
+                is_slab=(f_type == "slab"),
                 slab_thickness=_coerce_float(getattr(room, "slab_thickness", 4.0), 4.0),
+                foundation_type=f_type,
+                skid_size=normalize_skid_size(
+                    _coerce_str(getattr(room, "skid_size", "4x6"), "4x6")
+                ),
+                skid_spacing=max(
+                    12.0, _coerce_float(getattr(room, "skid_spacing", 48.0), 48.0)
+                ),
+                skid_direction=normalize_skid_direction(
+                    _coerce_str(getattr(room, "skid_direction", "auto"), "auto")
+                ),
                 floor_pattern=floor_pattern,
                 pattern_rotation=_coerce_float(getattr(room, "pattern_rotation", 0.0), 0.0),
                 pattern_scale=pat_scale,
@@ -1538,6 +1581,9 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                     _coerce_str(getattr(door, "casing_profile", "standard")) or "standard"
                 ).lower(),
                 casing_color=_coerce_rgb(getattr(door, "casing_color", None)),
+                panel_material=normalize_door_panel_material(
+                    _coerce_str(getattr(door, "panel_material", "T-111"), "T-111")
+                ),
             )
         )
 

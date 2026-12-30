@@ -197,6 +197,8 @@ pub struct OpeningIR {
     pub casing_profile: String,
     #[serde(default)]
     pub casing_color: Option<RgbColor>,
+    #[serde(default)]
+    pub panel_material: String,
 }
 
 impl Default for OpeningIR {
@@ -216,6 +218,7 @@ impl Default for OpeningIR {
             orientation: String::new(),
             casing_profile: default_standard(),
             casing_color: None,
+            panel_material: String::new(),
         }
     }
 }

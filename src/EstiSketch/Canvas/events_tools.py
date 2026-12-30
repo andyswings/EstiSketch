@@ -105,14 +105,17 @@ class CanvasToolsMixin:
         door_type = getattr(self.config, "DEFAULT_DOOR_TYPE", "single")
         if door_type == "garage":
             type_w = 96.0
-        elif door_type in ("double", "sliding"):
+        elif door_type in ("double", "double barn swing", "sliding"):
             type_w = 72.0
         else:
             type_w = 36.0
         cfg_w = getattr(self.config, "DEFAULT_DOOR_WIDTH", None)
         cfg_h = getattr(self.config, "DEFAULT_DOOR_HEIGHT", None)
         if cfg_w is not None and float(cfg_w) > 0:
-            if door_type not in ("garage", "double", "sliding") or float(cfg_w) != 36.0:
+            if (
+                door_type not in ("garage", "double", "double barn swing", "sliding")
+                or float(cfg_w) != 36.0
+            ):
                 width = float(cfg_w)
             else:
                 width = type_w
@@ -133,8 +136,13 @@ class CanvasToolsMixin:
         """Build the door the door tool would place (used for click and ghost)."""
         door_type = getattr(self.config, "DEFAULT_DOOR_TYPE", "single")
         width, height = self._default_door_dims()
+        orientation = (
+            "outswing"
+            if door_type in ("barn swing", "double barn swing")
+            else "inswing"
+        )
         return Door(
-            door_type, width, height, "left", "inswing",
+            door_type, width, height, "left", orientation,
             identifier=identifier, layer_id=self.active_layer_id)
 
     def _build_default_window(self, identifier=""):

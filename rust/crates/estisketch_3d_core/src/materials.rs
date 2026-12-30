@@ -82,6 +82,26 @@ pub fn wall_finish_material(finish: &str, rgb_override: Option<[f64; 3]>) -> Mat
             0.92,
             true,
         )
+    } else if lower.contains("t-111") || lower.contains("t111") {
+        let mut mat = with_builtin_pbr(
+            MaterialDef {
+                name: finish.to_string(),
+                base_color: color3(rgb_override, [0.66, 0.52, 0.36]),
+                roughness: 0.78,
+                metallic: 0.0,
+                style: MaterialStyle::Wood,
+                pattern_scale: 1.0,
+                pattern_rotation_deg: 90.0,
+                transparent: false,
+                albedo_texture: None,
+                ..MaterialDef::default()
+            },
+            "wood_plank",
+            1.4,
+            rgb_override.is_some(),
+        );
+        mat.pattern_rotation_deg = 90.0;
+        mat
     } else if lower.contains("siding") || lower.contains("lap") || lower.contains("board") {
         with_builtin_pbr(
             MaterialDef {
@@ -774,6 +794,50 @@ pub fn door_leaf_material(style: &str) -> MaterialDef {
     }
 }
 
+/// Site-built barn swing door leaf material (`T-111` vertical wood grooves or `Plywood`).
+pub fn barn_door_leaf_material(panel_material: &str) -> MaterialDef {
+    let lower = panel_material.trim().to_lowercase();
+    if lower.contains("ply") {
+        with_builtin_pbr(
+            MaterialDef {
+                name: "BarnDoorPlywood".to_string(),
+                base_color: [0.74, 0.60, 0.42, 1.0],
+                roughness: 0.76,
+                metallic: 0.0,
+                style: MaterialStyle::Wood,
+                pattern_scale: 1.0,
+                pattern_rotation_deg: 0.0,
+                transparent: false,
+                albedo_texture: None,
+                ..MaterialDef::default()
+            },
+            "wood_plank",
+            1.8,
+            true,
+        )
+    } else {
+        let mut mat = with_builtin_pbr(
+            MaterialDef {
+                name: "BarnDoorT111".to_string(),
+                base_color: [0.64, 0.49, 0.33, 1.0],
+                roughness: 0.80,
+                metallic: 0.0,
+                style: MaterialStyle::Wood,
+                pattern_scale: 1.0,
+                pattern_rotation_deg: 90.0,
+                transparent: false,
+                albedo_texture: None,
+                ..MaterialDef::default()
+            },
+            "wood_plank",
+            1.4,
+            true,
+        );
+        mat.pattern_rotation_deg = 90.0;
+        mat
+    }
+}
+
 /// Architectural translucent glass pane material.
 pub fn glass_material() -> MaterialDef {
     MaterialDef {
@@ -1219,6 +1283,18 @@ pub fn beam_material(material: &str, rgb_override: Option<[f64; 3]>) -> Material
             name: "BeamGlulam".to_string(),
             base_color: color3(rgb_override, [0.68, 0.45, 0.23]),
             roughness: 0.60,
+            metallic: 0.0,
+            style: MaterialStyle::Wood,
+            pattern_scale: 1.0,
+            pattern_rotation_deg: 0.0,
+            transparent: false,
+            albedo_texture: None,
+            ..MaterialDef::default()
+        },
+        "treated_wood" | "pt_wood" | "pressure_treated" => MaterialDef {
+            name: "BeamTreatedWood".to_string(),
+            base_color: color3(rgb_override, [0.46, 0.44, 0.31]),
+            roughness: 0.82,
             metallic: 0.0,
             style: MaterialStyle::Wood,
             pattern_scale: 1.0,

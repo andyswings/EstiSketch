@@ -32,8 +32,14 @@ from .components import (
     Text,
     Wall,
     Window,
+    normalize_door_panel_material,
 )
 from . import esk_archive
+from .geometry.skids import (
+    normalize_foundation_type,
+    normalize_skid_direction,
+    normalize_skid_size,
+)
 from .geometry.ceilings import (
     normalize_ceiling_pattern,
     normalize_ceiling_type,
@@ -437,11 +443,26 @@ def build_project_xml_tree(
             'layer_id',
             '')
 
-        # Save slab properties
+        # Save foundation properties (slab / skids / none)
         ET.SubElement(room_elem, "IsSlab").text = str(getattr(room, 'is_slab', False))
+        ET.SubElement(
+            room_elem, "FoundationType"
+        ).text = normalize_foundation_type(
+            getattr(room, "foundation_type", None),
+            is_slab=bool(getattr(room, "is_slab", False)),
+        )
         ET.SubElement(room_elem, "SlabThickness").text = str(getattr(room, 'slab_thickness', 4.0))
         ET.SubElement(room_elem, "SlabReinforcement").text = getattr(room, 'slab_reinforcement', 'wire_mesh')
         ET.SubElement(room_elem, "SlabEdgeType").text = getattr(room, 'slab_edge_type', 'thickened')
+        ET.SubElement(
+            room_elem, "SkidSize"
+        ).text = normalize_skid_size(getattr(room, "skid_size", "4x6"))
+        ET.SubElement(
+            room_elem, "SkidSpacing"
+        ).text = str(float(getattr(room, "skid_spacing", 48.0) or 48.0))
+        ET.SubElement(
+            room_elem, "SkidDirection"
+        ).text = normalize_skid_direction(getattr(room, "skid_direction", "auto"))
 
         # Save holes: only the link to the source object. Points are derived
         # and recomputed on load.
@@ -634,6 +655,9 @@ def build_project_xml_tree(
         ET.SubElement(
             door_elem, "CasingColor"
         ).text = _rgb_to_hex(getattr(door, "casing_color", None))
+        ET.SubElement(
+            door_elem, "PanelMaterial"
+        ).text = normalize_door_panel_material(getattr(door, "panel_material", "T-111"))
         ET.SubElement(door_elem, "AttachedToWallRatio").text = str(ratio)
         ET.SubElement(
             door_elem,
@@ -1510,11 +1534,24 @@ def load_project_xml_root(
             room.show_perimeter = _get_elem_bool(room_elem, "ShowPerimeter", False)
             room.layer_id = _get_elem_text(room_elem, "LayerId", "")
 
-            # Restore slab properties (with defaults for legacy files)
-            room.is_slab = _get_elem_bool(room_elem, "IsSlab", False)
+            # Restore foundation properties (with defaults for legacy files)
+            raw_is_slab = _get_elem_bool(room_elem, "IsSlab", False)
+            raw_foundation_type = _get_elem_text(room_elem, "FoundationType", "")
+            room.foundation_type = normalize_foundation_type(
+                raw_foundation_type, is_slab=raw_is_slab
+            )
             room.slab_thickness = _get_elem_float(room_elem, "SlabThickness", 4.0)
             room.slab_reinforcement = _get_elem_text(room_elem, "SlabReinforcement", "wire_mesh")
             room.slab_edge_type = _get_elem_text(room_elem, "SlabEdgeType", "thickened")
+            room.skid_size = normalize_skid_size(
+                _get_elem_text(room_elem, "SkidSize", "4x6")
+            )
+            room.skid_spacing = max(
+                12.0, _get_elem_float(room_elem, "SkidSpacing", 48.0)
+            )
+            room.skid_direction = normalize_skid_direction(
+                _get_elem_text(room_elem, "SkidDirection", "auto")
+            )
             _load_obj_meta(room_elem, room)
 
             canvas.rooms.append(room)
@@ -1567,6 +1604,9 @@ def load_project_xml_root(
                 door_elem, "CasingProfile", "standard"
             ) or "standard"
             door.casing_color = _hex_to_rgb(_get_elem_text(door_elem, "CasingColor", ""))
+            door.panel_material = normalize_door_panel_material(
+                _get_elem_text(door_elem, "PanelMaterial", "T-111")
+            )
             _load_obj_meta(door_elem, door)
             attached_wall = _resolve_wall_ref(door_elem)
             canvas.doors.append((attached_wall, door, ratio))

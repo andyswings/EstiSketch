@@ -118,6 +118,7 @@ WALL_FINISH_OPTIONS = [
     "Vinyl Siding",
     "Hardie Lap Siding",
     "Metal Siding",
+    "T-111 Siding",
     "Stucco",
     "Brick",
     "Stone Veneer",
@@ -129,10 +130,22 @@ EXTERIOR_WALL_FINISHES = {
     "Vinyl Siding",
     "Hardie Lap Siding",
     "Metal Siding",
+    "T-111 Siding",
     "Stucco",
     "Brick",
     "Stone Veneer",
 }
+
+BARN_DOOR_TYPES: frozenset[str] = frozenset({"barn swing", "double barn swing"})
+DOOR_PANEL_MATERIALS: tuple[str, ...] = ("T-111", "Plywood")
+
+
+def normalize_door_panel_material(value: str | None) -> str:
+    """Normalize a barn swing door panel material to ``"T-111"`` or ``"Plywood"``."""
+    raw = (value or "").strip().lower()
+    if "ply" in raw:
+        return "Plywood"
+    return "T-111"
 
 
 @dataclass(eq=False)
@@ -552,11 +565,26 @@ class Room:
         # Derived floor openings (see Hole); regenerated from their sources
         self.holes: List[Hole] = []
 
-        # Foundation slab properties
-        self.is_slab = False  # True if this room represents a foundation slab
+        # Foundation properties (none | slab | skids)
+        self.foundation_type: str = "none"
         self.slab_thickness = 4.0  # inches (typical 4" slab)
         self.slab_reinforcement = "wire_mesh"  # wire_mesh, rebar_grid, fiber
         self.slab_edge_type = "thickened"  # thickened, monolithic, floating
+        self.skid_size: str = "4x6"  # nominal: 4x4, 4x6, 6x6
+        self.skid_spacing: float = 48.0  # inches on-center
+        self.skid_direction: str = "auto"  # auto, x, y
+
+    @property
+    def is_slab(self) -> bool:
+        """Return True when the room uses a concrete slab foundation."""
+        return self.foundation_type == "slab"
+
+    @is_slab.setter
+    def is_slab(self, value: bool) -> None:
+        if bool(value):
+            self.foundation_type = "slab"
+        elif self.foundation_type == "slab":
+            self.foundation_type = "none"
 
 
 @dataclass(eq=False)
@@ -592,6 +620,7 @@ class Door:
         self.floating_pos = None
         self.casing_profile = "standard"
         self.casing_color = None
+        self.panel_material: str = "T-111"
 
 
 @dataclass(eq=False)
