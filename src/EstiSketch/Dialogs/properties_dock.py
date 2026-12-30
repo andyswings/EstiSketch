@@ -953,8 +953,15 @@ class PropertiesDock(Gtk.Box):
                 )
             else:
                 self.floor_opening_page.area_label.set_label(f"Area: {format_area_sqft(0.0)}")
-        if hasattr(self, "door_page") and hasattr(self.door_page, "_update_pocket_width_label"):
-            self.door_page._update_pocket_width_label()
+        if hasattr(self, "wall_page") and hasattr(self.wall_page, "refresh_unit_labels"):
+            self.wall_page.refresh_unit_labels()
+        if hasattr(self, "window_page") and hasattr(self.window_page, "refresh_unit_labels"):
+            self.window_page.refresh_unit_labels()
+        if hasattr(self, "door_page"):
+            if hasattr(self.door_page, "refresh_unit_labels"):
+                self.door_page.refresh_unit_labels()
+            elif hasattr(self.door_page, "_update_pocket_width_label"):
+                self.door_page._update_pocket_width_label()
         if hasattr(self, "roof_page") and hasattr(self.roof_page, "refresh_unit_labels"):
             self.roof_page.refresh_unit_labels()
         if hasattr(self, "beam_page") and hasattr(self.beam_page, "_refresh_readouts"):

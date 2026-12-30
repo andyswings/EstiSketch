@@ -28,6 +28,7 @@ from ..geometry.moldings import (  # noqa: E402
 from .properties_chrome import (  # noqa: E402
     _notify_canvas_changed,
 )
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
 
 
 class WallPropertiesWidget(Gtk.Box):
@@ -56,11 +57,36 @@ class WallPropertiesWidget(Gtk.Box):
         self.thickness_combo = Gtk.ComboBoxText()
         self.thickness_handler_id = self.thickness_combo.connect(
             "changed", self.on_thickness_changed)
-        for val in ['3.5" (2x4 wall)', '5.5" (2x6 wall)', '7.25" (2x8 wall)']:
+        for val in ['3.5" (2x4 wall)', '5.5" (2x6 wall)', '7.25" (2x8 wall)', 'Custom']:
             self.thickness_combo.append_text(val)
         self.thickness_combo.set_active(1)  # default 5.5"
         thickness_row.append(self.thickness_combo)
         geo_box.append(thickness_row)
+
+        # Custom Thickness spin button (Visible when thickness_combo is "Custom")
+        self.custom_thickness_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.custom_thickness_row.append(Gtk.Label(label="Custom Thickness:"))
+        self.custom_thickness_spin = Gtk.SpinButton.new_with_range(1.0, 48.0, 0.25)
+        self.custom_thickness_spin.set_digits(2)
+        self.custom_thickness_spin.set_numeric(True)
+        self.custom_thickness_spin.set_value(5.5)
+        self.custom_thickness_handler_id = self.custom_thickness_spin.connect(
+            "value-changed", self.on_custom_thickness_changed)
+        self.custom_thickness_row.append(self.custom_thickness_spin)
+        self.custom_thickness_unit_label = Gtk.Label(label="in")
+        self.custom_thickness_row.append(self.custom_thickness_unit_label)
+        self._custom_thickness_adapter = LengthSpinAdapter(
+            self.custom_thickness_spin,
+            1.0,
+            48.0,
+            0.25,
+            2,
+            initial_in=5.5,
+            label=self.custom_thickness_unit_label,
+            label_template="{unit}",
+        )
+        self.custom_thickness_row.set_visible(False)
+        geo_box.append(self.custom_thickness_row)
 
         # Multi-select variation warning label
         self.warning_label = Gtk.Label()
@@ -87,11 +113,23 @@ class WallPropertiesWidget(Gtk.Box):
         self.custom_height_row.append(Gtk.Label(label="Custom Height:"))
         self.custom_height_spin = Gtk.SpinButton.new_with_range(1.0, 1200.0, 1.0)
         self.custom_height_spin.set_digits(2)
+        self.custom_height_spin.set_numeric(True)
         self.custom_height_spin.set_value(96.0)
         self.custom_height_handler_id = self.custom_height_spin.connect(
             "value-changed", self.on_custom_height_changed)
         self.custom_height_row.append(self.custom_height_spin)
-        self.custom_height_row.append(Gtk.Label(label="in"))
+        self.custom_height_unit_label = Gtk.Label(label="in")
+        self.custom_height_row.append(self.custom_height_unit_label)
+        self._custom_height_adapter = LengthSpinAdapter(
+            self.custom_height_spin,
+            1.0,
+            1200.0,
+            1.0,
+            2,
+            initial_in=96.0,
+            label=self.custom_height_unit_label,
+            label_template="{unit}",
+        )
         self.custom_height_row.set_visible(False)
         geo_box.append(self.custom_height_row)
 
@@ -118,11 +156,23 @@ class WallPropertiesWidget(Gtk.Box):
         self.custom_height_end_row.append(Gtk.Label(label="Custom End Height:"))
         self.custom_height_end_spin = Gtk.SpinButton.new_with_range(1.0, 1200.0, 1.0)
         self.custom_height_end_spin.set_digits(2)
+        self.custom_height_end_spin.set_numeric(True)
         self.custom_height_end_spin.set_value(96.0)
         self.custom_height_end_handler_id = self.custom_height_end_spin.connect(
             "value-changed", self.on_custom_height_end_changed)
         self.custom_height_end_row.append(self.custom_height_end_spin)
-        self.custom_height_end_row.append(Gtk.Label(label="in"))
+        self.custom_height_end_unit_label = Gtk.Label(label="in")
+        self.custom_height_end_row.append(self.custom_height_end_unit_label)
+        self._custom_height_end_adapter = LengthSpinAdapter(
+            self.custom_height_end_spin,
+            1.0,
+            1200.0,
+            1.0,
+            2,
+            initial_in=96.0,
+            label=self.custom_height_end_unit_label,
+            label_template="{unit}",
+        )
         self.custom_height_end_row.set_visible(False)
         geo_box.append(self.custom_height_end_row)
 
@@ -163,6 +213,7 @@ class WallPropertiesWidget(Gtk.Box):
         foot_box.append(self.symbolic_check)
 
         # Left Offset
+        self.available_footer_offsets = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
         left_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         left_row.append(Gtk.Label(label="Left Offset:"))
         self.footer_left_combo = Gtk.ComboBoxText()
@@ -171,6 +222,30 @@ class WallPropertiesWidget(Gtk.Box):
         self.footer_left_combo.set_active(5)  # default 6"
         left_row.append(self.footer_left_combo)
         foot_box.append(left_row)
+
+        self.custom_footer_left_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.custom_footer_left_row.append(Gtk.Label(label="Custom Left Offset:"))
+        self.custom_footer_left_spin = Gtk.SpinButton.new_with_range(0.0, 72.0, 0.5)
+        self.custom_footer_left_spin.set_digits(2)
+        self.custom_footer_left_spin.set_numeric(True)
+        self.custom_footer_left_spin.set_value(6.0)
+        self.custom_footer_left_handler_id = self.custom_footer_left_spin.connect(
+            "value-changed", self.on_custom_footer_left_changed)
+        self.custom_footer_left_row.append(self.custom_footer_left_spin)
+        self.custom_footer_left_unit_label = Gtk.Label(label="in")
+        self.custom_footer_left_row.append(self.custom_footer_left_unit_label)
+        self._custom_footer_left_adapter = LengthSpinAdapter(
+            self.custom_footer_left_spin,
+            0.0,
+            72.0,
+            0.5,
+            2,
+            initial_in=6.0,
+            label=self.custom_footer_left_unit_label,
+            label_template="{unit}",
+        )
+        self.custom_footer_left_row.set_visible(False)
+        foot_box.append(self.custom_footer_left_row)
 
         # Right Offset
         right_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -182,7 +257,32 @@ class WallPropertiesWidget(Gtk.Box):
         right_row.append(self.footer_right_combo)
         foot_box.append(right_row)
 
+        self.custom_footer_right_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.custom_footer_right_row.append(Gtk.Label(label="Custom Right Offset:"))
+        self.custom_footer_right_spin = Gtk.SpinButton.new_with_range(0.0, 72.0, 0.5)
+        self.custom_footer_right_spin.set_digits(2)
+        self.custom_footer_right_spin.set_numeric(True)
+        self.custom_footer_right_spin.set_value(6.0)
+        self.custom_footer_right_handler_id = self.custom_footer_right_spin.connect(
+            "value-changed", self.on_custom_footer_right_changed)
+        self.custom_footer_right_row.append(self.custom_footer_right_spin)
+        self.custom_footer_right_unit_label = Gtk.Label(label="in")
+        self.custom_footer_right_row.append(self.custom_footer_right_unit_label)
+        self._custom_footer_right_adapter = LengthSpinAdapter(
+            self.custom_footer_right_spin,
+            0.0,
+            72.0,
+            0.5,
+            2,
+            initial_in=6.0,
+            label=self.custom_footer_right_unit_label,
+            label_template="{unit}",
+        )
+        self.custom_footer_right_row.set_visible(False)
+        foot_box.append(self.custom_footer_right_row)
+
         # Depth
+        self.available_footer_depths = [8.0, 10.0, 12.0]
         depth_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         depth_row.append(Gtk.Label(label="Depth:"))
         self.footer_depth_combo = Gtk.ComboBoxText()
@@ -191,6 +291,30 @@ class WallPropertiesWidget(Gtk.Box):
         self.footer_depth_combo.set_active(0)  # default 8"
         depth_row.append(self.footer_depth_combo)
         foot_box.append(depth_row)
+
+        self.custom_footer_depth_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.custom_footer_depth_row.append(Gtk.Label(label="Custom Depth:"))
+        self.custom_footer_depth_spin = Gtk.SpinButton.new_with_range(2.0, 120.0, 1.0)
+        self.custom_footer_depth_spin.set_digits(2)
+        self.custom_footer_depth_spin.set_numeric(True)
+        self.custom_footer_depth_spin.set_value(8.0)
+        self.custom_footer_depth_handler_id = self.custom_footer_depth_spin.connect(
+            "value-changed", self.on_custom_footer_depth_changed)
+        self.custom_footer_depth_row.append(self.custom_footer_depth_spin)
+        self.custom_footer_depth_unit_label = Gtk.Label(label="in")
+        self.custom_footer_depth_row.append(self.custom_footer_depth_unit_label)
+        self._custom_footer_depth_adapter = LengthSpinAdapter(
+            self.custom_footer_depth_spin,
+            2.0,
+            120.0,
+            1.0,
+            2,
+            initial_in=8.0,
+            label=self.custom_footer_depth_unit_label,
+            label_template="{unit}",
+        )
+        self.custom_footer_depth_row.set_visible(False)
+        foot_box.append(self.custom_footer_depth_row)
 
         # ─────────── Materials & Finishes ───────────
         mat_frame = Gtk.Frame(label="Materials & Finishes")
@@ -373,6 +497,7 @@ class WallPropertiesWidget(Gtk.Box):
         self.append(struct_frame)
 
         # Stud Spacing
+        self.available_stud_spacings = [12.0, 16.0, 24.0]
         stud_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         stud_row.append(Gtk.Label(label="Stud Spacing:"))
         self.stud_combo = Gtk.ComboBoxText()
@@ -381,6 +506,30 @@ class WallPropertiesWidget(Gtk.Box):
         self.stud_combo.set_active(1)  # default 16"
         stud_row.append(self.stud_combo)
         struct_box.append(stud_row)
+
+        self.custom_stud_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.custom_stud_row.append(Gtk.Label(label="Custom Stud Spacing:"))
+        self.custom_stud_spin = Gtk.SpinButton.new_with_range(4.0, 96.0, 1.0)
+        self.custom_stud_spin.set_digits(2)
+        self.custom_stud_spin.set_numeric(True)
+        self.custom_stud_spin.set_value(16.0)
+        self.custom_stud_handler_id = self.custom_stud_spin.connect(
+            "value-changed", self.on_custom_stud_spacing_changed)
+        self.custom_stud_row.append(self.custom_stud_spin)
+        self.custom_stud_unit_label = Gtk.Label(label="in")
+        self.custom_stud_row.append(self.custom_stud_unit_label)
+        self._custom_stud_adapter = LengthSpinAdapter(
+            self.custom_stud_spin,
+            4.0,
+            96.0,
+            1.0,
+            2,
+            initial_in=16.0,
+            label=self.custom_stud_unit_label,
+            label_template="{unit}",
+        )
+        self.custom_stud_row.set_visible(False)
+        struct_box.append(self.custom_stud_row)
 
         # Insulation Type
         ins_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -494,6 +643,14 @@ class WallPropertiesWidget(Gtk.Box):
                 return i
         return 0
 
+    def _match_float_preset(self, presets: list[float], value: float) -> int:
+        """Return matching preset index within tolerance, or ``len(presets)`` for Custom."""
+        target = float(value)
+        for i, preset in enumerate(presets):
+            if abs(preset - target) < 1e-4:
+                return i
+        return len(presets)
+
     # ───── handlers ─────
     def on_thickness_changed(self, combo):
         if self._block_updates or not self.current_walls:
@@ -506,6 +663,16 @@ class WallPropertiesWidget(Gtk.Box):
         token = text.split()[0]
 
         if token.lower().startswith("custom"):
+            self._block_updates = True
+            try:
+                self.custom_thickness_spin.handler_block(self.custom_thickness_handler_id)
+                try:
+                    self._custom_thickness_adapter.set_inches(float(self.current_walls[0].width))
+                finally:
+                    self.custom_thickness_spin.handler_unblock(self.custom_thickness_handler_id)
+            finally:
+                self._block_updates = False
+            self.custom_thickness_row.set_visible(True)
             return
 
         try:
@@ -513,7 +680,26 @@ class WallPropertiesWidget(Gtk.Box):
         except ValueError:
             return
 
+        self.custom_thickness_row.set_visible(False)
+        self._block_updates = True
+        try:
+            self.custom_thickness_spin.handler_block(self.custom_thickness_handler_id)
+            try:
+                self._custom_thickness_adapter.set_inches(value)
+            finally:
+                self.custom_thickness_spin.handler_unblock(self.custom_thickness_handler_id)
+        finally:
+            self._block_updates = False
+
         # Apply to all selected walls
+        for wall in self.current_walls:
+            wall.width = value
+        self.emit_property_changed()
+
+    def on_custom_thickness_changed(self, _spin):
+        if self._block_updates or not self.current_walls:
+            return
+        value = float(self._custom_thickness_adapter.read_inches())
         for wall in self.current_walls:
             wall.width = value
         self.emit_property_changed()
@@ -548,7 +734,7 @@ class WallPropertiesWidget(Gtk.Box):
             return
         if txt.lower() == "custom":
             self.custom_height_row.set_visible(True)
-            height_inches = float(self.custom_height_spin.get_value())
+            height_inches = float(self._custom_height_adapter.read_inches())
             for wall in self.current_walls:
                 wall.height = height_inches
                 if not self.sloped_check.get_active():
@@ -559,8 +745,10 @@ class WallPropertiesWidget(Gtk.Box):
             # Wall.height is stored in inches, UI shows feet, so convert
             height_inches = height_feet * 12.0
             self.custom_height_spin.handler_block(self.custom_height_handler_id)
-            self.custom_height_spin.set_value(height_inches)
-            self.custom_height_spin.handler_unblock(self.custom_height_handler_id)
+            try:
+                self._custom_height_adapter.set_inches(height_inches)
+            finally:
+                self.custom_height_spin.handler_unblock(self.custom_height_handler_id)
             for wall in self.current_walls:
                 wall.height = height_inches
                 if not self.sloped_check.get_active():
@@ -568,10 +756,10 @@ class WallPropertiesWidget(Gtk.Box):
         self._recalculate_attached_roofs()
         self.emit_property_changed()
 
-    def on_custom_height_changed(self, spin):
+    def on_custom_height_changed(self, _spin):
         if self._block_updates or not self.current_walls:
             return
-        height_inches = float(spin.get_value())
+        height_inches = float(self._custom_height_adapter.read_inches())
         for wall in self.current_walls:
             wall.height = height_inches
             if not self.sloped_check.get_active():
@@ -589,7 +777,7 @@ class WallPropertiesWidget(Gtk.Box):
             return
         if txt.lower() == "custom":
             self.custom_height_end_row.set_visible(self.sloped_check.get_active())
-            height_inches = float(self.custom_height_end_spin.get_value())
+            height_inches = float(self._custom_height_end_adapter.read_inches())
             for wall in self.current_walls:
                 wall.height_at_end = height_inches
         else:
@@ -597,17 +785,19 @@ class WallPropertiesWidget(Gtk.Box):
             height_feet = float(txt.split("'")[0])
             height_inches = height_feet * 12.0
             self.custom_height_end_spin.handler_block(self.custom_height_end_handler_id)
-            self.custom_height_end_spin.set_value(height_inches)
-            self.custom_height_end_spin.handler_unblock(self.custom_height_end_handler_id)
+            try:
+                self._custom_height_end_adapter.set_inches(height_inches)
+            finally:
+                self.custom_height_end_spin.handler_unblock(self.custom_height_end_handler_id)
             for wall in self.current_walls:
                 wall.height_at_end = height_inches
         self._recalculate_attached_roofs()
         self.emit_property_changed()
 
-    def on_custom_height_end_changed(self, spin):
+    def on_custom_height_end_changed(self, _spin):
         if self._block_updates or not self.current_walls:
             return
-        height_inches = float(spin.get_value())
+        height_inches = float(self._custom_height_end_adapter.read_inches())
         for wall in self.current_walls:
             wall.height_at_end = height_inches
         self._recalculate_attached_roofs()
@@ -674,31 +864,137 @@ class WallPropertiesWidget(Gtk.Box):
     def on_footer_left_changed(self, combo):
         if self._block_updates or not self.current_walls:
             return
-        text = combo.get_active_text().strip('"')
-        if text.lower() != "custom":
-            offset = float(text)
-            for wall in self.current_walls:
-                wall.footer_left_offset = offset
+        raw = combo.get_active_text()
+        if not raw:
+            return
+        text = raw.strip().strip('"')
+        if text.lower() == "custom":
+            self._block_updates = True
+            try:
+                self.custom_footer_left_spin.handler_block(self.custom_footer_left_handler_id)
+                try:
+                    self._custom_footer_left_adapter.set_inches(
+                        float(self.current_walls[0].footer_left_offset)
+                    )
+                finally:
+                    self.custom_footer_left_spin.handler_unblock(self.custom_footer_left_handler_id)
+            finally:
+                self._block_updates = False
+            self.custom_footer_left_row.set_visible(True)
+            return
+        offset = float(text)
+        self.custom_footer_left_row.set_visible(False)
+        self._block_updates = True
+        try:
+            self.custom_footer_left_spin.handler_block(self.custom_footer_left_handler_id)
+            try:
+                self._custom_footer_left_adapter.set_inches(offset)
+            finally:
+                self.custom_footer_left_spin.handler_unblock(self.custom_footer_left_handler_id)
+        finally:
+            self._block_updates = False
+        for wall in self.current_walls:
+            wall.footer_left_offset = offset
+        self.emit_property_changed()
+
+    def on_custom_footer_left_changed(self, _spin):
+        if self._block_updates or not self.current_walls:
+            return
+        offset = float(self._custom_footer_left_adapter.read_inches())
+        for wall in self.current_walls:
+            wall.footer_left_offset = offset
         self.emit_property_changed()
 
     def on_footer_right_changed(self, combo):
         if self._block_updates or not self.current_walls:
             return
-        text = combo.get_active_text().strip('"')
-        if text.lower() != "custom":
-            offset = float(text)
-            for wall in self.current_walls:
-                wall.footer_right_offset = offset
+        raw = combo.get_active_text()
+        if not raw:
+            return
+        text = raw.strip().strip('"')
+        if text.lower() == "custom":
+            self._block_updates = True
+            try:
+                self.custom_footer_right_spin.handler_block(self.custom_footer_right_handler_id)
+                try:
+                    self._custom_footer_right_adapter.set_inches(
+                        float(self.current_walls[0].footer_right_offset)
+                    )
+                finally:
+                    self.custom_footer_right_spin.handler_unblock(
+                        self.custom_footer_right_handler_id
+                    )
+            finally:
+                self._block_updates = False
+            self.custom_footer_right_row.set_visible(True)
+            return
+        offset = float(text)
+        self.custom_footer_right_row.set_visible(False)
+        self._block_updates = True
+        try:
+            self.custom_footer_right_spin.handler_block(self.custom_footer_right_handler_id)
+            try:
+                self._custom_footer_right_adapter.set_inches(offset)
+            finally:
+                self.custom_footer_right_spin.handler_unblock(self.custom_footer_right_handler_id)
+        finally:
+            self._block_updates = False
+        for wall in self.current_walls:
+            wall.footer_right_offset = offset
+        self.emit_property_changed()
+
+    def on_custom_footer_right_changed(self, _spin):
+        if self._block_updates or not self.current_walls:
+            return
+        offset = float(self._custom_footer_right_adapter.read_inches())
+        for wall in self.current_walls:
+            wall.footer_right_offset = offset
         self.emit_property_changed()
 
     def on_footer_depth_changed(self, combo):
         if self._block_updates or not self.current_walls:
             return
-        text = combo.get_active_text().strip('"')
-        if text.lower() != "custom":
-            depth = float(text)
-            for wall in self.current_walls:
-                wall.footer_depth = depth
+        raw = combo.get_active_text()
+        if not raw:
+            return
+        text = raw.strip().strip('"')
+        if text.lower() == "custom":
+            self._block_updates = True
+            try:
+                self.custom_footer_depth_spin.handler_block(self.custom_footer_depth_handler_id)
+                try:
+                    self._custom_footer_depth_adapter.set_inches(
+                        float(self.current_walls[0].footer_depth)
+                    )
+                finally:
+                    self.custom_footer_depth_spin.handler_unblock(
+                        self.custom_footer_depth_handler_id
+                    )
+            finally:
+                self._block_updates = False
+            self.custom_footer_depth_row.set_visible(True)
+            return
+        depth = float(text)
+        self.custom_footer_depth_row.set_visible(False)
+        self._block_updates = True
+        try:
+            self.custom_footer_depth_spin.handler_block(self.custom_footer_depth_handler_id)
+            try:
+                self._custom_footer_depth_adapter.set_inches(depth)
+            finally:
+                self.custom_footer_depth_spin.handler_unblock(self.custom_footer_depth_handler_id)
+        finally:
+            self._block_updates = False
+        for wall in self.current_walls:
+            wall.footer_depth = depth
+        self.emit_property_changed()
+
+    def on_custom_footer_depth_changed(self, _spin):
+        if self._block_updates or not self.current_walls:
+            return
+        depth = float(self._custom_footer_depth_adapter.read_inches())
+        for wall in self.current_walls:
+            wall.footer_depth = depth
         self.emit_property_changed()
 
     def on_material_changed(self, combo):
@@ -926,12 +1222,62 @@ class WallPropertiesWidget(Gtk.Box):
     def on_stud_spacing_changed(self, combo):
         if self._block_updates or not self.current_walls:
             return
-        text = combo.get_active_text().strip('"')
-        if text.lower() != "custom":
-            spacing = float(text)
-            for wall in self.current_walls:
-                wall.stud_spacing = spacing
+        raw = combo.get_active_text()
+        if not raw:
+            return
+        text = raw.strip().strip('"')
+        if text.lower() == "custom":
+            self._block_updates = True
+            try:
+                self.custom_stud_spin.handler_block(self.custom_stud_handler_id)
+                try:
+                    self._custom_stud_adapter.set_inches(float(self.current_walls[0].stud_spacing))
+                finally:
+                    self.custom_stud_spin.handler_unblock(self.custom_stud_handler_id)
+            finally:
+                self._block_updates = False
+            self.custom_stud_row.set_visible(True)
+            return
+        spacing = float(text)
+        self.custom_stud_row.set_visible(False)
+        self._block_updates = True
+        try:
+            self.custom_stud_spin.handler_block(self.custom_stud_handler_id)
+            try:
+                self._custom_stud_adapter.set_inches(spacing)
+            finally:
+                self.custom_stud_spin.handler_unblock(self.custom_stud_handler_id)
+        finally:
+            self._block_updates = False
+        for wall in self.current_walls:
+            wall.stud_spacing = spacing
         self.emit_property_changed()
+
+    def on_custom_stud_spacing_changed(self, _spin):
+        if self._block_updates or not self.current_walls:
+            return
+        spacing = float(self._custom_stud_adapter.read_inches())
+        for wall in self.current_walls:
+            wall.stud_spacing = spacing
+        self.emit_property_changed()
+
+    def refresh_unit_labels(self) -> None:
+        """Refresh all custom wall length spin adapters for the active unit system."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            for adapter in (
+                self._custom_thickness_adapter,
+                self._custom_height_adapter,
+                self._custom_height_end_adapter,
+                self._custom_footer_left_adapter,
+                self._custom_footer_right_adapter,
+                self._custom_footer_depth_adapter,
+                self._custom_stud_adapter,
+            ):
+                adapter.refresh_units()
+        finally:
+            self._block_updates = was_blocked
 
     def on_insulation_changed(self, combo):
         if self._block_updates or not self.current_walls:
@@ -1247,15 +1593,18 @@ class WallPropertiesWidget(Gtk.Box):
         #
         # Thickness (wall.width is in inches, matches self.available_thicknesses)
         #
-        thickness_index = 0  # fallback if no match
-        for i, val in enumerate(self.available_thicknesses):
-            if abs(val - float(first_wall.width)) < 1e-6:
-                thickness_index = i
-                break
+        raw_thickness = float(first_wall.width)
+        thickness_index = self._match_float_preset(self.available_thicknesses, raw_thickness)
 
         self.thickness_combo.handler_block(self.thickness_handler_id)
         self.thickness_combo.set_active(thickness_index)
         self.thickness_combo.handler_unblock(self.thickness_handler_id)
+        self.custom_thickness_spin.handler_block(self.custom_thickness_handler_id)
+        try:
+            self._custom_thickness_adapter.set_inches(raw_thickness)
+        finally:
+            self.custom_thickness_spin.handler_unblock(self.custom_thickness_handler_id)
+        self.custom_thickness_row.set_visible(thickness_index == len(self.available_thicknesses))
 
         # Sloped Toggle
         is_sloped = first_wall.is_sloped
@@ -1278,8 +1627,10 @@ class WallPropertiesWidget(Gtk.Box):
         self.height_combo.set_active(height_index)
         self.height_combo.handler_unblock(self.height_handler_id)
         self.custom_height_spin.handler_block(self.custom_height_handler_id)
-        self.custom_height_spin.set_value(raw_height)
-        self.custom_height_spin.handler_unblock(self.custom_height_handler_id)
+        try:
+            self._custom_height_adapter.set_inches(raw_height)
+        finally:
+            self.custom_height_spin.handler_unblock(self.custom_height_handler_id)
         self.custom_height_row.set_visible(height_index == len(self.available_heights))
 
         # End Height
@@ -1295,8 +1646,10 @@ class WallPropertiesWidget(Gtk.Box):
         self.height_end_combo.set_active(height_end_index)
         self.height_end_combo.handler_unblock(self.height_end_handler_id)
         self.custom_height_end_spin.handler_block(self.custom_height_end_handler_id)
-        self.custom_height_end_spin.set_value(raw_height_end)
-        self.custom_height_end_spin.handler_unblock(self.custom_height_end_handler_id)
+        try:
+            self._custom_height_end_adapter.set_inches(raw_height_end)
+        finally:
+            self.custom_height_end_spin.handler_unblock(self.custom_height_end_handler_id)
         self.custom_height_end_row.set_visible(is_sloped and height_end_index == len(self.available_heights))
 
         #
@@ -1314,6 +1667,9 @@ class WallPropertiesWidget(Gtk.Box):
         self.footer_left_combo.set_sensitive(allow_footer)
         self.footer_right_combo.set_sensitive(allow_footer)
         self.footer_depth_combo.set_sensitive(allow_footer)
+        self.custom_footer_left_spin.set_sensitive(allow_footer)
+        self.custom_footer_right_spin.set_sensitive(allow_footer)
+        self.custom_footer_depth_spin.set_sensitive(allow_footer)
         footer_tip = (
             None
             if allow_footer
@@ -1324,9 +1680,39 @@ class WallPropertiesWidget(Gtk.Box):
         self.footer_left_combo.set_tooltip_text(footer_tip)
         self.footer_right_combo.set_tooltip_text(footer_tip)
         self.footer_depth_combo.set_tooltip_text(footer_tip)
-        self.footer_left_combo.set_active(self._find_combo_index(self.footer_left_combo, f'{first_wall.footer_left_offset:.0f}"'))
-        self.footer_right_combo.set_active(self._find_combo_index(self.footer_right_combo, f'{first_wall.footer_right_offset:.0f}"'))
-        self.footer_depth_combo.set_active(self._find_combo_index(self.footer_depth_combo, f'{first_wall.footer_depth:.0f}"'))
+        self.custom_footer_left_spin.set_tooltip_text(footer_tip)
+        self.custom_footer_right_spin.set_tooltip_text(footer_tip)
+        self.custom_footer_depth_spin.set_tooltip_text(footer_tip)
+
+        raw_fl = float(first_wall.footer_left_offset)
+        fl_idx = self._match_float_preset(self.available_footer_offsets, raw_fl)
+        self.footer_left_combo.set_active(fl_idx)
+        self.custom_footer_left_spin.handler_block(self.custom_footer_left_handler_id)
+        try:
+            self._custom_footer_left_adapter.set_inches(raw_fl)
+        finally:
+            self.custom_footer_left_spin.handler_unblock(self.custom_footer_left_handler_id)
+        self.custom_footer_left_row.set_visible(fl_idx == len(self.available_footer_offsets))
+
+        raw_fr = float(first_wall.footer_right_offset)
+        fr_idx = self._match_float_preset(self.available_footer_offsets, raw_fr)
+        self.footer_right_combo.set_active(fr_idx)
+        self.custom_footer_right_spin.handler_block(self.custom_footer_right_handler_id)
+        try:
+            self._custom_footer_right_adapter.set_inches(raw_fr)
+        finally:
+            self.custom_footer_right_spin.handler_unblock(self.custom_footer_right_handler_id)
+        self.custom_footer_right_row.set_visible(fr_idx == len(self.available_footer_offsets))
+
+        raw_fd = float(first_wall.footer_depth)
+        fd_idx = self._match_float_preset(self.available_footer_depths, raw_fd)
+        self.footer_depth_combo.set_active(fd_idx)
+        self.custom_footer_depth_spin.handler_block(self.custom_footer_depth_handler_id)
+        try:
+            self._custom_footer_depth_adapter.set_inches(raw_fd)
+        finally:
+            self.custom_footer_depth_spin.handler_unblock(self.custom_footer_depth_handler_id)
+        self.custom_footer_depth_row.set_visible(fd_idx == len(self.available_footer_depths))
         self.symbolic_check.set_active(getattr(first_wall, 'symbolic', False))
 
         #
@@ -1383,8 +1769,15 @@ class WallPropertiesWidget(Gtk.Box):
         #
         # Structural details
         #
-        self.stud_combo.set_active(self._find_combo_index(
-            self.stud_combo, f'{int(first_wall.stud_spacing)}"'))
+        raw_stud = float(first_wall.stud_spacing)
+        stud_idx = self._match_float_preset(self.available_stud_spacings, raw_stud)
+        self.stud_combo.set_active(stud_idx)
+        self.custom_stud_spin.handler_block(self.custom_stud_handler_id)
+        try:
+            self._custom_stud_adapter.set_inches(raw_stud)
+        finally:
+            self.custom_stud_spin.handler_unblock(self.custom_stud_handler_id)
+        self.custom_stud_row.set_visible(stud_idx == len(self.available_stud_spacings))
         self.insulation_combo.set_active(
             self._find_combo_index(
                 self.insulation_combo,

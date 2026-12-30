@@ -26,6 +26,39 @@ from ..measurement_utils import (  # noqa: E402
 from .properties_chrome import (  # noqa: E402
     _notify_canvas_changed,
 )
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
+
+
+def _parse_numeric_presets(items: list[str]) -> list[float]:
+    """Parse numeric inch values from combo box option strings, skipping 'Custom'."""
+    values: list[float] = []
+    for item in items:
+        text = str(item).strip()
+        if not text or text.lower() == "custom":
+            continue
+        try:
+            values.append(float(text.strip('"')))
+        except ValueError:
+            continue
+    return values
+
+
+def _find_custom_index(combo: Gtk.ComboBoxText) -> int:
+    """Return the index of the 'Custom' entry in ``combo``, or the last item index."""
+    model = combo.get_model()
+    for i, row in enumerate(model):
+        if str(row[0] or "").strip().lower() == "custom":
+            return i
+    return max(0, len(model) - 1)
+
+
+def _match_preset_index(presets: list[float], value: float) -> int | None:
+    """Return the index of the preset matching ``value`` within tolerance, or ``None``."""
+    target = float(value)
+    for i, preset in enumerate(presets):
+        if abs(preset - target) < 1e-4:
+            return i
+    return None
 
 
 class WindowPropertiesWidget(Gtk.Box):
@@ -68,28 +101,80 @@ class WindowPropertiesWidget(Gtk.Box):
         box.append(row)
 
         # Width
+        width_options = config.get(
+            'window_widths', [
+                '24"', '30"', '36"', 'Custom'])
+        self.available_widths = _parse_numeric_presets(width_options)
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         row.append(Gtk.Label(label="Width:"))
         self.width_combo = Gtk.ComboBoxText()
-        for width in config.get(
-            'window_widths', [
-                '24"', '30"', '36"', 'Custom']):
+        for width in width_options:
             self.width_combo.append_text(width)
         self.width_combo.connect("changed", self.on_width_changed)
         row.append(self.width_combo)
         box.append(row)
 
+        # Custom Width spin button (visible when width_combo is "Custom")
+        self.custom_width_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.custom_width_row.append(Gtk.Label(label="Custom Width:"))
+        self.custom_width_spin = Gtk.SpinButton.new_with_range(6.0, 240.0, 1.0)
+        self.custom_width_spin.set_digits(2)
+        self.custom_width_spin.set_numeric(True)
+        self.custom_width_spin.set_value(36.0)
+        self.custom_width_spin.connect("value-changed", self.on_custom_width_changed)
+        self.custom_width_row.append(self.custom_width_spin)
+        self.custom_width_unit_label = Gtk.Label(label="in")
+        self.custom_width_row.append(self.custom_width_unit_label)
+        self._custom_width_adapter = LengthSpinAdapter(
+            self.custom_width_spin,
+            6.0,
+            240.0,
+            1.0,
+            2,
+            initial_in=36.0,
+            label=self.custom_width_unit_label,
+            label_template="{unit}",
+        )
+        self.custom_width_row.set_visible(False)
+        box.append(self.custom_width_row)
+
         # Height
+        height_options = config.get(
+            'window_heights', [
+                '36"', '48"', '60"', 'Custom'])
+        self.available_heights = _parse_numeric_presets(height_options)
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         row.append(Gtk.Label(label="Height:"))
         self.height_combo = Gtk.ComboBoxText()
-        for height in config.get(
-            'window_heights', [
-                '36"', '48"', '60"', 'Custom']):
+        for height in height_options:
             self.height_combo.append_text(height)
         self.height_combo.connect("changed", self.on_height_changed)
         row.append(self.height_combo)
         box.append(row)
+
+        # Custom Height spin button (visible when height_combo is "Custom")
+        self.custom_height_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.custom_height_row.append(Gtk.Label(label="Custom Height:"))
+        self.custom_height_spin = Gtk.SpinButton.new_with_range(6.0, 240.0, 1.0)
+        self.custom_height_spin.set_digits(2)
+        self.custom_height_spin.set_numeric(True)
+        self.custom_height_spin.set_value(48.0)
+        self.custom_height_spin.connect("value-changed", self.on_custom_height_changed)
+        self.custom_height_row.append(self.custom_height_spin)
+        self.custom_height_unit_label = Gtk.Label(label="in")
+        self.custom_height_row.append(self.custom_height_unit_label)
+        self._custom_height_adapter = LengthSpinAdapter(
+            self.custom_height_spin,
+            6.0,
+            240.0,
+            1.0,
+            2,
+            initial_in=48.0,
+            label=self.custom_height_unit_label,
+            label_template="{unit}",
+        )
+        self.custom_height_row.set_visible(False)
+        box.append(self.custom_height_row)
 
         # Elevation (height above floor)
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -127,31 +212,85 @@ class WindowPropertiesWidget(Gtk.Box):
         if self._block_updates or not self.current_windows:
             return
         text = combo.get_active_text()
-        if not text or text.lower() == "custom":
+        if not text:
+            return
+        if text.strip().lower() == "custom":
+            self._block_updates = True
+            try:
+                self._custom_width_adapter.set_inches(float(self.current_windows[0][1].width))
+            finally:
+                self._block_updates = False
+            self.custom_width_row.set_visible(True)
             return
 
         try:
             width = float(text.strip('"'))
+            self.custom_width_row.set_visible(False)
+            self._block_updates = True
+            try:
+                self._custom_width_adapter.set_inches(width)
+            finally:
+                self._block_updates = False
             for wall, window, ratio in self.current_windows:
                 window.width = width
             self.emit_property_changed()
         except ValueError:
             pass
 
+    def on_custom_width_changed(self, _spin):
+        if self._block_updates or not self.current_windows:
+            return
+        width = float(self._custom_width_adapter.read_inches())
+        for wall, window, ratio in self.current_windows:
+            window.width = width
+        self.emit_property_changed()
+
     def on_height_changed(self, combo):
         if self._block_updates or not self.current_windows:
             return
         text = combo.get_active_text()
-        if not text or text.lower() == "custom":
+        if not text:
+            return
+        if text.strip().lower() == "custom":
+            self._block_updates = True
+            try:
+                self._custom_height_adapter.set_inches(float(self.current_windows[0][1].height))
+            finally:
+                self._block_updates = False
+            self.custom_height_row.set_visible(True)
             return
 
         try:
             height = float(text.strip('"'))
+            self.custom_height_row.set_visible(False)
+            self._block_updates = True
+            try:
+                self._custom_height_adapter.set_inches(height)
+            finally:
+                self._block_updates = False
             for wall, window, ratio in self.current_windows:
                 window.height = height
             self.emit_property_changed()
         except ValueError:
             pass
+
+    def on_custom_height_changed(self, _spin):
+        if self._block_updates or not self.current_windows:
+            return
+        height = float(self._custom_height_adapter.read_inches())
+        for wall, window, ratio in self.current_windows:
+            window.height = height
+        self.emit_property_changed()
+
+    def refresh_unit_labels(self) -> None:
+        """Refresh custom width and height spin adapters for the active unit system."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            self._custom_width_adapter.refresh_units()
+            self._custom_height_adapter.refresh_units()
+        finally:
+            self._block_updates = was_blocked
 
     def on_elevation_changed(self, spin):
         if self._block_updates or not self.current_windows:
@@ -205,14 +344,26 @@ class WindowPropertiesWidget(Gtk.Box):
         self.type_combo.set_active(idx)
 
         # Width
-        width_str = f'{int(first_window.width)}"'
-        idx = self._find_combo_index(self.width_combo, width_str)
-        self.width_combo.set_active(idx if idx > 0 else 0)
+        raw_w = float(first_window.width)
+        w_idx = _match_preset_index(self.available_widths, raw_w)
+        self._custom_width_adapter.set_inches(raw_w)
+        if w_idx is not None:
+            self.width_combo.set_active(w_idx)
+            self.custom_width_row.set_visible(False)
+        else:
+            self.width_combo.set_active(_find_custom_index(self.width_combo))
+            self.custom_width_row.set_visible(True)
 
         # Height
-        height_str = f'{int(first_window.height)}"'
-        idx = self._find_combo_index(self.height_combo, height_str)
-        self.height_combo.set_active(idx if idx > 0 else 0)
+        raw_h = float(first_window.height)
+        h_idx = _match_preset_index(self.available_heights, raw_h)
+        self._custom_height_adapter.set_inches(raw_h)
+        if h_idx is not None:
+            self.height_combo.set_active(h_idx)
+            self.custom_height_row.set_visible(False)
+        else:
+            self.height_combo.set_active(_find_custom_index(self.height_combo))
+            self.custom_height_row.set_visible(True)
 
         # Elevation
         # Calculate default elevation if not set
@@ -273,16 +424,42 @@ class DoorPropertiesWidget(Gtk.Box):
         box.append(row)
 
         # Width
+        width_options = config.get(
+            'door_widths', [
+                '30"', '32"', '36"', 'Custom'])
+        self.available_widths = _parse_numeric_presets(width_options)
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         row.append(Gtk.Label(label="Width:"))
         self.width_combo = Gtk.ComboBoxText()
-        for width in config.get(
-            'door_widths', [
-                '30"', '32"', '36"', 'Custom']):
+        for width in width_options:
             self.width_combo.append_text(width)
         self.width_combo.connect("changed", self.on_width_changed)
         row.append(self.width_combo)
         box.append(row)
+
+        # Custom Width spin button (visible when width_combo is "Custom")
+        self.custom_width_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.custom_width_row.append(Gtk.Label(label="Custom Width:"))
+        self.custom_width_spin = Gtk.SpinButton.new_with_range(12.0, 360.0, 1.0)
+        self.custom_width_spin.set_digits(2)
+        self.custom_width_spin.set_numeric(True)
+        self.custom_width_spin.set_value(36.0)
+        self.custom_width_spin.connect("value-changed", self.on_custom_width_changed)
+        self.custom_width_row.append(self.custom_width_spin)
+        self.custom_width_unit_label = Gtk.Label(label="in")
+        self.custom_width_row.append(self.custom_width_unit_label)
+        self._custom_width_adapter = LengthSpinAdapter(
+            self.custom_width_spin,
+            12.0,
+            360.0,
+            1.0,
+            2,
+            initial_in=36.0,
+            label=self.custom_width_unit_label,
+            label_template="{unit}",
+        )
+        self.custom_width_row.set_visible(False)
+        box.append(self.custom_width_row)
 
         # Pocket door rough frame width readout (2 * callout + 2")
         self.pocket_width_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -293,16 +470,42 @@ class DoorPropertiesWidget(Gtk.Box):
         box.append(self.pocket_width_row)
 
         # Height
+        height_options = config.get(
+            'door_heights', [
+                '78"', '80"', '84"', 'Custom'])
+        self.available_heights = _parse_numeric_presets(height_options)
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         row.append(Gtk.Label(label="Height:"))
         self.height_combo = Gtk.ComboBoxText()
-        for height in config.get(
-            'door_heights', [
-                '78"', '80"', '84"', 'Custom']):
+        for height in height_options:
             self.height_combo.append_text(height)
         self.height_combo.connect("changed", self.on_height_changed)
         row.append(self.height_combo)
         box.append(row)
+
+        # Custom Height spin button (visible when height_combo is "Custom")
+        self.custom_height_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.custom_height_row.append(Gtk.Label(label="Custom Height:"))
+        self.custom_height_spin = Gtk.SpinButton.new_with_range(24.0, 240.0, 1.0)
+        self.custom_height_spin.set_digits(2)
+        self.custom_height_spin.set_numeric(True)
+        self.custom_height_spin.set_value(80.0)
+        self.custom_height_spin.connect("value-changed", self.on_custom_height_changed)
+        self.custom_height_row.append(self.custom_height_spin)
+        self.custom_height_unit_label = Gtk.Label(label="in")
+        self.custom_height_row.append(self.custom_height_unit_label)
+        self._custom_height_adapter = LengthSpinAdapter(
+            self.custom_height_spin,
+            24.0,
+            240.0,
+            1.0,
+            2,
+            initial_in=80.0,
+            label=self.custom_height_unit_label,
+            label_template="{unit}",
+        )
+        self.custom_height_row.set_visible(False)
+        box.append(self.custom_height_row)
 
         # Swing
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -419,11 +622,25 @@ class DoorPropertiesWidget(Gtk.Box):
         if self._block_updates or not self.current_doors:
             return
         text = combo.get_active_text()
-        if not text or text.lower() == "custom":
+        if not text:
+            return
+        if text.strip().lower() == "custom":
+            self._block_updates = True
+            try:
+                self._custom_width_adapter.set_inches(float(self.current_doors[0][1].width))
+            finally:
+                self._block_updates = False
+            self.custom_width_row.set_visible(True)
             return
 
         try:
             width = float(text.strip('"'))
+            self.custom_width_row.set_visible(False)
+            self._block_updates = True
+            try:
+                self._custom_width_adapter.set_inches(width)
+            finally:
+                self._block_updates = False
             for wall, door, ratio in self.current_doors:
                 door.width = width
             self._update_pocket_width_label()
@@ -431,20 +648,62 @@ class DoorPropertiesWidget(Gtk.Box):
         except ValueError:
             pass
 
+    def on_custom_width_changed(self, _spin):
+        if self._block_updates or not self.current_doors:
+            return
+        width = float(self._custom_width_adapter.read_inches())
+        for wall, door, ratio in self.current_doors:
+            door.width = width
+        self._update_pocket_width_label()
+        self.emit_property_changed()
+
     def on_height_changed(self, combo):
         if self._block_updates or not self.current_doors:
             return
         text = combo.get_active_text()
-        if not text or text.lower() == "custom":
+        if not text:
+            return
+        if text.strip().lower() == "custom":
+            self._block_updates = True
+            try:
+                self._custom_height_adapter.set_inches(float(self.current_doors[0][1].height))
+            finally:
+                self._block_updates = False
+            self.custom_height_row.set_visible(True)
             return
 
         try:
             height = float(text.strip('"'))
+            self.custom_height_row.set_visible(False)
+            self._block_updates = True
+            try:
+                self._custom_height_adapter.set_inches(height)
+            finally:
+                self._block_updates = False
             for wall, door, ratio in self.current_doors:
                 door.height = height
             self.emit_property_changed()
         except ValueError:
             pass
+
+    def on_custom_height_changed(self, _spin):
+        if self._block_updates or not self.current_doors:
+            return
+        height = float(self._custom_height_adapter.read_inches())
+        for wall, door, ratio in self.current_doors:
+            door.height = height
+        self.emit_property_changed()
+
+    def refresh_unit_labels(self) -> None:
+        """Refresh custom width/height spin adapters and pocket readout for active units."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            self._custom_width_adapter.refresh_units()
+            self._custom_height_adapter.refresh_units()
+        finally:
+            self._block_updates = was_blocked
+        self._update_pocket_width_label()
 
     def on_swing_changed(self, combo):
         if self._block_updates or not self.current_doors:
@@ -510,14 +769,26 @@ class DoorPropertiesWidget(Gtk.Box):
         self.type_combo.set_active(idx)
 
         # Width
-        width_str = f'{int(first_door.width)}"'
-        idx = self._find_combo_index(self.width_combo, width_str)
-        self.width_combo.set_active(idx if idx > 0 else 0)
+        raw_w = float(first_door.width)
+        w_idx = _match_preset_index(self.available_widths, raw_w)
+        self._custom_width_adapter.set_inches(raw_w)
+        if w_idx is not None:
+            self.width_combo.set_active(w_idx)
+            self.custom_width_row.set_visible(False)
+        else:
+            self.width_combo.set_active(_find_custom_index(self.width_combo))
+            self.custom_width_row.set_visible(True)
 
         # Height
-        height_str = f'{int(first_door.height)}"'
-        idx = self._find_combo_index(self.height_combo, height_str)
-        self.height_combo.set_active(idx if idx > 0 else 0)
+        raw_h = float(first_door.height)
+        h_idx = _match_preset_index(self.available_heights, raw_h)
+        self._custom_height_adapter.set_inches(raw_h)
+        if h_idx is not None:
+            self.height_combo.set_active(h_idx)
+            self.custom_height_row.set_visible(False)
+        else:
+            self.height_combo.set_active(_find_custom_index(self.height_combo))
+            self.custom_height_row.set_visible(True)
 
         # Swing
         idx = self._find_combo_index(self.swing_combo, first_door.swing)
