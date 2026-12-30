@@ -629,6 +629,8 @@ class ProjectOverviewCardsBox(Gtk.Box):
         self.card_widgets: dict[str, Gtk.Widget] = {}
         self.action_buttons: dict[str, Gtk.Button] = {}
         self.summary_labels: dict[str, Gtk.Label] = {}
+        self.selector_dropdowns: dict[str, Gtk.DropDown] = {}
+        self._refreshing: bool = False
 
         self.set_margin_start(4)
         self.set_margin_end(4)
@@ -651,9 +653,19 @@ class ProjectOverviewCardsBox(Gtk.Box):
         self.card_widgets.clear()
         self.action_buttons.clear()
         self.summary_labels.clear()
+        self.selector_dropdowns.clear()
 
     def refresh(self) -> list[str]:
         """Re-evaluate all registered overview cards and update the empty-state slot."""
+        if self._refreshing:
+            return list(self.card_widgets.keys())
+        self._refreshing = True
+        try:
+            return self._refresh_inner()
+        finally:
+            self._refreshing = False
+
+    def _refresh_inner(self) -> list[str]:
         self._clear()
         rendered_ids: list[str] = []
 
@@ -671,6 +683,17 @@ class ProjectOverviewCardsBox(Gtk.Box):
                     str(spec.get_badge(self._canvas) or "").strip()
                     if spec.get_badge is not None
                     else ""
+                )
+                selector_options = (
+                    list(spec.get_selector_options(self._canvas) or ())
+                    if spec.get_selector_options is not None
+                    and spec.on_select_option is not None
+                    else []
+                )
+                selected_opt = (
+                    spec.get_selected_option(self._canvas)
+                    if selector_options and spec.get_selected_option is not None
+                    else None
                 )
             except Exception as exc:  # noqa: BLE001
                 warnings.warn(
@@ -695,6 +718,36 @@ class ProjectOverviewCardsBox(Gtk.Box):
                 badge_lbl.add_css_class("props-overview-badge")
                 header_row.append(badge_lbl)
             card.append(header_row)
+
+            if selector_options and spec.on_select_option is not None:
+                opt_ids = [str(oid) for oid, _lbl in selector_options]
+                opt_labels = [str(lbl) for _oid, lbl in selector_options]
+                sel_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                if spec.selector_label:
+                    sel_lbl = Gtk.Label(label=spec.selector_label)
+                    sel_lbl.set_xalign(0.0)
+                    sel_row.append(sel_lbl)
+                dd = Gtk.DropDown(model=Gtk.StringList.new(opt_labels))
+                dd.set_hexpand(True)
+                if selected_opt is not None and str(selected_opt) in opt_ids:
+                    dd.set_selected(opt_ids.index(str(selected_opt)))
+
+                def _on_sel_changed(
+                    widget: Gtk.DropDown,
+                    _pspec: object,
+                    ids: list[str] = opt_ids,
+                    cb: Callable[[str], None] = spec.on_select_option,
+                ) -> None:
+                    if self._refreshing:
+                        return
+                    idx = int(widget.get_selected())
+                    if 0 <= idx < len(ids):
+                        cb(ids[idx])
+
+                dd.connect("notify::selected", _on_sel_changed)
+                sel_row.append(dd)
+                card.append(sel_row)
+                self.selector_dropdowns[spec.card_id] = dd
 
             if summary:
                 summary_lbl = Gtk.Label(label=summary)

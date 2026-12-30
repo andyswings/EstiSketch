@@ -276,3 +276,34 @@ def test_properties_dock_plugin_overview_card_slot_and_hot_reload() -> None:
     with pytest.warns(UserWarning, match="plugin.broken"):
         dock.set_overview_cards([broken_card, pro_card])
     assert list(dock.overview_cards_box.card_widgets.keys()) == ["pro.project_framing"]
+
+
+def test_overview_card_selector_dropdown_renders_and_fires_callback() -> None:
+    """ProjectOverviewCardSpec selector dropdown renders initial choice and fires callback."""
+    selected = {"id": "house"}
+    calls: list[str] = []
+
+    def _on_select(opt_id: str) -> None:
+        calls.append(opt_id)
+        selected["id"] = opt_id
+        dock.refresh_overview_cards()
+
+    card = ProjectOverviewCardSpec(
+        card_id="pro.project_framing",
+        title="Project Framing",
+        get_summary=lambda _c: f"Active: {selected['id']}",
+        selector_label="Preset:",
+        get_selector_options=lambda _c: [("house", "Standard House"), ("shed", "Backyard Shed")],
+        get_selected_option=lambda _c: selected["id"],
+        on_select_option=_on_select,
+    )
+    dock, _canvas = _make_dock(overview_cards=[card])
+    dd = dock.overview_cards_box.selector_dropdowns["pro.project_framing"]
+    assert dd.get_selected() == 0
+    assert calls == []
+
+    dd.set_selected(1)
+    assert calls == ["shed"]
+    assert dock.overview_cards_box.summary_labels["pro.project_framing"].get_text() == (
+        "Active: shed"
+    )
