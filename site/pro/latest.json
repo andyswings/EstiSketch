@@ -1,22 +1,22 @@
 {
-  "version": "1.2.2",
-  "name": "EstiSketch Pro 1.2.2",
+  "version": "1.3.0",
+  "name": "EstiSketch Pro 1.3.0",
   "published_at": "2027-01-01",
   "prerelease": false,
   "summary": "",
   "highlights": [],
-  "download_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.2.2",
-  "release_notes_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.2.2",
+  "download_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.3.0",
+  "release_notes_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.3.0",
   "purchase_url": "https://buy.polar.sh/polar_cl_vbEHaK0oLmD6wX477gnQyITgw0X777Sz1K1FB339FGu",
   "min_estisketch_version": "1.2.0",
   "downloads": {
     "universal": {
-      "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.2.2/estisketch-pro-1.2.2-addon.zip",
-      "sha256": "0cf02ba8aaca63fd9989ebd8f0e5d184321ea9208f4d9ec9f18eaf1d86da1e9b"
+      "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.3.0/estisketch-pro-1.3.0-addon.zip",
+      "sha256": "f2a461b14b3ffd0e5e192a0d3fba6c982384c3273a30816fee7966e05293dd1f"
     },
     "macos": {
-      "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.2.2/estisketch-pro-1.2.2-macos-universal2.zip",
-      "sha256": "71320ce28df7b37f145de1f62f9eaa95106689270f3febbdc4b0efa145d8300b"
+      "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.3.0/estisketch-pro-1.3.0-macos-universal2.zip",
+      "sha256": "8cec45bf2944c053742746404d454895755f77b7ca82274bc0a83690d121b49d"
     }
   }
 }
