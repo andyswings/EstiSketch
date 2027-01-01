@@ -25,13 +25,29 @@ from ..Canvas.utils import (  # noqa: E402
     pinch_scale_to_3d_delta,
 )
 from ..components import WALL_FINISH_OPTIONS  # noqa: E402
-from ..config import get_config_dir  # noqa: E402
+from ..config import get_config_dir, load_config, save_config  # noqa: E402
+from ..geometry.ceilings import CEILING_PATTERNS  # noqa: E402
+from ..geometry.moldings import (  # noqa: E402
+    BASEBOARD_PROFILES,
+    CASING_PROFILES,
+    CHAIR_RAIL_PROFILES,
+    CROWN_PROFILES,
+    WALL_TILE_PATTERNS,
+    WALL_TILE_ZONES,
+)
 from ..material_library import get_all_materials  # noqa: E402
+from ..measurement_utils import format_length_compact  # noqa: E402
 from ..scene_ir import (  # noqa: E402
     FramingMemberIR,
     SceneIR,
     build_scene_ir_from_canvas,
     diff_scene_ir,
+)
+from .camera_bookmarks import (  # noqa: E402
+    delete_builtin_camera_bookmark,
+    list_builtin_camera_bookmarks,
+    normalize_saved_views,
+    save_builtin_camera_bookmark,
 )
 from .editor import (  # noqa: E402
     ROOF_MATERIAL_OPTIONS,
@@ -40,6 +56,12 @@ from .editor import (  # noqa: E402
     ndc_from_widget_xy,
     select_from_hit,
     selected_entity_ids_from_canvas,
+)
+from .section_cut import (  # noqa: E402
+    SectionCutState,
+    bounds_offset_range,
+    ray_drag_offset_m,
+    section_plane_quad_and_handle,
 )
 
 _SWATCH_PALETTE: tuple[str, ...] = (
@@ -54,11 +76,43 @@ _SWATCH_PALETTE: tuple[str, ...] = (
 )
 _FLOOR_PATTERN_IDS: tuple[str, ...] = tuple(pid for pid, _label in FLOOR_PATTERNS)
 _FLOOR_PATTERN_LABELS: list[str] = [label for _pid, label in FLOOR_PATTERNS]
+_CEILING_PATTERN_IDS: tuple[str, ...] = tuple(pid for pid, _label in CEILING_PATTERNS)
+_CEILING_PATTERN_LABELS: list[str] = [label for _pid, label in CEILING_PATTERNS]
+_RENDER_QUALITY_PRESETS: tuple[tuple[str, str], ...] = (
+    ("performance", "Performance"),
+    ("standard", "Standard"),
+    ("studio", "Studio"),
+)
+_RENDER_QUALITY_IDS: tuple[str, ...] = tuple(qid for qid, _label in _RENDER_QUALITY_PRESETS)
+_RENDER_QUALITY_LABELS: list[str] = [label for _qid, label in _RENDER_QUALITY_PRESETS]
+_SUN_TIME_MIN_HOUR: float = 5.0
+_SUN_TIME_MAX_HOUR: float = 22.0
+
+
+def _normalize_render_quality(raw: object) -> str:
+    """Normalize a 3D render quality string to ``performance``, ``standard``, or ``studio``."""
+    norm = str(raw or "studio").strip().lower()
+    if norm in _RENDER_QUALITY_IDS:
+        return norm
+    return "studio"
+_WALL_TILE_PATTERN_IDS: tuple[str, ...] = tuple(pid for pid, _label in WALL_TILE_PATTERNS)
+_WALL_TILE_PATTERN_LABELS: list[str] = [label for _pid, label in WALL_TILE_PATTERNS]
+_WALL_TILE_ZONE_IDS: tuple[str, ...] = tuple(zid for zid, _label in WALL_TILE_ZONES)
+_WALL_TILE_ZONE_LABELS: list[str] = [label for _zid, label in WALL_TILE_ZONES]
+_BASEBOARD_PROFILE_IDS: tuple[str, ...] = tuple(pid for pid, _label in BASEBOARD_PROFILES)
+_BASEBOARD_PROFILE_LABELS: list[str] = [label for _pid, label in BASEBOARD_PROFILES]
+_CROWN_PROFILE_IDS: tuple[str, ...] = tuple(pid for pid, _label in CROWN_PROFILES)
+_CROWN_PROFILE_LABELS: list[str] = [label for _pid, label in CROWN_PROFILES]
+_CHAIR_RAIL_PROFILE_IDS: tuple[str, ...] = tuple(pid for pid, _label in CHAIR_RAIL_PROFILES)
+_CHAIR_RAIL_PROFILE_LABELS: list[str] = [label for _pid, label in CHAIR_RAIL_PROFILES]
+_CASING_PROFILE_IDS: tuple[str, ...] = tuple(pid for pid, _label in CASING_PROFILES)
+_CASING_PROFILE_LABELS: list[str] = [label for _pid, label in CASING_PROFILES]
+_M_TO_IN = 39.37007874015748
 
 _HUD_CSS = """
 .viewport-hud-panel {
-    background-color: @popover_bg_color;
-    color: @popover_fg_color;
+    background-color: @theme_bg_color;
+    color: @theme_fg_color;
     border: 1px solid @borders;
     border-radius: 10px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
@@ -96,6 +150,7 @@ class Viewport3DWidget(Gtk.Overlay):
         self,
         canvas: object,
         on_export_glb: Callable[[], None] | None = None,
+        on_export_obj: Callable[[], None] | None = None,
         on_export_image: Callable[[], None] | None = None,
         on_render_image: Callable[[], None] | None = None,
         framing_provider: object | None = None,
@@ -107,6 +162,7 @@ class Viewport3DWidget(Gtk.Overlay):
         Args:
             canvas: Source ``CanvasArea`` instance read via ``build_scene_ir_from_canvas``.
             on_export_glb: Optional callback invoked when the user clicks ``Export .glb``.
+            on_export_obj: Optional callback invoked when the user clicks ``Export .obj``.
             on_export_image: Optional callback invoked when the user clicks ``Snapshot``.
             on_render_image: Optional callback invoked when the user clicks ``Render``.
             framing_provider: Optional ``FramingViewProviderSpec`` enabling 3D framing mode.
@@ -116,6 +172,7 @@ class Viewport3DWidget(Gtk.Overlay):
         super().__init__()
         self._canvas = canvas
         self._on_export_glb = on_export_glb
+        self._on_export_obj = on_export_obj
         self._on_export_image = on_export_image
         self._on_render_image = on_render_image
         self._framing_provider: object | None = framing_provider
@@ -128,6 +185,9 @@ class Viewport3DWidget(Gtk.Overlay):
         self._sky_turbidity: float = 2.5
         self._lighting_exposure_ev: float = 0.0
         self._lighting_tone_mapper: str = "aces"
+        self._render_quality: str = self._read_configured_render_quality()
+        self._crease_strength: float = 0.10
+        self._two_point_perspective: bool = False
         self._on_lighting_changed: Callable[[dict[str, object]], None] | None = None
         self._camera_bookmark_provider: object | None = camera_bookmark_provider
         self._camera_bookmarks: list[dict[str, object]] = []
@@ -164,9 +224,15 @@ class Viewport3DWidget(Gtk.Overlay):
         self._level_ids: list[str] = []
         self._room_centers: list[tuple[float, float, float]] = []
         self._registered_textures: set[str] = set()
+        self._registered_asset_roots: set[str] = set()
         self._brush_mat_ids: list[str] = [""]
         self._pending_view_state: dict[str, object] = {}
         self._pending_fit_camera: bool = False
+        self._section_state: SectionCutState = SectionCutState()
+        self._section_handle_screen_xy: tuple[float, float] | None = None
+        self._section_handle_hovered: bool = False
+        self._dragging_section_handle: bool = False
+        self._section_drag_origin_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
         self._software_mode: bool = False
         self._software_fallback_reason: str | None = None
@@ -209,6 +275,13 @@ class Viewport3DWidget(Gtk.Overlay):
         self._surface_stack.add_named(self._sw_area, "software")
         self._surface_stack.set_visible_child_name("gl")
         self.set_child(self._surface_stack)
+
+        self._section_overlay = Gtk.DrawingArea()
+        self._section_overlay.set_hexpand(True)
+        self._section_overlay.set_vexpand(True)
+        self._section_overlay.set_can_target(False)
+        self._section_overlay.set_draw_func(self._on_section_overlay_draw)
+        self.add_overlay(self._section_overlay)
 
         self._attach_input_controllers()
         self._build_fallback_banner()
@@ -253,9 +326,13 @@ class Viewport3DWidget(Gtk.Overlay):
                     self._sw_refine_source_id = None
                 self._sw_interactive = False
             self._sw_area.queue_draw()
+            if self._section_state.enabled and hasattr(self, "_section_overlay"):
+                self._section_overlay.queue_draw()
             return
         if self._gl_error is None:
             self._gl_area.queue_render()
+            if self._section_state.enabled and hasattr(self, "_section_overlay"):
+                self._section_overlay.queue_draw()
 
     def _on_sw_refine_timeout(self) -> bool:
         self._sw_refine_source_id = None
@@ -680,8 +757,8 @@ class Viewport3DWidget(Gtk.Overlay):
         hud.append(self._camera_btn)
 
         self._floors_btn = self._make_hud_menu_button(
-            "Floors",
-            "Level slicer and roof auto-hide options",
+            "Floors & Sections",
+            "Level slicer, roof auto-hide, and section cut planes",
             "floors",
         )
         hud.append(self._floors_btn)
@@ -786,8 +863,8 @@ class Viewport3DWidget(Gtk.Overlay):
         self._save_view_entry.connect("activate", lambda _e: self._on_save_bookmark_clicked())
         save_row.append(self._save_view_entry)
 
-        self._save_view_btn = Gtk.Button(label="+ Save")
-        self._save_view_btn.set_tooltip_text("Save current camera view to this project (.esk)")
+        self._save_view_btn = Gtk.Button(label="+ Save View")
+        self._save_view_btn.set_tooltip_text("Save current camera view to this project")
         self._save_view_btn.connect("clicked", lambda _b: self._on_save_bookmark_clicked())
         save_row.append(self._save_view_btn)
 
@@ -807,9 +884,13 @@ class Viewport3DWidget(Gtk.Overlay):
         self._render_all_views_btn.connect(
             "clicked", lambda _b: self._on_render_all_bookmarks_clicked()
         )
+        has_batch = callable(
+            getattr(self._camera_bookmark_provider, "on_render_all_views", None)
+        )
+        self._render_all_views_btn.set_visible(has_batch)
         self._saved_views_box.append(self._render_all_views_btn)
 
-        self._saved_views_box.set_visible(self._camera_bookmark_provider is not None)
+        self._saved_views_box.set_visible(True)
         box.append(self._saved_views_box)
         self.refresh_camera_bookmarks()
         return box
@@ -829,6 +910,81 @@ class Viewport3DWidget(Gtk.Overlay):
         )
         self._auto_hide_btn.connect("toggled", self._on_auto_hide_toggled)
         box.append(self._auto_hide_btn)
+
+        box.append(Gtk.Separator.new(Gtk.Orientation.HORIZONTAL))
+
+        self._section_enable_switch = Gtk.Switch()
+        self._section_enable_switch.set_active(False)
+        self._section_enable_switch.set_halign(Gtk.Align.START)
+        self._section_enable_switch.connect("notify::active", self._on_section_toggled)
+        box.append(self._labeled_row("Section Cut:", self._section_enable_switch))
+
+        self._section_axis_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(
+                ["North–South (X)", "East–West (Y)", "Angled / Custom"]
+            )
+        )
+        self._section_axis_combo.set_hexpand(True)
+        self._section_axis_combo.set_tooltip_text("Section cut plane orientation")
+        self._section_axis_combo.connect("notify::selected", self._on_section_axis_changed)
+        box.append(self._labeled_row("Orientation:", self._section_axis_combo))
+
+        pos_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._section_pos_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 0.0, 1.0, 0.01
+        )
+        self._section_pos_scale.set_value(0.5)
+        self._section_pos_scale.set_size_request(140, -1)
+        self._section_pos_scale.set_hexpand(True)
+        self._section_pos_scale.set_draw_value(False)
+        self._section_pos_scale.set_tooltip_text("Slide section plane across building bounds")
+        self._section_pos_scale.connect("value-changed", self._on_section_pos_changed)
+        pos_row.append(self._section_pos_scale)
+        self._section_pos_label = Gtk.Label(label="0.0'")
+        self._section_pos_label.add_css_class("monospace")
+        self._section_pos_label.set_width_chars(8)
+        pos_row.append(self._section_pos_label)
+        box.append(self._labeled_row("Position:", pos_row))
+
+        self._section_az_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 0.0, 360.0, 1.0
+        )
+        self._section_az_scale.set_value(0.0)
+        self._section_az_scale.set_hexpand(True)
+        self._section_az_scale.set_draw_value(True)
+        self._section_az_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self._section_az_scale.set_tooltip_text("Horizontal rotation angle (degrees)")
+        self._section_az_scale.connect("value-changed", self._on_section_angle_changed)
+        box.append(self._labeled_row("Angle (°):", self._section_az_scale))
+
+        self._section_tilt_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, -85.0, 85.0, 1.0
+        )
+        self._section_tilt_scale.set_value(0.0)
+        self._section_tilt_scale.set_hexpand(True)
+        self._section_tilt_scale.set_draw_value(True)
+        self._section_tilt_scale.set_value_pos(Gtk.PositionType.RIGHT)
+        self._section_tilt_scale.set_tooltip_text("Vertical tilt angle (0° = vertical cut)")
+        self._section_tilt_scale.connect("value-changed", self._on_section_angle_changed)
+        box.append(self._labeled_row("Tilt (°):", self._section_tilt_scale))
+
+        sec_btn_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self._section_flip_btn = Gtk.Button(label="Flip Side")
+        self._section_flip_btn.set_hexpand(True)
+        self._section_flip_btn.connect("clicked", lambda _b: self.flip_section_cut())
+        sec_btn_row.append(self._section_flip_btn)
+
+        self._section_reset_btn = Gtk.Button(label="Reset")
+        self._section_reset_btn.set_hexpand(True)
+        self._section_reset_btn.connect("clicked", lambda _b: self.reset_section_cut())
+        sec_btn_row.append(self._section_reset_btn)
+        box.append(sec_btn_row)
+
+        self._section_show_plane_btn = Gtk.CheckButton(label="Show Cut Plane & Handle")
+        self._section_show_plane_btn.set_active(True)
+        self._section_show_plane_btn.connect("toggled", self._on_section_show_plane_toggled)
+        box.append(self._section_show_plane_btn)
+        self._sync_section_controls_sensitivity()
         return box
 
     def _build_framing_panel(self) -> Gtk.Box:
@@ -1223,6 +1379,19 @@ class Viewport3DWidget(Gtk.Overlay):
         self._style_combo.connect("notify::selected", self._on_style_changed)
         box.append(self._labeled_row("Visual Style:", self._style_combo))
 
+        self._quality_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_RENDER_QUALITY_LABELS)
+        )
+        self._quality_combo.set_selected(
+            _RENDER_QUALITY_IDS.index(self._render_quality)
+        )
+        self._quality_combo.set_hexpand(True)
+        self._quality_combo.set_tooltip_text(
+            "3D shadow filter and post-processing quality preset (saved globally)"
+        )
+        self._quality_combo.connect("notify::selected", self._on_quality_changed)
+        box.append(self._labeled_row("Quality:", self._quality_combo))
+
         self._ssao_btn = Gtk.CheckButton(label="Ambient Occlusion (SSAO)")
         self._ssao_btn.set_active(True)
         self._ssao_btn.set_tooltip_text(
@@ -1239,6 +1408,68 @@ class Viewport3DWidget(Gtk.Overlay):
         self._ground_plane_btn.connect("toggled", self._on_ground_plane_toggled)
         box.append(self._ground_plane_btn)
 
+        self._two_point_btn = Gtk.CheckButton(
+            label="2-Point Perspective (Straight Verticals)"
+        )
+        self._two_point_btn.set_active(self._two_point_perspective)
+        self._two_point_btn.set_tooltip_text(
+            "Keep vertical architectural edges parallel regardless of camera tilt"
+        )
+        self._two_point_btn.connect("toggled", self._on_two_point_toggled)
+        box.append(self._two_point_btn)
+
+        exp_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        exp_lbl = Gtk.Label(label="Exposure:")
+        exp_lbl.set_xalign(0.0)
+        exp_lbl.set_size_request(100, -1)
+        exp_row.append(exp_lbl)
+
+        self._exposure_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, -2.5, 2.5, 0.1
+        )
+        self._exposure_scale.set_value(self._lighting_exposure_ev)
+        self._exposure_scale.set_size_request(150, -1)
+        self._exposure_scale.set_hexpand(True)
+        self._exposure_scale.set_draw_value(False)
+        self._exposure_scale.set_tooltip_text("Live exposure compensation (-2.5 to +2.5 EV)")
+        self._exposure_scale.connect("value-changed", self._on_exposure_changed)
+        exp_row.append(self._exposure_scale)
+
+        self._exposure_label = Gtk.Label(
+            label=f"{self._lighting_exposure_ev:+.1f} EV"
+        )
+        self._exposure_label.add_css_class("monospace")
+        self._exposure_label.set_width_chars(7)
+        exp_row.append(self._exposure_label)
+        box.append(exp_row)
+
+        crease_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        crease_lbl = Gtk.Label(label="Crease Ink:")
+        crease_lbl.set_xalign(0.0)
+        crease_lbl.set_size_request(100, -1)
+        crease_row.append(crease_lbl)
+
+        self._crease_scale = Gtk.Scale.new_with_range(
+            Gtk.Orientation.HORIZONTAL, 0.0, 100.0, 5.0
+        )
+        self._crease_scale.set_value(round(self._crease_strength * 100.0))
+        self._crease_scale.set_size_request(150, -1)
+        self._crease_scale.set_hexpand(True)
+        self._crease_scale.set_draw_value(False)
+        self._crease_scale.set_tooltip_text(
+            "Subtle architectural crease outline strength (0% = photorealistic)"
+        )
+        self._crease_scale.connect("value-changed", self._on_crease_changed)
+        crease_row.append(self._crease_scale)
+
+        self._crease_label = Gtk.Label(
+            label=f"{int(round(self._crease_strength * 100.0))}%"
+        )
+        self._crease_label.add_css_class("monospace")
+        self._crease_label.set_width_chars(5)
+        crease_row.append(self._crease_label)
+        box.append(crease_row)
+
         sun_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         sun_lbl = Gtk.Label(label="Sun Time:")
         sun_lbl.set_xalign(0.0)
@@ -1246,13 +1477,16 @@ class Viewport3DWidget(Gtk.Overlay):
         sun_row.append(sun_lbl)
 
         self._sun_scale = Gtk.Scale.new_with_range(
-            Gtk.Orientation.HORIZONTAL, 6.0, 20.0, 0.25
+            Gtk.Orientation.HORIZONTAL,
+            _SUN_TIME_MIN_HOUR,
+            _SUN_TIME_MAX_HOUR,
+            0.25,
         )
         self._sun_scale.set_value(13.5)
         self._sun_scale.set_size_request(150, -1)
         self._sun_scale.set_hexpand(True)
         self._sun_scale.set_draw_value(False)
-        self._sun_scale.set_tooltip_text("Time of day (06:00 - 20:00)")
+        self._sun_scale.set_tooltip_text("Time of day (05:00 - 22:00)")
         self._sun_scale.connect("value-changed", self._on_sun_changed)
         sun_row.append(self._sun_scale)
 
@@ -1303,6 +1537,17 @@ class Viewport3DWidget(Gtk.Overlay):
         )
         box.append(export_btn)
 
+        export_obj_btn = Gtk.Button(label="Export 3D Model (.obj)...")
+        export_obj_btn.add_css_class("flat")
+        export_obj_btn.set_tooltip_text(
+            "Export current 3D scene to Wavefront OBJ (.obj + .mtl)"
+        )
+        export_obj_btn.connect(
+            "clicked",
+            lambda _btn: (self._close_hud_panel(), self._trigger_export_obj())[1],
+        )
+        box.append(export_obj_btn)
+
         if self._on_export_image is not None:
             snap_btn = Gtk.Button(label="Save 3D Snapshot (PNG / JPG)...")
             snap_btn.add_css_class("flat")
@@ -1331,6 +1576,11 @@ class Viewport3DWidget(Gtk.Overlay):
 
         box.append(self._labeled_row("Wall Finish:", self._make_wall_finish_combo()))
 
+        tile_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        tile_row.append(self._make_wall_tile_pattern_combo())
+        tile_row.append(self._make_wall_tile_zone_combo())
+        box.append(self._labeled_row("Wall Tile:", tile_row))
+
         swatch_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         swatch_row.append(Gtk.Label(label="Wall Color:"))
         for hex_col in _SWATCH_PALETTE:
@@ -1346,7 +1596,15 @@ class Viewport3DWidget(Gtk.Overlay):
         box.append(swatch_row)
 
         box.append(self._labeled_row("Floor Pattern:", self._make_floor_combo()))
+        box.append(self._labeled_row("Ceiling Pattern:", self._make_ceiling_combo()))
         box.append(self._labeled_row("Roof Material:", self._make_roof_combo()))
+
+        mold_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        mold_row.append(self._make_baseboard_profile_combo())
+        mold_row.append(self._make_crown_profile_combo())
+        mold_row.append(self._make_chair_rail_profile_combo())
+        box.append(self._labeled_row("Moldings:", mold_row))
+        box.append(self._labeled_row("Casing:", self._make_casing_profile_combo()))
 
         fx_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         fx_row.append(Gtk.Label(label="Cabinet/Top:"))
@@ -1395,10 +1653,72 @@ class Viewport3DWidget(Gtk.Overlay):
         self._brush_wall_combo.connect("notify::selected", self._on_brush_wall_changed)
         return self._brush_wall_combo
 
+    def _make_wall_tile_pattern_combo(self) -> Gtk.DropDown:
+        self._brush_wall_tile_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_WALL_TILE_PATTERN_LABELS)
+        )
+        self._brush_wall_tile_combo.set_hexpand(True)
+        self._brush_wall_tile_combo.connect(
+            "notify::selected", self._on_brush_wall_tile_changed
+        )
+        return self._brush_wall_tile_combo
+
+    def _make_wall_tile_zone_combo(self) -> Gtk.DropDown:
+        self._brush_wall_tile_zone_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_WALL_TILE_ZONE_LABELS)
+        )
+        self._brush_wall_tile_zone_combo.connect(
+            "notify::selected", self._on_brush_wall_tile_zone_changed
+        )
+        return self._brush_wall_tile_zone_combo
+
+    def _make_baseboard_profile_combo(self) -> Gtk.DropDown:
+        self._brush_baseboard_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_BASEBOARD_PROFILE_LABELS)
+        )
+        self._brush_baseboard_combo.set_tooltip_text("Baseboard profile")
+        self._brush_baseboard_combo.connect(
+            "notify::selected", self._on_brush_baseboard_changed
+        )
+        return self._brush_baseboard_combo
+
+    def _make_crown_profile_combo(self) -> Gtk.DropDown:
+        self._brush_crown_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_CROWN_PROFILE_LABELS)
+        )
+        self._brush_crown_combo.set_tooltip_text("Crown molding profile")
+        self._brush_crown_combo.connect("notify::selected", self._on_brush_crown_changed)
+        return self._brush_crown_combo
+
+    def _make_chair_rail_profile_combo(self) -> Gtk.DropDown:
+        self._brush_chair_rail_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_CHAIR_RAIL_PROFILE_LABELS)
+        )
+        self._brush_chair_rail_combo.set_tooltip_text("Chair rail profile")
+        self._brush_chair_rail_combo.connect(
+            "notify::selected", self._on_brush_chair_rail_changed
+        )
+        return self._brush_chair_rail_combo
+
+    def _make_casing_profile_combo(self) -> Gtk.DropDown:
+        self._brush_casing_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_CASING_PROFILE_LABELS)
+        )
+        self._brush_casing_combo.set_tooltip_text("Door/window casing profile")
+        self._brush_casing_combo.connect("notify::selected", self._on_brush_casing_changed)
+        return self._brush_casing_combo
+
     def _make_floor_combo(self) -> Gtk.DropDown:
         self._brush_floor_combo = Gtk.DropDown(model=Gtk.StringList.new(_FLOOR_PATTERN_LABELS))
         self._brush_floor_combo.connect("notify::selected", self._on_brush_floor_changed)
         return self._brush_floor_combo
+
+    def _make_ceiling_combo(self) -> Gtk.DropDown:
+        self._brush_ceiling_combo = Gtk.DropDown(
+            model=Gtk.StringList.new(_CEILING_PATTERN_LABELS)
+        )
+        self._brush_ceiling_combo.connect("notify::selected", self._on_brush_ceiling_changed)
+        return self._brush_ceiling_combo
 
     def _make_roof_combo(self) -> Gtk.DropDown:
         self._brush_roof_combo = Gtk.DropDown(
@@ -1494,12 +1814,64 @@ class Viewport3DWidget(Gtk.Overlay):
         if 0 <= idx < len(WALL_FINISH_OPTIONS):
             self._editor.brush.wall_finish = WALL_FINISH_OPTIONS[idx]
 
+    def _on_brush_wall_tile_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_WALL_TILE_PATTERN_IDS):
+            pat = _WALL_TILE_PATTERN_IDS[idx]
+            self._editor.brush.wall_tile_pattern = pat
+            if hasattr(self, "_brush_wall_tile_zone_combo"):
+                self._brush_wall_tile_zone_combo.set_sensitive(pat != "none")
+
+    def _on_brush_wall_tile_zone_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_WALL_TILE_ZONE_IDS):
+            self._editor.brush.wall_tile_zone = _WALL_TILE_ZONE_IDS[idx]
+
+    def _on_brush_baseboard_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_BASEBOARD_PROFILE_IDS):
+            self._editor.brush.baseboard_profile = _BASEBOARD_PROFILE_IDS[idx]
+
+    def _on_brush_crown_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_CROWN_PROFILE_IDS):
+            self._editor.brush.crown_molding = _CROWN_PROFILE_IDS[idx]
+
+    def _on_brush_chair_rail_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_CHAIR_RAIL_PROFILE_IDS):
+            self._editor.brush.chair_rail = _CHAIR_RAIL_PROFILE_IDS[idx]
+
+    def _on_brush_casing_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_CASING_PROFILE_IDS):
+            self._editor.brush.casing_profile = _CASING_PROFILE_IDS[idx]
+
     def _on_brush_floor_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
         if self._updating_dropdowns:
             return
         idx = int(combo.get_selected())
         if 0 <= idx < len(_FLOOR_PATTERN_IDS):
             self._editor.brush.floor_pattern = _FLOOR_PATTERN_IDS[idx]
+
+    def _on_brush_ceiling_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_CEILING_PATTERN_IDS):
+            self._editor.brush.ceiling_pattern = _CEILING_PATTERN_IDS[idx]
 
     def _on_brush_roof_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
         if self._updating_dropdowns:
@@ -1516,10 +1888,50 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._brush_wall_combo.set_selected(
                     WALL_FINISH_OPTIONS.index(brush.wall_finish)
                 )
+            if hasattr(self, "_brush_wall_tile_combo"):
+                if brush.wall_tile_pattern in _WALL_TILE_PATTERN_IDS:
+                    self._brush_wall_tile_combo.set_selected(
+                        _WALL_TILE_PATTERN_IDS.index(brush.wall_tile_pattern)
+                    )
+            if hasattr(self, "_brush_wall_tile_zone_combo"):
+                if brush.wall_tile_zone in _WALL_TILE_ZONE_IDS:
+                    self._brush_wall_tile_zone_combo.set_selected(
+                        _WALL_TILE_ZONE_IDS.index(brush.wall_tile_zone)
+                    )
+                    self._brush_wall_tile_zone_combo.set_sensitive(
+                        brush.wall_tile_pattern != "none"
+                    )
             self._wall_color_entry.set_text(brush.wall_color)
+            if hasattr(self, "_brush_baseboard_combo"):
+                if brush.baseboard_profile in _BASEBOARD_PROFILE_IDS:
+                    self._brush_baseboard_combo.set_selected(
+                        _BASEBOARD_PROFILE_IDS.index(brush.baseboard_profile)
+                    )
+            if hasattr(self, "_brush_crown_combo"):
+                if brush.crown_molding in _CROWN_PROFILE_IDS:
+                    self._brush_crown_combo.set_selected(
+                        _CROWN_PROFILE_IDS.index(brush.crown_molding)
+                    )
+            if hasattr(self, "_brush_chair_rail_combo"):
+                if brush.chair_rail in _CHAIR_RAIL_PROFILE_IDS:
+                    self._brush_chair_rail_combo.set_selected(
+                        _CHAIR_RAIL_PROFILE_IDS.index(brush.chair_rail)
+                    )
+            if hasattr(self, "_brush_casing_combo"):
+                if brush.casing_profile in _CASING_PROFILE_IDS:
+                    self._brush_casing_combo.set_selected(
+                        _CASING_PROFILE_IDS.index(brush.casing_profile)
+                    )
             if brush.floor_pattern in _FLOOR_PATTERN_IDS:
                 self._brush_floor_combo.set_selected(
                     _FLOOR_PATTERN_IDS.index(brush.floor_pattern)
+                )
+            if (
+                hasattr(self, "_brush_ceiling_combo")
+                and brush.ceiling_pattern in _CEILING_PATTERN_IDS
+            ):
+                self._brush_ceiling_combo.set_selected(
+                    _CEILING_PATTERN_IDS.index(brush.ceiling_pattern)
                 )
             if brush.roof_material in ROOF_MATERIAL_OPTIONS:
                 self._brush_roof_combo.set_selected(
@@ -1536,25 +1948,90 @@ class Viewport3DWidget(Gtk.Overlay):
         if self._on_export_glb is not None:
             self._on_export_glb()
 
+    def _trigger_export_obj(self) -> None:
+        if self._on_export_obj is not None:
+            self._on_export_obj()
+
     def _ensure_session(self) -> native_3d.NativeSceneSessionProtocol | None:
         if not native_3d.is_native_3d_available():
             return None
         if self._session is None:
             self._session = native_3d.create_native_session()
             self._registered_textures.clear()
+            self._registered_asset_roots.clear()
+            user_dir = Path(get_config_dir()) / "assets_3d" / "user"
+            if user_dir.is_dir():
+                self._registered_asset_roots.add(str(user_dir))
+            self._sync_render_polish_to_session(self._session)
         return self._session
 
-    def register_user_asset_roots(self) -> None:
-        """Register user-imported and `.esk`-embedded fixture roots on the active session."""
+    def _read_configured_render_quality(self) -> str:
+        """Read ``RENDER_QUALITY_3D`` from canvas config or global user settings."""
+        cfg_obj = getattr(self._canvas, "config", None)
+        raw: object = None
+        if isinstance(cfg_obj, dict) and "RENDER_QUALITY_3D" in cfg_obj:
+            raw = cfg_obj.get("RENDER_QUALITY_3D")
+        elif cfg_obj is not None and hasattr(cfg_obj, "RENDER_QUALITY_3D"):
+            raw = getattr(cfg_obj, "RENDER_QUALITY_3D")
+        else:
+            raw = load_config().get("RENDER_QUALITY_3D", "studio")
+        return _normalize_render_quality(raw)
+
+    def _sync_render_polish_to_session(
+        self, session: native_3d.NativeSceneSessionProtocol
+    ) -> None:
+        """Push active quality, tone mapping, exposure, crease ink, and 2-point state."""
+        set_quality = getattr(session, "set_render_quality", None)
+        if callable(set_quality):
+            try:
+                set_quality(self._render_quality)
+            except (ValueError, RuntimeError):
+                pass
+        set_ev = getattr(session, "set_exposure_ev", None)
+        if callable(set_ev):
+            set_ev(float(self._lighting_exposure_ev))
+        set_mapper = getattr(session, "set_tone_mapper", None)
+        if callable(set_mapper):
+            try:
+                set_mapper(self._lighting_tone_mapper)
+            except (ValueError, RuntimeError):
+                pass
+        set_crease = getattr(session, "set_crease_strength", None)
+        if callable(set_crease):
+            set_crease(float(self._crease_strength))
+        set_two_point = getattr(session, "set_two_point_perspective", None)
+        if callable(set_two_point):
+            set_two_point(bool(self._two_point_perspective))
+
+    def register_user_asset_roots(self, *, force: bool = False) -> None:
+        """Register enabled `.esk-pack`, user-imported, and `.esk`-embedded fixture roots."""
+        from ..asset_packs import enabled_pack_dirs
+
         session = self._ensure_session()
         if session is None:
             return
+        if force:
+            self._registered_asset_roots.clear()
+            bundled_dir = Path(__file__).resolve().parent.parent / "assets_3d"
+            if bundled_dir.is_dir():
+                session.set_asset_root(str(bundled_dir))
+                self._registered_asset_roots.add(str(bundled_dir))
+        for pack_dir in enabled_pack_dirs():
+            pack_str = str(pack_dir)
+            if pack_str not in self._registered_asset_roots:
+                session.add_asset_root(pack_str)
+                self._registered_asset_roots.add(pack_str)
         user_dir = Path(get_config_dir()) / "assets_3d" / "user"
         if user_dir.is_dir():
-            session.add_asset_root(str(user_dir))
+            user_str = str(user_dir)
+            if user_str not in self._registered_asset_roots:
+                session.add_asset_root(user_str)
+                self._registered_asset_roots.add(user_str)
         esk_dir = str(getattr(self._canvas, "_esk_user_fixtures_dir", "") or "").strip()
-        if esk_dir and Path(esk_dir).is_dir():
+        if esk_dir and Path(esk_dir).is_dir() and esk_dir not in self._registered_asset_roots:
             session.add_asset_root(esk_dir)
+            self._registered_asset_roots.add(esk_dir)
+            self._registered_asset_roots.add(esk_dir)
 
     def _sync_scene_textures(
         self, session: native_3d.NativeSceneSessionProtocol
@@ -1568,6 +2045,7 @@ class Viewport3DWidget(Gtk.Overlay):
         """Reset 3D viewport session, camera, and dollhouse state for a newly loaded plan."""
         self._last_ir = None
         self._registered_textures.clear()
+        self._registered_asset_roots.clear()
         self._pending_fit_camera = True
         self._pending_view_state = (
             dict(view_state) if isinstance(view_state, dict) and view_state else {}
@@ -1583,6 +2061,9 @@ class Viewport3DWidget(Gtk.Overlay):
         if self._session is not None:
             self._session.set_dollhouse_level(None)
             self._session.set_auto_hide_roofs(True)
+            self._session.clear_section_plane()
+        self._section_state = SectionCutState()
+        self._sync_section_widgets_from_state()
         self.refresh_camera_bookmarks()
         self.mark_dirty()
 
@@ -1611,8 +2092,25 @@ class Viewport3DWidget(Gtk.Overlay):
         session.set_selected_entities(ids)
         self._queue_render()
 
-    def sync_from_canvas(self) -> None:
-        """Rebuild ``SceneIR`` from canvas, push incremental delta to Rust, and redraw."""
+    def ensure_synced_for_display(self) -> None:
+        """Sync lazily when dirty/unloaded, or just redraw immediately if already up to date."""
+        if self._dirty or self._last_ir is None:
+            self.mark_dirty()
+            return
+        self._queue_render()
+
+    def _cancel_pending_sync(self) -> None:
+        if self._sync_source_id is not None:
+            GLib.source_remove(self._sync_source_id)
+            self._sync_source_id = None
+
+    def _sync_scene_to_session(
+        self,
+        session: native_3d.NativeSceneSessionProtocol | None,
+        *,
+        apply_pending_camera: bool = True,
+    ) -> None:
+        self._cancel_pending_sync()
         base_ir = build_scene_ir_from_canvas(self._canvas)
         self._dirty = False
         self._refresh_hud_lists(base_ir)
@@ -1621,7 +2119,6 @@ class Viewport3DWidget(Gtk.Overlay):
         if self._framing_provider is not None:
             self._sync_framing_type_dropdown()
 
-        session = self._ensure_session()
         if session is None:
             self._last_ir = base_ir
             return
@@ -1641,10 +2138,10 @@ class Viewport3DWidget(Gtk.Overlay):
 
         if prev is None or force_reload:
             session.load_scene(curr.to_json())
-            if prev is None and self._pending_fit_camera:
+            if apply_pending_camera and prev is None and self._pending_fit_camera:
                 session.set_camera_preset("iso")
                 self._pending_fit_camera = False
-            if prev is None and self._pending_view_state:
+            if apply_pending_camera and prev is None and self._pending_view_state:
                 pending = dict(self._pending_view_state)
                 self._pending_view_state = {}
                 self.apply_view_state(pending)
@@ -1652,6 +2149,11 @@ class Viewport3DWidget(Gtk.Overlay):
             delta = diff_scene_ir(prev, curr)
             session.upsert_entities(delta.to_json())
         session.set_selected_entities(selected_entity_ids_from_canvas(self._canvas))
+
+    def sync_from_canvas(self) -> None:
+        """Rebuild ``SceneIR`` from canvas, push incremental delta to Rust, and redraw."""
+        session = self._ensure_session()
+        self._sync_scene_to_session(session, apply_pending_camera=True)
         self._queue_render()
 
     def _refresh_hud_lists(self, scene: SceneIR) -> None:
@@ -1715,13 +2217,9 @@ class Viewport3DWidget(Gtk.Overlay):
         if session is None:
             return
         try:
+            self._cancel_pending_sync()
             if self._last_ir is None or self._dirty:
-                curr = build_scene_ir_from_canvas(self._canvas)
-                self._last_ir = curr
-                self._dirty = False
-                self._refresh_hud_lists(curr)
-                session.load_scene(curr.to_json())
-                session.set_selected_entities(selected_entity_ids_from_canvas(self._canvas))
+                self._sync_scene_to_session(session, apply_pending_camera=False)
             scale = max(1, area.get_scale_factor())
             w = max(1, area.get_width() * scale)
             h = max(1, area.get_height() * scale)
@@ -1896,6 +2394,16 @@ class Viewport3DWidget(Gtk.Overlay):
         session = self._session
         if session is None or self._drag_button != 0 or self._walk_btn.get_active():
             return
+        hovered_handle = self._hit_test_section_handle(x, y)
+        if hovered_handle != self._section_handle_hovered:
+            self._section_handle_hovered = hovered_handle
+            self._section_overlay.queue_draw()
+        if hovered_handle:
+            if self._last_hover_key is not None:
+                self._last_hover_key = None
+                session.set_hovered_entity(None, None, False)
+                self._queue_render()
+            return
         hit, _orig, _dir = self._pick_at_widget_xy(x, y)
         if hit is None:
             hover_key: tuple[str, str, bool] | None = None
@@ -1927,6 +2435,16 @@ class Viewport3DWidget(Gtk.Overlay):
         self._drag_editing = False
 
         if self._drag_button != 1 or self._walk_btn.get_active():
+            return
+        if self._session is not None and self._hit_test_section_handle(x, y):
+            self._dragging_section_handle = True
+            self._drag_editing = False
+            bmin, bmax = self._session.scene_bounds()
+            _quad, center, _tip = section_plane_quad_and_handle(
+                self._section_state, bmin, bmax
+            )
+            self._section_drag_origin_m = center
+            self._section_overlay.queue_draw()
             return
         if self._last_ir is None or self._session is None:
             return
@@ -1968,6 +2486,30 @@ class Viewport3DWidget(Gtk.Overlay):
         state = gesture.get_current_event_state()
         is_shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
 
+        if self._dragging_section_handle and self._section_state.enabled:
+            surface = self._active_surface()
+            ndc_x, ndc_y = ndc_from_widget_xy(
+                self._drag_start_x + offset_x,
+                self._drag_start_y + offset_y,
+                float(surface.get_width()),
+                float(surface.get_height()),
+            )
+            origin, direction = session.screen_ray(ndc_x, ndc_y)
+            normal = self._section_state.normal_vector()
+            new_off = ray_drag_offset_m(
+                origin, direction, self._section_drag_origin_m, normal
+            )
+            if new_off is not None:
+                bmin, bmax = session.scene_bounds()
+                lo, hi = bounds_offset_range(normal, bmin, bmax)
+                self._section_state.offset_m = max(lo, min(hi, new_off))
+                self._apply_section_plane_to_session()
+                self._sync_section_widgets_from_state()
+                self._set_hud_message(
+                    f"Section cut: {format_length_compact(self._section_state.offset_m * _M_TO_IN, imperial_decimals=1)}"
+                )
+            return
+
         if self._drag_editing and self._last_ir is not None:
             surface = self._active_surface()
             ndc_x, ndc_y = ndc_from_widget_xy(
@@ -1999,6 +2541,12 @@ class Viewport3DWidget(Gtk.Overlay):
         self._drag_max_px = max(self._drag_max_px, math.hypot(offset_x, offset_y))
         btn = self._drag_button
         self._drag_button = 0
+
+        if self._dragging_section_handle:
+            self._dragging_section_handle = False
+            self._section_overlay.queue_draw()
+            self._set_hud_message("")
+            return
 
         if self._drag_editing:
             self._drag_editing = False
@@ -2255,6 +2803,52 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session.set_ground_plane_enabled(btn.get_active())
             self._queue_render()
 
+    def _on_quality_changed(
+        self, combo: Gtk.DropDown, _pspec: object
+    ) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(_RENDER_QUALITY_IDS):
+            self.set_render_quality(_RENDER_QUALITY_IDS[idx], persist=True)
+
+    def _on_exposure_changed(self, scale: Gtk.Scale) -> None:
+        val = max(-2.5, min(2.5, float(scale.get_value())))
+        if hasattr(self, "_exposure_label"):
+            self._exposure_label.set_text(f"{val:+.1f} EV")
+        if self._updating_dropdowns:
+            return
+        self._lighting_exposure_ev = val
+        if self._session is not None:
+            set_ev = getattr(self._session, "set_exposure_ev", None)
+            if callable(set_ev):
+                set_ev(val)
+            self._queue_render()
+        self._notify_lighting_changed()
+
+    def _on_crease_changed(self, scale: Gtk.Scale) -> None:
+        pct = max(0.0, min(100.0, float(scale.get_value())))
+        if hasattr(self, "_crease_label"):
+            self._crease_label.set_text(f"{int(round(pct))}%")
+        if self._updating_dropdowns:
+            return
+        self._crease_strength = pct / 100.0
+        if self._session is not None:
+            set_crease = getattr(self._session, "set_crease_strength", None)
+            if callable(set_crease):
+                set_crease(self._crease_strength)
+            self._queue_render()
+
+    def _on_two_point_toggled(self, btn: Gtk.CheckButton) -> None:
+        if self._updating_dropdowns:
+            return
+        self._two_point_perspective = bool(btn.get_active())
+        if self._session is not None:
+            set_two_point = getattr(self._session, "set_two_point_perspective", None)
+            if callable(set_two_point):
+                set_two_point(self._two_point_perspective)
+            self._queue_render()
+
     def _on_sun_changed(self, scale: Gtk.Scale) -> None:
         val = float(scale.get_value())
         if hasattr(self, "_sun_time_label"):
@@ -2321,6 +2915,7 @@ class Viewport3DWidget(Gtk.Overlay):
             if callable(set_angles):
                 set_angles(None, None)
             session.set_time_of_day(float(self._sun_scale.get_value()))
+        self._sync_render_polish_to_session(session)
         self._queue_render()
 
     def _find_lighting_preset_index(self, preset_id: str) -> int:
@@ -2414,7 +3009,10 @@ class Viewport3DWidget(Gtk.Overlay):
                 return False
 
         preset = self._lighting_presets[idx - 1]
-        hour = max(6.0, min(20.0, float(getattr(preset, "time_of_day_hour", 13.5))))
+        hour = max(
+            _SUN_TIME_MIN_HOUR,
+            min(_SUN_TIME_MAX_HOUR, float(getattr(preset, "time_of_day_hour", 13.5))),
+        )
         raw_az = getattr(preset, "sun_azimuth_deg", None)
         raw_el = getattr(preset, "sun_elevation_deg", None)
         if isinstance(raw_az, (int, float)) and isinstance(raw_el, (int, float)):
@@ -2432,6 +3030,12 @@ class Viewport3DWidget(Gtk.Overlay):
             self._sun_scale.set_value(hour)
             if hasattr(self, "_sun_time_label"):
                 self._sun_time_label.set_text(self._format_sun_time(hour))
+            if hasattr(self, "_exposure_scale"):
+                self._exposure_scale.set_value(
+                    max(-2.5, min(2.5, self._lighting_exposure_ev))
+                )
+            if hasattr(self, "_exposure_label"):
+                self._exposure_label.set_text(f"{self._lighting_exposure_ev:+.1f} EV")
         finally:
             self._updating_dropdowns = False
 
@@ -2464,7 +3068,10 @@ class Viewport3DWidget(Gtk.Overlay):
             if hasattr(self, "_lighting_preset_combo"):
                 self._lighting_preset_combo.set_selected(0)
             if time_of_day is not None:
-                clamped = max(6.0, min(20.0, float(time_of_day)))
+                clamped = max(
+                    _SUN_TIME_MIN_HOUR,
+                    min(_SUN_TIME_MAX_HOUR, float(time_of_day)),
+                )
                 self._sun_scale.set_value(clamped)
                 if hasattr(self, "_sun_time_label"):
                     self._sun_time_label.set_text(self._format_sun_time(clamped))
@@ -2505,7 +3112,10 @@ class Viewport3DWidget(Gtk.Overlay):
         """Attach or detach the plugin-supplied saved camera bookmark provider."""
         self._camera_bookmark_provider = provider
         if hasattr(self, "_saved_views_box"):
-            self._saved_views_box.set_visible(provider is not None)
+            self._saved_views_box.set_visible(True)
+        if hasattr(self, "_render_all_views_btn"):
+            has_batch = callable(getattr(provider, "on_render_all_views", None))
+            self._render_all_views_btn.set_visible(has_batch)
         self.refresh_camera_bookmarks()
 
     def set_on_bookmarks_changed(self, callback: Callable[[], None] | None) -> None:
@@ -2517,11 +3127,24 @@ class Viewport3DWidget(Gtk.Overlay):
         if callable(cb):
             cb()
 
+    def list_saved_camera_views(self) -> list[dict[str, object]]:
+        """Return currently loaded saved 3D camera bookmarks for this project."""
+        if not self._camera_bookmarks:
+            self.refresh_camera_bookmarks()
+        return [dict(item) for item in self._camera_bookmarks]
+
+    def open_save_camera_view_prompt(self) -> None:
+        """Open the Camera HUD panel and focus the bookmark name input."""
+        if hasattr(self, "_camera_btn"):
+            self._camera_btn.set_active(True)
+        if hasattr(self, "_save_view_entry"):
+            self._save_view_entry.grab_focus()
+
     def refresh_camera_bookmarks(self) -> None:
-        """Reload saved camera bookmarks from the active provider into the Camera HUD."""
+        """Reload saved camera bookmarks from the active provider or built-in store."""
         provider = self._camera_bookmark_provider
         if provider is None:
-            self._camera_bookmarks = []
+            self._camera_bookmarks = list_builtin_camera_bookmarks(self._canvas)
         else:
             list_fn = getattr(provider, "list_views", None)
             raw = list_fn(self._canvas) if callable(list_fn) else []
@@ -2574,8 +3197,11 @@ class Viewport3DWidget(Gtk.Overlay):
             else ""
         )
         lighting = self.get_lighting_state()
+        styles = ["textured", "clay", "sketch", "xray"]
+        s_idx = int(self._style_combo.get_selected())
         return {
             "camera_state_json": cam_json,
+            "render_style": styles[s_idx] if 0 <= s_idx < len(styles) else "textured",
             "lighting_preset_id": lighting.get("lighting_preset_id", ""),
             "time_of_day": lighting.get("time_of_day"),
             "sun_azimuth_deg": lighting.get("sun_azimuth_deg"),
@@ -2583,6 +3209,7 @@ class Viewport3DWidget(Gtk.Overlay):
             "sky_turbidity": lighting.get("sky_turbidity"),
             "dollhouse_level": level_id,
             "auto_hide_roofs": bool(self._auto_hide_btn.get_active()),
+            "section_cut": self._section_state.to_dict(),
         }
 
     def apply_camera_bookmark_payload(self, payload: dict[str, object]) -> bool:
@@ -2627,6 +3254,12 @@ class Viewport3DWidget(Gtk.Overlay):
 
         if "auto_hide_roofs" in payload:
             self._auto_hide_btn.set_active(bool(payload["auto_hide_roofs"]))
+        if "render_style" in payload:
+            self.set_render_style(str(payload["render_style"] or "textured"))
+        if "section_cut" in payload and isinstance(payload["section_cut"], dict):
+            self._section_state = SectionCutState.from_dict(payload["section_cut"])
+            self._apply_section_plane_to_session()
+            self._sync_section_widgets_from_state()
         level_id = str(payload.get("dollhouse_level") or "")
         if level_id in self._level_ids:
             self._updating_dropdowns = True
@@ -2644,19 +3277,22 @@ class Viewport3DWidget(Gtk.Overlay):
         *,
         check_access: bool = False,
     ) -> dict[str, object] | None:
-        """Persist the active 3D camera state through the bookmark provider."""
+        """Persist the active 3D camera state through the provider or built-in store."""
         provider = self._camera_bookmark_provider
-        if provider is None:
-            return None
-        if check_access:
-            check_fn = getattr(provider, "check_access", None)
-            if callable(check_fn) and not bool(check_fn()):
-                return None
-        save_fn = getattr(provider, "save_view", None)
-        if not callable(save_fn):
-            return None
         payload = self.capture_camera_bookmark_payload()
-        saved = save_fn(self._canvas, name, payload)
+        if provider is None:
+            saved: dict[str, object] | None = save_builtin_camera_bookmark(
+                self._canvas, name, payload
+            )
+        else:
+            if check_access:
+                check_fn = getattr(provider, "check_access", None)
+                if callable(check_fn) and not bool(check_fn()):
+                    return None
+            save_fn = getattr(provider, "save_view", None)
+            if not callable(save_fn):
+                return None
+            saved = save_fn(self._canvas, name, payload)
         self.refresh_camera_bookmarks()
         if isinstance(saved, dict):
             saved_id = str(saved.get("view_id") or "")
@@ -2679,18 +3315,21 @@ class Viewport3DWidget(Gtk.Overlay):
         *,
         check_access: bool = False,
     ) -> bool:
-        """Delete a saved camera bookmark by ``view_id`` through the bookmark provider."""
+        """Delete a saved camera bookmark by ``view_id`` through the provider or built-in store."""
+        if not view_id:
+            return False
         provider = self._camera_bookmark_provider
-        if provider is None or not view_id:
-            return False
-        if check_access:
-            check_fn = getattr(provider, "check_access", None)
-            if callable(check_fn) and not bool(check_fn()):
+        if provider is None:
+            removed = delete_builtin_camera_bookmark(self._canvas, view_id)
+        else:
+            if check_access:
+                check_fn = getattr(provider, "check_access", None)
+                if callable(check_fn) and not bool(check_fn()):
+                    return False
+            del_fn = getattr(provider, "delete_view", None)
+            if not callable(del_fn):
                 return False
-        del_fn = getattr(provider, "delete_view", None)
-        if not callable(del_fn):
-            return False
-        removed = bool(del_fn(self._canvas, view_id))
+            removed = bool(del_fn(self._canvas, view_id))
         self.refresh_camera_bookmarks()
         if removed:
             self._notify_bookmarks_changed()
@@ -2834,6 +3473,269 @@ class Viewport3DWidget(Gtk.Overlay):
             not self._framing_enable_switch.get_active()
         )
 
+    # ── Section Cut Plane Controls & Cairo Drag-Handle Overlay ──
+
+    def _current_section_bounds(
+        self,
+    ) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+        if self._session is not None:
+            return self._session.scene_bounds()
+        return ((-4.0, -4.0, 0.0), (4.0, 4.0, 3.5))
+
+    def _sync_section_controls_sensitivity(self) -> None:
+        if not hasattr(self, "_section_axis_combo"):
+            return
+        active = bool(self._section_state.enabled)
+        self._section_axis_combo.set_sensitive(active)
+        self._section_pos_scale.set_sensitive(active)
+        self._section_az_scale.set_sensitive(active)
+        self._section_tilt_scale.set_sensitive(active)
+        self._section_flip_btn.set_sensitive(active)
+        self._section_show_plane_btn.set_sensitive(active)
+
+    def _sync_section_widgets_from_state(self) -> None:
+        if not hasattr(self, "_section_enable_switch"):
+            return
+        st = self._section_state
+        bmin, bmax = self._current_section_bounds()
+        lo, hi = bounds_offset_range(st.normal_vector(), bmin, bmax)
+        span = max(1e-4, hi - lo)
+        frac = max(0.0, min(1.0, (st.offset_m - lo) / span))
+        preset_idx = {"x": 0, "y": 1, "custom": 2}.get(st.preset, 2)
+
+        was_upd = self._updating_dropdowns
+        self._updating_dropdowns = True
+        try:
+            self._section_enable_switch.set_active(bool(st.enabled))
+            self._section_axis_combo.set_selected(preset_idx)
+            self._section_pos_scale.set_value(frac)
+            self._section_az_scale.set_value(float(st.azimuth_deg) % 360.0)
+            self._section_tilt_scale.set_value(max(-85.0, min(85.0, float(st.tilt_deg))))
+            self._section_show_plane_btn.set_active(bool(st.show_plane))
+            self._section_pos_label.set_text(
+                format_length_compact(st.offset_m * _M_TO_IN, imperial_decimals=1)
+            )
+        finally:
+            self._updating_dropdowns = was_upd
+        self._sync_section_controls_sensitivity()
+
+    def _apply_section_plane_to_session(self) -> None:
+        session = self._session
+        st = self._section_state
+        if session is not None:
+            if st.enabled:
+                session.set_section_plane(
+                    True, st.normal_vector(), float(st.offset_m), bool(st.show_plane)
+                )
+            else:
+                session.clear_section_plane()
+        self._queue_render()
+        if hasattr(self, "_section_overlay"):
+            self._section_overlay.queue_draw()
+
+    def _on_section_toggled(self, switch: Gtk.Switch, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        self._section_state.enabled = bool(switch.get_active())
+        if self._section_state.enabled:
+            bmin, bmax = self._current_section_bounds()
+            lo, hi = bounds_offset_range(self._section_state.normal_vector(), bmin, bmax)
+            if not (lo <= self._section_state.offset_m <= hi):
+                self._section_state.offset_m = 0.5 * (lo + hi)
+        self._apply_section_plane_to_session()
+        self._sync_section_widgets_from_state()
+
+    def _on_section_axis_changed(self, combo: Gtk.DropDown, _pspec: object) -> None:
+        if self._updating_dropdowns:
+            return
+        idx = int(combo.get_selected())
+        if idx == 0:
+            self.set_section_cut_preset("x")
+        elif idx == 1:
+            self.set_section_cut_preset("y")
+        else:
+            self._section_state.preset = "custom"
+            self._sync_section_controls_sensitivity()
+
+    def _on_section_pos_changed(self, scale: Gtk.Scale) -> None:
+        if self._updating_dropdowns:
+            return
+        bmin, bmax = self._current_section_bounds()
+        lo, hi = bounds_offset_range(self._section_state.normal_vector(), bmin, bmax)
+        frac = max(0.0, min(1.0, float(scale.get_value())))
+        self._section_state.offset_m = lo + frac * (hi - lo)
+        if hasattr(self, "_section_pos_label"):
+            self._section_pos_label.set_text(
+                format_length_compact(self._section_state.offset_m * _M_TO_IN, imperial_decimals=1)
+            )
+        self._apply_section_plane_to_session()
+
+    def _on_section_angle_changed(self, _scale: Gtk.Scale) -> None:
+        if self._updating_dropdowns:
+            return
+        az = float(self._section_az_scale.get_value()) % 360.0
+        tilt = max(-85.0, min(85.0, float(self._section_tilt_scale.get_value())))
+        self._section_state.azimuth_deg = az
+        self._section_state.tilt_deg = tilt
+        if abs(tilt) > 0.5 or (abs(az) > 0.5 and abs(az - 90.0) > 0.5):
+            self._section_state.preset = "custom"
+        elif abs(az) <= 0.5:
+            self._section_state.preset = "x"
+        else:
+            self._section_state.preset = "y"
+        self._apply_section_plane_to_session()
+        self._sync_section_widgets_from_state()
+
+    def _on_section_show_plane_toggled(self, btn: Gtk.CheckButton) -> None:
+        if self._updating_dropdowns:
+            return
+        self._section_state.show_plane = bool(btn.get_active())
+        self._apply_section_plane_to_session()
+
+    def toggle_section_cut(self) -> None:
+        """Enable or disable the vertical/angled 3D section cutting plane."""
+        self._section_state.enabled = not self._section_state.enabled
+        if self._section_state.enabled:
+            bmin, bmax = self._current_section_bounds()
+            lo, hi = bounds_offset_range(self._section_state.normal_vector(), bmin, bmax)
+            if not (lo <= self._section_state.offset_m <= hi):
+                self._section_state.offset_m = 0.5 * (lo + hi)
+        self._apply_section_plane_to_session()
+        self._sync_section_widgets_from_state()
+
+    def set_section_cut_preset(self, preset: str) -> None:
+        """Orient and enable the section cut along ``"x"`` (N–S) or ``"y"`` (E–W)."""
+        norm = str(preset or "x").strip().lower()
+        if norm == "x":
+            self._section_state.preset = "x"
+            self._section_state.azimuth_deg = 0.0
+            self._section_state.tilt_deg = 0.0
+        elif norm == "y":
+            self._section_state.preset = "y"
+            self._section_state.azimuth_deg = 90.0
+            self._section_state.tilt_deg = 0.0
+        else:
+            self._section_state.preset = "custom"
+        self._section_state.enabled = True
+        bmin, bmax = self._current_section_bounds()
+        lo, hi = bounds_offset_range(self._section_state.normal_vector(), bmin, bmax)
+        self._section_state.offset_m = 0.5 * (lo + hi)
+        self._apply_section_plane_to_session()
+        self._sync_section_widgets_from_state()
+
+    def flip_section_cut(self) -> None:
+        """Flip which side of the active section cut plane is hidden."""
+        self._section_state.flipped = not self._section_state.flipped
+        self._section_state.offset_m = -self._section_state.offset_m
+        self._apply_section_plane_to_session()
+        self._sync_section_widgets_from_state()
+
+    def reset_section_cut(self) -> None:
+        """Disable and reset the 3D section cutting plane to its default orientation."""
+        self._section_state = SectionCutState()
+        self._section_handle_screen_xy = None
+        self._section_handle_hovered = False
+        self._dragging_section_handle = False
+        self._apply_section_plane_to_session()
+        self._sync_section_widgets_from_state()
+
+    def _project_world_to_widget(
+        self, pos_m: tuple[float, float, float], width: float, height: float
+    ) -> tuple[float, float] | None:
+        session = self._session
+        if session is None or width <= 0.0 or height <= 0.0:
+            return None
+        ndc = session.project_world_point(pos_m[0], pos_m[1], pos_m[2])
+        if ndc is None:
+            return None
+        sx = (ndc[0] * 0.5 + 0.5) * width
+        sy = (0.5 - ndc[1] * 0.5) * height
+        return (sx, sy)
+
+    def _hit_test_section_handle(self, x: float, y: float) -> bool:
+        if not self._section_state.enabled or not self._section_state.show_plane:
+            return False
+        hx_hy = self._section_handle_screen_xy
+        if hx_hy is None:
+            return False
+        return math.hypot(x - hx_hy[0], y - hx_hy[1]) <= 18.0
+
+    def _on_section_overlay_draw(
+        self,
+        _area: Gtk.DrawingArea,
+        cr: cairo.Context,
+        width: int,
+        height: int,
+    ) -> None:
+        if (
+            not self._section_state.enabled
+            or not self._section_state.show_plane
+            or self._session is None
+        ):
+            self._section_handle_screen_xy = None
+            return
+        w_f = float(width)
+        h_f = float(height)
+        bmin, bmax = self._session.scene_bounds()
+        quad_3d, center_3d, tip_3d = section_plane_quad_and_handle(
+            self._section_state, bmin, bmax
+        )
+        proj_quad = [self._project_world_to_widget(pt, w_f, h_f) for pt in quad_3d]
+        center_2d = self._project_world_to_widget(center_3d, w_f, h_f)
+        tip_2d = self._project_world_to_widget(tip_3d, w_f, h_f)
+        self._section_handle_screen_xy = center_2d
+
+        cr.save()
+        try:
+            if all(p is not None for p in proj_quad):
+                pts = [p for p in proj_quad if p is not None]
+                cr.move_to(pts[0][0], pts[0][1])
+                for px, py in pts[1:]:
+                    cr.line_to(px, py)
+                cr.close_path()
+                cr.set_source_rgba(0.12, 0.58, 0.85, 0.08)
+                cr.fill_preserve()
+                cr.set_source_rgba(0.12, 0.58, 0.85, 0.72)
+                cr.set_line_width(1.6)
+                cr.set_dash([6.0, 4.0])
+                cr.stroke()
+                cr.set_dash([])
+
+            if center_2d is not None and tip_2d is not None:
+                cx, cy = center_2d
+                tx, ty = tip_2d
+                cr.move_to(cx, cy)
+                cr.line_to(tx, ty)
+                cr.set_source_rgba(0.08, 0.55, 0.86, 0.90)
+                cr.set_line_width(2.2)
+                cr.stroke()
+
+                dx, dy = tx - cx, ty - cy
+                dlen = math.hypot(dx, dy)
+                if dlen > 6.0:
+                    ux, uy = dx / dlen, dy / dlen
+                    px_n, py_n = -uy, ux
+                    cr.move_to(tx, ty)
+                    cr.line_to(tx - ux * 9.0 + px_n * 5.0, ty - uy * 9.0 + py_n * 5.0)
+                    cr.line_to(tx - ux * 9.0 - px_n * 5.0, ty - uy * 9.0 - py_n * 5.0)
+                    cr.close_path()
+                    cr.fill()
+
+                radius = 11.0 if (self._section_handle_hovered or self._dragging_section_handle) else 9.0
+                cr.arc(cx, cy, radius, 0.0, 2.0 * math.pi)
+                if self._dragging_section_handle:
+                    cr.set_source_rgba(0.98, 0.56, 0.14, 0.95)
+                elif self._section_handle_hovered:
+                    cr.set_source_rgba(0.18, 0.68, 0.96, 0.95)
+                else:
+                    cr.set_source_rgba(0.12, 0.58, 0.85, 0.88)
+                cr.fill_preserve()
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.95)
+                cr.set_line_width(2.0)
+                cr.stroke()
+        finally:
+            cr.restore()
+
     def demo_reset_camera_preset(self, preset: str = "iso") -> bool:
         """Reset camera to Orbit mode and apply a named preset for automated playback."""
         session = self._session
@@ -2906,9 +3808,139 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._queue_render()
 
     def demo_set_time_of_day(self, hour: float) -> None:
-        """Set sun daylight hour (`6.0` to `20.0`) on the 3D HUD slider."""
-        clamped = max(6.0, min(20.0, float(hour)))
-        self._sun_scale.set_value(clamped)
+        """Set sun daylight hour (``5.0`` to ``22.0``) on the 3D HUD slider."""
+        self.set_sun_time_hour(hour)
+
+    def get_sun_time_hour(self) -> float:
+        """Return the active 3D viewport solar hour (``5.0..22.0``)."""
+        if hasattr(self, "_sun_scale"):
+            return float(self._sun_scale.get_value())
+        return 13.5
+
+    def set_sun_time_hour(self, hour: float) -> None:
+        """Set the 3D viewport solar hour (clamped to ``5.0..22.0``)."""
+        clamped = max(_SUN_TIME_MIN_HOUR, min(_SUN_TIME_MAX_HOUR, float(hour)))
+        if hasattr(self, "_sun_scale"):
+            self._sun_scale.set_value(clamped)
+
+    def get_exposure_ev(self) -> float:
+        """Return the active 3D viewport exposure compensation in EV stops."""
+        return float(self._lighting_exposure_ev)
+
+    def set_exposure_ev(self, ev: float) -> None:
+        """Set 3D viewport exposure compensation (clamped to ``-2.5..+2.5`` EV)."""
+        clamped = max(-2.5, min(2.5, float(ev)))
+        self._lighting_exposure_ev = clamped
+        if hasattr(self, "_exposure_scale"):
+            self._updating_dropdowns = True
+            try:
+                self._exposure_scale.set_value(clamped)
+                if hasattr(self, "_exposure_label"):
+                    self._exposure_label.set_text(f"{clamped:+.1f} EV")
+            finally:
+                self._updating_dropdowns = False
+        if self._session is not None:
+            set_ev = getattr(self._session, "set_exposure_ev", None)
+            if callable(set_ev):
+                set_ev(clamped)
+            self._queue_render()
+        self._notify_lighting_changed()
+
+    def get_tone_mapper(self) -> str:
+        """Return the active 3D tone-mapping curve ID (``aces``, ``agx``, ``reinhard``)."""
+        return str(self._lighting_tone_mapper)
+
+    def set_tone_mapper(self, mapper: str) -> None:
+        """Set the active 3D tone-mapping curve ID and sync to the live session."""
+        norm = str(mapper or "aces").strip().lower()
+        if norm not in ("aces", "agx", "reinhard"):
+            return
+        self._lighting_tone_mapper = norm
+        if self._session is not None:
+            set_mapper = getattr(self._session, "set_tone_mapper", None)
+            if callable(set_mapper):
+                set_mapper(norm)
+            self._queue_render()
+        self._notify_lighting_changed()
+
+    def get_crease_strength(self) -> float:
+        """Return the active architectural crease ink strength (``0.0..1.0``)."""
+        return float(self._crease_strength)
+
+    def set_crease_strength(self, strength: float) -> None:
+        """Set architectural crease ink strength (clamped to ``0.0..1.0``)."""
+        clamped = max(0.0, min(1.0, float(strength)))
+        self._crease_strength = clamped
+        if hasattr(self, "_crease_scale"):
+            self._updating_dropdowns = True
+            try:
+                pct = round(clamped * 100.0)
+                self._crease_scale.set_value(pct)
+                if hasattr(self, "_crease_label"):
+                    self._crease_label.set_text(f"{int(pct)}%")
+            finally:
+                self._updating_dropdowns = False
+        if self._session is not None:
+            set_crease = getattr(self._session, "set_crease_strength", None)
+            if callable(set_crease):
+                set_crease(clamped)
+            self._queue_render()
+
+    def get_two_point_perspective(self) -> bool:
+        """Return whether 2-point architectural perspective (straight verticals) is active."""
+        return bool(self._two_point_perspective)
+
+    def set_two_point_perspective(self, enabled: bool) -> None:
+        """Enable or disable 2-point architectural perspective on the live 3D camera."""
+        flag = bool(enabled)
+        self._two_point_perspective = flag
+        if hasattr(self, "_two_point_btn"):
+            self._updating_dropdowns = True
+            try:
+                self._two_point_btn.set_active(flag)
+            finally:
+                self._updating_dropdowns = False
+        if self._session is not None:
+            set_two_point = getattr(self._session, "set_two_point_perspective", None)
+            if callable(set_two_point):
+                set_two_point(flag)
+            self._queue_render()
+
+    def get_render_quality(self) -> str:
+        """Return the active 3D render quality preset ID."""
+        return str(self._render_quality)
+
+    def set_render_quality(self, quality: str, *, persist: bool = True) -> None:
+        """Set the 3D render quality preset (``performance``, ``standard``, ``studio``)."""
+        norm = _normalize_render_quality(quality)
+        self._render_quality = norm
+        if hasattr(self, "_quality_combo"):
+            self._updating_dropdowns = True
+            try:
+                self._quality_combo.set_selected(_RENDER_QUALITY_IDS.index(norm))
+            finally:
+                self._updating_dropdowns = False
+        cfg_obj = getattr(self._canvas, "config", None)
+        if isinstance(cfg_obj, dict):
+            cfg_obj["RENDER_QUALITY_3D"] = norm
+        elif cfg_obj is not None and hasattr(cfg_obj, "RENDER_QUALITY_3D"):
+            setattr(cfg_obj, "RENDER_QUALITY_3D", norm)
+        if persist:
+            saved_cfg = load_config()
+            saved_cfg["RENDER_QUALITY_3D"] = norm
+            save_config(saved_cfg)
+        if self._session is not None:
+            set_quality = getattr(self._session, "set_render_quality", None)
+            if callable(set_quality):
+                try:
+                    set_quality(norm)
+                except (ValueError, RuntimeError):
+                    pass
+            self._queue_render()
+
+    def sync_render_quality_from_config(self) -> None:
+        """Refresh the 3D quality dropdown and live session from global settings."""
+        self.set_render_quality(self._read_configured_render_quality(), persist=False)
 
     def demo_set_roofs_visible(self, visible: bool) -> None:
         """Toggle visibility on all canvas roofs and immediately resync the 3D scene."""
@@ -2937,7 +3969,13 @@ class Viewport3DWidget(Gtk.Overlay):
             if 0 <= l_idx < len(self._level_ids)
             else ""
         )
-        return {
+        existing_views = getattr(self._canvas, "views_3d", None)
+        saved_views = (
+            normalize_saved_views(existing_views.get("saved_views"))
+            if isinstance(existing_views, dict)
+            else []
+        )
+        state: dict[str, object] = {
             "view_preset": presets[p_idx] if 0 <= p_idx < len(presets) else "iso",
             "dollhouse_level": level_id,
             "auto_hide_roofs": bool(self._auto_hide_btn.get_active()),
@@ -2953,7 +3991,19 @@ class Viewport3DWidget(Gtk.Overlay):
                 self._sun_angles_override[1] if self._sun_angles_override is not None else None
             ),
             "sky_turbidity": float(self._sky_turbidity),
+            "exposure_ev": float(self._lighting_exposure_ev),
+            "tone_mapper": str(self._lighting_tone_mapper),
+            "crease_strength": float(self._crease_strength),
+            "two_point_perspective": bool(self._two_point_perspective),
+            "section_cut": self._section_state.to_dict(),
         }
+        if saved_views:
+            state["saved_views"] = saved_views
+        if self._session is not None:
+            get_cam = getattr(self._session, "get_camera_state_json", None)
+            if callable(get_cam):
+                state["camera_state_json"] = str(get_cam())
+        return state
 
     def apply_view_state(self, state: dict[str, object]) -> None:
         """Apply saved 3D viewport settings from `views.json`."""
@@ -2971,10 +4021,29 @@ class Viewport3DWidget(Gtk.Overlay):
         ground_plane = bool(state.get("ground_plane_enabled", True))
         raw_time = state.get("time_of_day", 13.5)
         time_of_day = (
-            float(raw_time)
+            max(_SUN_TIME_MIN_HOUR, min(_SUN_TIME_MAX_HOUR, float(raw_time)))
             if isinstance(raw_time, (int, float))
             else 13.5
         )
+        raw_ev = state.get("exposure_ev", 0.0)
+        exposure_ev = (
+            max(-2.5, min(2.5, float(raw_ev)))
+            if isinstance(raw_ev, (int, float)) and not isinstance(raw_ev, bool)
+            else 0.0
+        )
+        raw_mapper = str(state.get("tone_mapper", "aces") or "aces").strip().lower()
+        tone_mapper = raw_mapper if raw_mapper in ("aces", "agx", "reinhard") else "aces"
+        raw_crease = state.get("crease_strength", 0.10)
+        crease_strength = (
+            max(0.0, min(1.0, float(raw_crease)))
+            if isinstance(raw_crease, (int, float)) and not isinstance(raw_crease, bool)
+            else 0.10
+        )
+        two_point = bool(state.get("two_point_perspective", False))
+        self._lighting_exposure_ev = exposure_ev
+        self._lighting_tone_mapper = tone_mapper
+        self._crease_strength = crease_strength
+        self._two_point_perspective = two_point
         raw_preset_id = str(state.get("lighting_preset_id", "") or "")
         raw_az = state.get("sun_azimuth_deg")
         raw_el = state.get("sun_elevation_deg")
@@ -2989,6 +4058,14 @@ class Viewport3DWidget(Gtk.Overlay):
             if isinstance(raw_turb, (int, float))
             else 2.5
         )
+        if "section_cut" in state and isinstance(state.get("section_cut"), dict):
+            self._section_state = SectionCutState.from_dict(state["section_cut"])
+        elif not state.get("section_cut"):
+            self._section_state = SectionCutState()
+        if "saved_views" in state and isinstance(getattr(self._canvas, "views_3d", None), dict):
+            self._canvas.views_3d["saved_views"] = normalize_saved_views(
+                state.get("saved_views")
+            )
 
         self._updating_dropdowns = True
         try:
@@ -3006,6 +4083,16 @@ class Viewport3DWidget(Gtk.Overlay):
             self._ssao_btn.set_active(ssao)
             self._ground_plane_btn.set_active(ground_plane)
             self._sun_scale.set_value(time_of_day)
+            if hasattr(self, "_exposure_scale"):
+                self._exposure_scale.set_value(exposure_ev)
+            if hasattr(self, "_exposure_label"):
+                self._exposure_label.set_text(f"{exposure_ev:+.1f} EV")
+            if hasattr(self, "_crease_scale"):
+                self._crease_scale.set_value(round(crease_strength * 100.0))
+            if hasattr(self, "_crease_label"):
+                self._crease_label.set_text(f"{int(round(crease_strength * 100.0))}%")
+            if hasattr(self, "_two_point_btn"):
+                self._two_point_btn.set_active(two_point)
             if hasattr(self, "_lighting_preset_combo"):
                 p_idx = (
                     self._find_lighting_preset_index(raw_preset_id)
@@ -3026,7 +4113,18 @@ class Viewport3DWidget(Gtk.Overlay):
             self._session.set_auto_hide_roofs(auto_hide)
             self._session.set_ssao_enabled(ssao)
             self._session.set_ground_plane_enabled(ground_plane)
+            raw_cam_json = state.get("camera_state_json")
+            if isinstance(raw_cam_json, str) and raw_cam_json.strip():
+                set_cam = getattr(self._session, "set_camera_state_json", None)
+                if callable(set_cam):
+                    try:
+                        set_cam(raw_cam_json)
+                    except (ValueError, RuntimeError):
+                        pass
+            self._apply_section_plane_to_session()
             self._sync_lighting_session()
+        self._sync_section_widgets_from_state()
+        self.refresh_camera_bookmarks()
 
     def _trigger_export_image(self) -> None:
         if self._on_export_image is not None:
@@ -3080,7 +4178,21 @@ class Viewport3DWidget(Gtk.Overlay):
         session = self._ensure_session()
         if session is not None:
             self.register_user_asset_roots()
+            native_3d.register_builtin_encoded_textures(session)
             self._sync_scene_textures(session)
             session.load_scene(curr.to_json())
             return session.export_glb(output_path)
         return native_3d.export_scene_glb(curr, output_path)
+
+    def export_obj_to_path(self, output_path: str) -> int:
+        """Compile current scene and export Wavefront `.obj` + `.mtl` to ``output_path``."""
+        curr = build_scene_ir_from_canvas(self._canvas)
+        self._last_ir = curr
+        self._dirty = False
+        session = self._ensure_session()
+        if session is not None:
+            self.register_user_asset_roots()
+            self._sync_scene_textures(session)
+            session.load_scene(curr.to_json())
+            return session.export_obj(output_path)
+        return native_3d.export_scene_obj(curr, output_path)

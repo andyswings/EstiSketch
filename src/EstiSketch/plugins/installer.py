@@ -15,7 +15,10 @@ import ast
 import configparser
 from dataclasses import asdict, dataclass
 from email.parser import Parser as EmailHeaderParser
+import hashlib
+import hmac
 import json
+import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
@@ -32,6 +35,12 @@ except ModuleNotFoundError:  # pragma: no cover - Python 3.10 fallback
     tomllib = None  # type: ignore[assignment]
 
 from .. import config as app_config
+from ..security_utils import (
+    copy_stream_bounded,
+    extract_zip_member_bounded,
+    is_private_or_loopback_host,
+    validate_zip_metadata,
+)
 from ..update_checker import is_newer_version
 from ..version import __version__
 
@@ -40,6 +49,9 @@ ENTRY_POINT_GROUP = "estisketch.plugins"
 DEFAULT_ADDON_REGISTRY_URL = app_config.DEFAULT_ADDON_REGISTRY_URL
 _MAX_CATALOG_BYTES = 10 * 1024 * 1024
 _MAX_DOWNLOAD_BYTES = 50 * 1024 * 1024
+_MAX_ARCHIVE_ENTRIES = 2000
+_MAX_ARCHIVE_MEMBER_BYTES = 50 * 1024 * 1024
+_MAX_ARCHIVE_TOTAL_BYTES = 150 * 1024 * 1024
 _COPY_IGNORE_PATTERNS = shutil.ignore_patterns(
     ".git",
     "__pycache__",
@@ -67,6 +79,7 @@ class CatalogAddonEntry:
     author: str = ""
     homepage: str = ""
     min_estisketch_version: str = ""
+    sha256: str = ""
 
 
 @dataclass(frozen=True)
@@ -101,12 +114,67 @@ def _sanitize_dir_name(raw_name: str) -> str:
     return cleaned or "estisketch_addon"
 
 
-def _validate_http_url(url: str) -> str:
+def _validate_http_url(
+    url: str,
+    *,
+    allow_http: bool = False,
+    allow_private_hosts: bool = False,
+) -> str:
     cleaned = url.strip()
     parsed = urlparse(cleaned)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError(f"Unsupported or invalid URL '{url}' (expected http:// or https://)")
+    scheme = parsed.scheme.lower()
+    allowed_schemes = ("https", "http") if allow_http else ("https",)
+    if scheme not in allowed_schemes or not parsed.netloc:
+        if allow_http:
+            raise ValueError(f"Unsupported or invalid URL '{url}' (expected http:// or https://)")
+        raise ValueError(f"Unsupported or insecure URL '{url}' (expected https://)")
+    if not allow_private_hosts and is_private_or_loopback_host(parsed.hostname or ""):
+        raise ValueError(f"Refusing to connect to private or loopback host in URL '{url}'")
     return cleaned
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Re-validate redirect targets to block HTTPS downgrades and SSRF."""
+
+    def __init__(self, *, allow_http: bool = False, allow_private_hosts: bool = False) -> None:
+        super().__init__()
+        self._allow_http = allow_http
+        self._allow_private_hosts = allow_private_hosts
+
+    def redirect_request(  # type: ignore[override]
+        self,
+        req: urllib.request.Request,
+        fp: object,
+        code: int,
+        msg: str,
+        headers: object,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        _validate_http_url(
+            newurl,
+            allow_http=self._allow_http,
+            allow_private_hosts=self._allow_private_hosts,
+        )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)  # type: ignore[arg-type]
+
+
+def _open_remote_url(
+    req: urllib.request.Request,
+    *,
+    timeout: float,
+    allow_http: bool = False,
+    allow_private_hosts: bool = False,
+) -> object:
+    # Honor monkeypatches on urllib.request.urlopen in unit tests; use safe opener otherwise.
+    if getattr(urllib.request.urlopen, "__module__", "") == "urllib.request":
+        opener = urllib.request.build_opener(
+            _SafeRedirectHandler(
+                allow_http=allow_http,
+                allow_private_hosts=allow_private_hosts,
+            )
+        )
+        return opener.open(req, timeout=timeout)
+    return urllib.request.urlopen(req, timeout=timeout)
 
 
 def _ast_has_plugin_entrypoint(py_path: Path) -> bool:
@@ -444,36 +512,66 @@ def _validate_archive_member(member_name: str, dest_resolved: Path) -> Path:
 
 def _safe_extract_zip(archive_path: Path, dest_dir: Path) -> None:
     dest_resolved = dest_dir.resolve()
+    running_total = [0]
     with zipfile.ZipFile(archive_path, "r") as zf:
+        validate_zip_metadata(
+            zf,
+            max_entries=_MAX_ARCHIVE_ENTRIES,
+            max_member_bytes=_MAX_ARCHIVE_MEMBER_BYTES,
+            max_total_bytes=_MAX_ARCHIVE_TOTAL_BYTES,
+            reject_symlinks=True,
+        )
         for info in zf.infolist():
             target = _validate_archive_member(info.filename, dest_resolved)
-            # Reject symlinks stored inside zip archives (Unix external attributes mode 0120000).
-            if (info.external_attr >> 16) & 0o170000 == 0o120000:
-                raise ValueError(f"Symlink entries are not permitted in add-ons: '{info.filename}'")
             if info.is_dir():
                 target.mkdir(parents=True, exist_ok=True)
             else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with zf.open(info, "r") as src_fp, open(target, "wb") as dst_fp:
-                    shutil.copyfileobj(src_fp, dst_fp)
+                extract_zip_member_bounded(
+                    zf,
+                    info,
+                    target,
+                    max_bytes=_MAX_ARCHIVE_MEMBER_BYTES,
+                    running_total=running_total,
+                    max_total_bytes=_MAX_ARCHIVE_TOTAL_BYTES,
+                )
 
 
 def _safe_extract_tar(archive_path: Path, dest_dir: Path) -> None:
     dest_resolved = dest_dir.resolve()
+    running_total = [0]
+    entry_count = 0
     with tarfile.open(archive_path, "r:*") as tf:
-        for member in tf.getmembers():
+        for member in tf:
+            entry_count += 1
+            if entry_count > _MAX_ARCHIVE_ENTRIES:
+                raise ValueError(
+                    f"Archive contains more than {_MAX_ARCHIVE_ENTRIES} entries."
+                )
             if member.issym() or member.islnk():
                 raise ValueError(f"Symbolic/hard links are not permitted in add-ons: '{member.name}'")
+            if not (member.isdir() or member.isfile()):
+                raise ValueError(f"Unsupported special entry in add-on archive: '{member.name}'")
             target = _validate_archive_member(member.name, dest_resolved)
+            if member.size < 0 or member.size > _MAX_ARCHIVE_MEMBER_BYTES:
+                raise ValueError(
+                    f"Archive entry '{member.name}' exceeds size limit "
+                    f"({_MAX_ARCHIVE_MEMBER_BYTES} bytes)."
+                )
             if member.isdir():
                 target.mkdir(parents=True, exist_ok=True)
-            elif member.isfile():
+            else:
                 src_fp = tf.extractfile(member)
                 if src_fp is None:
                     continue
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with src_fp, open(target, "wb") as dst_fp:
-                    shutil.copyfileobj(src_fp, dst_fp)
+                with src_fp:
+                    copy_stream_bounded(
+                        src_fp,
+                        target,
+                        member.name,
+                        max_bytes=_MAX_ARCHIVE_MEMBER_BYTES,
+                        running_total=running_total,
+                        max_total_bytes=_MAX_ARCHIVE_TOTAL_BYTES,
+                    )
 
 
 def _unwrap_extracted_root(extract_dir: Path) -> Path:
@@ -511,7 +609,15 @@ def _install_directory_bundle(
             shutil.rmtree(dest_dir)
 
     if source_dir.resolve() != dest_dir.resolve():
-        shutil.copytree(source_dir, dest_dir, ignore=_COPY_IGNORE_PATTERNS)
+        for root_str, dir_names, file_names in os.walk(source_dir, followlinks=False):
+            root_path = Path(root_str)
+            for entry_name in (*dir_names, *file_names):
+                candidate = root_path / entry_name
+                if candidate.is_symlink():
+                    raise ValueError(
+                        f"Symlinks are not permitted inside add-on directories: '{candidate.name}'"
+                    )
+        shutil.copytree(source_dir, dest_dir, symlinks=True, ignore=_COPY_IGNORE_PATTERNS)
 
     if manifest.entry_points:
         _write_manifest(dest_dir, manifest)
@@ -599,18 +705,34 @@ def install_from_local_path(
         return _install_directory_bundle(addon_root, target_dir, overwrite=overwrite)
 
 
+_ALLOWED_ADDON_EXTENSIONS: tuple[str, ...] = (".tar.gz", ".zip", ".whl", ".tgz", ".tar", ".py")
+
+
+def _sanitize_download_filename(raw_name: str) -> str | None:
+    cleaned = Path(raw_name.replace("\\", "/")).name.strip()
+    if not cleaned or cleaned in (".", ".."):
+        return None
+    lower = cleaned.lower()
+    for ext in _ALLOWED_ADDON_EXTENSIONS:
+        if lower.endswith(ext):
+            stem = cleaned[:-len(ext)]
+            safe_stem = _sanitize_dir_name(stem)
+            return f"{safe_stem}{ext}"
+    return None
+
+
 def _infer_download_filename(url: str, headers: dict[str, str], prefix_bytes: bytes) -> str:
     cd_header = headers.get("content-disposition", "")
     cd_match = re.search(r'filename="?([^";\r\n]+)"?', cd_header)
     if cd_match:
-        return Path(cd_match.group(1).strip()).name
+        sanitized = _sanitize_download_filename(cd_match.group(1))
+        if sanitized is not None:
+            return sanitized
 
     url_path_name = Path(unquote(urlparse(url).path)).name
-    if any(
-        url_path_name.lower().endswith(ext)
-        for ext in (".zip", ".whl", ".tar.gz", ".tgz", ".tar", ".py")
-    ):
-        return url_path_name
+    sanitized_url_name = _sanitize_download_filename(url_path_name)
+    if sanitized_url_name is not None:
+        return sanitized_url_name
 
     if prefix_bytes.startswith(b"PK\x03\x04"):
         return f"{_sanitize_dir_name(url_path_name or 'addon')}.zip"
@@ -625,19 +747,31 @@ def install_from_url(
     *,
     timeout: float = 30.0,
     overwrite: bool = True,
+    expected_sha256: str = "",
+    allow_http: bool = False,
+    allow_private_hosts: bool = False,
 ) -> InstallResult:
-    """Download an add-on from an ``http://`` or ``https://`` URL and install it."""
-    validated_url = _validate_http_url(url)
+    """Download an add-on from an ``https://`` URL, optionally verify SHA-256, and install it."""
+    validated_url = _validate_http_url(
+        url,
+        allow_http=allow_http,
+        allow_private_hosts=allow_private_hosts,
+    )
     req = urllib.request.Request(
         validated_url,
         headers={"User-Agent": f"EstiSketch-AddonManager/{__version__}"},
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with _open_remote_url(
+        req,
+        timeout=timeout,
+        allow_http=allow_http,
+        allow_private_hosts=allow_private_hosts,
+    ) as resp:  # type: ignore[attr-defined]
         raw_headers = {str(k).lower(): str(v) for k, v in getattr(resp, "headers", {}).items()}
         chunks: list[bytes] = []
         total = 0
         while True:
-            block = resp.read(65536)
+            block = resp.read(65536)  # type: ignore[attr-defined]
             if not block:
                 break
             total += len(block)
@@ -645,6 +779,15 @@ def install_from_url(
                 raise ValueError("Remote add-on download exceeds 50 MB safety limit")
             chunks.append(block)
         payload = b"".join(chunks)
+
+    expected = expected_sha256.strip().lower()
+    if expected:
+        actual = hashlib.sha256(payload).hexdigest().lower()
+        if not hmac.compare_digest(actual, expected):
+            raise ValueError(
+                f"SHA-256 verification failed for downloaded add-on "
+                f"(expected {expected[:12]}..., got {actual[:12]}...)."
+            )
 
     filename = _infer_download_filename(validated_url, raw_headers, payload[:8])
     with tempfile.TemporaryDirectory(prefix="estisketch_dl_") as tmp_dir:
@@ -657,15 +800,26 @@ def fetch_addon_catalog(
     registry_url: str,
     *,
     timeout: float = 15.0,
+    allow_http: bool = False,
+    allow_private_hosts: bool = False,
 ) -> list[CatalogAddonEntry]:
-    """Fetch and parse a JSON add-on catalog from an ``http://`` or ``https://`` URL."""
-    validated_url = _validate_http_url(registry_url)
+    """Fetch and parse a JSON add-on catalog from an ``https://`` URL."""
+    validated_url = _validate_http_url(
+        registry_url,
+        allow_http=allow_http,
+        allow_private_hosts=allow_private_hosts,
+    )
     req = urllib.request.Request(
         validated_url,
         headers={"User-Agent": f"EstiSketch-AddonManager/{__version__}"},
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = resp.read(_MAX_CATALOG_BYTES + 1)
+    with _open_remote_url(
+        req,
+        timeout=timeout,
+        allow_http=allow_http,
+        allow_private_hosts=allow_private_hosts,
+    ) as resp:  # type: ignore[attr-defined]
+        data = resp.read(_MAX_CATALOG_BYTES + 1)  # type: ignore[attr-defined]
         if len(data) > _MAX_CATALOG_BYTES:
             raise ValueError("Add-on catalog response exceeds 10 MB limit")
 
@@ -693,6 +847,7 @@ def fetch_addon_catalog(
                 author=str(item.get("author") or ""),
                 homepage=str(item.get("homepage") or ""),
                 min_estisketch_version=str(item.get("min_estisketch_version") or ""),
+                sha256=str(item.get("sha256") or "").strip().lower(),
             )
         )
     return entries

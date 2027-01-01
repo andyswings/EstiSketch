@@ -60,6 +60,26 @@
   </requires>
 
   <releases>
+    <release version="1.3.0" date="2026-12-31">
+      <description>
+        <p>
+          EstiSketch 1.3.0 brings shed and outbuilding design tools (timber
+          skid foundations, single and double barn swing doors, T-111 siding,
+          bare-stud walls, and a None insulation option), Light/Dark/Warm
+          Vellum/Blueprint themes with crisp adaptive icons, Smart Guides and
+          unit-aware grid snapping, inline measurement entry, parametric
+          alignment rules, interactive 3D section cuts, built-in saved camera
+          views, Wavefront .obj export, architectural trim and wall tile,
+          radial/diameter and associative dimensions, a guided 3D asset import
+          wizard, workspace customization, an interactive beginner tour, and
+          custom measurement entry across openings and walls. It also fixes
+          metric unit displays, dark mode contrast, dimension and stair
+          snapping, polygon and porch roof gable alignment, U-shaped stair
+          ceiling cutouts, and radial/diameter box selection, alongside
+          performance and security improvements.
+        </p>
+      </description>
+    </release>
     <release version="1.2.2" date="2026-12-27">
       <description>
         <p>

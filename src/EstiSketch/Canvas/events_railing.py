@@ -42,6 +42,9 @@ class CanvasRailingMixin:
         self.railing_start = None
         self.railing_preview_end = None
         self.railing_snap_label = None
+        inline = getattr(self, "inline_measure", None)
+        if inline is not None and hasattr(inline, "clear"):
+            inline.clear()
         self._railing_chain_count = 0
         self.editing_railing = None
         self.editing_railing_handle = None
@@ -103,6 +106,9 @@ class CanvasRailingMixin:
         self.railing_start = None
         self.railing_preview_end = None
         self.railing_snap_label = None
+        inline = getattr(self, "inline_measure", None)
+        if inline is not None and hasattr(inline, "clear"):
+            inline.clear()
         self._railing_chain_count = 0
         self.update_hint(
             "Click railing start point (snaps to deck/slab edges, columns, walls) | Esc to cancel"
@@ -130,14 +136,24 @@ class CanvasRailingMixin:
             self.update_hint(
                 "Click next railing corner | Right-click / double-click / Esc to finish run"
             )
+            if hasattr(self, "emit"):
+                self.emit("tool-state-changed")
             self.queue_draw()
             return
 
         end_pt, _ = self._snap_railing_point(mx, my, ref_start=start_pt)
+        self._commit_railing_segment(start_pt, end_pt)
+
+    def _commit_railing_segment(
+        self,
+        start_pt: Tuple[float, float],
+        end_pt: Tuple[float, float],
+    ) -> bool:
+        """Create and commit a railing segment between ``start_pt`` and ``end_pt`` in inches."""
         span = math.hypot(end_pt[0] - start_pt[0], end_pt[1] - start_pt[1])
         if span < 1.0:
             self.update_hint("Move cursor at least 1\" from start point (or right-click to finish).")
-            return
+            return False
 
         if hasattr(self, "save_state") and not getattr(self, "undo_stack", None):
             self.save_state()
@@ -176,14 +192,19 @@ class CanvasRailingMixin:
         self.railing_preview_end = end_pt
         self.railing_snap_label = None
         self._railing_chain_count = getattr(self, "_railing_chain_count", 0) + 1
+        inline = getattr(self, "inline_measure", None)
+        if inline is not None and hasattr(inline, "clear"):
+            inline.clear()
         self.selected_items = [{"type": "railing", "object": railing}]
         self.save_state()
         self.emit("selection-changed", self.selected_items)
         self.emit("content-changed")
+        self.emit("tool-state-changed")
         self.update_hint(
             "Placed railing segment — click next corner or right-click / Esc to finish run"
         )
         self.queue_draw()
+        return True
 
     def _handle_railing_motion(self, x: float, y: float) -> None:
         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)

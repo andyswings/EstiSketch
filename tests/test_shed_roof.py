@@ -677,9 +677,14 @@ def test_shed_roof_flat_ceiling_siding_triangle_infills_and_clipping() -> None:
         assert inf.z_base == pytest.approx(96.0)
         assert min(inf.p_start[1], inf.p_end[1]) == pytest.approx(0.0, abs=1e-3)
         assert max(inf.p_start[1], inf.p_end[1]) == pytest.approx(96.0, abs=1e-3)
-        # Shifted 0.06" outward from x=0 / x=144 to prevent z-fighting with the ceiling slab rim.
-        assert min(abs(inf.p_start[0] - 0.0), abs(inf.p_start[0] - 144.0)) == pytest.approx(
+        # Centered infill outer face sits 0.06" outward from x=0 / x=144 (centerlines at 2.94 / 141.06).
+        half_t = 0.5 * inf.thickness
+        outer_x = inf.p_start[0] - half_t if inf.p_start[0] < 72.0 else inf.p_start[0] + half_t
+        assert min(abs(outer_x - 0.0), abs(outer_x - 144.0)) == pytest.approx(
             0.06, abs=1e-3
+        )
+        assert min(abs(inf.p_start[0] - 2.94), abs(inf.p_start[0] - 141.06)) == pytest.approx(
+            0.0, abs=1e-3
         )
         if inf.z_end is not None:
             upper_count += 1
@@ -769,10 +774,10 @@ def test_porch_tie_in_clips_main_roof_eave_into_notch() -> None:
     )
     verts = west_facet.vertices_3d
     assert len(verts) == 8
-    # Notched interior span y in (36, 204) is clipped to w_w centerline x=3.0 (width=6.0 in [0, 6]).
+    # Notched interior span y in (36, 204) is clipped to w_w centerline x=0.0 (centered width=6.0 in [-3, 3]).
     for vx, vy, _vz in verts:
         if 36.5 < vy < 203.5:
-            assert vx >= 3.0 - 1e-3
+            assert vx >= 0.0 - 1e-3
         elif vy < 35.5 or vy > 204.5:
             assert vx in (pytest.approx(-12.0, abs=1e-3), pytest.approx(120.0, abs=1e-3))
 
@@ -783,7 +788,7 @@ def test_full_width_porch_tie_in_cw_house_clip_and_wall_extensions() -> None:
     canvas = _make_canvas()
     lid = canvas.active_layer_id
 
-    # CW house perimeter (west wall outer face at x=-6.0, inner face x=0.0, center x=-3.0).
+    # CW house perimeter (centered west wall outer face at x=-3.0, inner face x=+3.0, center x=0.0).
     w_n = Wall(start=(0.0, 0.0), end=(240.0, 0.0), width=6.0, height=96.0, layer_id=lid)
     w_e = Wall(start=(240.0, 0.0), end=(240.0, 240.0), width=6.0, height=96.0, layer_id=lid)
     w_s = Wall(start=(240.0, 240.0), end=(0.0, 240.0), width=6.0, height=96.0, layer_id=lid)
@@ -820,24 +825,26 @@ def test_full_width_porch_tie_in_cw_house_clip_and_wall_extensions() -> None:
         f for f in solved[0].facets if max(v[0] for v in f.vertices_3d) <= 120.0 + 1e-3
     )
     # Entire west eave overhang clipped flush to wall center (zero gable-end eave ears).
-    assert min(v[0] for v in west_facet.vertices_3d) == pytest.approx(-3.0, abs=1e-3)
-    # Below tie-in (x < 52"), gable rake overhang clipped to gable wall midlines [-3, 243].
+    assert min(v[0] for v in west_facet.vertices_3d) == pytest.approx(0.0, abs=1e-3)
+    # Below tie-in (x < 52"), gable rake overhang clipped to gable wall midlines [0, 240].
     for vx, vy, _vz in west_facet.vertices_3d:
         if vx < 51.5:
-            assert -3.0 - 1e-3 <= vy <= 243.0 + 1e-3
+            assert 0.0 - 1e-3 <= vy <= 240.0 + 1e-3
     # Above tie-in (x > 52.5"), full gable rake overhang [-15, 255] is preserved.
     upper_ys = [vy for vx, vy, _vz in west_facet.vertices_3d if vx > 52.5]
     assert min(upper_ys) == pytest.approx(-15.0, abs=1e-3)
     assert max(upper_ys) == pytest.approx(255.0, abs=1e-3)
 
-    # Sloped-bottom cheek infills close the wedge between main roof and shed roof on both ends.
+    # Sloped-bottom cheek infills centered on gable wall midlines (y=0, 240; outer faces -3, 243).
     assert len(solved[1].gable_infills) == 2
     for inf in solved[1].gable_infills:
-        assert min(inf.p_start[0], inf.p_end[0]) == pytest.approx(0.0, abs=1e-3)
+        assert min(inf.p_start[0], inf.p_end[0]) == pytest.approx(3.0, abs=1e-3)
         assert max(inf.p_start[0], inf.p_end[0]) == pytest.approx(52.0, abs=1e-3)
+        assert inf.p_start[1] in (pytest.approx(0.0, abs=1e-3), pytest.approx(240.0, abs=1e-3))
+        assert inf.p_end[1] == pytest.approx(inf.p_start[1], abs=1e-3)
         assert inf.z_end is not None
-        assert {round(inf.z_base, 1), round(inf.z_end, 1)} == {96.0, 122.0}
-        assert inf.z_peak == pytest.approx(109.0, abs=1e-3)
+        assert {round(inf.z_base, 1), round(inf.z_end, 1)} == {97.5, 122.0}
+        assert inf.z_peak == pytest.approx(109.75, abs=1e-3)
         # Mesher +n (in Y-down, negating 3D Y) points inward toward porch center y=120
         dx_m = inf.p_end[0] - inf.p_start[0]
         dy_m = -(inf.p_end[1] - inf.p_start[1])
@@ -845,13 +852,13 @@ def test_full_width_porch_tie_in_cw_house_clip_and_wall_extensions() -> None:
         mid_y = 0.5 * (inf.p_start[1] + inf.p_end[1])
         assert (-ny_m) * (120.0 - mid_y) > 0.0
 
-    # ceiling_type='none' -> wall extends up to shed roof soffit (88 + (84/12)*3 = 109").
+    # ceiling_type='none' -> wall extends up to shed roof soffit at inner face x=3.0 (109.75").
     scene_none = build_scene_ir_from_canvas(canvas)
     porch_exts = [rb for rb in scene_none.rim_bands if rb.id.startswith("porch_ext:")]
     assert len(porch_exts) == 1
     rb = porch_exts[0]
     assert rb.z_bottom_m == pytest.approx(96.0 * INCH_TO_M, abs=1e-3)
-    assert rb.z_bottom_m + rb.height_m == pytest.approx(109.0 * INCH_TO_M, abs=1e-3)
+    assert rb.z_bottom_m + rb.height_m == pytest.approx(109.75 * INCH_TO_M, abs=1e-3)
     assert rb.finish == "Hardie Lap Siding"
     assert rb.color == pytest.approx((0.3, 0.4, 0.5))
 
@@ -865,12 +872,12 @@ def test_full_width_porch_tie_in_cw_house_clip_and_wall_extensions() -> None:
     west_96 = next(
         f for f in solved_96[0].facets if max(v[0] for v in f.vertices_3d) <= 120.0 + 1e-3
     )
-    assert min(v[0] for v in west_96.vertices_3d) == pytest.approx(-3.0, abs=1e-3)
+    assert min(v[0] for v in west_96.vertices_3d) == pytest.approx(0.0, abs=1e-3)
     for vx, vy, _vz in west_96.vertices_3d:
         if vx < 51.5:
-            assert -3.0 - 1e-3 <= vy <= 243.0 + 1e-3
+            assert 0.0 - 1e-3 <= vy <= 240.0 + 1e-3
 
-    # ceiling_type='flat' with ceiling=104" -> extends from 96" to 104" (not 109").
+    # ceiling_type='flat' with ceiling=104" -> extends from 96" to 104" (not 109.75").
     porch.height = 104.0
     scene_flat_104 = build_scene_ir_from_canvas(canvas)
     exts_104 = [rb for rb in scene_flat_104.rim_bands if rb.id.startswith("porch_ext:")]
@@ -879,13 +886,13 @@ def test_full_width_porch_tie_in_cw_house_clip_and_wall_extensions() -> None:
         104.0 * INCH_TO_M, abs=1e-3
     )
 
-    # ceiling_type='flat' above shed roof (130") -> clamped to shed roof at wall (109").
+    # ceiling_type='flat' above shed roof (130") -> clamped to shed roof at wall (109.75").
     porch.height = 130.0
     scene_flat_130 = build_scene_ir_from_canvas(canvas)
     exts_130 = [rb for rb in scene_flat_130.rim_bands if rb.id.startswith("porch_ext:")]
     assert len(exts_130) == 1
     assert exts_130[0].z_bottom_m + exts_130[0].height_m == pytest.approx(
-        109.0 * INCH_TO_M, abs=1e-3
+        109.75 * INCH_TO_M, abs=1e-3
     )
 
 
@@ -907,7 +914,7 @@ def test_partial_width_flat_ceiling_porch_clips_only_room_span() -> None:
     west_facet = next(
         f for f in solved[0].facets if max(v[0] for v in f.vertices_3d) <= 120.0 + 1e-3
     )
-    notch_ys = sorted(v[1] for v in west_facet.vertices_3d if abs(v[0] - 3.0) < 0.1)
+    notch_ys = sorted(v[1] for v in west_facet.vertices_3d if abs(v[0] - 0.0) < 0.1)
     assert notch_ys == pytest.approx([36.0, 204.0], abs=1e-3)
 
 
@@ -1205,12 +1212,13 @@ def test_demo_house_flat_ceiling_porch_tie_in_geometry(tmp_path: Path) -> None:
     )
     for vx, vy, _vz in south_facet.vertices_3d:
         if vy > 286.5:
-            assert -3.0 - 1e-3 <= vx <= 483.0 + 1e-3
+            assert 0.0 - 1e-3 <= vx <= 480.0 + 1e-3
     upper_xs = [vx for vx, vy, _vz in south_facet.vertices_3d if vy < 285.0]
     assert min(upper_xs) == pytest.approx(-27.0, abs=1e-3)
     assert max(upper_xs) == pytest.approx(507.0, abs=1e-3)
 
-    # Porch rake trapezoids match ~102" roof height at the front beam line y=459.97.
+    # Porch rake trapezoids are centered at x=-0.06 / 480.06 (outer faces -3.06 / 483.06)
+    # and match ~102" roof height at the front beam line y=459.97.
     rake_traps = [
         inf
         for inf in shed_solved.gable_infills
@@ -1218,14 +1226,26 @@ def test_demo_house_flat_ceiling_porch_tie_in_geometry(tmp_path: Path) -> None:
     ]
     assert len(rake_traps) == 2
     for inf in rake_traps:
+        half_t = 0.5 * inf.thickness
+        outer_x = inf.p_start[0] - half_t if inf.p_start[0] < 240.0 else inf.p_start[0] + half_t
+        assert round(outer_x, 2) in {-3.06, 483.06}
+        assert round(inf.p_start[0], 2) in {-0.06, 480.06}
         assert min(inf.z_base, inf.z_end or inf.z_base, inf.z_peak) == pytest.approx(96.0, abs=1e-2)
         assert inf.z_peak == pytest.approx(102.0, abs=0.2) or inf.z_end == pytest.approx(
             102.0, abs=0.2
         )
 
-    # Flush gable cheeks at x=-6 and x=486 close y=[285.6, 366] between z_main and z_shed.
-    cheek_xs = [round(inf.p_start[0], 1) for inf in shed_solved.gable_infills if inf.z_end is not None]
-    assert -6.0 in cheek_xs and 486.0 in cheek_xs
+    # Flush gable cheeks centered at x=0 and x=480 (outer faces -3 and 483) meet the porch rakes at y=363.
+    cheek_infills = [
+        inf
+        for inf in shed_solved.gable_infills
+        if max(inf.p_start[1], inf.p_end[1]) <= 364.0
+    ]
+    cheek_xs = [round(inf.p_start[0], 1) for inf in cheek_infills if inf.z_end is not None]
+    assert 0.0 in cheek_xs and 480.0 in cheek_xs
+    assert max(max(inf.p_start[1], inf.p_end[1]) for inf in cheek_infills) == pytest.approx(
+        363.0, abs=1e-2
+    )
 
     # All porch rake trapezoids and cheek infills inherit adjacent exterior wall siding color.
     expected_rgb = (0.803921568627451, 0.6705882352941176, 0.5607843137254902)

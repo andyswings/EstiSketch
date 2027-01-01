@@ -20,6 +20,7 @@ from ..fixtures_catalog import (  # noqa: E402
 )
 from ..measurement_utils import format_metric, is_metric  # noqa: E402
 from ._tab_memory import bind_stack_tab_memory  # noqa: E402
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
 
 
 def _load_fixture_pref_list(key: str) -> list[str]:
@@ -95,10 +96,17 @@ class FixtureBrowserDialog(Gtk.Window):
         self.source_combo.append("all", "All Sources")
         self.source_combo.append("favorites", "★ Favorites")
         self.source_combo.append("bundled", "Built-in Library")
+        self.source_combo.append("pack", "Asset Packs")
         self.source_combo.append("user", "User Imports")
         self.source_combo.set_active_id("all")
-        self.source_combo.connect("changed", lambda _c: self._populate_list())
+        self._syncing_source_filter = False
+        self.source_combo.connect("changed", self._on_source_combo_changed)
         filter_row.append(self.source_combo)
+
+        self.favorites_only_btn = Gtk.ToggleButton(label="★ Favorites")
+        self.favorites_only_btn.set_tooltip_text("Show only favorited fixtures and assets")
+        self.favorites_only_btn.connect("toggled", self._on_favorites_only_toggled)
+        filter_row.append(self.favorites_only_btn)
         root.append(filter_row)
 
         # Row 2: View controls (Grid/List, 3D/2D Thumbnails, Import OBJ/3D)
@@ -131,9 +139,16 @@ class FixtureBrowserDialog(Gtk.Window):
         self.count_lbl.set_hexpand(True)
         toolbar_row.append(self.count_lbl)
 
+        self.packs_btn = Gtk.Button(label="Asset Packs...")
+        self.packs_btn.set_tooltip_text(
+            "Install, enable, disable, or remove .esk-pack 3D asset packs"
+        )
+        self.packs_btn.connect("clicked", self._on_manage_packs_clicked)
+        toolbar_row.append(self.packs_btn)
+
         self.import_btn = Gtk.Button(label="Import OBJ / 3D...")
         self.import_btn.set_tooltip_text(
-            "Import an .obj, .glb, or .gltf model as an editable fixture"
+            "Open the 4-step wizard to import a .glb, .gltf, or .obj model"
         )
         self.import_btn.connect("clicked", self._on_import_clicked)
         toolbar_row.append(self.import_btn)
@@ -246,12 +261,39 @@ class FixtureBrowserDialog(Gtk.Window):
         btn.connect("clicked", lambda _b, s=sym: self._toggle_favorite(s))
         return btn
 
+    def _on_source_combo_changed(self, _combo: Gtk.ComboBoxText) -> None:
+        if getattr(self, "_syncing_source_filter", False):
+            return
+        self._syncing_source_filter = True
+        try:
+            is_fav = (self.source_combo.get_active_id() or "all") == "favorites"
+            if self.favorites_only_btn.get_active() != is_fav:
+                self.favorites_only_btn.set_active(is_fav)
+        finally:
+            self._syncing_source_filter = False
+        self._populate_list()
+
+    def _on_favorites_only_toggled(self, btn: Gtk.ToggleButton) -> None:
+        if getattr(self, "_syncing_source_filter", False):
+            return
+        self._syncing_source_filter = True
+        try:
+            target = "favorites" if btn.get_active() else "all"
+            if (self.source_combo.get_active_id() or "all") != target:
+                self.source_combo.set_active_id(target)
+        finally:
+            self._syncing_source_filter = False
+        self._populate_list()
+
     def _toggle_favorite(self, sym: str) -> None:
         if sym in self._favorites:
             self._favorites = [s for s in self._favorites if s != sym]
         else:
             self._favorites = [sym] + [s for s in self._favorites if s != sym]
         _save_fixture_pref_list("FAVORITE_FIXTURES", self._favorites)
+        cfg = getattr(self.canvas, "config", None) if self.canvas is not None else None
+        if cfg is not None:
+            setattr(cfg, "FAVORITE_FIXTURES", list(self._favorites))
         self._populate_list()
 
     def _record_recent(self, sym: str) -> None:
@@ -290,14 +332,39 @@ class FixtureBrowserDialog(Gtk.Window):
         self._populate_list()
 
     def _on_import_clicked(self, _btn: Gtk.Button) -> None:
-        from .asset_import_dialog import AssetImportDialog
+        from .asset_import_wizard import AssetImportWizard
 
-        dlg = AssetImportDialog(
+        dlg = AssetImportWizard(
             self,
             canvas=self.canvas,
             on_imported=self._on_asset_imported,
         )
         dlg.present()
+
+    def _on_manage_packs_clicked(self, _btn: Gtk.Button) -> None:
+        from .asset_pack_manager import AssetPackManagerDialog
+
+        cfg_ns = getattr(self.canvas, "config", None) if self.canvas is not None else None
+        dlg = AssetPackManagerDialog(
+            self,
+            config_ns=cfg_ns,
+            on_packs_changed=self._on_packs_changed,
+        )
+        dlg.present()
+
+    def _on_packs_changed(self) -> None:
+        self._populate_list()
+        if self.canvas is not None:
+            dock = getattr(self.canvas, "properties_dock", None)
+            if dock is not None and hasattr(dock, "fixture_page"):
+                if hasattr(dock.fixture_page, "refresh_catalog_choices"):
+                    dock.fixture_page.refresh_catalog_choices()
+            vp = getattr(self.canvas, "viewport_3d", None)
+            if vp is not None:
+                if hasattr(vp, "register_user_asset_roots"):
+                    vp.register_user_asset_roots(force=True)
+                if hasattr(vp, "mark_dirty"):
+                    vp.mark_dirty()
 
     def _on_asset_imported(self, symbol_type: str) -> None:
         self.selected_symbol = symbol_type
@@ -326,7 +393,9 @@ class FixtureBrowserDialog(Gtk.Window):
                 continue
             if src_filter == "user" and src_type != "user":
                 continue
-            if src_filter == "bundled" and src_type == "user":
+            if src_filter == "pack" and src_type != "pack":
+                continue
+            if src_filter == "bundled" and src_type != "bundled":
                 continue
 
             cat_label = cat_labels.get(spec["category"], "")
@@ -371,6 +440,10 @@ class FixtureBrowserDialog(Gtk.Window):
                 top_row.append(spacer)
                 if spec.get("source_type") == "user":
                     badge = Gtk.Label(label="OBJ")
+                    badge.add_css_class("dim-label")
+                    top_row.append(badge)
+                elif spec.get("source_type") == "pack":
+                    badge = Gtk.Label(label="PACK")
                     badge.add_css_class("dim-label")
                     top_row.append(badge)
                 top_row.append(self._make_fav_button(sym))
@@ -442,6 +515,8 @@ class FixtureBrowserDialog(Gtk.Window):
                     row_dims += "  |  Countertop"
                 if spec.get("source_type") == "user":
                     row_dims += "  |  User Import"
+                elif spec.get("source_type") == "pack":
+                    row_dims += "  |  Asset Pack"
                 row_sub = Gtk.Label(label=row_dims, xalign=0)
                 row_sub.add_css_class("dim-label")
                 vbox.append(row_sub)
@@ -546,6 +621,7 @@ class KitchenLayoutDialog(Gtk.Window):
             r.append(lbl)
             r.append(widget)
             root.append(r)
+            return lbl
 
         self.preset_combo = Gtk.ComboBoxText()
         for key, label in LAYOUT_PRESETS:
@@ -554,12 +630,30 @@ class KitchenLayoutDialog(Gtk.Window):
         add_row("Layout Preset:", self.preset_combo)
 
         self.run_a_spin = Gtk.SpinButton.new_with_range(36, 360, 6)
-        self.run_a_spin.set_value(float(existing_cfg.get("run_a", 120)))
-        add_row("Primary Run Width (in):", self.run_a_spin)
+        run_a_lbl = add_row("Primary Run Width (in):", self.run_a_spin)
+        self._run_a_adapter = LengthSpinAdapter(
+            self.run_a_spin,
+            36.0,
+            360.0,
+            6.0,
+            1,
+            initial_in=float(existing_cfg.get("run_a", 120)),
+            label=run_a_lbl,
+            label_template="Primary Run Width ({unit}):",
+        )
 
         self.run_b_spin = Gtk.SpinButton.new_with_range(36, 360, 6)
-        self.run_b_spin.set_value(float(existing_cfg.get("run_b", 108)))
-        add_row("Secondary Wing / Depth (in):", self.run_b_spin)
+        run_b_lbl = add_row("Secondary Wing / Depth (in):", self.run_b_spin)
+        self._run_b_adapter = LengthSpinAdapter(
+            self.run_b_spin,
+            36.0,
+            360.0,
+            6.0,
+            1,
+            initial_in=float(existing_cfg.get("run_b", 108)),
+            label=run_b_lbl,
+            label_template="Secondary Wing / Depth ({unit}):",
+        )
 
         self.material_combo = Gtk.ComboBoxText()
         for mat in COUNTERTOP_MATERIALS:
@@ -727,8 +821,8 @@ class KitchenLayoutDialog(Gtk.Window):
     def get_config(self) -> dict:
         return {
             "layout_type": self.preset_combo.get_active_id() or "one_wall",
-            "run_a": float(self.run_a_spin.get_value()),
-            "run_b": float(self.run_b_spin.get_value()),
+            "run_a": float(self._run_a_adapter.read_inches()),
+            "run_b": float(self._run_b_adapter.read_inches()),
             "countertop_material": self.material_combo.get_active_id() or "quartz",
             "rotation_deg": float(self.rot_combo.get_active_id() or "0"),
             "include_uppers": bool(self.uppers_switch.get_active()),

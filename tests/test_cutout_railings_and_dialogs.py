@@ -12,7 +12,7 @@ import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, Gtk  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 import pytest  # noqa: E402
 
 from EstiSketch import config, native_3d  # noqa: E402
@@ -30,6 +30,7 @@ from EstiSketch.project_io import open_project, save_project  # noqa: E402
 from EstiSketch.scene_ir import (  # noqa: E402
     build_scene_ir_from_canvas,
     compute_cutout_railing_segments,
+    compute_stair_footprint_parts,
     compute_stair_top_exit_zone,
     parse_estisketch_xml,
 )
@@ -67,35 +68,46 @@ def test_open_file_dialog_double_click_opens_file_and_ignores_dir(
     subdir.mkdir()
 
     parent = Gtk.Window()
-    file_filter = Gtk.FileFilter()
-    file_filter.set_name("EstiSketch Projects")
-    file_filter.add_pattern("*.esk")
+    try:
+        file_filter = Gtk.FileFilter()
+        file_filter.set_name("EstiSketch Projects")
+        file_filter.add_pattern("*.esk")
 
-    selected: list[str] = []
-    dialog = open_file_dialog(
-        parent,
-        "Open Project",
-        [file_filter],
-        selected.append,
-        default_filter=file_filter,
-        initial_folder=tmp_path,
-    )
-    assert isinstance(dialog, Gtk.FileChooserDialog)
+        selected: list[str] = []
+        dialog = open_file_dialog(
+            parent,
+            "Open Project",
+            [file_filter],
+            selected.append,
+            default_filter=file_filter,
+            initial_folder=tmp_path,
+        )
+        assert isinstance(dialog, Gtk.FileChooserDialog)
 
-    views = find_activatable_file_views(dialog)
-    assert any(isinstance(v, (Gtk.ColumnView, Gtk.GridView)) for v in views)
-    file_view = views[0]
+        views = find_activatable_file_views(dialog)
+        assert any(isinstance(v, (Gtk.ColumnView, Gtk.GridView)) for v in views)
+        file_view = views[0]
 
-    # Directory activation must NOT invoke on_selected.
-    monkeypatch.setattr(dialog, "get_file", lambda: Gio.File.new_for_path(str(subdir)))
-    file_view.emit("activate", 0)
-    assert selected == []
+        # Directory activation must NOT invoke on_selected.
+        monkeypatch.setattr(dialog, "get_file", lambda: Gio.File.new_for_path(str(subdir)))
+        file_view.emit("activate", 0)
+        assert selected == []
 
-    # Regular file activation emits ACCEPT and invokes on_selected once.
-    monkeypatch.setattr(dialog, "get_file", lambda: Gio.File.new_for_path(str(sample_file)))
-    file_view.emit("activate", 0)
-    assert selected == [str(sample_file)]
-    parent.destroy()
+        # Regular file activation emits ACCEPT and invokes on_selected once.
+        monkeypatch.setattr(dialog, "get_file", lambda: Gio.File.new_for_path(str(sample_file)))
+        file_view.emit("activate", 0)
+        assert selected == [str(sample_file)]
+    finally:
+        parent.destroy()
+        ctx = GLib.MainContext.default()
+        for _ in range(50):
+            if not ctx.pending():
+                break
+            ctx.iteration(False)
+        model = Gtk.Window.get_toplevels()
+        for win in [model.get_item(i) for i in range(model.get_n_items())]:
+            if isinstance(win, Gtk.MessageDialog):
+                win.destroy()
 
 
 def test_cutout_railing_segments_exclude_walls_and_stair_top_exit() -> None:
@@ -371,3 +383,56 @@ def test_viewport_reset_for_new_project_preserves_roofs_across_multilevel_load()
         session = viewport._ensure_session()  # noqa: SLF001
         assert session is not None
         assert viewport._level_combo.get_selected() == 0  # noqa: SLF001
+
+
+def test_u_shaped_13_step_cutout_railings_orthogonal_and_aligned() -> None:
+    """Regression test for Issue #11: odd-step U-stair with default 6\" well produces orthogonal railings."""
+    stair = ParsedStair(
+        identifier="st_u13",
+        layer_id="layer_1",
+        level_id="level_0",
+        start_point=(200.0, 200.0),
+        direction_angle=-math.pi / 2.0,
+        start_level_id="level_0",
+        end_level_id="level_1",
+        stair_type="u-shaped",
+        width=36.0,
+        total_rise=106.0,
+        riser_height=106.0 / 13.0,
+        num_steps=13,
+        tread_depth=11.0,
+        total_run=120.0,
+        nosing=1.0,
+        has_left_rail=True,
+        has_right_rail=True,
+        rail_height=36.0,
+        turn_direction="left",
+        landing_depth=36.0,
+        steps_before_landing=0,  # defaults to 6 before / 7 after -> u_f2 < u_f1
+        winder_count=0,
+        opening_clearance=0.0,
+        inner_radius=6.0,
+        rotation_degrees=270.0,
+        has_opening_railing=True,
+    )
+    parts = compute_stair_footprint_parts(stair)
+    assert len(parts) == 1
+    poly = parts[0]
+    segs = compute_cutout_railing_segments(poly, "level_1", [], [stair])
+    assert len(segs) >= 3
+    for a, b in segs:
+        dx = abs(b[0] - a[0])
+        dy = abs(b[1] - a[1])
+        assert dx < 1e-4 or dy < 1e-4, f"non-orthogonal railing segment: {a} -> {b}"
+
+    # At direction_angle = -pi/2, local -v maps to -x, so left outer edge of Flight 2
+    # is at x = start_x - (hw + well + width) = 200 - (18 + 6 + 36) = 140.0.
+    min_x = min(min(a[0], b[0]) for a, b in segs)
+    assert math.isclose(min_x, 140.0, abs_tol=1e-3)
+
+    # Upper arrival landing edge (local u = rb - ra = 55 - 66 = -11 -> y = 200 + 11 = 211)
+    # on Flight 2 (x in [140, 176]) must be unobstructed (no railing spanning across it).
+    for a, b in segs:
+        on_exit_y = math.isclose(a[1], 211.0, abs_tol=0.5) and math.isclose(b[1], 211.0, abs_tol=0.5)
+        overlaps_f2 = max(a[0], b[0]) > 140.5 and min(a[0], b[0]) < 175.5
+        assert not (on_exit_y and overlaps_f2), f"railing blocks U-stair exit: {a} -> {b}"

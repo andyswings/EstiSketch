@@ -485,3 +485,75 @@ def test_draw_roof_polygon_replaces_add_roof_line_in_ui_registries() -> None:
     canvas.selected_items = [{"type": "roof", "object": wall_roof}]
     wall_state = resolve_context_actions(canvas)
     assert "roof.convert_to_polygon" in {a.action_id for a in wall_state.actions}
+
+
+def test_polygon_roof_gable_infills_flush_with_walls_and_freestanding() -> None:
+    import pytest
+
+    def _make_house_canvas() -> _StubCanvas:
+        c = _StubCanvas()
+        w_n = Wall(start=(0.0, 0.0), end=(240.0, 0.0), width=6.0, height=96.0, identifier="w_n")
+        w_e = Wall(start=(240.0, 0.0), end=(240.0, 144.0), width=6.0, height=96.0, identifier="w_e")
+        w_s = Wall(start=(240.0, 144.0), end=(0.0, 144.0), width=6.0, height=96.0, identifier="w_s")
+        w_w = Wall(start=(0.0, 144.0), end=(0.0, 0.0), width=6.0, height=96.0, identifier="w_w")
+        for w in (w_n, w_e, w_s, w_w):
+            w.exterior_wall = True
+            w.exterior_finish = "Hardie Lap Siding"
+            w.left_finish = "Drywall"
+            w.right_finish = "Hardie Lap Siding"
+            w.right_color = (0.7, 0.6, 0.5)
+        c.wall_sets = [[w_n, w_e, w_s, w_w]]
+        return c
+
+    # 1. Polygon snapped to outer wall corners (-3..243, -3..147) aligns flush on wall centerlines 0 and 240.
+    c_outer = _make_house_canvas()
+    r_outer = c_outer.create_polygon_roof(
+        _make_rect(-3.0, -3.0, 243.0, 147.0), style="gable", pitch_rise=6.0, overhang=12.0
+    )
+    assert r_outer is not None
+    p_outer = parse_estisketch_canvas(c_outer)
+    s_outer = solve_roof_3d(p_outer.roofs[0], p_outer)
+    assert len(s_outer.gable_infills) == 2
+    by_x_outer = {round(inf.p_start[0], 2): inf for inf in s_outer.gable_infills}
+    assert set(by_x_outer.keys()) == {0.0, 240.0}
+    west_inf = by_x_outer[0.0]
+    east_inf = by_x_outer[240.0]
+    for inf in (west_inf, east_inf):
+        assert inf.thickness == pytest.approx(6.0)
+        assert inf.p_end[0] == pytest.approx(inf.p_start[0])
+        assert inf.left_finish == "Drywall"
+        assert inf.right_finish == "Hardie Lap Siding"
+        assert inf.right_color == pytest.approx((0.7, 0.6, 0.5))
+    # Direction matches pw.start -> pw.end so left/right finishes are not swapped.
+    assert west_inf.p_start[1] > west_inf.p_end[1]  # w_w runs (0,144) -> (0,0)
+    assert east_inf.p_start[1] < east_inf.p_end[1]  # w_e runs (240,0) -> (240,144)
+
+    # 2. Polygon snapped to inner wall corners (3..237, 3..141) also aligns flush on 0 and 240.
+    c_inner = _make_house_canvas()
+    r_inner = c_inner.create_polygon_roof(
+        _make_rect(3.0, 3.0, 237.0, 141.0), style="gable", pitch_rise=6.0, overhang=12.0
+    )
+    assert r_inner is not None
+    p_inner = parse_estisketch_canvas(c_inner)
+    s_inner = solve_roof_3d(p_inner.roofs[0], p_inner)
+    assert len(s_inner.gable_infills) == 2
+    assert {round(inf.p_start[0], 2) for inf in s_inner.gable_infills} == {0.0, 240.0}
+    assert {round(inf.p_end[0], 2) for inf in s_inner.gable_infills} == {0.0, 240.0}
+
+    # 3. Freestanding polygon roof (no walls) shifts inward by 0.5*thickness so outer faces are flush at 0 and 144.
+    c_free = _StubCanvas()
+    r_free = c_free.create_polygon_roof(
+        _make_rect(0.0, 0.0, 144.0, 120.0), style="gable", pitch_rise=6.0, overhang=12.0
+    )
+    assert r_free is not None
+    p_free = parse_estisketch_canvas(c_free)
+    s_free = solve_roof_3d(p_free.roofs[0], p_free)
+    assert len(s_free.gable_infills) == 2
+    for inf in s_free.gable_infills:
+        half_t = 0.5 * inf.thickness
+        assert inf.p_start[0] == pytest.approx(inf.p_end[0])
+        if inf.p_start[0] < 72.0:
+            assert inf.p_start[0] - half_t == pytest.approx(0.0, abs=1e-3)
+        else:
+            assert inf.p_start[0] + half_t == pytest.approx(144.0, abs=1e-3)
+

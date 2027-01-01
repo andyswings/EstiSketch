@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use glam::{Vec2, Vec3};
+use glam::{Mat3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -21,7 +21,7 @@ const CHUNK_JSON: u32 = 0x4E4F_534A;
 const CHUNK_BIN: u32 = 0x004E_4942;
 
 /// Entry in `src/EstiSketch/assets_3d/manifest.json` (v1 or v2).
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct AssetManifestEntry {
     /// Optional generator type (`"glb"` or `"parametric_rust"`).
     #[serde(default)]
@@ -46,7 +46,7 @@ pub struct AssetManifestEntry {
     pub recolor_slots: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct ManifestRecord {
     entry: AssetManifestEntry,
     root_dir: PathBuf,
@@ -118,6 +118,54 @@ fn parse_manifest_entries(raw: &str) -> Result<HashMap<String, AssetManifestEntr
         .map_err(|e| format!("Invalid manifest JSON: {e}"))
 }
 
+/// Maximum allowed on-disk 3D asset, manifest, or MTL file size before reading into memory.
+const MAX_ASSET_FILE_BYTES: u64 = 100 * 1024 * 1024;
+
+fn read_bounded_bytes(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("Stat {}: {e}", path.display()))?;
+    if meta.len() > max_bytes {
+        return Err(format!(
+            "Asset file '{}' exceeds safety limit ({max_bytes} bytes)",
+            path.display()
+        ));
+    }
+    std::fs::read(path).map_err(|e| format!("Read {}: {e}", path.display()))
+}
+
+fn read_bounded_string(path: &Path, max_bytes: u64) -> Result<String, String> {
+    let raw = read_bounded_bytes(path, max_bytes)?;
+    String::from_utf8(raw).map_err(|e| format!("UTF-8 {}: {e}", path.display()))
+}
+
+/// Resolve a relative asset path inside `root`, rejecting absolute paths, `..`, and escapes.
+fn resolve_safe_relative_path(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let normalized = rel.trim().replace('\\', "/");
+    if normalized.is_empty() {
+        return Err("Empty asset path".to_string());
+    }
+    let rel_path = Path::new(&normalized);
+    if rel_path.is_absolute()
+        || rel_path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!("Unsafe relative asset path '{rel}'"));
+    }
+    let joined = root.join(rel_path);
+    if let (Ok(root_canon), Ok(joined_canon)) = (root.canonicalize(), joined.canonicalize()) {
+        if !joined_canon.starts_with(&root_canon) {
+            return Err(format!("Asset path escapes root directory: '{rel}'"));
+        }
+        return Ok(joined_canon);
+    }
+    Ok(joined)
+}
+
+fn has_parent_dir_component(path: &Path) -> bool {
+    path.components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+}
+
 impl AssetLibrary {
     /// Load `manifest.json` from `root_dir` if present (non-fatal on missing directory).
     pub fn load_from_dir(root_dir: impl AsRef<Path>) -> Result<Self, String> {
@@ -131,13 +179,29 @@ impl AssetLibrary {
         Ok(lib)
     }
 
-    /// Merge another asset directory (containing `manifest.json` or `*/manifest.json`) into this registry.
-    pub fn add_asset_root(&mut self, root_dir: impl AsRef<Path>) -> Result<usize, String> {
+    fn insert_manifest_record(&mut self, key: String, record: ManifestRecord) -> bool {
+        if self.manifest.get(&key) == Some(&record) {
+            return false;
+        }
+        self.cache.remove(&key);
+        self.manifest.insert(key, record);
+        true
+    }
+
+    /// Merge another asset directory (containing `manifest.json` or `*/manifest.json`) into this
+    /// registry, returning `(entries_seen, any_changed)`.
+    ///
+    /// Unchanged manifest records are left untouched so already-decoded `.glb` meshes stay cached.
+    pub fn add_asset_root_with_change_flag(
+        &mut self,
+        root_dir: impl AsRef<Path>,
+    ) -> Result<(usize, bool), String> {
         let root = root_dir.as_ref().to_path_buf();
         if self.root_dir.is_none() {
             self.root_dir = Some(root.clone());
         }
         let mut added = 0usize;
+        let mut changed = false;
         let manifest_path = root.join("manifest.json");
         if manifest_path.is_file() {
             let raw = std::fs::read_to_string(&manifest_path)
@@ -145,14 +209,13 @@ impl AssetLibrary {
             let entries = parse_manifest_entries(&raw)
                 .map_err(|e| format!("Invalid {}: {e}", manifest_path.display()))?;
             for (k, entry) in entries {
-                self.cache.remove(&k.to_lowercase());
-                self.manifest.insert(
-                    k.to_lowercase(),
-                    ManifestRecord {
-                        entry,
-                        root_dir: root.clone(),
-                    },
-                );
+                let record = ManifestRecord {
+                    entry,
+                    root_dir: root.clone(),
+                };
+                if self.insert_manifest_record(k.to_lowercase(), record) {
+                    changed = true;
+                }
                 added += 1;
             }
         } else if root.is_dir() {
@@ -168,20 +231,25 @@ impl AssetLibrary {
                         let entries = parse_manifest_entries(&raw)
                             .map_err(|e| format!("Invalid {}: {e}", sub_manifest.display()))?;
                         for (k, entry) in entries {
-                            self.cache.remove(&k.to_lowercase());
-                            self.manifest.insert(
-                                k.to_lowercase(),
-                                ManifestRecord {
-                                    entry,
-                                    root_dir: sub_path.clone(),
-                                },
-                            );
+                            let record = ManifestRecord {
+                                entry,
+                                root_dir: sub_path.clone(),
+                            };
+                            if self.insert_manifest_record(k.to_lowercase(), record) {
+                                changed = true;
+                            }
                             added += 1;
                         }
                     }
                 }
             }
         }
+        Ok((added, changed))
+    }
+
+    /// Merge another asset directory (containing `manifest.json` or `*/manifest.json`) into this registry.
+    pub fn add_asset_root(&mut self, root_dir: impl AsRef<Path>) -> Result<usize, String> {
+        let (added, _changed) = self.add_asset_root_with_change_flag(root_dir)?;
         Ok(added)
     }
 
@@ -201,10 +269,20 @@ impl AssetLibrary {
         let cache_key = format!("__custom_glb__::{trimmed}");
         if !self.cache.contains_key(&cache_key) {
             let candidate = Path::new(trimmed);
+            if !candidate.is_absolute() && has_parent_dir_component(candidate) {
+                self.cache.insert(cache_key.clone(), None);
+                return None;
+            }
             let full = if candidate.is_absolute() {
                 candidate.to_path_buf()
             } else if let Some(ref root) = self.root_dir {
-                root.join(candidate)
+                match resolve_safe_relative_path(root, trimmed) {
+                    Ok(p) => p,
+                    Err(_) => {
+                        self.cache.insert(cache_key.clone(), None);
+                        return None;
+                    }
+                }
             } else {
                 candidate.to_path_buf()
             };
@@ -232,8 +310,9 @@ impl AssetLibrary {
                     return None;
                 }
                 if !self.cache.contains_key(&sym) {
-                    let glb_path = record.root_dir.join(glb_rel);
-                    let loaded = load_glb_asset(&glb_path).ok();
+                    let loaded = resolve_safe_relative_path(&record.root_dir, glb_rel)
+                        .ok()
+                        .and_then(|glb_path| load_glb_asset(&glb_path).ok());
                     self.cache.insert(sym.clone(), loaded);
                 }
                 let asset = self.cache.get(&sym)?.as_ref()?.clone();
@@ -350,10 +429,13 @@ impl AssetLibrary {
     /// Instantiate a [`CustomAssetIR`] from disk relative to `root_dir` or absolute path.
     pub fn instantiate_custom_asset(&self, item: &CustomAssetIR) -> Result<Vec<MeshPart>, String> {
         let p = Path::new(&item.path);
+        if !p.is_absolute() && has_parent_dir_component(p) {
+            return Err(format!("Unsafe custom asset path '{}'", item.path));
+        }
         let full = if p.is_absolute() {
             p.to_path_buf()
         } else if let Some(ref root) = self.root_dir {
-            root.join(p)
+            resolve_safe_relative_path(root, &item.path)?
         } else {
             p.to_path_buf()
         };
@@ -471,7 +553,7 @@ fn accessor_slice<'a>(
 
 /// Decode a binary `.glb` file into normalized Z-up meters (bottom-center `[0, 0, 0]`).
 pub fn load_glb_asset(path: &Path) -> Result<LoadedGlbAsset, String> {
-    let raw = std::fs::read(path).map_err(|e| format!("Read {}: {e}", path.display()))?;
+    let raw = read_bounded_bytes(path, MAX_ASSET_FILE_BYTES)?;
     parse_glb_bytes(&raw)
 }
 
@@ -493,8 +575,12 @@ pub struct AssetMaterialSlotInfo {
     pub albedo_texture: Option<String>,
 }
 
+fn default_crease_detail() -> f32 {
+    1.0
+}
+
 /// Transform & scaling options applied when inspecting or converting an imported `.obj`/`.glb` model.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct AssetImportOptions {
     /// Linear unit multiplier to meters (e.g. `0.01` for cm, `0.0254` for inches; default `1.0`).
     #[serde(default)]
@@ -502,12 +588,43 @@ pub struct AssetImportOptions {
     /// True if raw coordinates are already Z-up instead of glTF/OBJ Y-up.
     #[serde(default)]
     pub z_up_input: bool,
+    /// Optional X rotation in **degrees** around horizontal axis before bounding normalization.
+    #[serde(default)]
+    pub rotate_x_deg: f32,
+    /// Optional Y rotation in **degrees** around depth axis before bounding normalization.
+    #[serde(default)]
+    pub rotate_y_deg: f32,
     /// Optional Z rotation in **degrees** around vertical axis before bounding normalization.
     #[serde(default)]
     pub rotate_z_deg: f32,
     /// Optional target bounding box `[width, depth, height]` in **meters**.
     #[serde(default)]
     pub target_size_m: Option<[f32; 3]>,
+    /// Optional maximum triangle budget for spatial vertex-clustering simplification.
+    #[serde(default)]
+    pub max_triangles: Option<usize>,
+    /// Detail factor (`0.0..=2.0`, default `1.0`) controlling projected 2D interior crease density.
+    #[serde(default = "default_crease_detail")]
+    pub crease_detail: f32,
+    /// Optional case-insensitive mapping from imported slot name to canonical material slot name.
+    #[serde(default)]
+    pub material_slot_map: HashMap<String, String>,
+}
+
+impl Default for AssetImportOptions {
+    fn default() -> Self {
+        Self {
+            unit_scale: None,
+            z_up_input: false,
+            rotate_x_deg: 0.0,
+            rotate_y_deg: 0.0,
+            rotate_z_deg: 0.0,
+            target_size_m: None,
+            max_triangles: None,
+            crease_detail: 1.0,
+            material_slot_map: HashMap::new(),
+        }
+    }
 }
 
 /// Summary metrics computed for an imported `.glb`, `.gltf`, or `.obj` 3D asset.
@@ -534,7 +651,7 @@ pub struct AssetInspection {
 
 /// Parse standalone JSON `.gltf` file with data-URI or relative `.bin` buffer into Z-up meters.
 pub fn load_gltf_file(path: &Path) -> Result<LoadedGlbAsset, String> {
-    let raw = std::fs::read_to_string(path).map_err(|e| format!("Read {}: {e}", path.display()))?;
+    let raw = read_bounded_string(path, MAX_ASSET_FILE_BYTES)?;
     let doc: Value = serde_json::from_str(&raw).map_err(|e| format!("Invalid glTF JSON: {e}"))?;
     let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
     let bin = load_first_gltf_buffer(&doc, base_dir)?;
@@ -560,7 +677,7 @@ pub fn load_3d_asset_with_options(
         "glb" => load_glb_asset(path)?,
         "gltf" => load_gltf_file(path)?,
         "obj" => {
-            let raw = std::fs::read(path).map_err(|e| format!("Read {}: {e}", path.display()))?;
+            let raw = read_bounded_bytes(path, MAX_ASSET_FILE_BYTES)?;
             load_obj_bytes_with_mtl(&raw, path.parent(), opts.z_up_input)?
         }
         other => {
@@ -610,7 +727,7 @@ impl Default for ParsedMtlDef {
 }
 
 fn parse_mtl_library(path: &Path, out: &mut HashMap<String, ParsedMtlDef>) {
-    let Ok(raw) = std::fs::read_to_string(path) else {
+    let Ok(raw) = read_bounded_string(path, MAX_ASSET_FILE_BYTES) else {
         return;
     };
     let mut current: Option<ParsedMtlDef> = None;
@@ -695,16 +812,13 @@ fn parse_mtl_library(path: &Path, out: &mut HashMap<String, ParsedMtlDef>) {
                 if let Some(cur) = current.as_mut() {
                     let raw_tok = parts.collect::<Vec<_>>().join(" ");
                     let tex_rel = raw_tok.trim().replace('\\', "/");
-                    if !tex_rel.is_empty() && !tex_rel.contains("..") {
+                    if !tex_rel.is_empty() {
                         if let Some(dir) = base_dir {
-                            let cand = dir.join(&tex_rel);
-                            if cand.is_file() {
-                                cur.map_kd = Some(cand.to_string_lossy().into_owned());
-                            } else {
-                                cur.map_kd = Some(tex_rel);
+                            if let Ok(cand) = resolve_safe_relative_path(dir, &tex_rel) {
+                                if cand.is_file() {
+                                    cur.map_kd = Some(cand.to_string_lossy().into_owned());
+                                }
                             }
-                        } else {
-                            cur.map_kd = Some(tex_rel);
                         }
                     }
                 }
@@ -759,14 +873,8 @@ fn load_obj_bytes_with_mtl(
             "mtllib" => {
                 if let Some(dir) = base_dir {
                     let lib_name = parts.collect::<Vec<_>>().join(" ").trim().to_string();
-                    let rel = Path::new(&lib_name);
-                    if !lib_name.is_empty()
-                        && !rel.is_absolute()
-                        && !rel
-                            .components()
-                            .any(|c| matches!(c, std::path::Component::ParentDir))
-                    {
-                        parse_mtl_library(&dir.join(rel), &mut mtl_defs);
+                    if let Ok(mtl_path) = resolve_safe_relative_path(dir, &lib_name) {
+                        parse_mtl_library(&mtl_path, &mut mtl_defs);
                     }
                 }
             }
@@ -911,22 +1019,149 @@ fn load_obj_bytes_with_mtl(
     Ok(normalize_asset_primitives(primitives))
 }
 
+fn simplify_primitive_grid(prim: &LoadedGlbPrimitive, cell_size: f32) -> LoadedGlbPrimitive {
+    if prim.indices.len() < 3 || cell_size <= 1e-6 {
+        return prim.clone();
+    }
+    let inv_cell = 1.0 / cell_size;
+    type VertexAccum = ([f64; 3], [f64; 3], [f64; 2], f64);
+    let mut cell_to_idx: HashMap<[i32; 3], u32> = HashMap::new();
+    let mut accum: Vec<VertexAccum> = Vec::new();
+    let mut remap: Vec<u32> = Vec::with_capacity(prim.vertices.len());
+
+    for v in &prim.vertices {
+        let key = [
+            (v.pos[0] * inv_cell).round() as i32,
+            (v.pos[1] * inv_cell).round() as i32,
+            (v.pos[2] * inv_cell).round() as i32,
+        ];
+        let out_idx = if let Some(&existing) = cell_to_idx.get(&key) {
+            existing
+        } else {
+            let idx = accum.len() as u32;
+            accum.push(([0.0; 3], [0.0; 3], [0.0; 2], 0.0));
+            cell_to_idx.insert(key, idx);
+            idx
+        };
+        let entry = &mut accum[out_idx as usize];
+        entry.0[0] += f64::from(v.pos[0]);
+        entry.0[1] += f64::from(v.pos[1]);
+        entry.0[2] += f64::from(v.pos[2]);
+        entry.1[0] += f64::from(v.normal[0]);
+        entry.1[1] += f64::from(v.normal[1]);
+        entry.1[2] += f64::from(v.normal[2]);
+        entry.2[0] += f64::from(v.uv[0]);
+        entry.2[1] += f64::from(v.uv[1]);
+        entry.3 += 1.0;
+        remap.push(out_idx);
+    }
+
+    let vertices: Vec<Vertex> = accum
+        .into_iter()
+        .map(|(p, n, uv, count)| {
+            let inv = if count > 0.0 { 1.0 / count } else { 1.0 };
+            let nrm = Vec3::new(
+                (n[0] * inv) as f32,
+                (n[1] * inv) as f32,
+                (n[2] * inv) as f32,
+            )
+            .normalize_or_zero();
+            Vertex {
+                pos: [
+                    (p[0] * inv) as f32,
+                    (p[1] * inv) as f32,
+                    (p[2] * inv) as f32,
+                ],
+                normal: nrm.to_array(),
+                uv: [(uv[0] * inv) as f32, (uv[1] * inv) as f32],
+            }
+        })
+        .collect();
+
+    let mut indices = Vec::with_capacity(prim.indices.len());
+    for tri in prim.indices.as_chunks::<3>().0 {
+        let (Some(&a), Some(&b), Some(&c)) = (
+            remap.get(tri[0] as usize),
+            remap.get(tri[1] as usize),
+            remap.get(tri[2] as usize),
+        ) else {
+            continue;
+        };
+        if a != b && b != c && c != a {
+            indices.push(a);
+            indices.push(b);
+            indices.push(c);
+        }
+    }
+
+    if indices.is_empty() {
+        return prim.clone();
+    }
+    LoadedGlbPrimitive {
+        material: prim.material.clone(),
+        vertices,
+        indices,
+    }
+}
+
+/// Simplify `asset` in place toward `max_triangles` using per-primitive vertex clustering.
+fn simplify_loaded_asset(asset: &mut LoadedGlbAsset, max_triangles: usize) {
+    let target = max_triangles.max(12);
+    let current_tris: usize = asset.primitives.iter().map(|p| p.indices.len() / 3).sum();
+    if current_tris <= target {
+        return;
+    }
+
+    let max_dim = asset.size_m[0]
+        .max(asset.size_m[1])
+        .max(asset.size_m[2])
+        .max(0.05);
+    let init_divs = (target as f32).sqrt().clamp(4.0, 128.0);
+    let mut cell = max_dim / init_divs;
+    let mut best = asset.primitives.clone();
+    let mut best_tris = current_tris;
+
+    for _iter in 0..8 {
+        let candidate: Vec<LoadedGlbPrimitive> = asset
+            .primitives
+            .iter()
+            .map(|p| simplify_primitive_grid(p, cell))
+            .collect();
+        let cand_tris: usize = candidate.iter().map(|p| p.indices.len() / 3).sum();
+        if cand_tris > 0 && cand_tris < best_tris {
+            best = candidate;
+            best_tris = cand_tris;
+        }
+        if best_tris <= target {
+            break;
+        }
+        let scale = (best_tris as f32 / target as f32).sqrt().clamp(1.25, 2.5);
+        cell *= scale;
+    }
+
+    if best_tris < current_tris {
+        *asset = normalize_asset_primitives(best);
+    }
+}
+
 fn apply_import_options(asset: &mut LoadedGlbAsset, opts: &AssetImportOptions) {
     let unit_s = opts.unit_scale.unwrap_or(1.0).clamp(0.0001, 1000.0);
-    let rot_rad = opts.rotate_z_deg.to_radians();
-    let (sr, cr) = rot_rad.sin_cos();
-    let need_rot = rot_rad.abs() > 1e-4;
+    let need_rot = opts.rotate_x_deg.abs() > 1e-4
+        || opts.rotate_y_deg.abs() > 1e-4
+        || opts.rotate_z_deg.abs() > 1e-4;
     let need_unit = (unit_s - 1.0).abs() > 1e-5;
 
     if need_rot || need_unit {
+        let rot = Mat3::from_rotation_z(opts.rotate_z_deg.to_radians())
+            * Mat3::from_rotation_y(opts.rotate_y_deg.to_radians())
+            * Mat3::from_rotation_x(opts.rotate_x_deg.to_radians());
         for prim in &mut asset.primitives {
             for v in &mut prim.vertices {
                 let mut p = Vec3::from_array(v.pos) * unit_s;
                 let mut n = Vec3::from_array(v.normal);
                 if need_rot {
-                    p = Vec3::new(p.x * cr - p.y * sr, p.x * sr + p.y * cr, p.z);
-                    n = Vec3::new(n.x * cr - n.y * sr, n.x * sr + n.y * cr, n.z)
-                        .normalize_or_zero();
+                    p = rot * p;
+                    n = (rot * n).normalize_or_zero();
                 }
                 v.pos = p.to_array();
                 v.normal = n.to_array();
@@ -949,6 +1184,36 @@ fn apply_import_options(asset: &mut LoadedGlbAsset, opts: &AssetImportOptions) {
                 }
             }
             *asset = normalize_asset_primitives(std::mem::take(&mut asset.primitives));
+        }
+    }
+
+    if let Some(max_tris) = opts.max_triangles {
+        simplify_loaded_asset(asset, max_tris);
+    }
+
+    if !opts.material_slot_map.is_empty() {
+        let lower_map: HashMap<String, String> = opts
+            .material_slot_map
+            .iter()
+            .filter_map(|(k, v)| {
+                let tk = k.trim().to_lowercase();
+                let tv = v.trim().to_string();
+                (!tk.is_empty() && !tv.is_empty()).then_some((tk, tv))
+            })
+            .collect();
+        if !lower_map.is_empty() {
+            for prim in &mut asset.primitives {
+                let key = prim.material.name.trim().to_lowercase();
+                if let Some(mapped) = lower_map.get(&key) {
+                    prim.material.name = mapped.clone();
+                    prim.material.style = infer_style_from_slot_name(
+                        mapped,
+                        prim.material.metallic,
+                        prim.material.roughness,
+                        prim.material.transparent,
+                    );
+                }
+            }
         }
     }
 }
@@ -1009,6 +1274,17 @@ pub fn compute_asset_silhouette_2d(asset: &LoadedGlbAsset) -> Vec<[f32; 2]> {
 ///
 /// Maps 3D `(x_m, y_m)` to 2D Y-down architectural plan `(x / W, -y / D)` matching `render_fixtures.py`.
 pub fn compute_asset_symbol_2d(asset: &LoadedGlbAsset) -> (Vec<[f32; 2]>, Vec<[[f32; 2]; 2]>) {
+    compute_asset_symbol_2d_with_detail(asset, 1.0)
+}
+
+/// Extract normalized `[-0.5, 0.5]` 2D outline and creases scaled by `crease_detail` (`0.0..=2.0`).
+///
+/// Maps 3D `(x_m, y_m)` to 2D Y-down architectural plan `(x / W, -y / D)` matching `render_fixtures.py`.
+pub fn compute_asset_symbol_2d_with_detail(
+    asset: &LoadedGlbAsset,
+    crease_detail: f32,
+) -> (Vec<[f32; 2]>, Vec<[[f32; 2]; 2]>) {
+    let detail = crease_detail.clamp(0.0, 2.0);
     let w = asset.size_m[0].max(0.05);
     let d = asset.size_m[1].max(0.05);
     let norm_pt =
@@ -1016,6 +1292,9 @@ pub fn compute_asset_symbol_2d(asset: &LoadedGlbAsset) -> (Vec<[f32; 2]>, Vec<[[
 
     let hull = compute_asset_silhouette_2d(asset);
     let outer: Vec<[f32; 2]> = hull.into_iter().map(norm_pt).collect();
+    if detail <= 0.02 {
+        return (outer, Vec::new());
+    }
 
     // Collect top-facing / dihedral feature edges projected onto plan XY
     let q3 = |v: Vec3| -> [i32; 3] {
@@ -1064,7 +1343,9 @@ pub fn compute_asset_symbol_2d(asset: &LoadedGlbAsset) -> (Vec<[f32; 2]>, Vec<[[
     let q2 = |p: [f32; 2]| -> [i32; 2] {
         [(p[0] * 120.0).round() as i32, (p[1] * 120.0).round() as i32]
     };
-    let cos_thresh = 35.0_f32.to_radians().cos();
+    let angle_deg = (55.0 - 18.5 * detail).clamp(15.0, 65.0);
+    let cos_thresh = angle_deg.to_radians().cos();
+    let max_segs = (48.0 * detail).round().clamp(4.0, 120.0) as usize;
 
     for faces in edge_faces.values() {
         let is_crease = if faces.len() == 1 {
@@ -1098,7 +1379,7 @@ pub fn compute_asset_symbol_2d(asset: &LoadedGlbAsset) -> (Vec<[f32; 2]>, Vec<[[
         }
     }
     segs.sort_by(|a, b| b.0.total_cmp(&a.0));
-    segs.truncate(48);
+    segs.truncate(max_segs);
     let creases: Vec<[[f32; 2]; 2]> = segs.into_iter().map(|(_, s)| s).collect();
     (outer, creases)
 }
@@ -1129,8 +1410,17 @@ pub fn compute_asset_mesh_hash(asset: &LoadedGlbAsset) -> String {
 
 /// Summarize bounds, 2D hull, normalized 2D symbol, material slots, and triangle count.
 pub fn inspect_loaded_asset(asset: &LoadedGlbAsset) -> AssetInspection {
+    inspect_loaded_asset_with_detail(asset, 1.0)
+}
+
+/// Summarize an asset using `crease_detail` (`0.0..=2.0`) for its projected 2D crease lines.
+pub fn inspect_loaded_asset_with_detail(
+    asset: &LoadedGlbAsset,
+    crease_detail: f32,
+) -> AssetInspection {
     let triangle_count = asset.primitives.iter().map(|p| p.indices.len() / 3).sum();
-    let (symbol_2d_outer, symbol_2d_creases) = compute_asset_symbol_2d(asset);
+    let (symbol_2d_outer, symbol_2d_creases) =
+        compute_asset_symbol_2d_with_detail(asset, crease_detail);
     let mut seen_slots: HashSet<String> = HashSet::new();
     let mut material_slots = Vec::new();
     for (idx, prim) in asset.primitives.iter().enumerate() {
@@ -1173,7 +1463,7 @@ pub fn inspect_3d_asset_with_options(
     opts: &AssetImportOptions,
 ) -> Result<AssetInspection, String> {
     let asset = load_3d_asset_with_options(path, opts)?;
-    Ok(inspect_loaded_asset(&asset))
+    Ok(inspect_loaded_asset_with_detail(&asset, opts.crease_detail))
 }
 
 /// Load `.glb`/`.gltf`/`.obj` from `input_path`, write normalized `.glb` to `output_glb`, and return summary.
@@ -1202,7 +1492,7 @@ pub fn convert_3d_asset_to_glb_with_options(
     }
     std::fs::write(output_glb, glb_bytes)
         .map_err(|e| format!("Write {}: {e}", output_glb.display()))?;
-    Ok(inspect_loaded_asset(&asset))
+    Ok(inspect_loaded_asset_with_detail(&asset, opts.crease_detail))
 }
 
 fn parse_obj_index(raw: &str, len: usize) -> Option<usize> {
@@ -1948,13 +2238,21 @@ mod tests {
         let added = lib.add_asset_root(&tmp).unwrap();
         assert!(added >= 1);
         // add_asset_root on parent scans subdirs (`user_sub/manifest.json`) too
-        lib.add_asset_root(&sub).unwrap();
+        let (seen_first, changed_first) = lib.add_asset_root_with_change_flag(&sub).unwrap();
+        assert_eq!(seen_first, 1);
+        assert!(changed_first);
         fx.symbol_type = "user_bench".into();
         let parts = lib
             .instantiate_fixture_parts(&fx)
             .expect("loaded user_bench");
         assert_eq!(parts.len(), 1);
         assert_eq!(parts[0].sub_part, "ImportedObj");
+
+        // Repeat registration with identical manifest preserves cached GLB and reports unchanged.
+        let (seen_repeat, changed_repeat) = lib.add_asset_root_with_change_flag(&sub).unwrap();
+        assert_eq!(seen_repeat, 1);
+        assert!(!changed_repeat);
+        assert!(lib.cache.contains_key("user_bench"));
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
@@ -2000,6 +2298,7 @@ f 5 6 7 8
             z_up_input: false,
             rotate_z_deg: 90.0,
             target_size_m: None,
+            ..AssetImportOptions::default()
         };
         let glb_out = tmp.join("chair.glb");
         let info = convert_3d_asset_to_glb_with_options(&obj_path, &glb_out, &opts).unwrap();
@@ -2097,5 +2396,91 @@ f 5 6 7 8
                 assert!(diffuser.material.is_emissive());
             }
         }
+    }
+
+    #[test]
+    fn import_options_rotate_xy_simplify_crease_detail_and_slot_remap() {
+        // Build a subdivided 16x16 flat grid (512 triangles) tilted into a box-like height
+        let grid_n = 16usize;
+        let mut vertices = Vec::new();
+        for iy in 0..=grid_n {
+            for ix in 0..=grid_n {
+                let x = (ix as f32 / grid_n as f32) - 0.5;
+                let y = (iy as f32 / grid_n as f32) * 0.5 - 0.25;
+                let z = (ix as f32 / grid_n as f32).sin() * 2.0;
+                vertices.push(Vertex {
+                    pos: [x, y, z],
+                    normal: [0.0, 0.0, 1.0],
+                    uv: [ix as f32 / grid_n as f32, iy as f32 / grid_n as f32],
+                });
+            }
+        }
+        let mut indices = Vec::new();
+        let stride = (grid_n + 1) as u32;
+        for iy in 0..grid_n {
+            for ix in 0..grid_n {
+                let a = iy as u32 * stride + ix as u32;
+                let b = a + 1;
+                let c = a + stride;
+                let d = c + 1;
+                indices.extend_from_slice(&[a, b, d, a, d, c]);
+            }
+        }
+        let mut asset = normalize_asset_primitives(vec![LoadedGlbPrimitive {
+            material: MaterialDef {
+                name: "OldMat".into(),
+                ..MaterialDef::default()
+            },
+            vertices,
+            indices,
+        }]);
+        let orig_tris = asset.primitives[0].indices.len() / 3;
+        assert_eq!(orig_tris, 512);
+        let orig_size = asset.size_m;
+
+        // Check crease_detail while top-facing wave normals point toward +Z
+        let ins_no_crease = inspect_loaded_asset_with_detail(&asset, 0.0);
+        assert!(ins_no_crease.symbol_2d_creases.is_empty());
+        let ins_detail = inspect_loaded_asset_with_detail(&asset, 1.0);
+        assert!(!ins_detail.symbol_2d_creases.is_empty());
+
+        let mut slot_map = HashMap::new();
+        slot_map.insert("oldmat".into(), "PrimaryWood".into());
+        let opts = AssetImportOptions {
+            rotate_x_deg: 90.0,
+            rotate_y_deg: 0.0,
+            rotate_z_deg: 0.0,
+            max_triangles: Some(180),
+            crease_detail: 0.0,
+            material_slot_map: slot_map,
+            ..AssetImportOptions::default()
+        };
+        apply_import_options(&mut asset, &opts);
+        // Rotating 90° around X swaps depth (Y) and height (Z)
+        assert!((asset.size_m[1] - orig_size[2]).abs() < 0.08);
+        assert!((asset.size_m[2] - orig_size[1]).abs() < 0.08);
+        let new_tris = asset.primitives[0].indices.len() / 3;
+        assert!(new_tris < orig_tris);
+        assert!(new_tris <= 180);
+        assert_eq!(asset.primitives[0].material.name, "PrimaryWood");
+        assert_eq!(asset.primitives[0].material.style, MaterialStyle::WoodFine);
+    }
+
+    #[test]
+    fn resolve_safe_relative_path_rejects_traversal_and_absolute_paths() {
+        let root = std::env::temp_dir().join("estisketch_sec_root_test");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let valid_file = root.join("mesh.glb");
+        std::fs::write(&valid_file, b"glTF").unwrap();
+
+        assert!(resolve_safe_relative_path(&root, "mesh.glb").is_ok());
+        assert!(resolve_safe_relative_path(&root, "../etc/passwd").is_err());
+        assert!(resolve_safe_relative_path(&root, "/etc/passwd").is_err());
+        assert!(resolve_safe_relative_path(&root, "").is_err());
+        assert!(read_bounded_bytes(&valid_file, 2).is_err());
+        assert!(read_bounded_bytes(&valid_file, 16).is_ok());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

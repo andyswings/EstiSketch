@@ -156,6 +156,11 @@ pub fn render_software(
     let mut part_metas: Vec<SwPartMeta<'_>> = Vec::new();
     let mut point_lights: Vec<GpuPointLight> = Vec::new();
 
+    let dusk = renderer.effective_dusk_factor();
+    let eff_light_boost = renderer.interior_light_boost.clamp(0.0, 4.0) * (1.0 + 1.4 * dusk);
+    let exposure_gain = 2.0_f32.powf(renderer.exposure_ev.clamp(-4.0, 4.0));
+    let tone_mapper_idx = renderer.tone_mapper_index();
+    let crease_strength = renderer.crease_strength.clamp(0.0, 1.0);
     let shadow_map = if let Some(ref mesh) = renderer.scene_mesh {
         if renderer.interior_lights_enabled && style != RenderStyle::Sketch {
             let mut lights: Vec<GpuPointLight> = extract_point_lights(mesh)
@@ -168,6 +173,10 @@ pub fn render_software(
                         l.z_max_m,
                         &filter,
                     )
+                })
+                .map(|mut l| {
+                    l.color *= eff_light_boost;
+                    l
                 })
                 .collect();
             lights.sort_by(|a, b| {
@@ -259,59 +268,85 @@ pub fn render_software(
                 let cv1 = make_clip_vertex(vb, &mvp, &model_mat, has_model);
                 let cv2 = make_clip_vertex(vc, &mvp, &model_mat, has_model);
 
-                if trivially_rejected(cv0.clip, cv1.clip, cv2.clip) {
+                let mut sec_clipped = [cv0; 4];
+                let n_sec = if let Some(plane) = filter.section_plane.filter(|p| p.enabled) {
+                    clip_section_plane(
+                        &[cv0, cv1, cv2],
+                        plane.normal,
+                        plane.offset_m,
+                        &mut sec_clipped,
+                    )
+                } else {
+                    sec_clipped[0] = cv0;
+                    sec_clipped[1] = cv1;
+                    sec_clipped[2] = cv2;
+                    3
+                };
+                if n_sec < 3 {
                     continue;
                 }
-
-                let mut clipped = [cv0; 4];
-                let n_verts = clip_near_plane(cv0, cv1, cv2, &mut clipped);
-                if n_verts < 3 {
-                    continue;
-                }
-
-                let fan_tris: [(usize, usize, usize); 2] = [(0, 1, 2), (0, 2, 3)];
-                let fan_count = if n_verts == 4 { 2 } else { 1 };
-                for &(i0, i1, i2) in &fan_tris[..fan_count] {
-                    let Some(proj_tri) = project_triangle(
-                        clipped[i0],
-                        clipped[i1],
-                        clipped[i2],
-                        w_f,
-                        h_f,
-                        part_idx,
-                        alpha_ovr,
-                    ) else {
-                        continue;
-                    };
-
-                    let min_x = proj_tri.v0.sx.min(proj_tri.v1.sx).min(proj_tri.v2.sx);
-                    let max_x = proj_tri.v0.sx.max(proj_tri.v1.sx).max(proj_tri.v2.sx);
-                    let min_y = proj_tri.v0.sy.min(proj_tri.v1.sy).min(proj_tri.v2.sy);
-                    let max_y = proj_tri.v0.sy.max(proj_tri.v1.sy).max(proj_tri.v2.sy);
-                    if max_x < 0.0 || min_x >= w_f || max_y < 0.0 || min_y >= h_f {
+                let sec_fan: [(usize, usize, usize); 2] = [(0, 1, 2), (0, 2, 3)];
+                let sec_count = if n_sec == 4 { 2 } else { 1 };
+                for &(si0, si1, si2) in &sec_fan[..sec_count] {
+                    let sv0 = sec_clipped[si0];
+                    let sv1 = sec_clipped[si1];
+                    let sv2 = sec_clipped[si2];
+                    if trivially_rejected(sv0.clip, sv1.clip, sv2.clip) {
                         continue;
                     }
-                    let tx0 = ((min_x.max(0.0) as i32) / TILE_SIZE as i32).clamp(0, max_tx);
-                    let tx1 = ((max_x.min(w_f - 1.0) as i32) / TILE_SIZE as i32).clamp(0, max_tx);
-                    let ty0 = ((min_y.max(0.0) as i32) / TILE_SIZE as i32).clamp(0, max_ty);
-                    let ty1 = ((max_y.min(h_f - 1.0) as i32) / TILE_SIZE as i32).clamp(0, max_ty);
 
-                    if is_trans {
-                        let idx = trans_tris.len() as u32;
-                        trans_tris.push(proj_tri);
-                        for ty in ty0..=ty1 {
-                            let row_off = ty as usize * tiles_x;
-                            for tx in tx0..=tx1 {
-                                trans_bins[row_off + tx as usize].push(idx);
-                            }
+                    let mut clipped = [sv0; 4];
+                    let n_verts = clip_near_plane(sv0, sv1, sv2, &mut clipped);
+                    if n_verts < 3 {
+                        continue;
+                    }
+
+                    let fan_tris: [(usize, usize, usize); 2] = [(0, 1, 2), (0, 2, 3)];
+                    let fan_count = if n_verts == 4 { 2 } else { 1 };
+                    for &(i0, i1, i2) in &fan_tris[..fan_count] {
+                        let Some(proj_tri) = project_triangle(
+                            clipped[i0],
+                            clipped[i1],
+                            clipped[i2],
+                            w_f,
+                            h_f,
+                            part_idx,
+                            alpha_ovr,
+                        ) else {
+                            continue;
+                        };
+
+                        let min_x = proj_tri.v0.sx.min(proj_tri.v1.sx).min(proj_tri.v2.sx);
+                        let max_x = proj_tri.v0.sx.max(proj_tri.v1.sx).max(proj_tri.v2.sx);
+                        let min_y = proj_tri.v0.sy.min(proj_tri.v1.sy).min(proj_tri.v2.sy);
+                        let max_y = proj_tri.v0.sy.max(proj_tri.v1.sy).max(proj_tri.v2.sy);
+                        if max_x < 0.0 || min_x >= w_f || max_y < 0.0 || min_y >= h_f {
+                            continue;
                         }
-                    } else {
-                        let idx = opaque_tris.len() as u32;
-                        opaque_tris.push(proj_tri);
-                        for ty in ty0..=ty1 {
-                            let row_off = ty as usize * tiles_x;
-                            for tx in tx0..=tx1 {
-                                opaque_bins[row_off + tx as usize].push(idx);
+                        let tx0 = ((min_x.max(0.0) as i32) / TILE_SIZE as i32).clamp(0, max_tx);
+                        let tx1 =
+                            ((max_x.min(w_f - 1.0) as i32) / TILE_SIZE as i32).clamp(0, max_tx);
+                        let ty0 = ((min_y.max(0.0) as i32) / TILE_SIZE as i32).clamp(0, max_ty);
+                        let ty1 =
+                            ((max_y.min(h_f - 1.0) as i32) / TILE_SIZE as i32).clamp(0, max_ty);
+
+                        if is_trans {
+                            let idx = trans_tris.len() as u32;
+                            trans_tris.push(proj_tri);
+                            for ty in ty0..=ty1 {
+                                let row_off = ty as usize * tiles_x;
+                                for tx in tx0..=tx1 {
+                                    trans_bins[row_off + tx as usize].push(idx);
+                                }
+                            }
+                        } else {
+                            let idx = opaque_tris.len() as u32;
+                            opaque_tris.push(proj_tri);
+                            for ty in ty0..=ty1 {
+                                let row_off = ty as usize * tiles_x;
+                                for tx in tx0..=tx1 {
+                                    opaque_bins[row_off + tx as usize].push(idx);
+                                }
                             }
                         }
                     }
@@ -348,6 +383,10 @@ pub fn render_software(
         opaque_tris: &opaque_tris,
         trans_tris: &trans_tris,
         use_edge_ink,
+        dusk_factor: dusk,
+        exposure_gain,
+        tone_mapper_idx,
+        crease_strength,
     };
 
     tile_rows_chunks
@@ -413,14 +452,13 @@ pub fn render_software(
                     );
                 }
 
-                // 5. Highlight compression and write RGBA8 rows into shared slice
+                // 5. Exposure + ACES/AgX/Reinhard tone mapping and write RGBA8 rows
                 for ly in 0..tile_h {
                     let dst_row = ly * w * 4 + x0 * 4;
                     let src_row = ly * TILE_SIZE;
                     for lx in 0..tile_w {
                         let c = color[src_row + lx];
-                        let over = (c - Vec3::splat(0.92)).max(Vec3::ZERO) * 0.35;
-                        let mapped = (c / (Vec3::ONE + over)).clamp(Vec3::ZERO, Vec3::ONE);
+                        let mapped = tone_map_sw(c, ctx.exposure_gain, ctx.tone_mapper_idx);
                         let p = dst_row + lx * 4;
                         row_slice[p] = (mapped.x * 255.0 + 0.5) as u8;
                         row_slice[p + 1] = (mapped.y * 255.0 + 0.5) as u8;
@@ -456,6 +494,96 @@ struct ShadeContext<'a> {
     opaque_tris: &'a [ProjectedTri],
     trans_tris: &'a [ProjectedTri],
     use_edge_ink: bool,
+    dusk_factor: f32,
+    exposure_gain: f32,
+    tone_mapper_idx: i32,
+    crease_strength: f32,
+}
+
+#[inline]
+fn sky_palette_sw(sun_dir: Vec3, style: RenderStyle) -> (Vec3, Vec3, Vec3) {
+    if style == RenderStyle::Sketch {
+        return (
+            Vec3::new(0.11, 0.22, 0.38),
+            Vec3::new(0.16, 0.31, 0.50),
+            Vec3::new(0.55, 0.72, 0.95),
+        );
+    }
+    let sz = sun_dir.z;
+    let golden = smoothstep(0.36, 0.06, sz) * smoothstep(-0.14, 0.02, sz);
+    let night = smoothstep(0.06, -0.14, sz);
+    let zenith = Vec3::new(0.38, 0.61, 0.88)
+        .lerp(Vec3::new(0.24, 0.36, 0.62), golden)
+        .lerp(Vec3::new(0.03, 0.05, 0.12), night);
+    let horizon = Vec3::new(0.86, 0.89, 0.93)
+        .lerp(Vec3::new(0.98, 0.62, 0.38), golden)
+        .lerp(Vec3::new(0.09, 0.13, 0.24), night);
+    let sun_col = Vec3::new(1.0, 0.95, 0.84)
+        .lerp(Vec3::new(1.0, 0.56, 0.28), golden)
+        .lerp(Vec3::new(0.28, 0.36, 0.55), night);
+    (zenith, horizon, sun_col)
+}
+
+#[inline]
+fn tone_map_sw(rgb: Vec3, exposure_gain: f32, mapper_idx: i32) -> Vec3 {
+    let clean = rgb.max(Vec3::ZERO);
+    let gain = 1.38 * exposure_gain;
+    let lin = Vec3::new(clean.x.powf(2.2), clean.y.powf(2.2), clean.z.powf(2.2)) * gain;
+    let mapped = match mapper_idx {
+        1 => {
+            const MIN_EV: f32 = -12.47393;
+            const MAX_EV: f32 = 4.026069;
+            let inset = glam::Mat3::from_cols(
+                Vec3::new(0.842479, 0.0423282, 0.0423757),
+                Vec3::new(0.0784336, 0.878469, 0.0784336),
+                Vec3::new(0.0792237, 0.0791661, 0.879143),
+            );
+            let outset = glam::Mat3::from_cols(
+                Vec3::new(1.19688, -0.0528969, -0.0529716),
+                Vec3::new(-0.0980209, 1.1519, -0.0980435),
+                Vec3::new(-0.0990297, -0.0989612, 1.15107),
+            );
+            let val = (inset * lin).max(Vec3::splat(1e-10));
+            let x = Vec3::new(
+                (val.x.log2() - MIN_EV) / (MAX_EV - MIN_EV),
+                (val.y.log2() - MIN_EV) / (MAX_EV - MIN_EV),
+                (val.z.log2() - MIN_EV) / (MAX_EV - MIN_EV),
+            )
+            .clamp(Vec3::ZERO, Vec3::ONE);
+            let x2 = x * x;
+            let x4 = x2 * x2;
+            let curved = (15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x
+                + 0.4298 * x2
+                + 0.1191 * x
+                - Vec3::splat(0.00232))
+            .clamp(Vec3::ZERO, Vec3::ONE);
+            let enc = (outset * curved).clamp(Vec3::ZERO, Vec3::ONE);
+            Vec3::new(enc.x.powf(2.2), enc.y.powf(2.2), enc.z.powf(2.2))
+        }
+        2 => (lin / (Vec3::ONE + lin)).clamp(Vec3::ZERO, Vec3::ONE),
+        _ => {
+            let m_in = glam::Mat3::from_cols(
+                Vec3::new(0.59719, 0.07600, 0.02840),
+                Vec3::new(0.35458, 0.90834, 0.13383),
+                Vec3::new(0.04823, 0.01566, 0.83777),
+            );
+            let m_out = glam::Mat3::from_cols(
+                Vec3::new(1.60475, -0.10208, -0.00327),
+                Vec3::new(-0.53108, 1.10813, -0.07276),
+                Vec3::new(-0.07367, -0.00605, 1.07602),
+            );
+            let v = m_in * lin;
+            let a = v * (v + Vec3::splat(0.0245786)) - Vec3::splat(0.0000905);
+            let b = v * (0.983729 * v + Vec3::splat(0.432951)) + Vec3::splat(0.238081);
+            (m_out * (a / b)).clamp(Vec3::ZERO, Vec3::ONE)
+        }
+    };
+    let clamped = mapped.clamp(Vec3::ZERO, Vec3::ONE);
+    Vec3::new(
+        clamped.x.powf(1.0 / 2.2),
+        clamped.y.powf(1.0 / 2.2),
+        clamped.z.powf(1.0 / 2.2),
+    )
 }
 
 #[inline]
@@ -491,6 +619,58 @@ fn trivially_rejected(a: Vec4, b: Vec4, c: Vec4) -> bool {
         || (a.y > a.w && b.y > b.w && c.y > c.w)
         || (a.z < -a.w && b.z < -b.w && c.z < -c.w)
         || (a.z > a.w && b.z > b.w && c.z > c.w)
+}
+
+/// Clip a triangle against the section half-space `dot(normal, world_pos) - offset_m <= 0`.
+fn clip_section_plane(
+    input: &[ClipVertex; 3],
+    normal: [f32; 3],
+    offset_m: f32,
+    out: &mut [ClipVertex; 4],
+) -> usize {
+    let n = Vec3::from_array(normal);
+    let dists = [
+        n.dot(input[0].world_pos) - offset_m,
+        n.dot(input[1].world_pos) - offset_m,
+        n.dot(input[2].world_pos) - offset_m,
+    ];
+    if dists[0] <= 0.0 && dists[1] <= 0.0 && dists[2] <= 0.0 {
+        out[0] = input[0];
+        out[1] = input[1];
+        out[2] = input[2];
+        return 3;
+    }
+    if dists[0] > 0.0 && dists[1] > 0.0 && dists[2] > 0.0 {
+        return 0;
+    }
+    let mut count = 0usize;
+    let mut prev = input[2];
+    let mut prev_d = dists[2];
+    for i in 0..3 {
+        let curr = input[i];
+        let curr_d = dists[i];
+        let prev_in = prev_d <= 0.0;
+        let curr_in = curr_d <= 0.0;
+        if curr_in != prev_in {
+            let denom = prev_d - curr_d;
+            let t = if denom.abs() > 1e-6 {
+                (prev_d / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if count < 4 {
+                out[count] = prev.lerp(curr, t);
+                count += 1;
+            }
+        }
+        if curr_in && count < 4 {
+            out[count] = curr;
+            count += 1;
+        }
+        prev = curr;
+        prev_d = curr_d;
+    }
+    count
 }
 
 /// Clip a triangle against the OpenGL near plane `z + w >= 0`.
@@ -623,11 +803,13 @@ fn build_shadow_map(
             continue;
         }
         let model_mat = renderer.part_model_matrix(&part.entity_id);
-        let lmvp = if model_mat != Mat4::IDENTITY {
+        let has_model = model_mat != Mat4::IDENTITY;
+        let lmvp = if has_model {
             light_vp * model_mat
         } else {
             light_vp
         };
+        let active_sec = filter.section_plane.filter(|p| p.enabled);
         for tri in part.indices.as_chunks::<3>().0 {
             let (Some(va), Some(vb), Some(vc)) = (
                 part.vertices.get(tri[0] as usize),
@@ -636,53 +818,77 @@ fn build_shadow_map(
             ) else {
                 continue;
             };
-            let p0 = lmvp * Vec3::from_array(va.pos).extend(1.0);
-            let p1 = lmvp * Vec3::from_array(vb.pos).extend(1.0);
-            let p2 = lmvp * Vec3::from_array(vc.pos).extend(1.0);
-            if p0.w <= 1e-5 || p1.w <= 1e-5 || p2.w <= 1e-5 {
+            let cv0 = make_clip_vertex(va, &lmvp, &model_mat, has_model);
+            let cv1 = make_clip_vertex(vb, &lmvp, &model_mat, has_model);
+            let cv2 = make_clip_vertex(vc, &lmvp, &model_mat, has_model);
+            let mut sec_clipped = [cv0; 4];
+            let n_sec = if let Some(plane) = active_sec {
+                clip_section_plane(
+                    &[cv0, cv1, cv2],
+                    plane.normal,
+                    plane.offset_m,
+                    &mut sec_clipped,
+                )
+            } else {
+                sec_clipped[0] = cv0;
+                sec_clipped[1] = cv1;
+                sec_clipped[2] = cv2;
+                3
+            };
+            if n_sec < 3 {
                 continue;
             }
-            let s0 = p0.truncate() / p0.w;
-            let s1 = p1.truncate() / p1.w;
-            let s2 = p2.truncate() / p2.w;
-            let x0 = (s0.x * 0.5 + 0.5) * size_f;
-            let y0 = (s0.y * 0.5 + 0.5) * size_f;
-            let z0 = s0.z * 0.5 + 0.5;
-            let mut x1 = (s1.x * 0.5 + 0.5) * size_f;
-            let mut y1 = (s1.y * 0.5 + 0.5) * size_f;
-            let mut z1 = s1.z * 0.5 + 0.5;
-            let mut x2 = (s2.x * 0.5 + 0.5) * size_f;
-            let mut y2 = (s2.y * 0.5 + 0.5) * size_f;
-            let mut z2 = s2.z * 0.5 + 0.5;
+            let sec_fan: [(usize, usize, usize); 2] = [(0, 1, 2), (0, 2, 3)];
+            let sec_count = if n_sec == 4 { 2 } else { 1 };
+            for &(si0, si1, si2) in &sec_fan[..sec_count] {
+                let p0 = sec_clipped[si0].clip;
+                let p1 = sec_clipped[si1].clip;
+                let p2 = sec_clipped[si2].clip;
+                if p0.w <= 1e-5 || p1.w <= 1e-5 || p2.w <= 1e-5 {
+                    continue;
+                }
+                let s0 = p0.truncate() / p0.w;
+                let s1 = p1.truncate() / p1.w;
+                let s2 = p2.truncate() / p2.w;
+                let x0 = (s0.x * 0.5 + 0.5) * size_f;
+                let y0 = (s0.y * 0.5 + 0.5) * size_f;
+                let z0 = s0.z * 0.5 + 0.5;
+                let mut x1 = (s1.x * 0.5 + 0.5) * size_f;
+                let mut y1 = (s1.y * 0.5 + 0.5) * size_f;
+                let mut z1 = s1.z * 0.5 + 0.5;
+                let mut x2 = (s2.x * 0.5 + 0.5) * size_f;
+                let mut y2 = (s2.y * 0.5 + 0.5) * size_f;
+                let mut z2 = s2.z * 0.5 + 0.5;
 
-            let mut area = edge_fn(x0, y0, x1, y1, x2, y2);
-            if area.abs() < 1e-4 {
-                continue;
-            }
-            if area < 0.0 {
-                std::mem::swap(&mut x1, &mut x2);
-                std::mem::swap(&mut y1, &mut y2);
-                std::mem::swap(&mut z1, &mut z2);
-                area = -area;
-            }
-            let inv_area = 1.0 / area;
-            let bx0 = (x0.min(x1).min(x2).floor() as i32).clamp(0, max_idx);
-            let bx1 = (x0.max(x1).max(x2).ceil() as i32).clamp(0, max_idx);
-            let by0 = (y0.min(y1).min(y2).floor() as i32).clamp(0, max_idx);
-            let by1 = (y0.max(y1).max(y2).ceil() as i32).clamp(0, max_idx);
+                let mut area = edge_fn(x0, y0, x1, y1, x2, y2);
+                if area.abs() < 1e-4 {
+                    continue;
+                }
+                if area < 0.0 {
+                    std::mem::swap(&mut x1, &mut x2);
+                    std::mem::swap(&mut y1, &mut y2);
+                    std::mem::swap(&mut z1, &mut z2);
+                    area = -area;
+                }
+                let inv_area = 1.0 / area;
+                let bx0 = (x0.min(x1).min(x2).floor() as i32).clamp(0, max_idx);
+                let bx1 = (x0.max(x1).max(x2).ceil() as i32).clamp(0, max_idx);
+                let by0 = (y0.min(y1).min(y2).floor() as i32).clamp(0, max_idx);
+                let by1 = (y0.max(y1).max(y2).ceil() as i32).clamp(0, max_idx);
 
-            for py in by0..=by1 {
-                let pfy = py as f32 + 0.5;
-                let row = py as usize * SHADOW_SIZE;
-                for px in bx0..=bx1 {
-                    let pfx = px as f32 + 0.5;
-                    let w0 = edge_fn(x1, y1, x2, y2, pfx, pfy);
-                    let w1 = edge_fn(x2, y2, x0, y0, pfx, pfy);
-                    let w2 = edge_fn(x0, y0, x1, y1, pfx, pfy);
-                    if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
-                        let d = (w0 * z0 + w1 * z1 + w2 * z2) * inv_area;
-                        if (0.0..=1.0).contains(&d) && d < depths[row + px as usize] {
-                            depths[row + px as usize] = d;
+                for py in by0..=by1 {
+                    let pfy = py as f32 + 0.5;
+                    let row = py as usize * SHADOW_SIZE;
+                    for px in bx0..=bx1 {
+                        let pfx = px as f32 + 0.5;
+                        let w0 = edge_fn(x1, y1, x2, y2, pfx, pfy);
+                        let w1 = edge_fn(x2, y2, x0, y0, pfx, pfy);
+                        let w2 = edge_fn(x0, y0, x1, y1, pfx, pfy);
+                        if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
+                            let d = (w0 * z0 + w1 * z1 + w2 * z2) * inv_area;
+                            if (0.0..=1.0).contains(&d) && d < depths[row + px as usize] {
+                                depths[row + px as usize] = d;
+                            }
                         }
                     }
                 }
@@ -711,16 +917,7 @@ fn render_tile_backdrop(
 ) {
     let w_f = ctx.w as f32;
     let h_f = ctx.h as f32;
-    let horizon = if ctx.style == RenderStyle::Sketch {
-        Vec3::new(0.16, 0.31, 0.50)
-    } else {
-        Vec3::new(0.89, 0.91, 0.93)
-    };
-    let zenith = if ctx.style == RenderStyle::Sketch {
-        Vec3::new(0.11, 0.22, 0.38)
-    } else {
-        Vec3::new(0.46, 0.67, 0.89)
-    };
+    let (zenith, horizon, sun_col) = sky_palette_sw(ctx.sun_dir, ctx.style);
 
     for ly in 0..tile_h {
         let py = y0 + ly;
@@ -739,9 +936,15 @@ fn render_tile_backdrop(
 
             if ray.z >= -0.002 {
                 let h_t = ray.z.clamp(0.0, 1.0);
-                let mut col = horizon.lerp(zenith, h_t.powf(0.55));
+                let mut col = horizon.lerp(zenith, h_t.powf(0.52));
                 let sun_dot = ray.dot(ctx.sun_dir).max(0.0);
-                col += Vec3::new(1.0, 0.93, 0.78) * sun_dot.powf(64.0) * 0.45;
+                let glow = (1.0 - smoothstep(0.08, 0.45, ctx.sun_dir.z))
+                    * sun_dot.powf(8.0)
+                    * 0.28
+                    * (1.0 - ctx.dusk_factor * 0.5);
+                let disc =
+                    sun_dot.powf(96.0) * (0.65 - 0.57 * smoothstep(0.02, -0.08, ctx.sun_dir.z));
+                col += sun_col * (disc + glow);
                 color[idx] = col;
                 depth[idx] = 1.0;
                 normals[idx] = Vec3::ZERO;
@@ -832,7 +1035,13 @@ fn shade_ground_pixel(ctx: &ShadeContext<'_>, hit: Vec3, horizon: Vec3) -> Vec3 
     let shadow = ctx
         .shadow_map
         .map_or(0.0, |sm| sm.sample_pcf(hit, Vec3::Z, l));
-    let sun_radiance = Vec3::new(1.05, 0.99, 0.90) * 1.45;
+    let sun_golden = smoothstep(0.36, 0.06, ctx.sun_dir.z) * smoothstep(-0.14, 0.02, ctx.sun_dir.z);
+    let sun_night = smoothstep(0.06, -0.14, ctx.sun_dir.z);
+    let sun_up = smoothstep(-0.04, 0.10, ctx.sun_dir.z);
+    let sun_radiance = (Vec3::new(1.05, 0.99, 0.90) * 1.48)
+        .lerp(Vec3::new(1.12, 0.66, 0.34) * 1.15, sun_golden)
+        .lerp(Vec3::new(0.24, 0.32, 0.52) * 0.14, sun_night)
+        * (0.18 + 0.82 * sun_up);
     let direct_lit = (albedo / PI) * ndotl * sun_radiance * (1.0 - shadow * 0.72);
     let hemi = Vec3::new(0.60, 0.65, 0.73);
     let lit = direct_lit + albedo * hemi * 0.76;
@@ -1068,7 +1277,13 @@ fn shade_opaque_pixel(
     let fres = fresnel_schlick(h_vec.dot(v).max(0.0), f0);
     let spec = (ndf * geom * fres) / (4.0 * ndotv * ndotl.max(0.001)) * ndotl;
     let kd = (Vec3::ONE - fres) * (1.0 - metallic);
-    let sun_radiance = Vec3::new(1.05, 0.99, 0.90) * 1.45;
+    let sun_golden = smoothstep(0.36, 0.06, ctx.sun_dir.z) * smoothstep(-0.14, 0.02, ctx.sun_dir.z);
+    let sun_night = smoothstep(0.06, -0.14, ctx.sun_dir.z);
+    let sun_up = smoothstep(-0.04, 0.10, ctx.sun_dir.z);
+    let sun_radiance = (Vec3::new(1.05, 0.99, 0.90) * 1.48)
+        .lerp(Vec3::new(1.12, 0.66, 0.34) * 1.15, sun_golden)
+        .lerp(Vec3::new(0.24, 0.32, 0.52) * 0.14, sun_night)
+        * (0.18 + 0.82 * sun_up);
     let direct_lit = (kd * (albedo / PI) * ndotl + spec) * sun_radiance * (1.0 - shadow * 0.72);
 
     let hemi = Vec3::new(0.33, 0.34, 0.38).lerp(Vec3::new(0.60, 0.65, 0.73), n.z * 0.5 + 0.5);
@@ -1131,12 +1346,11 @@ fn apply_tile_edge_ink(
     normals: &[Vec3; TILE_PIXELS],
     kind: &[u8; TILE_PIXELS],
 ) {
-    let ink_strength = if ctx.style == RenderStyle::Sketch {
-        0.78
-    } else if ctx.style == RenderStyle::Clay {
-        0.38
-    } else {
-        0.18
+    let ink_strength = match ctx.style {
+        RenderStyle::Sketch => 0.78,
+        RenderStyle::Clay => 0.38,
+        RenderStyle::XRay => 0.0,
+        RenderStyle::Textured => ctx.crease_strength,
     };
     let ink_col = if ctx.style == RenderStyle::Sketch {
         Vec3::new(0.08, 0.18, 0.36)
@@ -1234,16 +1448,23 @@ fn fresnel_schlick_roughness(cos_theta: f32, f0: Vec3, roughness: f32) -> Vec3 {
 #[inline]
 fn env_radiance(r_dir: Vec3, sun_dir: Vec3) -> Vec3 {
     let sky_mix = (r_dir.z * 0.5 + 0.5).clamp(0.0, 1.0);
-    let ground_col = Vec3::new(0.42, 0.41, 0.38);
-    let horizon_col = Vec3::new(0.84, 0.87, 0.90);
-    let zenith_col = Vec3::new(0.46, 0.65, 0.86);
+    let golden = smoothstep(0.36, 0.06, sun_dir.z) * smoothstep(-0.14, 0.02, sun_dir.z);
+    let night = smoothstep(0.06, -0.14, sun_dir.z);
+    let ground_col = Vec3::new(0.42, 0.41, 0.36).lerp(Vec3::new(0.11, 0.12, 0.16), night);
+    let horizon_col = Vec3::new(0.84, 0.87, 0.90)
+        .lerp(Vec3::new(0.98, 0.62, 0.38), golden)
+        .lerp(Vec3::new(0.09, 0.13, 0.24), night);
+    let zenith_col = Vec3::new(0.40, 0.62, 0.88)
+        .lerp(Vec3::new(0.24, 0.36, 0.62), golden)
+        .lerp(Vec3::new(0.03, 0.05, 0.12), night);
     let col = if r_dir.z >= 0.0 {
-        horizon_col.lerp(zenith_col, r_dir.z.clamp(0.0, 1.0).powf(0.55))
+        horizon_col.lerp(zenith_col, r_dir.z.clamp(0.0, 1.0).powf(0.52))
     } else {
         ground_col.lerp(horizon_col, smoothstep(-0.35, 0.05, r_dir.z))
     };
-    let sun_glint = r_dir.dot(sun_dir).max(0.0).powf(28.0) * 0.55;
-    col * (0.85 + 0.20 * sky_mix) + Vec3::new(1.0, 0.95, 0.85) * sun_glint
+    let glint_col = Vec3::new(1.0, 0.95, 0.85).lerp(Vec3::new(1.0, 0.56, 0.28), golden);
+    let sun_glint = r_dir.dot(sun_dir).max(0.0).powf(32.0) * (0.62 - 0.54 * night);
+    col * (0.82 + 0.26 * sky_mix) + glint_col * sun_glint
 }
 
 #[inline]
@@ -1521,5 +1742,62 @@ mod tests {
         assert_eq!(clip_near_plane(back, back, back, &mut out), 0);
         assert_eq!(clip_near_plane(front, front, back, &mut out), 4);
         assert_eq!(clip_near_plane(front, back, back, &mut out), 3);
+    }
+
+    #[test]
+    fn software_render_clips_geometry_with_section_plane() {
+        let mut r = make_test_renderer();
+        let full = r.render_software_rgba(160, 120, false).unwrap();
+
+        let plane = estisketch_3d_core::SectionPlane::new([1.0, 0.0, 0.0], 0.0, true).unwrap();
+        r.section_plane = Some(plane);
+        let cut = r.render_software_rgba(160, 120, false).unwrap();
+        assert!(pixel_diff(&full.rgba, &cut.rgba) > 100);
+
+        let inside = ClipVertex {
+            clip: Vec4::ZERO,
+            world_pos: Vec3::new(-1.0, 0.0, 0.0),
+            normal: Vec3::Z,
+            uv: Vec2::ZERO,
+        };
+        let outside = ClipVertex {
+            clip: Vec4::ZERO,
+            world_pos: Vec3::new(1.0, 0.0, 0.0),
+            normal: Vec3::Z,
+            uv: Vec2::X,
+        };
+        let mut out = [inside; 4];
+        assert_eq!(
+            clip_section_plane(&[outside, outside, outside], [1.0, 0.0, 0.0], 0.0, &mut out),
+            0
+        );
+        assert_eq!(
+            clip_section_plane(&[inside, inside, outside], [1.0, 0.0, 0.0], 0.0, &mut out),
+            4
+        );
+        assert_eq!(
+            clip_section_plane(&[inside, outside, outside], [1.0, 0.0, 0.0], 0.0, &mut out),
+            3
+        );
+    }
+
+    #[test]
+    fn software_render_reflects_exposure_dusk_and_two_point_perspective() {
+        let mut r = make_test_renderer();
+        let day = r.render_software_rgba(128, 96, false).unwrap();
+
+        r.exposure_ev = 1.2;
+        let bright = r.render_software_rgba(128, 96, false).unwrap();
+        assert!(pixel_diff(&day.rgba, &bright.rgba) > 100);
+        r.exposure_ev = 0.0;
+
+        r.sun_angles_override = Some((200.0, -4.0));
+        let dusk = r.render_software_rgba(128, 96, false).unwrap();
+        assert!(pixel_diff(&day.rgba, &dusk.rgba) > 100);
+        r.sun_angles_override = None;
+
+        r.camera.two_point_perspective = true;
+        let two_pt = r.render_software_rgba(128, 96, false).unwrap();
+        assert!(pixel_diff(&day.rgba, &two_pt.rgba) > 100);
     }
 }

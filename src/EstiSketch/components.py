@@ -38,6 +38,9 @@ class Layer:
     opacity: float = 1.0  # Layer opacity (0.0 to 1.0)
     # ID of the level this layer belongs to. Empty = Global.
     level_id: str = ""
+    color: Optional[Tuple[float, float, float]] = None
+    line_weight: str = "default"
+    line_style: str = "solid"
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -115,10 +118,12 @@ WALL_FINISH_OPTIONS = [
     "Vinyl Siding",
     "Hardie Lap Siding",
     "Metal Siding",
+    "T-111 Siding",
     "Stucco",
     "Brick",
     "Stone Veneer",
     "Exposed Concrete",
+    "Bare Studs",
     "None",
 ]
 
@@ -126,10 +131,37 @@ EXTERIOR_WALL_FINISHES = {
     "Vinyl Siding",
     "Hardie Lap Siding",
     "Metal Siding",
+    "T-111 Siding",
     "Stucco",
     "Brick",
     "Stone Veneer",
 }
+
+UNFINISHED_WALL_FINISHES: frozenset[str] = frozenset({
+    "bare studs",
+    "exposed studs",
+    "unfinished",
+    "none",
+})
+
+
+def is_unfinished_wall_finish(finish: str | None) -> bool:
+    """Return True if ``finish`` represents an uncovered/bare-stud wall surface."""
+    if finish is None:
+        return False
+    return str(finish).strip().lower() in UNFINISHED_WALL_FINISHES
+
+
+BARN_DOOR_TYPES: frozenset[str] = frozenset({"barn swing", "double barn swing"})
+DOOR_PANEL_MATERIALS: tuple[str, ...] = ("T-111", "Plywood")
+
+
+def normalize_door_panel_material(value: str | None) -> str:
+    """Normalize a barn swing door panel material to ``"T-111"`` or ``"Plywood"``."""
+    raw = (value or "").strip().lower()
+    if "ply" in raw:
+        return "Plywood"
+    return "T-111"
 
 
 @dataclass(eq=False)
@@ -192,6 +224,20 @@ class Wall:
         self.right_color = None
         self.left_baseboard = False
         self.right_baseboard = False
+        self.baseboard_profile = "colonial"
+        self.left_crown = "none"
+        self.right_crown = "none"
+        self.left_chair_rail = "none"
+        self.right_chair_rail = "none"
+        self.trim_color = None
+        self.left_tile_pattern = "none"
+        self.right_tile_pattern = "none"
+        self.left_tile_zone = "full"
+        self.right_tile_zone = "full"
+        self.left_tile_scale = 1.0
+        self.right_tile_scale = 1.0
+        self.left_tile_color = None
+        self.right_tile_color = None
 
         # Construction details
         self.stud_spacing = 16
@@ -517,6 +563,10 @@ class Room:
         self.vault_direction: str = "auto"  # auto, x, y, single_slope
         self.vault_flat_peak: float = 0.0  # flat center strip width in inches (vaulted)
         self.tray_border_width: float = 24.0  # perimeter soffit width in inches (tray)
+        self.ceiling_pattern: str = "none"
+        self.ceiling_pattern_rotation: float = 0.0
+        self.ceiling_pattern_scale: float = 1.0
+        self.ceiling_color: tuple[float, float, float] | None = None
         self.floor_type = "default"
         self.floor_pattern = "none"
         self.pattern_rotation = 0.0
@@ -531,11 +581,26 @@ class Room:
         # Derived floor openings (see Hole); regenerated from their sources
         self.holes: List[Hole] = []
 
-        # Foundation slab properties
-        self.is_slab = False  # True if this room represents a foundation slab
+        # Foundation properties (none | slab | skids)
+        self.foundation_type: str = "none"
         self.slab_thickness = 4.0  # inches (typical 4" slab)
         self.slab_reinforcement = "wire_mesh"  # wire_mesh, rebar_grid, fiber
         self.slab_edge_type = "thickened"  # thickened, monolithic, floating
+        self.skid_size: str = "4x6"  # nominal: 4x4, 4x6, 6x6
+        self.skid_spacing: float = 48.0  # inches on-center
+        self.skid_direction: str = "auto"  # auto, x, y
+
+    @property
+    def is_slab(self) -> bool:
+        """Return True when the room uses a concrete slab foundation."""
+        return self.foundation_type == "slab"
+
+    @is_slab.setter
+    def is_slab(self, value: bool) -> None:
+        if bool(value):
+            self.foundation_type = "slab"
+        elif self.foundation_type == "slab":
+            self.foundation_type = "none"
 
 
 @dataclass(eq=False)
@@ -569,6 +634,9 @@ class Door:
         self.orientation = orientation
         # (x, y) tuple for independent doors (not on a wall)
         self.floating_pos = None
+        self.casing_profile = "standard"
+        self.casing_color = None
+        self.panel_material: str = "T-111"
 
 
 @dataclass(eq=False)
@@ -597,6 +665,8 @@ class Window:
         self.window_type = window_type  # Type of window
         # (x, y) tuple for independent windows (not on a wall)
         self.floating_pos = None
+        self.casing_profile = "standard"
+        self.casing_color = None
 
 
 @dataclass(eq=False)
@@ -617,6 +687,7 @@ class Text:
     underline: bool = False
     rotation: float = 0.0  # Rotation angle in degrees
     color: tuple = (0.0, 0.0, 0.0)  # RGB color
+    style_id: str = ""
     custom_name: str = ""
     comment: str = ""
 
@@ -638,6 +709,12 @@ class Dimension:
     show_arrows: bool = True  # Whether to show extension arrows
     line_style: str = "solid"  # "solid" or "dashed"
     color: tuple = (0.0, 0.0, 0.0)  # RGB color
+    dimension_type: str = "linear"  # "linear", "radial", or "diameter"
+    associative: bool = True  # Auto-update when linked target moves or resizes
+    target_type: str = ""  # "", "wall", "circle", or "arc"
+    target_id: str = ""  # Linked object identifier
+    target_side: int = 0  # Wall face side: 0=center, +1=left, -1=right
+    radius: float = 0.0  # Effective radius in inches for radial/diameter dims
     custom_name: str = ""
     comment: str = ""
 
@@ -1084,6 +1161,25 @@ class ColumnConstraint:
     def __post_init__(self) -> None:
         if not self.identifier:
             self.identifier = generate_identifier("col_constraint")
+
+
+@dataclass(eq=False)
+class ParametricConstraint:
+    """General user-defined parametric rule linking two or more canvas objects.
+
+    Dimensional values (``value_in``) are stored canonically in **inches**.
+    """
+
+    rule_type: str = "align_x"
+    target_ids: list[str] = field(default_factory=list)
+    value_in: float = 0.0
+    label: str = ""
+    enabled: bool = True
+    identifier: str = ""
+
+    def __post_init__(self) -> None:
+        if not self.identifier:
+            self.identifier = generate_identifier("constraint")
 
 
 BEAM_TYPES: Tuple[Tuple[str, str], ...] = (

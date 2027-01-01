@@ -16,6 +16,7 @@ from ..geometry.columns import (  # noqa: E402
     solve_column_constraints,
 )
 from ..measurement_utils import format_metric, is_metric  # noqa: E402
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
 
 
 class ColumnPropertiesWidget(Gtk.Box):
@@ -39,7 +40,7 @@ class ColumnPropertiesWidget(Gtk.Box):
             label_text: str,
             widget: Gtk.Widget,
             extra: Gtk.Widget | None = None,
-        ) -> None:
+        ) -> Gtk.Label:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             lbl = Gtk.Label(label=label_text, xalign=0.0)
             lbl.set_size_request(105, -1)
@@ -50,6 +51,7 @@ class ColumnPropertiesWidget(Gtk.Box):
             if extra is not None:
                 row.append(extra)
             parent_box.append(row)
+            return lbl
 
         # --- Geometry & Position ---
         geom_frame = Gtk.Frame(label="Column / Post Geometry")
@@ -71,22 +73,38 @@ class ColumnPropertiesWidget(Gtk.Box):
         self.width_spin = Gtk.SpinButton.new_with_range(0.5, 60.0, 0.5)
         self.width_spin.set_digits(2)
         self.width_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(geom_box, "Width / Dia (in):", self.width_spin)
+        w_lbl = _add_row(geom_box, "Width / Dia (in):", self.width_spin)
+        self._width_adapter = LengthSpinAdapter(
+            self.width_spin, 0.5, 60.0, 0.5, 2, initial_in=5.5,
+            label=w_lbl, label_template="Width / Dia ({unit}):",
+        )
 
         self.depth_spin = Gtk.SpinButton.new_with_range(0.5, 60.0, 0.5)
         self.depth_spin.set_digits(2)
         self.depth_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(geom_box, "Depth (in):", self.depth_spin)
+        d_lbl = _add_row(geom_box, "Depth (in):", self.depth_spin)
+        self._depth_adapter = LengthSpinAdapter(
+            self.depth_spin, 0.5, 60.0, 0.5, 2, initial_in=5.5,
+            label=d_lbl, label_template="Depth ({unit}):",
+        )
 
         self.height_spin = Gtk.SpinButton.new_with_range(6.0, 360.0, 1.0)
         self.height_spin.set_digits(2)
         self.height_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(geom_box, "Height (in):", self.height_spin)
+        h_lbl = _add_row(geom_box, "Height (in):", self.height_spin)
+        self._height_adapter = LengthSpinAdapter(
+            self.height_spin, 6.0, 360.0, 1.0, 2, initial_in=96.0,
+            label=h_lbl, label_template="Height ({unit}):",
+        )
 
         self.base_elev_spin = Gtk.SpinButton.new_with_range(-120.0, 360.0, 1.0)
         self.base_elev_spin.set_digits(2)
         self.base_elev_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(geom_box, "Base Elev (in):", self.base_elev_spin)
+        be_lbl = _add_row(geom_box, "Base Elev (in):", self.base_elev_spin)
+        self._base_elev_adapter = LengthSpinAdapter(
+            self.base_elev_spin, -120.0, 360.0, 1.0, 2, initial_in=0.0,
+            label=be_lbl, label_template="Base Elev ({unit}):",
+        )
 
         rot_btn = Gtk.Button(label="↻ 90°")
         rot_btn.connect("clicked", self._on_rotate_90_clicked)
@@ -98,12 +116,20 @@ class ColumnPropertiesWidget(Gtk.Box):
         self.pos_x_spin = Gtk.SpinButton.new_with_range(-100000.0, 100000.0, 1.0)
         self.pos_x_spin.set_digits(2)
         self.pos_x_spin.connect("value-changed", self._on_position_changed)
-        _add_row(geom_box, "Center X (in):", self.pos_x_spin)
+        px_lbl = _add_row(geom_box, "Center X (in):", self.pos_x_spin)
+        self._pos_x_adapter = LengthSpinAdapter(
+            self.pos_x_spin, -100000.0, 100000.0, 1.0, 2, initial_in=0.0,
+            label=px_lbl, label_template="Center X ({unit}):",
+        )
 
         self.pos_y_spin = Gtk.SpinButton.new_with_range(-100000.0, 100000.0, 1.0)
         self.pos_y_spin.set_digits(2)
         self.pos_y_spin.connect("value-changed", self._on_position_changed)
-        _add_row(geom_box, "Center Y (in):", self.pos_y_spin)
+        py_lbl = _add_row(geom_box, "Center Y (in):", self.pos_y_spin)
+        self._pos_y_adapter = LengthSpinAdapter(
+            self.pos_y_spin, -100000.0, 100000.0, 1.0, 2, initial_in=0.0,
+            label=py_lbl, label_template="Center Y ({unit}):",
+        )
 
         # --- Appearance ---
         app_frame = Gtk.Frame(label="Material & Trim")
@@ -157,12 +183,20 @@ class ColumnPropertiesWidget(Gtk.Box):
         self.half_span_spin = Gtk.SpinButton.new_with_range(1.0, 600.0, 1.0)
         self.half_span_spin.set_digits(2)
         self.half_span_spin.connect("value-changed", self._on_constraint_offsets_changed)
-        _add_row(self.active_constraint_box, "Half-Spacing (in):", self.half_span_spin)
+        hs_lbl = _add_row(self.active_constraint_box, "Half-Spacing (in):", self.half_span_spin)
+        self._half_span_adapter = LengthSpinAdapter(
+            self.half_span_spin, 1.0, 600.0, 1.0, 2, initial_in=24.0,
+            label=hs_lbl, label_template="Half-Spacing ({unit}):",
+        )
 
         self.perp_offset_spin = Gtk.SpinButton.new_with_range(-240.0, 240.0, 1.0)
         self.perp_offset_spin.set_digits(2)
         self.perp_offset_spin.connect("value-changed", self._on_constraint_offsets_changed)
-        _add_row(self.active_constraint_box, "Wall Offset (in):", self.perp_offset_spin)
+        po_lbl = _add_row(self.active_constraint_box, "Wall Offset (in):", self.perp_offset_spin)
+        self._perp_offset_adapter = LengthSpinAdapter(
+            self.perp_offset_spin, -240.0, 240.0, 1.0, 2, initial_in=0.0,
+            label=po_lbl, label_template="Wall Offset ({unit}):",
+        )
 
         self.remove_constraint_btn = Gtk.Button(label="Remove Symmetry Constraint")
         self.remove_constraint_btn.connect("clicked", self._on_remove_constraint_clicked)
@@ -234,8 +268,8 @@ class ColumnPropertiesWidget(Gtk.Box):
             self.constraint_status_lbl.set_text(
                 f"Centered on anchor '{c.anchor_id}'"
             )
-            self.half_span_spin.set_value(abs(float(c.along_offset)))
-            self.perp_offset_spin.set_value(float(c.perp_offset))
+            self._half_span_adapter.set_inches(abs(float(c.along_offset)))
+            self._perp_offset_adapter.set_inches(float(c.perp_offset))
             self.active_constraint_box.set_visible(True)
             self.create_constraint_box.set_visible(False)
             return
@@ -285,6 +319,26 @@ class ColumnPropertiesWidget(Gtk.Box):
             )
             self.create_constraint_box.set_visible(False)
 
+    def refresh_unit_labels(self) -> None:
+        """Refresh all column length spin adapters and symmetry constraint UI."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            for adapter in (
+                self._width_adapter,
+                self._depth_adapter,
+                self._height_adapter,
+                self._base_elev_adapter,
+                self._pos_x_adapter,
+                self._pos_y_adapter,
+                self._half_span_adapter,
+                self._perp_offset_adapter,
+            ):
+                adapter.refresh_units()
+            self._refresh_constraint_ui()
+        finally:
+            self._block_updates = was_blocked
+
     def _refresh_layers_combo(self, active_layer_id: str) -> None:
         self.layer_combo.remove_all()
         self._layer_ids = []
@@ -310,14 +364,14 @@ class ColumnPropertiesWidget(Gtk.Box):
             first = self.current_columns[0]
             if not self.shape_combo.set_active_id(first.shape):
                 self.shape_combo.set_active_id("square")
-            self.width_spin.set_value(float(first.width))
-            self.depth_spin.set_value(float(first.effective_depth))
+            self._width_adapter.set_inches(float(first.width))
+            self._depth_adapter.set_inches(float(first.effective_depth))
             self.depth_spin.set_sensitive(first.shape == "rectangular")
-            self.height_spin.set_value(float(first.height))
-            self.base_elev_spin.set_value(float(first.base_elevation))
+            self._height_adapter.set_inches(float(first.height))
+            self._base_elev_adapter.set_inches(float(first.base_elevation))
             self.rot_spin.set_value(float(first.rotation) % 360.0)
-            self.pos_x_spin.set_value(float(first.x))
-            self.pos_y_spin.set_value(float(first.y))
+            self._pos_x_adapter.set_inches(float(first.x))
+            self._pos_y_adapter.set_inches(float(first.y))
             single_pos = len(self.current_columns) == 1
             self.pos_x_spin.set_sensitive(single_pos)
             self.pos_y_spin.set_sensitive(single_pos)
@@ -359,17 +413,17 @@ class ColumnPropertiesWidget(Gtk.Box):
                 col.depth = col.width
         if shape in ("square", "round"):
             self._block_updates = True
-            self.depth_spin.set_value(self.width_spin.get_value())
+            self._depth_adapter.set_inches(float(self._width_adapter.get_inches()))
             self._block_updates = False
         self._commit()
 
     def _on_dim_changed(self, spin: Gtk.SpinButton) -> None:
         if self._block_updates or not self.current_columns:
             return
-        w = float(self.width_spin.get_value())
-        d = float(self.depth_spin.get_value())
-        h = float(self.height_spin.get_value())
-        be = float(self.base_elev_spin.get_value())
+        w = float(self._width_adapter.read_inches())
+        d = float(self._depth_adapter.read_inches())
+        h = float(self._height_adapter.read_inches())
+        be = float(self._base_elev_adapter.read_inches())
         rot = float(self.rot_spin.get_value()) % 360.0
         clear_fit = spin is self.height_spin and any(
             getattr(col, "fit_to_roof", True) for col in self.current_columns
@@ -399,8 +453,8 @@ class ColumnPropertiesWidget(Gtk.Box):
         if self._block_updates or len(self.current_columns) != 1:
             return
         col = self.current_columns[0]
-        col.x = float(self.pos_x_spin.get_value())
-        col.y = float(self.pos_y_spin.get_value())
+        col.x = float(self._pos_x_adapter.read_inches())
+        col.y = float(self._pos_y_adapter.read_inches())
         if self.canvas is not None and col.identifier:
             solve_column_constraints(self.canvas, moved_ids={col.identifier})
         self._commit()
@@ -445,13 +499,13 @@ class ColumnPropertiesWidget(Gtk.Box):
         if self._block_updates or self._active_constraint is None or self.canvas is None:
             return
         sign = -1.0 if float(self._active_constraint.along_offset) < 0.0 else 1.0
-        self._active_constraint.along_offset = sign * float(self.half_span_spin.get_value())
-        self._active_constraint.perp_offset = float(self.perp_offset_spin.get_value())
+        self._active_constraint.along_offset = sign * float(self._half_span_adapter.read_inches())
+        self._active_constraint.perp_offset = float(self._perp_offset_adapter.read_inches())
         solve_column_constraints(self.canvas, moved_ids={self._active_constraint.anchor_id})
         if self.current_columns:
             self._block_updates = True
-            self.pos_x_spin.set_value(float(self.current_columns[0].x))
-            self.pos_y_spin.set_value(float(self.current_columns[0].y))
+            self._pos_x_adapter.set_inches(float(self.current_columns[0].x))
+            self._pos_y_adapter.set_inches(float(self.current_columns[0].y))
             self._block_updates = False
         self._commit()
 

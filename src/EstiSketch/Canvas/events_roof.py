@@ -379,7 +379,7 @@ class CanvasRoofEventsMixin:
         """
         if len(eave_walls) == 2 and len(gable_walls) == 2:
             e1_wall = eave_walls[0]
-            from .roof_solver import distance_point_to_segment
+            from ..geometry.roof_topology import distance_point_to_segment
             ridge_pts = []
             for g_wall in gable_walls[:2]:
                 d_start = distance_point_to_segment(g_wall.start, e1_wall.start, e1_wall.end)[0]
@@ -426,7 +426,7 @@ class CanvasRoofEventsMixin:
             markings[w.identifier] = "eave"
         for w in gable_walls:
             markings[w.identifier] = "gable"
-        from .complex_roof import calculate_complex_roof_geometry
+        from ..geometry.roof_complex import calculate_complex_roof_geometry
         r_lines, h_lines, v_lines, _, _, _ = calculate_complex_roof_geometry(
             all_walls, markings, overhang, ratio=ratio
         )
@@ -439,7 +439,7 @@ class CanvasRoofEventsMixin:
         Supports 4-wall rectangles, L-shapes, T-shapes, and arbitrary multisided homes.
         """
         markings = {w.identifier: "eave" for w in eave_walls}
-        from .complex_roof import calculate_complex_roof_geometry
+        from ..geometry.roof_complex import calculate_complex_roof_geometry
         r_lines, h_lines, v_lines, _, _, _ = calculate_complex_roof_geometry(
             eave_walls, markings, overhang
         )
@@ -973,7 +973,7 @@ class CanvasRoofEventsMixin:
                     gable_walls.append(wall)
         
         # Determine pitch ratio based on opposite eave walls if per-edge pitches/heights differ
-        from .complex_roof import calculate_complex_roof_geometry, group_opposite_eave_sides
+        from ..geometry.roof_complex import calculate_complex_roof_geometry, group_opposite_eave_sides
         edge_pitches = {
             w.identifier: float(getattr(w, 'pitch_rise', None) or pitch_rise)
             for w in all_walls
@@ -992,7 +992,7 @@ class CanvasRoofEventsMixin:
             s2 = edge_pitches.get(wb.identifier, pitch_rise) / float(pitch_run or 12.0)
             z1 = edge_elevations.get(wa.identifier, 0.0)
             z2 = edge_elevations.get(wb.identifier, 0.0)
-            from .roof_solver import distance_point_to_segment
+            from ..geometry.roof_topology import distance_point_to_segment
             mid1 = ((wa.start[0] + wa.end[0]) / 2.0, (wa.start[1] + wa.end[1]) / 2.0)
             span = distance_point_to_segment(mid1, wb.start, wb.end)[0] or 1.0
             if s1 + s2 > 0:
@@ -1001,7 +1001,7 @@ class CanvasRoofEventsMixin:
 
         abutting_ids = self._find_abutting_taller_wall_ids(all_walls)
         if roof_type == "shed":
-            from .complex_roof import order_walls_into_loop
+            from ..geometry.roof_complex import order_walls_into_loop
 
             ordered = order_walls_into_loop(all_walls, markings)
             footprint_pts = [item["start"] for item in ordered] if ordered else []
@@ -1280,7 +1280,7 @@ class CanvasRoofEventsMixin:
                     return pts, eave_idx, zero_edges, eff_oh
 
         if getattr(roof, "edges", None):
-            from .complex_roof import order_walls_into_loop
+            from ..geometry.roof_complex import order_walls_into_loop
 
             all_walls = []
             markings: dict[str, str] = {}
@@ -1478,7 +1478,7 @@ class CanvasRoofEventsMixin:
                 elif edge.edge_type == "eave":
                     edge.edge_type = "gable"
         elif getattr(roof, "edges", None):
-            from .complex_roof import order_walls_into_loop
+            from ..geometry.roof_complex import order_walls_into_loop
             from ..geometry.shed_roof import polygon_edge_outward_normals
 
             all_walls = []
@@ -1612,7 +1612,7 @@ class CanvasRoofEventsMixin:
                     gable_walls.append(wall)
         
         # Calculate pitch ratio across opposite eave sides and collect per-edge overrides
-        from .complex_roof import calculate_complex_roof_geometry, group_opposite_eave_sides
+        from ..geometry.roof_complex import calculate_complex_roof_geometry, group_opposite_eave_sides
         markings = {
             edge.wall_identifier: edge.edge_type
             for edge in roof.edges
@@ -1639,7 +1639,7 @@ class CanvasRoofEventsMixin:
             s2 = edge_pitches.get(wb.identifier, roof.pitch_rise) / float(roof.pitch_run or 12.0)
             z1 = edge_elevations.get(wa.identifier, 0.0)
             z2 = edge_elevations.get(wb.identifier, 0.0)
-            from .roof_solver import distance_point_to_segment
+            from ..geometry.roof_topology import distance_point_to_segment
             mid1 = ((wa.start[0] + wa.end[0]) / 2.0, (wa.start[1] + wa.end[1]) / 2.0)
             span = distance_point_to_segment(mid1, wb.start, wb.end)[0] or 1.0
             if s1 + s2 > 0:
@@ -1875,7 +1875,7 @@ class CanvasRoofEventsMixin:
                 roof = Roof(identifier=roof_id)
                 self.roofs.append(roof)
 
-        from .roof_solver import solve_and_clean_roof
+        from ..geometry.roof_topology import solve_and_clean_roof
         all_walls = self.get_all_walls() if hasattr(self, 'get_all_walls') else []
         
         solve_and_clean_roof(
@@ -1905,7 +1905,7 @@ class CanvasRoofEventsMixin:
                     snap_targets.append(line.start)
                     snap_targets.append(line.end)
 
-        from .roof_solver import snap_point
+        from ..geometry.roof_topology import snap_point
         snapped_x, snapped_y = snap_point((canvas_x, canvas_y), snap_targets, tolerance=18.0)
 
         from ..Resources.tool_hints import TOOL_HINTS
@@ -1997,7 +1997,7 @@ class CanvasRoofEventsMixin:
                     snap_targets.append(line.start)
                     snap_targets.append(line.end)
 
-        from .roof_solver import snap_point
+        from ..geometry.roof_topology import snap_point
         snapped_x, snapped_y = snap_point((canvas_x, canvas_y), snap_targets, tolerance=18.0)
         self.roof_line_preview = (snapped_x, snapped_y)
         self.queue_draw()

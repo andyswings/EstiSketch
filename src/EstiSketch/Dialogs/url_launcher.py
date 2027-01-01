@@ -10,20 +10,22 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
+from ..security_utils import validate_external_browser_url  # noqa: E402
+
 
 def open_external_url(url: str, parent: Gtk.Window | None = None) -> bool:
     """Open ``url`` in the user's default browser via GTK4 URI launcher or fallback.
 
     Args:
-        url: Target HTTP/HTTPS URL to open.
+        url: Target HTTP/HTTPS URL to open. Non-HTTP(S) schemes are rejected.
         parent: Optional transient parent window for portal URI confirmation.
 
     Returns:
         ``True`` if launching the browser request succeeded or was dispatched,
-        ``False`` when ``url`` is empty or all launch paths failed.
+        ``False`` when ``url`` is empty, disallowed, or all launch paths failed.
     """
-    target = url.strip()
-    if not target:
+    target = validate_external_browser_url(url)
+    if target is None:
         return False
 
     if hasattr(Gtk, "UriLauncher"):

@@ -27,6 +27,7 @@ from ..components import CustomAsset
 from ..esk_archive import materialize_project_assets
 from ..scene_ir import build_scene_ir_from_canvas
 from ..scene_ir.parsed import INCH_TO_M
+from ..security_utils import read_zip_member_bounded, validate_zip_metadata
 from . import blender_materials
 
 TierKind = Literal["parametric", "override_3d", "custom_asset"]
@@ -196,16 +197,12 @@ def _inspect_glb_bytes_for_hull(glb_bytes: bytes) -> tuple[list[tuple[float, flo
     """Compute 2D footprint in **inches** + mesh hash from raw ``.glb`` bytes via Rust."""
     if not native_3d.is_native_3d_available():
         return ([(-18.0, -18.0), (18.0, -18.0), (18.0, 18.0), (-18.0, 18.0)], "")
-    with tempfile.NamedTemporaryFile(suffix=".glb", delete=False) as tf:
-        tmp = Path(tf.name)
-    try:
+    with tempfile.TemporaryDirectory(prefix="estisketch_glb_") as tmp_dir:
+        tmp = Path(tmp_dir) / "mesh.glb"
         tmp.write_bytes(glb_bytes)
         info = native_3d.inspect_3d_asset(tmp)
         hull_in = [(x / INCH_TO_M, -y / INCH_TO_M) for (x, y) in info.silhouette_2d_m]
         return (hull_in, info.mesh_hash)
-    finally:
-        if tmp.exists():
-            tmp.unlink()
 
 
 def classify_blender_delta(canvas: object, delta_zip_path: str | Path) -> DeltaImportPlan:
@@ -227,10 +224,16 @@ def classify_blender_delta(canvas: object, delta_zip_path: str | Path) -> DeltaI
     ignored_reasons: list[str] = []
 
     with zipfile.ZipFile(src, "r") as zf:
+        validate_zip_metadata(zf)
+        running_total = [0]
         names = set(zf.namelist())
         if "delta_manifest.json" not in names:
             raise ValueError(f"'{src}' is missing required delta_manifest.json")
-        manifest = json.loads(zf.read("delta_manifest.json").decode("utf-8"))
+        manifest = json.loads(
+            read_zip_member_bounded(
+                zf, "delta_manifest.json", running_total=running_total
+            ).decode("utf-8")
+        )
         if not isinstance(manifest, dict):
             raise ValueError("delta_manifest.json must contain a JSON object")
 
@@ -263,7 +266,9 @@ def classify_blender_delta(canvas: object, delta_zip_path: str | Path) -> DeltaI
             if glb_rel:
                 safe_rel = _safe_zip_member(glb_rel)
                 if safe_rel in names:
-                    glb_bytes = zf.read(safe_rel)
+                    glb_bytes = read_zip_member_bounded(
+                        zf, safe_rel, running_total=running_total
+                    )
 
             resolved = resolve_canvas_object(canvas, ent_id) if ent_id else None
             if resolved is None and ent_id:

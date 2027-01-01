@@ -206,12 +206,17 @@ def export_2d_plan_image(
         radius = max(18.0, min(32.0, min(width, height) * 0.028))
         cx = float(width) - max(24.0, float(pad) * 0.65) - radius
         cy = max(24.0, float(pad) * 0.65) + radius
+        get_palette = getattr(canvas, "get_2d_palette", None)
+        dark_compass = bool(
+            callable(get_palette) and get_palette(printing=True).dark_canvas
+        )
         draw_north_arrow(
             cr,
             cx,
             cy,
             radius,
             float(getattr(canvas, "north_angle", 0.0) or 0.0),
+            dark_mode=dark_compass,
         )
 
     surface.flush()

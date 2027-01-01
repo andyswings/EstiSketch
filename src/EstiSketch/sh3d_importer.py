@@ -16,6 +16,11 @@ import zipfile
 
 from .Canvas.project_reset import reset_canvas_content
 from .Canvas.utils import generate_identifier
+from .security_utils import (
+    parse_xml_bytes_safe,
+    read_zip_member_bounded,
+    validate_zip_metadata,
+)
 from .components import (
     BackgroundImage,
     Dimension,
@@ -434,10 +439,14 @@ def import_sh3d(sh3d_file_path: str, canvas_area: object = None) -> Sh3dImportRe
         raise FileNotFoundError(f"File {sh3d_file_path} does not exist.")
 
     with zipfile.ZipFile(src_path, "r") as zf:
+        validate_zip_metadata(zf)
+        running_total = [0]
         names = set(zf.namelist())
         if "Home.xml" not in names:
             raise FileNotFoundError("Home.xml not found in the sh3d archive.")
-        root = ET.fromstring(zf.read("Home.xml"))
+        root = parse_xml_bytes_safe(
+            read_zip_member_bounded(zf, "Home.xml", running_total=running_total)
+        )
 
         identifiers: list[str] = []
 
@@ -855,7 +864,7 @@ def import_sh3d(sh3d_file_path: str, canvas_area: object = None) -> Sh3dImportRe
         if bg_elem is not None:
             member = _safe_zip_member(bg_elem.get("image", ""))
             if member and member in names:
-                img_bytes = zf.read(member)
+                img_bytes = read_zip_member_bounded(zf, member, running_total=running_total)
                 props = _read_properties(bg_elem)
                 if "estisketch:scaleX" in props:
                     sx_scale = max(1e-6, _safe_float(props["estisketch:scaleX"], 1.0))

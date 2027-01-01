@@ -2,8 +2,11 @@ import base64
 import json
 from pathlib import Path
 from typing import Callable
+import warnings
 import xml.etree.ElementTree as ET
+from .Canvas.stroke_utils import normalize_line_style, normalize_line_weight
 from .Canvas.utils import generate_identifier
+from .security_utils import parse_xml_file_safe
 from .components import (
     Arc,
     BackgroundImage,
@@ -21,6 +24,7 @@ from .components import (
     LeaderCallout,
     Level,
     ObjectGroup,
+    ParametricConstraint,
     Polyline,
     Railing,
     Room,
@@ -28,9 +32,19 @@ from .components import (
     Text,
     Wall,
     Window,
+    normalize_door_panel_material,
 )
 from . import esk_archive
-from .geometry.ceilings import normalize_ceiling_type, normalize_vault_direction
+from .geometry.skids import (
+    normalize_foundation_type,
+    normalize_skid_direction,
+    normalize_skid_size,
+)
+from .geometry.ceilings import (
+    normalize_ceiling_pattern,
+    normalize_ceiling_type,
+    normalize_vault_direction,
+)
 from .geometry.room_holes import sync_stair_holes
 from .models.building_units import (
     DEFAULT_UNIT_COLORS,
@@ -64,6 +78,12 @@ def _save_obj_meta(elem, obj):
     unit_id = getattr(obj, "unit_id", "") or ""
     if unit_id:
         elem.set("unit_id", str(unit_id))
+    line_weight = str(getattr(obj, "line_weight", "") or "").strip()
+    if line_weight and line_weight != "by_layer":
+        elem.set("line_weight", line_weight)
+    line_style = str(getattr(obj, "line_style", "") or "").strip()
+    if line_style and line_style != "by_layer" and "line_style" not in elem.attrib:
+        elem.set("line_style", line_style)
 
 
 def _load_obj_meta(elem, obj):
@@ -76,6 +96,10 @@ def _load_obj_meta(elem, obj):
     obj.comment = elem.get("comment", "") or ""
     obj.custom_3d_override = elem.get("custom_3d_override", "") or ""
     obj.unit_id = elem.get("unit_id", "") or ""
+    if "line_weight" in elem.attrib:
+        obj.line_weight = normalize_line_weight(elem.get("line_weight", "by_layer"))
+    if "line_style" in elem.attrib:
+        obj.line_style = normalize_line_style(elem.get("line_style", "by_layer"))
 
 
 def _rgb_to_hex(color) -> str:
@@ -185,6 +209,17 @@ def build_project_xml_tree(
         layer_elem.set("locked", str(layer.locked))
         layer_elem.set("opacity", str(layer.opacity))
         layer_elem.set("level_id", getattr(layer, "level_id", ""))
+        l_color_hex = _rgb_to_hex(getattr(layer, "color", None))
+        if l_color_hex:
+            layer_elem.set("color", l_color_hex)
+        layer_elem.set(
+            "line_weight",
+            normalize_line_weight(getattr(layer, "line_weight", "default"), allow_by_layer=False),
+        )
+        layer_elem.set(
+            "line_style",
+            normalize_line_style(getattr(layer, "line_style", "solid"), allow_by_layer=False),
+        )
 
     # Save active layer ID
     active_layer_id = getattr(canvas, 'active_layer_id', '')
@@ -266,6 +301,48 @@ def build_project_xml_tree(
                 "RightBaseboard").text = str(bool(getattr(wall, "right_baseboard", False)))
             ET.SubElement(
                 wall_elem,
+                "BaseboardProfile").text = str(getattr(wall, "baseboard_profile", "colonial"))
+            ET.SubElement(
+                wall_elem,
+                "LeftCrown").text = str(getattr(wall, "left_crown", "none"))
+            ET.SubElement(
+                wall_elem,
+                "RightCrown").text = str(getattr(wall, "right_crown", "none"))
+            ET.SubElement(
+                wall_elem,
+                "LeftChairRail").text = str(getattr(wall, "left_chair_rail", "none"))
+            ET.SubElement(
+                wall_elem,
+                "RightChairRail").text = str(getattr(wall, "right_chair_rail", "none"))
+            ET.SubElement(
+                wall_elem,
+                "TrimColor").text = _rgb_to_hex(getattr(wall, "trim_color", None))
+            ET.SubElement(
+                wall_elem,
+                "LeftTilePattern").text = str(getattr(wall, "left_tile_pattern", "none"))
+            ET.SubElement(
+                wall_elem,
+                "RightTilePattern").text = str(getattr(wall, "right_tile_pattern", "none"))
+            ET.SubElement(
+                wall_elem,
+                "LeftTileZone").text = str(getattr(wall, "left_tile_zone", "full"))
+            ET.SubElement(
+                wall_elem,
+                "RightTileZone").text = str(getattr(wall, "right_tile_zone", "full"))
+            ET.SubElement(
+                wall_elem,
+                "LeftTileScale").text = str(float(getattr(wall, "left_tile_scale", 1.0)))
+            ET.SubElement(
+                wall_elem,
+                "RightTileScale").text = str(float(getattr(wall, "right_tile_scale", 1.0)))
+            ET.SubElement(
+                wall_elem,
+                "LeftTileColor").text = _rgb_to_hex(getattr(wall, "left_tile_color", None))
+            ET.SubElement(
+                wall_elem,
+                "RightTileColor").text = _rgb_to_hex(getattr(wall, "right_tile_color", None))
+            ET.SubElement(
+                wall_elem,
                 "StudSpacing").text = str(
                 wall.stud_spacing)
             ET.SubElement(
@@ -326,6 +403,20 @@ def build_project_xml_tree(
         ET.SubElement(room_elem, "TrayBorderWidth").text = str(
             float(getattr(room, "tray_border_width", 24.0))
         )
+        ET.SubElement(room_elem, "CeilingPattern").text = normalize_ceiling_pattern(
+            getattr(room, "ceiling_pattern", "none")
+        )
+        ET.SubElement(room_elem, "CeilingPatternRotation").text = str(
+            float(getattr(room, "ceiling_pattern_rotation", 0.0))
+        )
+        ET.SubElement(room_elem, "CeilingPatternScale").text = str(
+            float(getattr(room, "ceiling_pattern_scale", 1.0))
+        )
+        ceil_color = getattr(room, "ceiling_color", None)
+        if isinstance(ceil_color, (tuple, list)) and len(ceil_color) >= 3:
+            ET.SubElement(room_elem, "CeilingColor").text = (
+                f"{float(ceil_color[0])},{float(ceil_color[1])},{float(ceil_color[2])}"
+            )
         ET.SubElement(room_elem, "FloorType").text = room.floor_type
         ET.SubElement(room_elem, "FloorPattern").text = getattr(room, "floor_pattern", "none")
         ET.SubElement(room_elem, "PatternRotation").text = str(float(getattr(room, "pattern_rotation", 0.0)))
@@ -352,11 +443,26 @@ def build_project_xml_tree(
             'layer_id',
             '')
 
-        # Save slab properties
+        # Save foundation properties (slab / skids / none)
         ET.SubElement(room_elem, "IsSlab").text = str(getattr(room, 'is_slab', False))
+        ET.SubElement(
+            room_elem, "FoundationType"
+        ).text = normalize_foundation_type(
+            getattr(room, "foundation_type", None),
+            is_slab=bool(getattr(room, "is_slab", False)),
+        )
         ET.SubElement(room_elem, "SlabThickness").text = str(getattr(room, 'slab_thickness', 4.0))
         ET.SubElement(room_elem, "SlabReinforcement").text = getattr(room, 'slab_reinforcement', 'wire_mesh')
         ET.SubElement(room_elem, "SlabEdgeType").text = getattr(room, 'slab_edge_type', 'thickened')
+        ET.SubElement(
+            room_elem, "SkidSize"
+        ).text = normalize_skid_size(getattr(room, "skid_size", "4x6"))
+        ET.SubElement(
+            room_elem, "SkidSpacing"
+        ).text = str(float(getattr(room, "skid_spacing", 48.0) or 48.0))
+        ET.SubElement(
+            room_elem, "SkidDirection"
+        ).text = normalize_skid_direction(getattr(room, "skid_direction", "auto"))
 
         # Save holes: only the link to the source object. Points are derived
         # and recomputed on load.
@@ -465,6 +571,16 @@ def build_project_xml_tree(
         cc_elem.set("along_offset", str(float(getattr(cc, "along_offset", 24.0))))
         cc_elem.set("perp_offset", str(float(getattr(cc, "perp_offset", 0.0))))
 
+    p_constraints_elem = ET.SubElement(root, "ParametricConstraints")
+    for pc in getattr(canvas, "parametric_constraints", []):
+        pc_elem = ET.SubElement(p_constraints_elem, "ParametricConstraint")
+        pc_elem.set("identifier", str(getattr(pc, "identifier", "")))
+        pc_elem.set("rule_type", str(getattr(pc, "rule_type", "align_x")))
+        pc_elem.set("target_ids", ",".join(str(t) for t in getattr(pc, "target_ids", ())))
+        pc_elem.set("value_in", str(float(getattr(pc, "value_in", 0.0))))
+        pc_elem.set("label", str(getattr(pc, "label", "")))
+        pc_elem.set("enabled", str(bool(getattr(pc, "enabled", True))))
+
     # Save Beams
     beams_elem = ET.SubElement(root, "Beams")
     for beam in getattr(canvas, "beams", []):
@@ -533,6 +649,15 @@ def build_project_xml_tree(
         ET.SubElement(door_elem, "Height").text = str(door.height)
         ET.SubElement(door_elem, "Swing").text = door.swing
         ET.SubElement(door_elem, "Orientation").text = door.orientation
+        ET.SubElement(
+            door_elem, "CasingProfile"
+        ).text = str(getattr(door, "casing_profile", "standard") or "standard")
+        ET.SubElement(
+            door_elem, "CasingColor"
+        ).text = _rgb_to_hex(getattr(door, "casing_color", None))
+        ET.SubElement(
+            door_elem, "PanelMaterial"
+        ).text = normalize_door_panel_material(getattr(door, "panel_material", "T-111"))
         ET.SubElement(door_elem, "AttachedToWallRatio").text = str(ratio)
         ET.SubElement(
             door_elem,
@@ -569,6 +694,12 @@ def build_project_xml_tree(
         ET.SubElement(win_elem, "Width").text = str(window_obj.width)
         ET.SubElement(win_elem, "Height").text = str(window_obj.height)
         ET.SubElement(win_elem, "WindowType").text = window_obj.window_type
+        ET.SubElement(
+            win_elem, "CasingProfile"
+        ).text = str(getattr(window_obj, "casing_profile", "standard") or "standard")
+        ET.SubElement(
+            win_elem, "CasingColor"
+        ).text = _rgb_to_hex(getattr(window_obj, "casing_color", None))
         ET.SubElement(win_elem, "AttachedToWallRatio").text = str(ratio)
         ET.SubElement(
             win_elem,
@@ -610,6 +741,11 @@ def build_project_xml_tree(
         t_elem.set("identifier", text.identifier)
         t_elem.set("layer_id", getattr(text, 'layer_id', ''))
         t_elem.set("rotation", str(getattr(text, 'rotation', 0.0)))
+        t_elem.set("style_id", str(getattr(text, 'style_id', '') or ''))
+        t_color = getattr(text, 'color', (0.0, 0.0, 0.0))
+        t_elem.set("color_r", str(t_color[0]))
+        t_elem.set("color_g", str(t_color[1]))
+        t_elem.set("color_b", str(t_color[2]))
         _save_obj_meta(t_elem, text)
 
     # Save dimensions
@@ -630,6 +766,12 @@ def build_project_xml_tree(
         d_elem.set("color_r", str(color[0]))
         d_elem.set("color_g", str(color[1]))
         d_elem.set("color_b", str(color[2]))
+        d_elem.set("dimension_type", str(getattr(dimension, 'dimension_type', 'linear') or 'linear'))
+        d_elem.set("associative", str(bool(getattr(dimension, 'associative', False))))
+        d_elem.set("target_type", str(getattr(dimension, 'target_type', '') or ''))
+        d_elem.set("target_id", str(getattr(dimension, 'target_id', '') or ''))
+        d_elem.set("target_side", str(int(getattr(dimension, 'target_side', 0) or 0)))
+        d_elem.set("radius", str(float(getattr(dimension, 'radius', 0.0) or 0.0)))
         _save_obj_meta(d_elem, dimension)
 
     # Save Dimension Chains
@@ -1000,6 +1142,12 @@ def build_project_xml_tree(
         ps_elem = ET.SubElement(root, "PrintSettings")
         ps_elem.text = json.dumps(print_settings, sort_keys=True)
 
+    # Save 3D viewport state & saved camera views for standalone XML projects
+    views_3d = getattr(canvas, "views_3d", None)
+    if isinstance(views_3d, dict) and views_3d:
+        v3d_elem = ET.SubElement(root, "Views3D")
+        v3d_elem.text = json.dumps(views_3d, sort_keys=True)
+
     # Save opaque plugin XML/string extensions non-destructively
     plugin_xml_ext = getattr(canvas, "plugin_xml_extensions", None)
     if isinstance(plugin_xml_ext, dict) and plugin_xml_ext:
@@ -1090,8 +1238,7 @@ def open_project(canvas, filepath):
     """Load an `.esk` archive or legacy `.xml` project file into ``canvas``."""
     if esk_archive.is_esk_archive(filepath):
         return esk_archive.open_esk_project(canvas, filepath)
-    tree = ET.parse(filepath)
-    root = tree.getroot()
+    root = parse_xml_file_safe(filepath)
     return load_project_xml_root(canvas, root)
 
 
@@ -1200,7 +1347,16 @@ def load_project_xml_root(
                 visible=_get_attr_text(layer_elem, "visible", "True") == "True",
                 locked=_get_attr_text(layer_elem, "locked", "False") == "True",
                 opacity=_get_attr_float(layer_elem, "opacity", 1.0),
-                level_id=_get_attr_text(layer_elem, "level_id", legacy_level_id)
+                level_id=_get_attr_text(layer_elem, "level_id", legacy_level_id),
+                color=_hex_to_rgb(_get_attr_text(layer_elem, "color", "")),
+                line_weight=normalize_line_weight(
+                    _get_attr_text(layer_elem, "line_weight", "default"),
+                    allow_by_layer=False,
+                ),
+                line_style=normalize_line_style(
+                    _get_attr_text(layer_elem, "line_style", "solid"),
+                    allow_by_layer=False,
+                ),
             )
             if hasattr(canvas, 'layers'):
                 canvas.layers.append(layer)
@@ -1279,6 +1435,30 @@ def load_project_xml_root(
                 wall.right_color = _hex_to_rgb(_get_elem_text(wall_elem, "RightColor", ""))
                 wall.left_baseboard = _get_elem_bool(wall_elem, "LeftBaseboard", False)
                 wall.right_baseboard = _get_elem_bool(wall_elem, "RightBaseboard", False)
+                wall.baseboard_profile = _get_elem_text(
+                    wall_elem, "BaseboardProfile", "colonial"
+                ) or "colonial"
+                wall.left_crown = _get_elem_text(wall_elem, "LeftCrown", "none") or "none"
+                wall.right_crown = _get_elem_text(wall_elem, "RightCrown", "none") or "none"
+                wall.left_chair_rail = _get_elem_text(
+                    wall_elem, "LeftChairRail", "none"
+                ) or "none"
+                wall.right_chair_rail = _get_elem_text(
+                    wall_elem, "RightChairRail", "none"
+                ) or "none"
+                wall.trim_color = _hex_to_rgb(_get_elem_text(wall_elem, "TrimColor", ""))
+                wall.left_tile_pattern = _get_elem_text(
+                    wall_elem, "LeftTilePattern", "none"
+                ) or "none"
+                wall.right_tile_pattern = _get_elem_text(
+                    wall_elem, "RightTilePattern", "none"
+                ) or "none"
+                wall.left_tile_zone = _get_elem_text(wall_elem, "LeftTileZone", "full") or "full"
+                wall.right_tile_zone = _get_elem_text(wall_elem, "RightTileZone", "full") or "full"
+                wall.left_tile_scale = _get_elem_float(wall_elem, "LeftTileScale", 1.0)
+                wall.right_tile_scale = _get_elem_float(wall_elem, "RightTileScale", 1.0)
+                wall.left_tile_color = _hex_to_rgb(_get_elem_text(wall_elem, "LeftTileColor", ""))
+                wall.right_tile_color = _hex_to_rgb(_get_elem_text(wall_elem, "RightTileColor", ""))
                 wall.stud_spacing = _get_elem_int(wall_elem, "StudSpacing", 16)
                 wall.insulation_type = _get_elem_text(wall_elem, "InsulationType", "Fiberglass Batt")
                 wall.fire_rating = _get_elem_text(wall_elem, "FireRating", "None")
@@ -1319,6 +1499,28 @@ def load_project_xml_root(
             )
             room.vault_flat_peak = max(0.0, _get_elem_float(room_elem, "VaultFlatPeak", 0.0))
             room.tray_border_width = max(1.0, _get_elem_float(room_elem, "TrayBorderWidth", 24.0))
+            room.ceiling_pattern = normalize_ceiling_pattern(
+                _get_elem_text(room_elem, "CeilingPattern", "none")
+            )
+            room.ceiling_pattern_rotation = (
+                _get_elem_float(room_elem, "CeilingPatternRotation", 0.0) % 360.0
+            )
+            room.ceiling_pattern_scale = max(
+                0.25, min(4.0, _get_elem_float(room_elem, "CeilingPatternScale", 1.0))
+            )
+            raw_ceil_col = _get_elem_text(room_elem, "CeilingColor", "").strip()
+            room.ceiling_color = None
+            if raw_ceil_col:
+                parts = [p.strip() for p in raw_ceil_col.split(",")]
+                if len(parts) >= 3:
+                    try:
+                        room.ceiling_color = (
+                            max(0.0, min(1.0, float(parts[0]))),
+                            max(0.0, min(1.0, float(parts[1]))),
+                            max(0.0, min(1.0, float(parts[2]))),
+                        )
+                    except ValueError:
+                        room.ceiling_color = None
             room.floor_type = _get_elem_text(room_elem, "FloorType", "Hardwood")
             room.floor_pattern = _get_elem_text(room_elem, "FloorPattern", "none") or "none"
             room.pattern_rotation = _get_elem_float(room_elem, "PatternRotation", 0.0) % 360.0
@@ -1332,11 +1534,24 @@ def load_project_xml_root(
             room.show_perimeter = _get_elem_bool(room_elem, "ShowPerimeter", False)
             room.layer_id = _get_elem_text(room_elem, "LayerId", "")
 
-            # Restore slab properties (with defaults for legacy files)
-            room.is_slab = _get_elem_bool(room_elem, "IsSlab", False)
+            # Restore foundation properties (with defaults for legacy files)
+            raw_is_slab = _get_elem_bool(room_elem, "IsSlab", False)
+            raw_foundation_type = _get_elem_text(room_elem, "FoundationType", "")
+            room.foundation_type = normalize_foundation_type(
+                raw_foundation_type, is_slab=raw_is_slab
+            )
             room.slab_thickness = _get_elem_float(room_elem, "SlabThickness", 4.0)
             room.slab_reinforcement = _get_elem_text(room_elem, "SlabReinforcement", "wire_mesh")
             room.slab_edge_type = _get_elem_text(room_elem, "SlabEdgeType", "thickened")
+            room.skid_size = normalize_skid_size(
+                _get_elem_text(room_elem, "SkidSize", "4x6")
+            )
+            room.skid_spacing = max(
+                12.0, _get_elem_float(room_elem, "SkidSpacing", 48.0)
+            )
+            room.skid_direction = normalize_skid_direction(
+                _get_elem_text(room_elem, "SkidDirection", "auto")
+            )
             _load_obj_meta(room_elem, room)
 
             canvas.rooms.append(room)
@@ -1385,6 +1600,13 @@ def load_project_xml_root(
                 identifier=door_id,
             )
             door.layer_id = _get_elem_text(door_elem, "LayerId", "")
+            door.casing_profile = _get_elem_text(
+                door_elem, "CasingProfile", "standard"
+            ) or "standard"
+            door.casing_color = _hex_to_rgb(_get_elem_text(door_elem, "CasingColor", ""))
+            door.panel_material = normalize_door_panel_material(
+                _get_elem_text(door_elem, "PanelMaterial", "T-111")
+            )
             _load_obj_meta(door_elem, door)
             attached_wall = _resolve_wall_ref(door_elem)
             canvas.doors.append((attached_wall, door, ratio))
@@ -1404,6 +1626,10 @@ def load_project_xml_root(
                 win_width, win_height, window_type, identifier=win_id
             )
             window_obj.layer_id = _get_elem_text(win_elem, "LayerId", "")
+            window_obj.casing_profile = _get_elem_text(
+                win_elem, "CasingProfile", "standard"
+            ) or "standard"
+            window_obj.casing_color = _hex_to_rgb(_get_elem_text(win_elem, "CasingColor", ""))
             _load_obj_meta(win_elem, window_obj)
             attached_wall = _resolve_wall_ref(win_elem)
             canvas.windows.append((attached_wall, window_obj, ratio))
@@ -1427,6 +1653,12 @@ def load_project_xml_root(
             text_obj.underline = _get_attr_text(t_elem, "underline", "False") == "True"
             text_obj.rotation = _get_attr_float(t_elem, "rotation", 0.0)
             text_obj.layer_id = _get_attr_text(t_elem, "layer_id", "")
+            text_obj.style_id = _get_attr_text(t_elem, "style_id", "")
+            text_obj.color = (
+                _get_attr_float(t_elem, "color_r", 0.0),
+                _get_attr_float(t_elem, "color_g", 0.0),
+                _get_attr_float(t_elem, "color_b", 0.0),
+            )
             _load_obj_meta(t_elem, text_obj)
 
             canvas.texts.append(text_obj)
@@ -1456,6 +1688,16 @@ def load_project_xml_root(
             color_b = _get_attr_float(d_elem, "color_b", 0.0)
             dimension_obj.color = (color_r, color_g, color_b)
             dimension_obj.layer_id = _get_attr_text(d_elem, "layer_id", "")
+            dimension_obj.dimension_type = _get_attr_text(d_elem, "dimension_type", "linear")
+            target_id = _get_attr_text(d_elem, "target_id", "")
+            default_assoc = "True" if target_id else "False"
+            dimension_obj.target_id = target_id
+            dimension_obj.target_type = _get_attr_text(d_elem, "target_type", "")
+            dimension_obj.target_side = int(_get_attr_float(d_elem, "target_side", 0.0))
+            dimension_obj.radius = _get_attr_float(d_elem, "radius", 0.0)
+            dimension_obj.associative = (
+                _get_attr_text(d_elem, "associative", default_assoc) == "True"
+            )
             _load_obj_meta(d_elem, dimension_obj)
 
             canvas.dimensions.append(dimension_obj)
@@ -1756,7 +1998,7 @@ def load_project_xml_root(
             )
 
             # Re-extract roof planes for takeoff if lines exist
-            from .Canvas.roof_solver import extract_3d_roof_planes, slope_multiplier
+            from .geometry.roof_topology import extract_3d_roof_planes, slope_multiplier
             from .geometry.shed_roof import polygon_signed_area
             if roof.roof_type == "shed" and len(outline_points) >= 3:
                 area_2d_sqft = abs(polygon_signed_area(outline_points)) / 144.0
@@ -2022,6 +2264,25 @@ def load_project_xml_root(
             )
             canvas.column_constraints.append(cc)
 
+    if hasattr(canvas, "parametric_constraints"):
+        canvas.parametric_constraints.clear()
+    else:
+        canvas.parametric_constraints = []
+    pc_root = root.find("ParametricConstraints")
+    if pc_root is not None:
+        for pc_elem in pc_root.findall("ParametricConstraint"):
+            raw_ids = pc_elem.get("target_ids", "")
+            target_ids = [tok.strip() for tok in raw_ids.split(",") if tok.strip()]
+            pc = ParametricConstraint(
+                rule_type=pc_elem.get("rule_type", "align_x"),
+                target_ids=target_ids,
+                value_in=_get_attr_float(pc_elem, "value_in", 0.0),
+                label=pc_elem.get("label", ""),
+                enabled=pc_elem.get("enabled", "True") == "True",
+                identifier=pc_elem.get("identifier", ""),
+            )
+            canvas.parametric_constraints.append(pc)
+
     # --- Restore Beams ---
     if hasattr(canvas, "beams"):
         canvas.beams.clear()
@@ -2122,6 +2383,16 @@ def load_project_xml_root(
     if canvas.custom_assets:
         esk_archive.materialize_project_assets(canvas)
 
+    # Restore 3D viewport state & saved camera views from standalone XML when present
+    v3d_elem = root.find("Views3D")
+    if v3d_elem is not None and v3d_elem.text:
+        try:
+            loaded_v3d = json.loads(v3d_elem.text)
+            if isinstance(loaded_v3d, dict):
+                canvas.views_3d = loaded_v3d
+        except (json.JSONDecodeError, ValueError, TypeError) as exc:
+            warnings.warn(f"Could not parse <Views3D>: {exc}", UserWarning)
+
     # --- Restore Holes (derived) ---
     # Saved <Holes> only record the source link; geometry is recomputed from
     # the sources, so holes whose source no longer exists simply vanish.
@@ -2170,6 +2441,7 @@ def load_project_xml_root(
         "fixtures",
         "columns",
         "column_constraints",
+        "parametric_constraints",
         "beams",
         "custom_assets",
         "blueprints",

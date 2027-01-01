@@ -34,6 +34,9 @@ class CanvasStateMixin:
             setattr(self, attr, rebound)
 
     def save_state(self):
+        from ..geometry.annotations import sync_associative_dimensions
+
+        sync_associative_dimensions(self)
         # Deep-copy the entire snapshot dict in one call so doors, windows,
         # wall_sets, and walls share a single memo dict and preserve identity.
         raw_state = {
@@ -48,6 +51,7 @@ class CanvasStateMixin:
             "fixtures": getattr(self, "fixtures", []),
             "columns": getattr(self, "columns", []),
             "column_constraints": getattr(self, "column_constraints", []),
+            "parametric_constraints": getattr(self, "parametric_constraints", []),
             "beams": getattr(self, "beams", []),
             "railings": getattr(self, "railings", []),
             "polylines": self.polylines,
@@ -98,6 +102,7 @@ class CanvasStateMixin:
         self.fixtures = restored.get("fixtures", [])
         self.columns = restored.get("columns", [])
         self.column_constraints = restored.get("column_constraints", [])
+        self.parametric_constraints = restored.get("parametric_constraints", [])
         self.beams = restored.get("beams", [])
         if hasattr(self, "_reset_beam_interaction_state"):
             self._reset_beam_interaction_state()

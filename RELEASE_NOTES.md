@@ -1,5 +1,28 @@
 # EstiSketch Release Notes
 
+## Version 1.3.0
+**Date:** 2026-12-31
+
+### What's New
+- **Shed & Outbuilding Design Tools:** Design sheds and outbuildings easily with timber skid foundations, handmade single and double barn swing doors, T-111 vertical grooved siding (no separate sheathing needed beneath it), bare-stud interior walls, and a **None** option for wall insulation.
+- **Themes, Dark Mode & Visual Polish:** Choose between Light, Dark, and System interface themes, pick Light, Dark, Warm Vellum, or Blueprint 2D canvas styles, color objects by layer, customize line weights, and enjoy crisp icons that automatically adapt to your theme.
+- **Smarter Drafting, Snapping & Precision:** Draft faster with Smart Guides and polar alignment tracking, unit-aware Snap to Grid, a Favorites palette for quick access to your go-to tools and items, inline length typing while you draw, and alignment rules that keep objects positioned where you expect them.
+- **3D Presentation, Section Cuts & Saved Views:** Slice through models with interactive 3D section cuts, save and jump between built-in camera views, inspect realistic ceilings, export models as Wavefront `.obj` files, and enjoy improved photorealistic rendering and architectural view options.
+- **Architectural Trim, Moldings & Wall Tile:** Add baseboards, crown molding, trim profiles, and wall tile or wainscoting layouts directly to your walls and rooms.
+- **Upgraded Annotations & Dimensions:** Add radial and diameter dimensions, use associative dimensions that update automatically whenever walls or shapes move, and apply reusable text styles across your plan.
+- **3D Asset Import Wizard & Asset Packs:** Bring in custom `.glb`, `.gltf`, and `.obj` models with a step-by-step import wizard and manage downloadable `.esk-pack` asset packs in one place.
+- **Customizable Workspace & Guided Tour:** Personalize which side the dock sits on, adjust toolbar density, pin favorite shortcuts, choose default flyout tools, and walk through an interactive step-by-step tour for new users.
+- **Custom Dimension Inputs:** Selecting **Custom** for door, window, wall, footer, or stud spacing sizes now lets you type an exact measurement directly.
+
+### Bug Fixes & Improvements
+- **Complete Metric Unit Support:** Fixed remaining property panels, foundation and footer offsets, baseboards, circle and arc inspectors, floor patterns, and dialogs that still showed inches when working in Metric mode.
+- **Snapping & Preview Consistency:** Fixed snapping when starting dimension lines, placing or moving stairs, and drawing polylines, rooms, and dimension chains.
+- **Dark Mode Readability:** Improved contrast for 2D dimension lines, labels, the compass rose, and the floating top action bar on dark desktop themes.
+- **Roof, Stair & Selection Fixes:** Lined up gable walls flush with the walls below on polygon and porch roofs, fixed U-shaped stair ceiling cutouts and guardrails, fixed roof edge selection, and fixed box-selecting radial and diameter dimensions.
+- **Stability, Performance & Security:** Sped up 3D asset reloading, made the Settings dialog reopen reliably after closing, improved focus handling when dialogs stack, and strengthened safety checks for imported files and add-ons.
+
+---
+
 ## Version 1.2.2
 **Date:** 2026-12-27
 

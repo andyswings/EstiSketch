@@ -62,6 +62,8 @@
     "door_types": [
         "single",
         "double",
+        "barn swing",
+        "double barn swing",
         "sliding",
         "pocket",
         "bi-fold",

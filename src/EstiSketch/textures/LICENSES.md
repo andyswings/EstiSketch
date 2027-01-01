@@ -19,3 +19,7 @@ reproducible source graphs stored in `tools/material_pipeline/graphs/`.
   via `tools/material_pipeline/generate_metal_siding.py` (deterministic NumPy/Pillow
   pipeline, 512x512 8-bit RGB PNG, OpenGL `+Y` tangent-space normal convention), licensed
   under the EstiSketch repository license.
+- **T-111 vertical grooved siding PBR set (`t111_siding/`)**: Procedurally synthesized
+  in-house via `tools/material_pipeline/generate_t111_siding.py` (deterministic NumPy/Pillow
+  pipeline, 512x512 8-bit RGB PNG, OpenGL `+Y` tangent-space normal convention), licensed
+  under the EstiSketch repository license.

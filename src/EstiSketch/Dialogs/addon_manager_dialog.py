@@ -29,6 +29,7 @@ from ..plugins.installer import (  # noqa: E402
 from ..plugins.manager import PluginManager, PluginRecord, get_user_plugins_dir  # noqa: E402
 from ..version import DOWNLOAD_PAGE_URL, WEBSITE_URL, __version__  # noqa: E402
 from ._tab_memory import bind_stack_tab_memory  # noqa: E402
+from .asset_pack_manager import AssetPacksPanel  # noqa: E402
 from .url_launcher import open_external_url  # noqa: E402
 from .window_utils import release_file_dialog, retain_file_dialog  # noqa: E402
 
@@ -91,6 +92,7 @@ class AddonManagerDialog(Gtk.Window):
         *,
         plugins_dir: Path | None = None,
         on_plugins_changed: Callable[[], object] | None = None,
+        on_packs_changed: Callable[[], object] | None = None,
         on_open_website: Callable[[], None] | None = None,
     ) -> None:
         """Create the Add-on Manager dialog.
@@ -119,6 +121,7 @@ class AddonManagerDialog(Gtk.Window):
             plugins_dir if plugins_dir is not None else get_user_plugins_dir()
         )
         self._on_plugins_changed = on_plugins_changed
+        self._on_packs_changed = on_packs_changed
         self._on_open_website = on_open_website
         self._catalog_entries: list[CatalogAddonEntry] = []
 
@@ -173,6 +176,14 @@ class AddonManagerDialog(Gtk.Window):
 
         browse_page = self._build_browse_tab()
         self._stack.add_titled(browse_page, "browse", "Browse & Install")
+
+        self.asset_packs_panel = AssetPacksPanel(
+            parent=self,
+            config_ns=self._config,
+            on_packs_changed=self._on_packs_changed,
+        )
+        self.asset_packs_panel.set_margin_top(6)
+        self._stack.add_titled(self.asset_packs_panel, "asset_packs", "Asset Packs")
 
         bind_stack_tab_memory(self._stack, "estisketch.addon_manager")
 
@@ -816,7 +827,9 @@ class AddonManagerDialog(Gtk.Window):
         install_btn.set_valign(Gtk.Align.CENTER)
         install_btn.connect(
             "clicked",
-            lambda btn, url=entry.download_url: self._start_url_install(url, trigger_btn=btn),
+            lambda btn, url=entry.download_url, digest=entry.sha256: self._start_url_install(
+                url, trigger_btn=btn, expected_sha256=digest
+            ),
         )
         row_box.append(install_btn)
         return row_box
@@ -828,13 +841,23 @@ class AddonManagerDialog(Gtk.Window):
             return
         self._start_url_install(url, trigger_btn=self._direct_url_btn)
 
-    def _start_url_install(self, url: str, *, trigger_btn: Gtk.Button) -> None:
+    def _start_url_install(
+        self,
+        url: str,
+        *,
+        trigger_btn: Gtk.Button,
+        expected_sha256: str = "",
+    ) -> None:
         trigger_btn.set_sensitive(False)
         self._set_status(f"Downloading add-on from {url}...")
 
         def worker() -> None:
             try:
-                res = install_from_url(url, plugins_dir=self._plugins_dir)
+                res = install_from_url(
+                    url,
+                    plugins_dir=self._plugins_dir,
+                    expected_sha256=expected_sha256,
+                )
                 GLib.idle_add(self._on_url_install_finished, trigger_btn, res, None)
             except Exception as exc:
                 GLib.idle_add(self._on_url_install_finished, trigger_btn, None, str(exc))

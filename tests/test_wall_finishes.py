@@ -413,6 +413,36 @@ def test_metal_siding_option_and_native_3d_meshing() -> None:
     assert int(stats["triangle_count"]) > 0
 
 
+def test_t111_siding_option_and_native_3d_meshing() -> None:
+    """T-111 Siding is exposed as an exterior finish and meshes cleanly in native 3D."""
+    from EstiSketch.components import EXTERIOR_WALL_FINISHES, WALL_FINISH_OPTIONS
+
+    assert "T-111 Siding" in WALL_FINISH_OPTIONS
+    assert "T-111 Siding" in EXTERIOR_WALL_FINISHES
+
+    if not native_3d.is_native_3d_available():
+        return
+
+    c = _make_canvas()
+    w = Wall(
+        (0.0, 0.0),
+        (120.0, 0.0),
+        width=5.5,
+        height=96.0,
+        exterior_wall=True,
+        identifier="w-t111-1",
+        layer_id=c.active_layer_id,
+    )
+    w.right_finish = "T-111 Siding"
+    w.right_color = (0.55, 0.40, 0.28)
+    c.wall_sets = [[w]]
+
+    scene = build_scene_ir(parse_estisketch_canvas(c))
+    stats = native_3d.scene_mesh_stats(scene)
+    assert int(stats["part_count"]) >= 1
+    assert int(stats["triangle_count"]) > 0
+
+
 def test_baseboard_door_cut_geometry() -> None:
     """Pure geometry helpers cut door spans on straight, chained, and curved walls."""
     # 1. L-corner with door opening cut on wall 2 preserves miter at (-3.5, -3.5) and (3.5, 3.5).

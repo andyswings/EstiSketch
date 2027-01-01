@@ -9,9 +9,11 @@ use crate::cabinets::{emit_cabinet_meshes, is_cabinet_like};
 use crate::engine::SceneState;
 use crate::fixtures::emit_procedural_fixture;
 use crate::materials::{
-    beam_material, cable_metal_material, ceiling_material, column_material, concrete_material,
-    floor_material, glass_material, railing_custom_material, railing_material, roof_material,
-    stair_tread_material, trim_material, wall_finish_material,
+    beam_material, cable_metal_material, ceiling_material, ceiling_material_for_pattern,
+    column_material, concrete_material, exposed_wall_backing_material, floor_material,
+    framing_lumber_material, glass_material, is_bare_studs_finish, railing_custom_material,
+    railing_material, roof_material, stair_tread_material, trim_material, trim_material_with_color,
+    wall_finish_material, wall_tile_material,
 };
 use crate::mesh::{
     BuiltSceneMesh, LevelBounds, LightPortal, MaterialDef, MaterialStyle, MeshBuilder, MeshPart,
@@ -329,6 +331,169 @@ fn wall_segment_geom_key<'a>(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
+fn emit_bare_stud_framing_for_segment(
+    seg: &WallSegmentIR,
+    cuts: &[(f32, f32, f32, f32)],
+    p0: Vec2,
+    d: Vec2,
+    n: Vec2,
+    len: f32,
+    y_min: f32,
+    y_max: f32,
+    z_base: f32,
+    framing_mb: &mut MeshBuilder,
+) {
+    let plate_t = 0.0381f32;
+    let stud_w = 0.0381f32;
+    let header_h = 0.14f32;
+    let h0 = (seg.height_start_m as f32).max(0.05);
+    let h1 = (seg.height_end_m as f32).max(0.05);
+    let wall_h_at = |u: f32| -> f32 {
+        let f = (u / len).clamp(0.0, 1.0);
+        (h0 + (h1 - h0) * f).max(0.05)
+    };
+    let y_center = 0.5 * (y_min + y_max);
+    let stud_d = (y_max - y_min).max(0.02);
+    let rot_z = d.y.atan2(d.x);
+    let pt_at = |u: f32, y: f32, z: f32| -> Vec3 {
+        let xy = p0 + d * u + n * y;
+        Vec3::new(xy.x, xy.y, z_base + z)
+    };
+
+    // 1. Bottom plate (interrupted at door openings).
+    for (s0, s1) in free_horizontal_spans(len, cuts, 0.0, plate_t + 0.01) {
+        let span = s1 - s0;
+        if span <= 0.02 {
+            continue;
+        }
+        let center = p0 + d * (0.5 * (s0 + s1)) + n * y_center;
+        framing_mb.push_oriented_box(
+            Vec3::new(center.x, center.y, z_base + plate_t * 0.5),
+            rot_z,
+            Vec3::ZERO,
+            Vec3::new(span, stud_d, plate_t),
+        );
+    }
+
+    // 2. Double top plate following sloped/flat wall tops.
+    let tp_thick = 2.0 * plate_t;
+    let z0_hi = h0;
+    let z1_hi = h1;
+    let z0_lo = (h0 - tp_thick).max(plate_t);
+    let z1_lo = (h1 - tp_thick).max(plate_t);
+    if z0_hi - z0_lo > 0.005 || z1_hi - z1_lo > 0.005 {
+        let l00 = pt_at(0.0, y_min, z0_lo);
+        let l10 = pt_at(len, y_min, z1_lo);
+        let l11 = pt_at(len, y_min, z1_hi);
+        let l01 = pt_at(0.0, y_min, z0_hi);
+        let r00 = pt_at(0.0, y_max, z0_lo);
+        let r10 = pt_at(len, y_max, z1_lo);
+        let r11 = pt_at(len, y_max, z1_hi);
+        let r01 = pt_at(0.0, y_max, z0_hi);
+        framing_mb.push_quad(l00, l10, l11, l01);
+        framing_mb.push_quad(r10, r00, r01, r11);
+        framing_mb.push_quad(l01, l11, r11, r01);
+        framing_mb.push_quad(r00, r10, l10, l00);
+        framing_mb.push_quad(r00, l00, l01, r01);
+        framing_mb.push_quad(l10, r10, r11, l11);
+    }
+
+    // 3. Opening headers and window sill plates.
+    for &(cx0, cx1, cz0, cz1) in cuts {
+        let span = cx1 - cx0;
+        if span <= 0.02 {
+            continue;
+        }
+        let u_mid = 0.5 * (cx0 + cx1);
+        let top_limit = (wall_h_at(u_mid) - tp_thick).max(plate_t + 0.02);
+        let hdr_top = (cz1 + header_h).min(top_limit);
+        if hdr_top - cz1 > 0.02 {
+            let center = p0 + d * u_mid + n * y_center;
+            framing_mb.push_oriented_box(
+                Vec3::new(center.x, center.y, z_base + 0.5 * (cz1 + hdr_top)),
+                rot_z,
+                Vec3::ZERO,
+                Vec3::new(span, stud_d, hdr_top - cz1),
+            );
+        }
+        if cz0 > plate_t + 0.02 {
+            let sill_lo = (cz0 - plate_t).max(plate_t);
+            if cz0 - sill_lo > 0.01 {
+                let center = p0 + d * u_mid + n * y_center;
+                framing_mb.push_oriented_box(
+                    Vec3::new(center.x, center.y, z_base + 0.5 * (sill_lo + cz0)),
+                    rot_z,
+                    Vec3::ZERO,
+                    Vec3::new(span, stud_d, cz0 - sill_lo),
+                );
+            }
+        }
+    }
+
+    // 4. Vertical studs: end studs, OC studs at wall.stud_spacing, and king studs at openings.
+    let spacing = (seg.stud_spacing_m as f32).clamp(0.10, 2.44);
+    let mut stud_centers: Vec<f32> = Vec::new();
+    if len <= stud_w * 1.2 {
+        stud_centers.push(0.5 * len);
+    } else {
+        stud_centers.push(0.5 * stud_w);
+        stud_centers.push(len - 0.5 * stud_w);
+        let mut u = spacing;
+        while u < len - stud_w {
+            stud_centers.push(u);
+            u += spacing;
+        }
+    }
+    for &(cx0, cx1, _, _) in cuts {
+        if cx0 - 0.5 * stud_w >= 0.5 * stud_w {
+            stud_centers.push(cx0 - 0.5 * stud_w);
+        }
+        if cx1 + 0.5 * stud_w <= len - 0.5 * stud_w {
+            stud_centers.push(cx1 + 0.5 * stud_w);
+        }
+    }
+    stud_centers.sort_by(|a, b| a.total_cmp(b));
+    stud_centers.dedup_by(|a, b| (*a - *b).abs() < stud_w * 0.9);
+
+    for uc in stud_centers {
+        let top_z = (wall_h_at(uc) - tp_thick).max(plate_t + 0.02);
+        let su0 = uc - 0.5 * stud_w;
+        let su1 = uc + 0.5 * stud_w;
+        let mut v_cuts: Vec<(f32, f32)> = cuts
+            .iter()
+            .filter(|(cx0, cx1, _, _)| su1 > *cx0 + 0.005 && su0 < *cx1 - 0.005)
+            .map(|(_, _, cz0, cz1)| (*cz0, *cz1))
+            .collect();
+        v_cuts.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        let mut z_cur = plate_t;
+        let mut segs: Vec<(f32, f32)> = Vec::new();
+        for (cz0, cz1) in v_cuts {
+            if cz0 > z_cur + 0.02 {
+                segs.push((z_cur, cz0.min(top_z)));
+            }
+            z_cur = z_cur.max(cz1);
+        }
+        if top_z > z_cur + 0.02 {
+            segs.push((z_cur, top_z));
+        }
+
+        let center = p0 + d * uc + n * y_center;
+        for (sz0, sz1) in segs {
+            let sh = sz1 - sz0;
+            if sh > 0.02 {
+                framing_mb.push_oriented_box(
+                    Vec3::new(center.x, center.y, z_base + 0.5 * (sz0 + sz1)),
+                    rot_z,
+                    Vec3::ZERO,
+                    Vec3::new(stud_w, stud_d, sh),
+                );
+            }
+        }
+    }
+}
+
 fn emit_wall_meshes(
     wall: &WallIR,
     z_base: f32,
@@ -337,9 +502,14 @@ fn emit_wall_meshes(
 ) {
     let mut left_mb = MeshBuilder::new();
     let mut right_mb = MeshBuilder::new();
+    let mut left_tile_mb = MeshBuilder::new();
+    let mut right_tile_mb = MeshBuilder::new();
     let mut reveal_mb = MeshBuilder::new();
     let mut top_mb = MeshBuilder::new();
     let mut trim_mb = MeshBuilder::new();
+    let mut framing_mb = MeshBuilder::new();
+    let mut backing_mb = MeshBuilder::new();
+    let mut any_bare = false;
 
     for (seg_idx, seg) in wall.segments.iter().enumerate() {
         if let Some(key) = wall_segment_geom_key(&wall.level_id, z_base, seg) {
@@ -348,6 +518,12 @@ fn emit_wall_meshes(
             {
                 continue;
             }
+        }
+        let left_bare = is_bare_studs_finish(&seg.left_finish);
+        let right_bare = is_bare_studs_finish(&seg.right_finish);
+        let seg_bare = left_bare || right_bare;
+        if seg_bare {
+            any_bare = true;
         }
         let p0 = Vec2::new(seg.start_m[0] as f32, seg.start_m[1] as f32);
         let p1 = Vec2::new(seg.end_m[0] as f32, seg.end_m[1] as f32);
@@ -360,6 +536,7 @@ fn emit_wall_meshes(
         let n = Vec2::new(-d.y, d.x);
         let thick = seg.thickness_m.max(0.02) as f32;
         let half_t = thick * 0.5;
+        let sheath_t = (thick * 0.16).clamp(0.012, 0.019);
         let h0 = seg.height_start_m as f32;
         let h1 = seg.height_end_m as f32;
         let miter = segment_miter_profile(seg, len);
@@ -388,6 +565,10 @@ fn emit_wall_meshes(
                 u.clamp(r_min, r_max)
             };
             let xy = p0 + d * ur + n * half_t;
+            Vec3::new(xy.x, xy.y, z_base + z)
+        };
+        let pt_at_y = |u: f32, y_off: f32, z: f32| -> Vec3 {
+            let xy = p0 + d * u + n * y_off;
             Vec3::new(xy.x, xy.y, z_base + z)
         };
         let wall_h_at = |u: f32| -> f32 {
@@ -464,28 +645,50 @@ fn emit_wall_meshes(
                 }
 
                 // Left face (y = 0, outward normal -n): CCW looking from -n is (ua,z0)->(ub,z0)->(ub,z1)->(ua,z1)
-                left_mb.push_quad(
-                    pt_left(ua, bz0),
-                    pt_left(ub, bz0),
-                    pt_left(ub, z_top_b),
-                    pt_left(ua, z_top_a),
-                );
+                if !left_bare {
+                    left_mb.push_quad(
+                        pt_left(ua, bz0),
+                        pt_left(ub, bz0),
+                        pt_left(ub, z_top_b),
+                        pt_left(ua, z_top_a),
+                    );
+                } else if !right_bare {
+                    let y_back = half_t - sheath_t;
+                    backing_mb.push_quad(
+                        pt_at_y(ua, y_back, bz0),
+                        pt_at_y(ub, y_back, bz0),
+                        pt_at_y(ub, y_back, z_top_b),
+                        pt_at_y(ua, y_back, z_top_a),
+                    );
+                }
                 // Right face (y = thick, outward normal +n): opposite winding
-                right_mb.push_quad(
-                    pt_right(ub, bz0),
-                    pt_right(ua, bz0),
-                    pt_right(ua, z_top_a),
-                    pt_right(ub, z_top_b),
-                );
+                if !right_bare {
+                    right_mb.push_quad(
+                        pt_right(ub, bz0),
+                        pt_right(ua, bz0),
+                        pt_right(ua, z_top_a),
+                        pt_right(ub, z_top_b),
+                    );
+                } else if !left_bare {
+                    let y_back = -half_t + sheath_t;
+                    backing_mb.push_quad(
+                        pt_at_y(ub, y_back, bz0),
+                        pt_at_y(ua, y_back, bz0),
+                        pt_at_y(ua, y_back, z_top_a),
+                        pt_at_y(ub, y_back, z_top_b),
+                    );
+                }
 
                 // Top / reveal bottom horizontal cap
                 if is_top_band {
-                    top_mb.push_quad(
-                        pt_left(ua, z_top_a),
-                        pt_left(ub, z_top_b),
-                        pt_right(ub, z_top_b),
-                        pt_right(ua, z_top_a),
-                    );
+                    if !seg_bare {
+                        top_mb.push_quad(
+                            pt_left(ua, z_top_a),
+                            pt_left(ub, z_top_b),
+                            pt_right(ub, z_top_b),
+                            pt_right(ua, z_top_a),
+                        );
+                    }
                 } else {
                     // Window sill reveal (top of solid band beneath a cut)
                     reveal_mb.push_quad(
@@ -498,12 +701,14 @@ fn emit_wall_meshes(
 
                 // Bottom / header reveal
                 if bz0 <= 1e-4 {
-                    top_mb.push_quad(
-                        pt_right(ua, bz0),
-                        pt_right(ub, bz0),
-                        pt_left(ub, bz0),
-                        pt_left(ua, bz0),
-                    );
+                    if !seg_bare {
+                        top_mb.push_quad(
+                            pt_right(ua, bz0),
+                            pt_right(ub, bz0),
+                            pt_left(ub, bz0),
+                            pt_left(ua, bz0),
+                        );
+                    }
                 } else {
                     reveal_mb.push_quad(
                         pt_right(ua, bz0),
@@ -515,19 +720,46 @@ fn emit_wall_meshes(
             }
         }
 
+        if seg_bare {
+            let y_min = if left_bare {
+                -half_t
+            } else {
+                -half_t + sheath_t
+            };
+            let y_max = if right_bare {
+                half_t
+            } else {
+                half_t - sheath_t
+            };
+            emit_bare_stud_framing_for_segment(
+                seg,
+                &valid_cuts,
+                p0,
+                d,
+                n,
+                len,
+                y_min,
+                y_max,
+                z_base,
+                &mut framing_mb,
+            );
+        }
+
         // Start cap (u = 0) & End cap (u = len)
-        top_mb.push_quad(
-            pt_right(0.0, 0.0),
-            pt_left(0.0, 0.0),
-            pt_left(0.0, h0.max(0.05)),
-            pt_right(0.0, h0.max(0.05)),
-        );
-        top_mb.push_quad(
-            pt_left(len, 0.0),
-            pt_right(len, 0.0),
-            pt_right(len, h1.max(0.05)),
-            pt_left(len, h1.max(0.05)),
-        );
+        if !seg_bare {
+            top_mb.push_quad(
+                pt_right(0.0, 0.0),
+                pt_left(0.0, 0.0),
+                pt_left(0.0, h0.max(0.05)),
+                pt_right(0.0, h0.max(0.05)),
+            );
+            top_mb.push_quad(
+                pt_left(len, 0.0),
+                pt_right(len, 0.0),
+                pt_right(len, h1.max(0.05)),
+                pt_left(len, h1.max(0.05)),
+            );
+        }
 
         // Vertical reveal jambs for each opening cut
         for &(x0, x1, z0, z1) in &valid_cuts {
@@ -549,8 +781,8 @@ fn emit_wall_meshes(
             }
         }
 
-        // Continuous baseboards along left / right wall faces skipping floor-touching cuts
-        emit_baseboards_for_segment(
+        // Continuous baseboards, crown molding, and chair rails skipping intersecting cuts.
+        emit_wall_moldings_for_segment(
             seg,
             &valid_cuts,
             &BaseboardFrame {
@@ -562,15 +794,50 @@ fn emit_wall_meshes(
             },
             &mut trim_mb,
         );
+        // Optional proud backsplash / wainscot tile zones clipped around opening cuts.
+        emit_wall_tile_bands_for_segment(
+            seg,
+            &valid_cuts,
+            &BaseboardFrame {
+                p0,
+                d,
+                n,
+                thick,
+                z_base,
+            },
+            &mut left_tile_mb,
+            &mut right_tile_mb,
+        );
     }
 
     let first_seg = wall.segments.first();
     let left_mat = first_seg
-        .map(|s| wall_finish_material(&s.left_finish, s.left_color))
+        .map(|s| {
+            let pat = s.left_tile_pattern.trim().to_lowercase();
+            let zone = s.left_tile_zone.trim().to_lowercase();
+            if pat != "none" && !pat.is_empty() && zone == "full" {
+                wall_tile_material(&pat, s.left_tile_scale, s.left_tile_color.or(s.left_color))
+            } else {
+                wall_finish_material(&s.left_finish, s.left_color)
+            }
+        })
         .unwrap_or_else(|| wall_finish_material("Drywall", None));
     let right_mat = first_seg
-        .map(|s| wall_finish_material(&s.right_finish, s.right_color))
+        .map(|s| {
+            let pat = s.right_tile_pattern.trim().to_lowercase();
+            let zone = s.right_tile_zone.trim().to_lowercase();
+            if pat != "none" && !pat.is_empty() && zone == "full" {
+                wall_tile_material(
+                    &pat,
+                    s.right_tile_scale,
+                    s.right_tile_color.or(s.right_color),
+                )
+            } else {
+                wall_finish_material(&s.right_finish, s.right_color)
+            }
+        })
         .unwrap_or_else(|| wall_finish_material("Drywall", None));
+    let trim_color = first_seg.and_then(|s| s.trim_color);
 
     if let Some(p) = left_mb.into_part(
         &wall.id,
@@ -598,6 +865,16 @@ fn emit_wall_meshes(
     ) {
         parts.push(p);
     }
+    let edge_mat = if any_bare {
+        framing_lumber_material()
+    } else {
+        left_mat
+    };
+    let top_mat = if any_bare {
+        framing_lumber_material()
+    } else {
+        wall_finish_material("Drywall", None)
+    };
     if let Some(p) = reveal_mb.into_part(
         &wall.id,
         "wall",
@@ -607,7 +884,7 @@ fn emit_wall_meshes(
             is_roof_or_ceiling: false,
             is_wall: true,
         },
-        left_mat,
+        edge_mat,
     ) {
         parts.push(p);
     }
@@ -620,7 +897,33 @@ fn emit_wall_meshes(
             is_roof_or_ceiling: false,
             is_wall: true,
         },
-        wall_finish_material("Drywall", None),
+        top_mat,
+    ) {
+        parts.push(p);
+    }
+    if let Some(p) = framing_mb.into_part(
+        &wall.id,
+        "wall",
+        &wall.level_id,
+        "BareFraming",
+        PartFlags {
+            is_roof_or_ceiling: false,
+            is_wall: true,
+        },
+        framing_lumber_material(),
+    ) {
+        parts.push(p);
+    }
+    if let Some(p) = backing_mb.into_part(
+        &wall.id,
+        "wall",
+        &wall.level_id,
+        "BareBacking",
+        PartFlags {
+            is_roof_or_ceiling: false,
+            is_wall: true,
+        },
+        exposed_wall_backing_material(),
     ) {
         parts.push(p);
     }
@@ -633,9 +936,45 @@ fn emit_wall_meshes(
             is_roof_or_ceiling: false,
             is_wall: false,
         },
-        trim_material(),
+        trim_material_with_color(trim_color),
     ) {
         parts.push(p);
+    }
+    if let Some(seg0) = first_seg {
+        if let Some(p) = left_tile_mb.into_part(
+            &wall.id,
+            "wall",
+            &wall.level_id,
+            "LeftBacksplash",
+            PartFlags {
+                is_roof_or_ceiling: false,
+                is_wall: false,
+            },
+            wall_tile_material(
+                &seg0.left_tile_pattern,
+                seg0.left_tile_scale,
+                seg0.left_tile_color.or(seg0.left_color),
+            ),
+        ) {
+            parts.push(p);
+        }
+        if let Some(p) = right_tile_mb.into_part(
+            &wall.id,
+            "wall",
+            &wall.level_id,
+            "RightBacksplash",
+            PartFlags {
+                is_roof_or_ceiling: false,
+                is_wall: false,
+            },
+            wall_tile_material(
+                &seg0.right_tile_pattern,
+                seg0.right_tile_scale,
+                seg0.right_tile_color.or(seg0.right_color),
+            ),
+        ) {
+            parts.push(p);
+        }
     }
 }
 
@@ -647,29 +986,15 @@ struct BaseboardFrame {
     z_base: f32,
 }
 
-fn emit_baseboards_for_segment(
-    seg: &WallSegmentIR,
+fn free_horizontal_spans(
+    len: f32,
     cuts: &[(f32, f32, f32, f32)],
-    frame: &BaseboardFrame,
-    trim_mb: &mut MeshBuilder,
-) {
-    let BaseboardFrame {
-        p0,
-        d,
-        n,
-        thick,
-        z_base,
-    } = *frame;
-    if !seg.left_baseboard && !seg.right_baseboard {
-        return;
-    }
-    let len = p0.distance(Vec2::new(seg.end_m[0] as f32, seg.end_m[1] as f32));
-    if len <= 0.04 {
-        return;
-    }
+    band_z0: f32,
+    band_z1: f32,
+) -> Vec<(f32, f32)> {
     let mut blocked: Vec<(f32, f32)> = cuts
         .iter()
-        .filter(|(_, _, z0, _)| *z0 <= 0.10)
+        .filter(|(_, _, z0, z1)| *z0 < band_z1 && *z1 > band_z0)
         .map(|(x0, x1, _, _)| (*x0, *x1))
         .collect();
     blocked.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -685,67 +1010,260 @@ fn emit_baseboards_for_segment(
     if len - cursor > 0.03 {
         spans.push((cursor, len));
     }
+    spans
+}
 
-    let bb_h = 0.115f32;
-    let bb_t = 0.018f32;
-    let bevel_h = 0.018f32;
+fn emit_wall_moldings_for_segment(
+    seg: &WallSegmentIR,
+    cuts: &[(f32, f32, f32, f32)],
+    frame: &BaseboardFrame,
+    trim_mb: &mut MeshBuilder,
+) {
+    let BaseboardFrame {
+        p0,
+        d,
+        n,
+        thick,
+        z_base,
+    } = *frame;
+    let left_bare = is_bare_studs_finish(&seg.left_finish);
+    let right_bare = is_bare_studs_finish(&seg.right_finish);
+    let left_bb = seg.left_baseboard && !left_bare;
+    let right_bb = seg.right_baseboard && !right_bare;
+    let has_base = left_bb || right_bb;
+    let left_crown = if left_bare {
+        "none".to_string()
+    } else {
+        seg.left_crown.trim().to_lowercase()
+    };
+    let right_crown = if right_bare {
+        "none".to_string()
+    } else {
+        seg.right_crown.trim().to_lowercase()
+    };
+    let left_chair = if left_bare {
+        "none".to_string()
+    } else {
+        seg.left_chair_rail.trim().to_lowercase()
+    };
+    let right_chair = if right_bare {
+        "none".to_string()
+    } else {
+        seg.right_chair_rail.trim().to_lowercase()
+    };
+    let has_crown = (left_crown != "none" && !left_crown.is_empty())
+        || (right_crown != "none" && !right_crown.is_empty());
+    let has_chair = (left_chair != "none" && !left_chair.is_empty())
+        || (right_chair != "none" && !right_chair.is_empty());
+    if !has_base && !has_crown && !has_chair {
+        return;
+    }
+
+    let len = p0.distance(Vec2::new(seg.end_m[0] as f32, seg.end_m[1] as f32));
+    if len <= 0.04 {
+        return;
+    }
     let rot_z = d.y.atan2(d.x);
-    let max_m = 4.0 * bb_t;
-    let miter = segment_miter_profile(seg, len);
-    let shift_l = ((seg.left_angle_rad as f32).tan() * bb_t).clamp(-max_m, max_m);
-    let shift_r = ((seg.right_angle_rad as f32).tan() * bb_t).clamp(-max_m, max_m);
-
     let half_t = thick * 0.5;
-    for (s0, s1) in spans {
-        if seg.left_baseboard {
-            let m0 = if s0 <= 1e-3 { miter.s_l0 - shift_l } else { s0 };
-            let m1 = if s1 >= len - 1e-3 {
-                miter.s_l1 - shift_r
-            } else {
-                s1
-            };
-            let span_len = m1 - m0;
-            if span_len > 0.01 {
+    let miter = segment_miter_profile(seg, len);
+
+    // 1. Baseboards with selectable architectural profile.
+    if has_base {
+        let bb_profile = seg.baseboard_profile.trim().to_lowercase();
+        let (bb_h, bb_t, bevel_h, extra_tier) = match bb_profile.as_str() {
+            "craftsman" => (0.140f32, 0.019f32, 0.020f32, true),
+            "modern" => (0.089f32, 0.014f32, 0.0f32, false),
+            "victorian" => (0.178f32, 0.022f32, 0.028f32, true),
+            _ => (0.115f32, 0.018f32, 0.018f32, false),
+        };
+        let max_m = 4.0 * bb_t;
+        let shift_l = ((seg.left_angle_rad as f32).tan() * bb_t).clamp(-max_m, max_m);
+        let shift_r = ((seg.right_angle_rad as f32).tan() * bb_t).clamp(-max_m, max_m);
+        for (s0, s1) in free_horizontal_spans(len, cuts, 0.0, 0.10) {
+            for (enabled, is_left) in [(left_bb, true), (right_bb, false)] {
+                if !enabled {
+                    continue;
+                }
+                let (m0, m1) = if is_left {
+                    (
+                        if s0 <= 1e-3 { miter.s_l0 - shift_l } else { s0 },
+                        if s1 >= len - 1e-3 {
+                            miter.s_l1 - shift_r
+                        } else {
+                            s1
+                        },
+                    )
+                } else {
+                    (
+                        if s0 <= 1e-3 { miter.s_r0 + shift_l } else { s0 },
+                        if s1 >= len - 1e-3 {
+                            miter.s_r1 + shift_r
+                        } else {
+                            s1
+                        },
+                    )
+                };
+                let span_len = m1 - m0;
+                if span_len <= 0.01 {
+                    continue;
+                }
                 let uc = 0.5 * (m0 + m1);
-                let center = p0 + d * uc - n * (half_t + bb_t * 0.5);
+                let sign = if is_left { -1.0f32 } else { 1.0f32 };
+                let center = p0 + d * uc + n * (sign * (half_t + bb_t * 0.5));
+                let body_h = (bb_h - bevel_h).max(0.02);
                 trim_mb.push_oriented_box(
-                    Vec3::new(center.x, center.y, z_base + (bb_h - bevel_h) * 0.5),
+                    Vec3::new(center.x, center.y, z_base + body_h * 0.5),
                     rot_z,
                     Vec3::ZERO,
-                    Vec3::new(span_len, bb_t, bb_h - bevel_h),
+                    Vec3::new(span_len, bb_t, body_h),
                 );
-                trim_mb.push_oriented_box(
-                    Vec3::new(center.x, center.y, z_base + bb_h - bevel_h * 0.5),
-                    rot_z,
-                    Vec3::new(0.0, bb_t * 0.18, 0.0),
-                    Vec3::new(span_len, bb_t * 0.64, bevel_h),
-                );
+                if bevel_h > 0.001 {
+                    trim_mb.push_oriented_box(
+                        Vec3::new(center.x, center.y, z_base + bb_h - bevel_h * 0.5),
+                        rot_z,
+                        Vec3::new(0.0, -sign * bb_t * 0.18, 0.0),
+                        Vec3::new(span_len, bb_t * 0.64, bevel_h),
+                    );
+                }
+                if extra_tier {
+                    let cap_h = 0.016f32;
+                    trim_mb.push_oriented_box(
+                        Vec3::new(center.x, center.y, z_base + bb_h + cap_h * 0.5),
+                        rot_z,
+                        Vec3::new(0.0, -sign * bb_t * 0.25, 0.0),
+                        Vec3::new(span_len, bb_t * 0.50, cap_h),
+                    );
+                }
             }
         }
-        if seg.right_baseboard {
-            let m0 = if s0 <= 1e-3 { miter.s_r0 + shift_l } else { s0 };
-            let m1 = if s1 >= len - 1e-3 {
-                miter.s_r1 + shift_r
-            } else {
-                s1
-            };
-            let span_len = m1 - m0;
-            if span_len > 0.01 {
-                let uc = 0.5 * (m0 + m1);
-                let center = p0 + d * uc + n * (half_t + bb_t * 0.5);
-                trim_mb.push_oriented_box(
-                    Vec3::new(center.x, center.y, z_base + (bb_h - bevel_h) * 0.5),
-                    rot_z,
-                    Vec3::ZERO,
-                    Vec3::new(span_len, bb_t, bb_h - bevel_h),
-                );
-                trim_mb.push_oriented_box(
-                    Vec3::new(center.x, center.y, z_base + bb_h - bevel_h * 0.5),
-                    rot_z,
-                    Vec3::new(0.0, -bb_t * 0.18, 0.0),
-                    Vec3::new(span_len, bb_t * 0.64, bevel_h),
-                );
+    }
+
+    // 2. Crown molding along top of wall.
+    let wall_top = z_base + (seg.height_start_m as f32).min(seg.height_end_m as f32);
+    for (profile, is_left) in [(left_crown.as_str(), true), (right_crown.as_str(), false)] {
+        if profile == "none" || profile.is_empty() {
+            continue;
+        }
+        let (cr_h, cr_proj, stepped) = match profile {
+            "cove" => (0.089f32, 0.064f32, false),
+            "colonial" => (0.114f32, 0.089f32, true),
+            "craftsman" => (0.102f32, 0.056f32, true),
+            "modern" => (0.064f32, 0.032f32, false),
+            _ => (0.089f32, 0.064f32, false),
+        };
+        let sign = if is_left { -1.0f32 } else { 1.0f32 };
+        let uc = 0.5 * len;
+        // Upper crown frieze seated flush against ceiling edge.
+        let top_h = cr_h * if stepped { 0.45 } else { 1.0 };
+        let center_top = p0 + d * uc + n * (sign * (half_t + cr_proj * 0.5));
+        trim_mb.push_oriented_box(
+            Vec3::new(center_top.x, center_top.y, wall_top - top_h * 0.5),
+            rot_z,
+            Vec3::ZERO,
+            Vec3::new(len, cr_proj, top_h),
+        );
+        if stepped {
+            let low_h = cr_h - top_h;
+            let low_p = cr_proj * 0.58;
+            let center_low = p0 + d * uc + n * (sign * (half_t + low_p * 0.5));
+            trim_mb.push_oriented_box(
+                Vec3::new(center_low.x, center_low.y, wall_top - top_h - low_h * 0.5),
+                rot_z,
+                Vec3::ZERO,
+                Vec3::new(len, low_p, low_h),
+            );
+        }
+    }
+
+    // 3. Chair rail skipping intersecting doors and windows.
+    for (profile, is_left) in [(left_chair.as_str(), true), (right_chair.as_str(), false)] {
+        if profile == "none" || profile.is_empty() {
+            continue;
+        }
+        let (rail_z_rel, rail_h, rail_t) = match profile {
+            "craftsman" => (0.9144f32, 0.076f32, 0.022f32),
+            "wainscot_cap" => (1.0668f32, 0.064f32, 0.028f32),
+            _ => (0.9144f32, 0.064f32, 0.020f32),
+        };
+        let sign = if is_left { -1.0f32 } else { 1.0f32 };
+        let band_z0 = rail_z_rel - rail_h * 0.5;
+        let band_z1 = rail_z_rel + rail_h * 0.5;
+        for (s0, s1) in free_horizontal_spans(len, cuts, band_z0, band_z1) {
+            let span_len = s1 - s0;
+            if span_len <= 0.01 {
+                continue;
             }
+            let uc = 0.5 * (s0 + s1);
+            let center = p0 + d * uc + n * (sign * (half_t + rail_t * 0.5));
+            trim_mb.push_oriented_box(
+                Vec3::new(center.x, center.y, z_base + rail_z_rel),
+                rot_z,
+                Vec3::ZERO,
+                Vec3::new(span_len, rail_t, rail_h),
+            );
+        }
+    }
+}
+
+fn emit_wall_tile_bands_for_segment(
+    seg: &WallSegmentIR,
+    cuts: &[(f32, f32, f32, f32)],
+    frame: &BaseboardFrame,
+    left_tile_mb: &mut MeshBuilder,
+    right_tile_mb: &mut MeshBuilder,
+) {
+    let BaseboardFrame {
+        p0,
+        d,
+        n,
+        thick,
+        z_base,
+    } = *frame;
+    let len = p0.distance(Vec2::new(seg.end_m[0] as f32, seg.end_m[1] as f32));
+    if len <= 0.04 {
+        return;
+    }
+    let wall_h = (seg.height_start_m as f32).min(seg.height_end_m as f32);
+    let half_t = thick * 0.5;
+    let proud = 0.004f32;
+    let rot_z = d.y.atan2(d.x);
+
+    for (pattern, zone, is_left) in [
+        (&seg.left_tile_pattern, &seg.left_tile_zone, true),
+        (&seg.right_tile_pattern, &seg.right_tile_zone, false),
+    ] {
+        let pat = pattern.trim().to_lowercase();
+        let zname = zone.trim().to_lowercase();
+        if pat.is_empty() || pat == "none" || zname == "full" {
+            continue;
+        }
+        let (band_z0, band_z1) = match zname.as_str() {
+            "backsplash" => (0.9144f32, 1.3716f32.min(wall_h)),
+            "wainscot" => (0.0f32, 1.0668f32.min(wall_h)),
+            _ => continue,
+        };
+        if band_z1 - band_z0 <= 0.02 {
+            continue;
+        }
+        let target_mb = if is_left {
+            &mut *left_tile_mb
+        } else {
+            &mut *right_tile_mb
+        };
+        let sign = if is_left { -1.0f32 } else { 1.0f32 };
+        for (s0, s1) in free_horizontal_spans(len, cuts, band_z0, band_z1) {
+            let span_len = s1 - s0;
+            if span_len <= 0.01 {
+                continue;
+            }
+            let uc = 0.5 * (s0 + s1);
+            let center = p0 + d * uc + n * (sign * (half_t + proud * 0.5));
+            target_mb.push_oriented_box(
+                Vec3::new(center.x, center.y, z_base + 0.5 * (band_z0 + band_z1)),
+                rot_z,
+                Vec3::ZERO,
+                Vec3::new(span_len, proud, band_z1 - band_z0),
+            );
         }
     }
 }
@@ -832,6 +1350,12 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
     }
 
     let z_ceil = room.ceiling_z_m as f32;
+    let ceil_mat = ceiling_material_for_pattern(
+        &room.ceiling_pattern,
+        room.ceiling_pattern_rotation_deg,
+        room.ceiling_pattern_scale,
+        room.ceiling_color,
+    );
     if !room.ceiling_facets_m.is_empty() {
         let mut ceil_mb = MeshBuilder::new();
         for facet in &room.ceiling_facets_m {
@@ -950,7 +1474,7 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
                 is_roof_or_ceiling: true,
                 is_wall: false,
             },
-            ceiling_material(),
+            ceil_mat.clone(),
         ) {
             parts.push(p);
         }
@@ -988,7 +1512,7 @@ fn emit_room_meshes(room: &RoomIR, parts: &mut Vec<MeshPart>) {
                 is_roof_or_ceiling: true,
                 is_wall: false,
             },
-            ceiling_material(),
+            ceil_mat,
         ) {
             parts.push(p);
         }
@@ -1496,12 +2020,7 @@ fn emit_stair_meshes(stair: &StairIR, parts: &mut Vec<MeshPart>) {
         } else {
             w
         };
-        let ir = stair.inner_radius_m as f32;
-        let well = if (ir - 0.1524).abs() < 1e-3 {
-            0.0
-        } else {
-            ir.max(0.0)
-        };
+        let well = (stair.inner_radius_m as f32).max(0.0);
         let z_land = (sb as f32) * riser_h;
 
         emit_flight(&mut tread_mb, loc, rot_z, sb_treads, 0.0, tread_d);
@@ -2317,6 +2836,7 @@ mod tests {
                             z1_m: 2.0,
                         },
                     ],
+                    ..Default::default()
                 }],
                 custom_3d_override: None,
             }],
@@ -2334,6 +2854,7 @@ mod tests {
                     style: "entry_lite_half".into(),
                     swing: "left".into(),
                     orientation: "inswing".into(),
+                    ..Default::default()
                 },
                 OpeningIR {
                     id: "win_1".into(),
@@ -2348,6 +2869,7 @@ mod tests {
                     style: "sliding".into(),
                     swing: "".into(),
                     orientation: "".into(),
+                    ..Default::default()
                 },
             ],
             rooms: vec![RoomIR {
@@ -2365,6 +2887,10 @@ mod tests {
                 floor_pattern: "wood_plank".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                ceiling_pattern: String::new(),
+                ceiling_pattern_rotation_deg: 0.0,
+                ceiling_pattern_scale: 1.0,
+                ceiling_color: None,
                 guardrail_paths_m: vec![],
                 guardrail_height_m: 0.9144,
                 ceiling_slab_top_m: 0.0,
@@ -2536,6 +3062,7 @@ mod tests {
                     left_baseboard: false,
                     right_baseboard: false,
                     opening_cuts: vec![],
+                    ..Default::default()
                 }],
                 custom_3d_override: None,
             },
@@ -2562,6 +3089,7 @@ mod tests {
                     left_baseboard: false,
                     right_baseboard: false,
                     opening_cuts: vec![],
+                    ..Default::default()
                 }],
                 custom_3d_override: None,
             },
@@ -2682,6 +3210,7 @@ mod tests {
                 style: (*style).into(),
                 swing: "left".into(),
                 orientation: "inswing".into(),
+                ..Default::default()
             }];
             let mut state = SceneState::new();
             state.load_scene(scene).unwrap();
@@ -3733,6 +4262,10 @@ mod tests {
                 floor_pattern: "none".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                ceiling_pattern: String::new(),
+                ceiling_pattern_rotation_deg: 0.0,
+                ceiling_pattern_scale: 1.0,
+                ceiling_color: None,
                 guardrail_paths_m: vec![],
                 guardrail_height_m: 0.9144,
                 ceiling_slab_top_m: 0.0,
@@ -3850,6 +4383,7 @@ mod tests {
             hide_roofs: false,
             dollhouse_level_id: Some("lvl_1".into()),
             level_cutoff_z_m: Some(2.4384),
+            section_plane: None,
         };
         assert!(!crate::picking::is_part_visible(
             &infill.level_id,
@@ -4068,6 +4602,7 @@ mod tests {
             hide_roofs: false,
             dollhouse_level_id: Some("lvl_1".into()),
             level_cutoff_z_m: Some(2.4384),
+            section_plane: None,
         };
         assert!(!crate::picking::is_part_visible(
             &guard.level_id,
@@ -4339,6 +4874,10 @@ mod tests {
                 floor_pattern: "none".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                ceiling_pattern: String::new(),
+                ceiling_pattern_rotation_deg: 0.0,
+                ceiling_pattern_scale: 1.0,
+                ceiling_color: None,
                 guardrail_paths_m: vec![],
                 guardrail_height_m: 0.9144,
                 ceiling_slab_top_m: 2.4384,
@@ -4360,6 +4899,10 @@ mod tests {
                 floor_pattern: "none".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                ceiling_pattern: String::new(),
+                ceiling_pattern_rotation_deg: 0.0,
+                ceiling_pattern_scale: 1.0,
+                ceiling_color: None,
                 guardrail_paths_m: vec![],
                 guardrail_height_m: 0.9144,
                 ceiling_slab_top_m: 2.4384,
@@ -4394,6 +4937,10 @@ mod tests {
                 floor_pattern: "none".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                ceiling_pattern: String::new(),
+                ceiling_pattern_rotation_deg: 0.0,
+                ceiling_pattern_scale: 1.0,
+                ceiling_color: None,
                 guardrail_paths_m: vec![],
                 guardrail_height_m: 0.9144,
                 ceiling_slab_top_m: 0.0,
@@ -4804,6 +5351,10 @@ mod tests {
             floor_pattern: "tile_24".into(),
             pattern_rotation_deg: 0.0,
             pattern_scale: 1.0,
+            ceiling_pattern: String::new(),
+            ceiling_pattern_rotation_deg: 0.0,
+            ceiling_pattern_scale: 1.0,
+            ceiling_color: None,
             guardrail_paths_m: vec![],
             guardrail_height_m: 0.9144,
             ceiling_slab_top_m: 0.0,
@@ -4890,6 +5441,10 @@ mod tests {
             floor_pattern: "tile_24".into(),
             pattern_rotation_deg: 0.0,
             pattern_scale: 1.0,
+            ceiling_pattern: String::new(),
+            ceiling_pattern_rotation_deg: 0.0,
+            ceiling_pattern_scale: 1.0,
+            ceiling_color: None,
             guardrail_paths_m: vec![],
             guardrail_height_m: 0.9144,
             ceiling_slab_top_m: 0.0,
@@ -5176,6 +5731,7 @@ mod tests {
                 left_baseboard: false,
                 right_baseboard: false,
                 opening_cuts: vec![],
+                ..Default::default()
             }],
             custom_3d_override: None,
         }];
@@ -5192,6 +5748,7 @@ mod tests {
             style: "single".into(),
             swing: "left".into(),
             orientation: "inswing".into(),
+            ..Default::default()
         }];
         scene.rooms.clear();
         scene.footers.clear();
@@ -5265,6 +5822,10 @@ mod tests {
             floor_pattern: "tile".into(),
             pattern_rotation_deg: 0.0,
             pattern_scale: 1.0,
+            ceiling_pattern: String::new(),
+            ceiling_pattern_rotation_deg: 0.0,
+            ceiling_pattern_scale: 1.0,
+            ceiling_color: None,
             guardrail_paths_m: vec![],
             guardrail_height_m: 0.9144,
             ceiling_slab_top_m: 0.0,
@@ -5359,6 +5920,7 @@ mod tests {
                             z1_m: 2.0,
                         },
                     ],
+                    ..Default::default()
                 }],
             },
             WallIR {
@@ -5391,6 +5953,7 @@ mod tests {
                         z0_m: 0.0,
                         z1_m: 2.03,
                     }],
+                    ..Default::default()
                 }],
             },
         ];
@@ -5446,5 +6009,141 @@ mod tests {
                 .all(|v| v.pos[0] <= 0.04 + 1e-3 || v.pos[0] >= 0.94 - 1e-3),
             "inward-mitered baseboard stub intruded into corner door opening [0.04, 0.94]"
         );
+    }
+
+    #[test]
+    fn wall_moldings_and_backsplash_bands_emit_expected_parts() {
+        let mut scene = rich_scene();
+        scene.openings.clear();
+        scene.rooms.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.walls = vec![WallIR {
+            id: "w_mold".into(),
+            level_id: "lvl_1".into(),
+            layer_id: "layer_0".into(),
+            visible: true,
+            locked: false,
+            custom_3d_override: None,
+            segments: vec![WallSegmentIR {
+                start_m: [0.0, 0.0],
+                end_m: [4.0, 0.0],
+                thickness_m: 0.14,
+                height_start_m: 2.4384,
+                height_end_m: 2.4384,
+                left_baseboard: true,
+                baseboard_profile: "victorian".into(),
+                left_crown: "colonial".into(),
+                left_chair_rail: "wainscot_cap".into(),
+                left_tile_pattern: "subway".into(),
+                left_tile_zone: "backsplash".into(),
+                right_tile_pattern: "hex".into(),
+                right_tile_zone: "full".into(),
+                opening_cuts: vec![OpeningCutIR {
+                    opening_id: "d_mid".into(),
+                    x0_m: 1.5,
+                    x1_m: 2.4,
+                    z0_m: 0.0,
+                    z1_m: 2.03,
+                }],
+                ..Default::default()
+            }],
+        }];
+        let mut state = SceneState::new();
+        state.load_scene(scene).expect("valid scene");
+        let built = build_scene_mesh(&state);
+
+        let trim = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "w_mold" && p.sub_part == "Baseboard")
+            .expect("trim part");
+        assert!(trim.indices.len() > 24);
+
+        let bs = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "w_mold" && p.sub_part == "LeftBacksplash")
+            .expect("backsplash band");
+        assert!((bs.z_min_m - 0.9144).abs() < 1e-3);
+        assert!((bs.z_max_m - 1.3716).abs() < 1e-3);
+        assert!(bs
+            .vertices
+            .iter()
+            .all(|v| v.pos[0] <= 1.5 + 1e-3 || v.pos[0] >= 2.4 - 1e-3));
+
+        let right_face = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "w_mold" && p.sub_part == "RightFace")
+            .expect("right face");
+        assert_eq!(right_face.material.style, MaterialStyle::TileHex);
+    }
+
+    #[test]
+    fn bare_studs_wall_emits_framing_and_backing_without_drywall_or_baseboard() {
+        let mut scene = rich_scene();
+        scene.openings.clear();
+        scene.rooms.clear();
+        scene.footers.clear();
+        scene.rim_bands.clear();
+        scene.levels = vec![LevelIR {
+            id: "lvl_0".into(),
+            name: "Level 1".into(),
+            elevation_m: 0.0,
+            height_m: 2.4384,
+            floor_thickness_m: 0.25,
+        }];
+        scene.walls = vec![WallIR {
+            id: "w_shed".into(),
+            level_id: "lvl_0".into(),
+            layer_id: "l_0".into(),
+            visible: true,
+            locked: false,
+            custom_3d_override: None,
+            segments: vec![WallSegmentIR {
+                seg_index: 0,
+                start_m: [0.0, 0.0],
+                end_m: [3.6576, 0.0], // 12 ft
+                thickness_m: 0.14,
+                height_start_m: 2.4384,
+                height_end_m: 2.4384,
+                exterior: true,
+                left_finish: "Bare Studs".into(),
+                right_finish: "T-111 Siding".into(),
+                left_baseboard: true,
+                stud_spacing_m: 0.4064,
+                ..Default::default()
+            }],
+        }];
+        let mut state = SceneState::new();
+        state.load_scene(scene).expect("valid scene");
+        let built = build_scene_mesh(&state);
+
+        assert!(built
+            .parts
+            .iter()
+            .any(|p| p.entity_id == "w_shed" && p.sub_part == "BareFraming"));
+        assert!(built
+            .parts
+            .iter()
+            .any(|p| p.entity_id == "w_shed" && p.sub_part == "BareBacking"));
+        let right = built
+            .parts
+            .iter()
+            .find(|p| p.entity_id == "w_shed" && p.sub_part == "RightFace")
+            .expect("t111 exterior face");
+        assert_eq!(
+            right.material.albedo_texture.as_deref(),
+            Some("builtin/t111_siding/albedo")
+        );
+        assert!(built
+            .parts
+            .iter()
+            .all(|p| !(p.entity_id == "w_shed" && p.sub_part == "LeftFace")));
+        assert!(built
+            .parts
+            .iter()
+            .all(|p| !(p.entity_id == "w_shed" && p.sub_part == "Baseboard")));
     }
 }

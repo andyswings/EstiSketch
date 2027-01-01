@@ -15,7 +15,8 @@ from .utils import generate_identifier
 CONTENT_LIST_ATTRS: tuple[str, ...] = (
     "wall_sets", "walls", "rooms", "doors", "windows", "texts", "dimensions",
     "dimension_chains", "leader_callouts", "polylines", "polyline_sets",
-    "circles", "arcs", "roofs", "stairs", "fixtures", "columns", "column_constraints", "beams", "railings",
+    "circles", "arcs", "roofs", "stairs", "fixtures", "columns", "column_constraints",
+    "parametric_constraints", "beams", "railings",
     "floor_openings", "groups", "building_units",
     "blueprints", "selected_items", "clipboard", "undo_stack", "redo_stack",
     "current_room_points", "current_opening_points", "dimension_chain_points",

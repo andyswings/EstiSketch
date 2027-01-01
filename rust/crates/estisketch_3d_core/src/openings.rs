@@ -2,7 +2,10 @@
 
 use glam::{Vec2, Vec3};
 
-use crate::materials::{door_leaf_material, glass_material, hardware_material, trim_material};
+use crate::materials::{
+    barn_door_leaf_material, door_leaf_material, glass_material, hardware_material,
+    trim_material_with_color,
+};
 use crate::mesh::{LightPortal, MeshBuilder, MeshPart, PartFlags};
 use crate::scene_ir::{OpeningIR, WallIR, WallSegmentIR};
 
@@ -137,17 +140,22 @@ pub fn emit_opening_meshes(
         &wall.level_id,
         "Frame",
         flags,
-        trim_material(),
+        trim_material_with_color(opening.casing_color),
     ) {
         parts.push(p);
     }
+    let leaf_mat = if opening.kind == "door" && opening.style.to_lowercase().contains("barn") {
+        barn_door_leaf_material(&opening.panel_material)
+    } else {
+        door_leaf_material(&opening.style)
+    };
     if let Some(p) = leaf_mb.into_part(
         &opening.id,
         "opening",
         &wall.level_id,
         "Leaf",
         flags,
-        door_leaf_material(&opening.style),
+        leaf_mat,
     ) {
         parts.push(p);
     }
@@ -173,7 +181,89 @@ pub fn emit_opening_meshes(
     }
 }
 
-fn emit_door_casing_and_jambs(frame_mb: &mut MeshBuilder, dims: &OpeningDims, jamb_w: f32) {
+fn emit_face_casing(frame_mb: &mut MeshBuilder, dims: &OpeningDims, profile: &str, bottom_z: f32) {
+    let OpeningDims {
+        origin,
+        rot_z,
+        w,
+        h,
+        depth,
+    } = *dims;
+    let norm = profile.trim().to_lowercase();
+    if norm == "none" {
+        return;
+    }
+    let (casing_w, casing_t) = match norm.as_str() {
+        "modern" => (0.044f32, 0.012f32),
+        "craftsman" => (0.089f32, 0.019f32),
+        "colonial" => (0.082f32, 0.018f32),
+        _ => (0.064f32, 0.016f32),
+    };
+    let head_overlap = if bottom_z > 0.01 { 0.25 } else { 0.15 };
+    let head_bot = (h - casing_w * head_overlap).max(bottom_z + 0.02);
+    let leg_h = (head_bot - bottom_z).max(0.02);
+    let leg_z = 0.5 * (bottom_z + head_bot);
+
+    for sign in [-1.0f32, 1.0f32] {
+        let side_y = sign * (depth * 0.5 + casing_t * 0.5);
+        frame_mb.push_oriented_box(
+            origin,
+            rot_z,
+            Vec3::new(-w * 0.5 - casing_w * 0.2, side_y, leg_z),
+            Vec3::new(casing_w, casing_t, leg_h),
+        );
+        frame_mb.push_oriented_box(
+            origin,
+            rot_z,
+            Vec3::new(w * 0.5 + casing_w * 0.2, side_y, leg_z),
+            Vec3::new(casing_w, casing_t, leg_h),
+        );
+        let head_center_z = if bottom_z > 0.01 {
+            h + casing_w * 0.25
+        } else {
+            h + casing_w * 0.35
+        };
+        let head_w = w + casing_w * 1.4;
+        frame_mb.push_oriented_box(
+            origin,
+            rot_z,
+            Vec3::new(0.0, side_y, head_center_z),
+            Vec3::new(head_w, casing_t, casing_w),
+        );
+        if norm == "craftsman" {
+            // Overhanging lintel crown cap above craftsman head casing.
+            let cap_h = 0.026f32;
+            let cap_t = casing_t + 0.014f32;
+            let cap_y = sign * (depth * 0.5 + cap_t * 0.5);
+            let cap_z = head_center_z + casing_w * 0.5 + cap_h * 0.5;
+            frame_mb.push_oriented_box(
+                origin,
+                rot_z,
+                Vec3::new(0.0, cap_y, cap_z),
+                Vec3::new(head_w + 0.06, cap_t, cap_h),
+            );
+        } else if norm == "colonial" {
+            // Outer protruding backband framing the head casing.
+            let band_h = 0.020f32;
+            let band_t = casing_t + 0.009f32;
+            let band_y = sign * (depth * 0.5 + band_t * 0.5);
+            let band_z = head_center_z + casing_w * 0.5 + band_h * 0.5;
+            frame_mb.push_oriented_box(
+                origin,
+                rot_z,
+                Vec3::new(0.0, band_y, band_z),
+                Vec3::new(head_w + 0.036, band_t, band_h),
+            );
+        }
+    }
+}
+
+fn emit_door_casing_and_jambs_with_profile(
+    frame_mb: &mut MeshBuilder,
+    dims: &OpeningDims,
+    jamb_w: f32,
+    casing_profile: &str,
+) {
     let OpeningDims {
         origin,
         rot_z,
@@ -200,33 +290,7 @@ fn emit_door_casing_and_jambs(frame_mb: &mut MeshBuilder, dims: &OpeningDims, ja
         Vec3::new(0.0, 0.0, h - jamb_w * 0.5),
         Vec3::new((w - 2.0 * jamb_w).max(0.02), frame_d, jamb_w),
     );
-
-    let casing_w = 0.064f32;
-    let casing_t = 0.016f32;
-    let head_bot = (h - casing_w * 0.15).max(0.02);
-    for side_y in [
-        -(depth * 0.5 + casing_t * 0.5),
-        depth * 0.5 + casing_t * 0.5,
-    ] {
-        frame_mb.push_oriented_box(
-            origin,
-            rot_z,
-            Vec3::new(-w * 0.5 - casing_w * 0.2, side_y, head_bot * 0.5),
-            Vec3::new(casing_w, casing_t, head_bot),
-        );
-        frame_mb.push_oriented_box(
-            origin,
-            rot_z,
-            Vec3::new(w * 0.5 + casing_w * 0.2, side_y, head_bot * 0.5),
-            Vec3::new(casing_w, casing_t, head_bot),
-        );
-        frame_mb.push_oriented_box(
-            origin,
-            rot_z,
-            Vec3::new(0.0, side_y, h + casing_w * 0.35),
-            Vec3::new(w + casing_w * 1.4, casing_t, casing_w),
-        );
-    }
+    emit_face_casing(frame_mb, dims, casing_profile, 0.0);
 }
 
 struct LeafPlacement {
@@ -316,9 +380,211 @@ fn push_shaker_door_leaf(leaf_mb: &mut MeshBuilder, hw_mb: &mut MeshBuilder, lp:
     }
 }
 
+struct ZBraceSpec {
+    origin: Vec3,
+    rot_z: f32,
+    p_a: Vec2,
+    p_b: Vec2,
+    width: f32,
+    y0: f32,
+    y1: f32,
+}
+
+fn push_local_z_brace(mb: &mut MeshBuilder, spec: &ZBraceSpec) {
+    let delta = spec.p_b - spec.p_a;
+    let len = delta.length();
+    if len <= 1e-4 {
+        return;
+    }
+    let u = delta / len;
+    let v = Vec2::new(-u.y, u.x) * (spec.width * 0.5);
+    let (sr, cr) = spec.rot_z.sin_cos();
+    let to_world = |lx: f32, ly: f32, lz: f32| -> Vec3 {
+        spec.origin + Vec3::new(lx * cr - ly * sr, lx * sr + ly * cr, lz)
+    };
+    let c0 = spec.p_a - v;
+    let c1 = spec.p_b - v;
+    let c2 = spec.p_b + v;
+    let c3 = spec.p_a + v;
+    let a0 = to_world(c0.x, spec.y0, c0.y);
+    let a1 = to_world(c1.x, spec.y0, c1.y);
+    let a2 = to_world(c2.x, spec.y0, c2.y);
+    let a3 = to_world(c3.x, spec.y0, c3.y);
+    let b0 = to_world(c0.x, spec.y1, c0.y);
+    let b1 = to_world(c1.x, spec.y1, c1.y);
+    let b2 = to_world(c2.x, spec.y1, c2.y);
+    let b3 = to_world(c3.x, spec.y1, c3.y);
+    // Ensure consistent outward winding regardless of sign of y1 - y0.
+    if spec.y1 >= spec.y0 {
+        mb.push_quad(b0, b1, b2, b3);
+        mb.push_quad(a3, a2, a1, a0);
+        mb.push_quad(a0, a1, b1, b0);
+        mb.push_quad(a1, a2, b2, b1);
+        mb.push_quad(a2, a3, b3, b2);
+        mb.push_quad(a3, a0, b0, b3);
+    } else {
+        mb.push_quad(a0, a1, a2, a3);
+        mb.push_quad(b3, b2, b1, b0);
+        mb.push_quad(b0, b1, a1, a0);
+        mb.push_quad(b1, b2, a2, a1);
+        mb.push_quad(b2, b3, a3, a2);
+        mb.push_quad(b3, b0, a0, a3);
+    }
+}
+
+fn push_barn_swing_door_leaf(
+    leaf_mb: &mut MeshBuilder,
+    hw_mb: &mut MeshBuilder,
+    lp: &LeafPlacement,
+    is_t111: bool,
+) {
+    let slab_t = 0.036f32;
+    let trim_w = 0.089f32; // actual 1x4 width (~3.5")
+    let trim_t = 0.019f32; // actual 1x4 thickness (~3/4")
+    let half_w = lp.leaf_w * 0.5;
+    let left_x = lp.center_x - half_w;
+    let right_x = lp.center_x + half_w;
+
+    // Main plywood or T-111 slab
+    leaf_mb.push_oriented_box(
+        lp.origin,
+        lp.rot_z,
+        Vec3::new(lp.center_x, lp.center_y, lp.leaf_h * 0.5),
+        Vec3::new(lp.leaf_w, slab_t, lp.leaf_h),
+    );
+
+    // Subtle vertical groove accent battens at 8" OC for T-111 panels
+    if is_t111 {
+        let groove_pitch = 0.2032f32;
+        let inner_lo = left_x + trim_w + 0.04;
+        let inner_hi = right_x - trim_w - 0.04;
+        let groove_h = (lp.leaf_h - 2.0 * trim_w).max(0.08);
+        let mut gx = inner_lo + 0.08;
+        while gx < inner_hi {
+            leaf_mb.push_oriented_box(
+                lp.origin,
+                lp.rot_z,
+                Vec3::new(gx, lp.center_y, lp.leaf_h * 0.5),
+                Vec3::new(0.010, slab_t + 0.006, groove_h),
+            );
+            gx += groove_pitch;
+        }
+    }
+
+    let inner_w = (lp.leaf_w - 2.0 * trim_w).max(0.04);
+    let hinge_is_left = lp.handle_on_right;
+    let hinge_x = if hinge_is_left { left_x } else { right_x };
+    let latch_x = if hinge_is_left { right_x } else { left_x };
+    let brace_x_a = if hinge_is_left {
+        left_x + trim_w * 0.7
+    } else {
+        right_x - trim_w * 0.7
+    };
+    let brace_x_b = if hinge_is_left {
+        right_x - trim_w * 0.7
+    } else {
+        left_x + trim_w * 0.7
+    };
+    let brace_z_a = trim_w * 0.8;
+    let brace_z_b = (lp.leaf_h - trim_w * 0.8).max(brace_z_a + 0.05);
+
+    let hinge_count = if lp.leaf_h >= 1.8 { 3usize } else { 2usize };
+    let strap_len = (lp.leaf_w * 0.30).clamp(0.14, 0.26);
+    let hinge_dir = if hinge_is_left { 1.0f32 } else { -1.0f32 };
+    let latch_dir = -hinge_dir;
+
+    for y_sign in [-1.0f32, 1.0f32] {
+        let trim_y = lp.center_y + y_sign * (slab_t * 0.5 + trim_t * 0.5);
+        // Perimeter 1x4 stiles and rails
+        leaf_mb.push_oriented_box(
+            lp.origin,
+            lp.rot_z,
+            Vec3::new(left_x + trim_w * 0.5, trim_y, lp.leaf_h * 0.5),
+            Vec3::new(trim_w, trim_t, lp.leaf_h),
+        );
+        leaf_mb.push_oriented_box(
+            lp.origin,
+            lp.rot_z,
+            Vec3::new(right_x - trim_w * 0.5, trim_y, lp.leaf_h * 0.5),
+            Vec3::new(trim_w, trim_t, lp.leaf_h),
+        );
+        leaf_mb.push_oriented_box(
+            lp.origin,
+            lp.rot_z,
+            Vec3::new(lp.center_x, trim_y, trim_w * 0.5),
+            Vec3::new(inner_w, trim_t, trim_w),
+        );
+        leaf_mb.push_oriented_box(
+            lp.origin,
+            lp.rot_z,
+            Vec3::new(lp.center_x, trim_y, lp.leaf_h - trim_w * 0.5),
+            Vec3::new(inner_w, trim_t, trim_w),
+        );
+        // Diagonal Z-brace board rising from bottom-hinge corner to top-latch corner
+        let y0 = lp.center_y + y_sign * (slab_t * 0.5);
+        let y1 = lp.center_y + y_sign * (slab_t * 0.5 + trim_t);
+        push_local_z_brace(
+            leaf_mb,
+            &ZBraceSpec {
+                origin: lp.origin,
+                rot_z: lp.rot_z,
+                p_a: Vec2::new(brace_x_a, brace_z_a),
+                p_b: Vec2::new(brace_x_b, brace_z_b),
+                width: trim_w * 0.85,
+                y0,
+                y1,
+            },
+        );
+
+        // Black T-strap hinges on the hinge edge
+        let hw_y = lp.center_y + y_sign * (slab_t * 0.5 + trim_t + 0.008);
+        for hi in 0..hinge_count {
+            let frac = match (hinge_count, hi) {
+                (2, 0) => 0.16,
+                (2, _) => 0.84,
+                (_, 0) => 0.14,
+                (_, 1) => 0.50,
+                _ => 0.86,
+            };
+            let hz = lp.leaf_h * frac;
+            // Hinge barrel + vertical T-plate
+            hw_mb.push_oriented_box(
+                lp.origin,
+                lp.rot_z,
+                Vec3::new(hinge_x + hinge_dir * 0.020, hw_y, hz),
+                Vec3::new(0.040, 0.012, 0.13),
+            );
+            // Horizontal tapered strap arm
+            hw_mb.push_oriented_box(
+                lp.origin,
+                lp.rot_z,
+                Vec3::new(hinge_x + hinge_dir * (strap_len * 0.5), hw_y, hz),
+                Vec3::new(strap_len, 0.010, 0.036),
+            );
+        }
+
+        // T-handle / latch bar on the latch side
+        if lp.with_handle {
+            let handle_x = latch_x + latch_dir * (trim_w * 0.55);
+            hw_mb.push_oriented_box(
+                lp.origin,
+                lp.rot_z,
+                Vec3::new(handle_x, hw_y + y_sign * 0.012, 0.96),
+                Vec3::new(0.032, 0.024, 0.10),
+            );
+            hw_mb.push_oriented_box(
+                lp.origin,
+                lp.rot_z,
+                Vec3::new(handle_x, hw_y + y_sign * 0.028, 0.96),
+                Vec3::new(0.11, 0.014, 0.020),
+            );
+        }
+    }
+}
+
 fn build_door(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilders<'_>) {
     let jamb_w = 0.042f32;
-    emit_door_casing_and_jambs(mb.frame, dims, jamb_w);
+    emit_door_casing_and_jambs_with_profile(mb.frame, dims, jamb_w, &opening.casing_profile);
 
     let OpeningDims {
         origin,
@@ -405,7 +671,59 @@ fn build_door(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilders<
         Vec3::new(inner_w, depth + 0.02, 0.020),
     );
 
-    if style.contains("double") {
+    if style.contains("barn") {
+        let is_t111 = !opening.panel_material.trim().to_lowercase().contains("ply");
+        if style.contains("double") {
+            let half_w = inner_w * 0.5 - 0.004;
+            push_barn_swing_door_leaf(
+                mb.leaf,
+                mb.hw,
+                &LeafPlacement {
+                    origin,
+                    rot_z,
+                    center_x: -inner_w * 0.25,
+                    center_y: 0.0,
+                    leaf_w: half_w,
+                    leaf_h: inner_h,
+                    handle_on_right: true,
+                    with_handle: true,
+                },
+                is_t111,
+            );
+            push_barn_swing_door_leaf(
+                mb.leaf,
+                mb.hw,
+                &LeafPlacement {
+                    origin,
+                    rot_z,
+                    center_x: inner_w * 0.25,
+                    center_y: 0.0,
+                    leaf_w: half_w,
+                    leaf_h: inner_h,
+                    handle_on_right: false,
+                    with_handle: true,
+                },
+                is_t111,
+            );
+        } else {
+            let handle_on_right = !opening.swing.eq_ignore_ascii_case("right");
+            push_barn_swing_door_leaf(
+                mb.leaf,
+                mb.hw,
+                &LeafPlacement {
+                    origin,
+                    rot_z,
+                    center_x: 0.0,
+                    center_y: 0.0,
+                    leaf_w: inner_w,
+                    leaf_h: inner_h,
+                    handle_on_right,
+                    with_handle: true,
+                },
+                is_t111,
+            );
+        }
+    } else if style.contains("double") {
         let half_w = inner_w * 0.5 - 0.004;
         push_shaker_door_leaf(
             mb.leaf,
@@ -658,34 +976,7 @@ fn build_window(opening: &OpeningIR, dims: &OpeningDims, mb: &mut OpeningBuilder
         Vec3::new(w + 0.08, sill_d, jamb_w * 1.15),
     );
 
-    let casing_w = 0.056f32;
-    let casing_t = 0.015f32;
-    let head_casing_bot = h - casing_w * 0.25;
-    let side_casing_h = (head_casing_bot - sill_top).max(0.02);
-    let side_casing_z = 0.5 * (sill_top + head_casing_bot);
-    for side_y in [
-        -(depth * 0.5 + casing_t * 0.5),
-        depth * 0.5 + casing_t * 0.5,
-    ] {
-        mb.frame.push_oriented_box(
-            origin,
-            rot_z,
-            Vec3::new(-w * 0.5 - casing_w * 0.2, side_y, side_casing_z),
-            Vec3::new(casing_w, casing_t, side_casing_h),
-        );
-        mb.frame.push_oriented_box(
-            origin,
-            rot_z,
-            Vec3::new(w * 0.5 + casing_w * 0.2, side_y, side_casing_z),
-            Vec3::new(casing_w, casing_t, side_casing_h),
-        );
-        mb.frame.push_oriented_box(
-            origin,
-            rot_z,
-            Vec3::new(0.0, side_y, h + casing_w * 0.25),
-            Vec3::new(w + casing_w * 1.4, casing_t, casing_w),
-        );
-    }
+    emit_face_casing(mb.frame, dims, &opening.casing_profile, sill_top);
 
     let inner_w = (w - 2.0 * jamb_w).max(0.08);
     let inner_h = (h - 2.0 * jamb_w).max(0.08);
@@ -866,6 +1157,7 @@ mod tests {
             left_baseboard: false,
             right_baseboard: false,
             opening_cuts: Vec::new(),
+            ..Default::default()
         };
         let wall = WallIR {
             id: "w1".to_string(),
@@ -893,6 +1185,7 @@ mod tests {
             style: style.to_string(),
             swing: String::new(),
             orientation: String::new(),
+            ..Default::default()
         }
     }
 
@@ -925,7 +1218,7 @@ mod tests {
                 "lvl_0",
                 "Frame",
                 PartFlags::default(),
-                trim_material(),
+                crate::materials::trim_material(),
             )
             .expect("mesh part should have triangles");
         let tris: Vec<([f32; 3], [f32; 3], [f32; 3])> = part
@@ -1013,7 +1306,7 @@ mod tests {
         };
 
         let mut door_frame = MeshBuilder::new();
-        emit_door_casing_and_jambs(&mut door_frame, &dims, 0.036);
+        emit_door_casing_and_jambs_with_profile(&mut door_frame, &dims, 0.036, "standard");
         assert_no_coplanar_axis_overlap(door_frame, "door_casing_and_jambs");
 
         let mut sash = MeshBuilder::new();
@@ -1035,5 +1328,27 @@ mod tests {
             build_window(&win, &dims, &mut builders);
             assert_no_coplanar_axis_overlap(frame, &format!("window_{style}"));
         }
+    }
+
+    #[test]
+    fn casing_profiles_emit_distinct_geometry() {
+        let (wall, seg) = sample_wall(true);
+        let mut counts = Vec::new();
+        for profile in ["none", "standard", "craftsman"] {
+            let mut op = sample_opening("door", "single");
+            op.casing_profile = profile.to_string();
+            let mut parts = Vec::new();
+            emit_opening_meshes(&op, &wall, &seg, 0.0, &mut parts);
+            let frame = parts
+                .iter()
+                .find(|p| p.sub_part == "Frame")
+                .expect("frame part");
+            counts.push(frame.indices.len());
+        }
+        assert!(counts[0] < counts[1], "none < standard casing geometry");
+        assert!(
+            counts[1] < counts[2],
+            "standard < craftsman casing geometry"
+        );
     }
 }

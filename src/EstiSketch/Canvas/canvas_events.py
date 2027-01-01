@@ -61,7 +61,8 @@ class CanvasEventsMixin:
 
         creating_tools = [
             "draw_walls", "draw_rooms", "add_floor_opening", "add_doors", "add_windows", 
-            "add_polyline", "add_dimension", "add_dimension_chain", "add_leader", "add_text", 
+            "add_polyline", "add_dimension", "add_dimension_chain", "add_radial_dimension",
+            "add_leader", "add_text", 
             "add_circle", "add_arc", "add_stair", "design_roof", "add_roof_line",
             "add_fixture", "add_kitchen_layout", "draw_cabinet_run",
             "add_column", "add_column_array", "add_beam", "add_railing",
@@ -122,6 +123,8 @@ class CanvasEventsMixin:
             self._handle_dimension_click(n_press, x, y)
         elif self.tool_mode == "add_dimension_chain":
             self._handle_dimension_chain_click(n_press, x, y)
+        elif self.tool_mode == "add_radial_dimension":
+            self._handle_radial_dimension_click(n_press, x, y)
         elif self.tool_mode == "add_leader":
             self._handle_leader_click(n_press, x, y)
         elif self.tool_mode == "add_text":
@@ -686,21 +689,72 @@ class CanvasEventsMixin:
             self.queue_draw()
 
         # Update dimension preview if in dimension drawing mode
-        if self.tool_mode == "add_dimension" and self.drawing_dimension:
-            if self.dimension_end:
-                # After second click - update offset preview
+        if self.tool_mode == "add_dimension":
+            if self.drawing_dimension and self.dimension_end:
+                # After second click - update offset preview (unsnapped)
+                self.snap_pos = None
+                self.snap_type = "none"
                 self.dimension_offset_preview = (canvas_x, canvas_y)
                 self.queue_draw()
-            # After first click, preview line is drawn using _last_mouse_pos
-            elif self.dimension_start:
+            elif self.drawing_dimension and self.dimension_start:
+                (sx, sy), stype = self._snap_tool_point(
+                    canvas_x, canvas_y, ref_pt=self.dimension_start
+                )
+                self.snap_pos = (sx, sy)
+                self.snap_type = stype
+                self._last_mouse_pos = (sx, sy)
+                self.queue_draw()
+            else:
+                (sx, sy), stype = self._snap_tool_point(canvas_x, canvas_y)
+                self.snap_pos = (sx, sy)
+                self.snap_type = stype
                 self.queue_draw()
 
-        if self.tool_mode == "add_dimension_chain" and getattr(self, "drawing_dimension_chain", False):
-            self.dimension_chain_hover = self._chain_hover_point(canvas_x, canvas_y)
-            self.queue_draw()
+        if self.tool_mode == "add_dimension_chain":
+            if getattr(self, "drawing_dimension_chain", False):
+                self.dimension_chain_hover = self._chain_hover_point(canvas_x, canvas_y)
+                self.queue_draw()
+            else:
+                (sx, sy), stype = self._snap_tool_point(canvas_x, canvas_y)
+                self.snap_pos = (sx, sy)
+                self.snap_type = stype
+                self.queue_draw()
 
-        if self.tool_mode == "add_leader" and getattr(self, "drawing_leader", False):
-            self.queue_draw()
+        if self.tool_mode == "add_radial_dimension":
+            if not getattr(self, "drawing_radial_dimension", False):
+                (sx, sy), stype = self._snap_tool_point(canvas_x, canvas_y)
+                self.snap_pos = (sx, sy)
+                self.snap_type = stype
+                self.queue_draw()
+            elif getattr(self, "radial_dim_radius", None) is None:
+                center = getattr(self, "radial_dim_center", None)
+                (sx, sy), stype = self._snap_tool_point(
+                    canvas_x, canvas_y, ref_pt=center
+                )
+                self.snap_pos = (sx, sy)
+                self.snap_type = stype
+                self._last_mouse_pos = (sx, sy)
+                self.queue_draw()
+            else:
+                self.snap_pos = None
+                self.snap_type = "none"
+                self.queue_draw()
+
+        if self.tool_mode == "add_leader":
+            if getattr(self, "drawing_leader", False):
+                self.snap_pos = None
+                self.snap_type = "none"
+                self.queue_draw()
+            else:
+                snap_dist = 16.0 / (self.zoom * pixels_per_inch)
+                snapped_tip = self._snap_leader_target(canvas_x, canvas_y, snap_dist)
+                if snapped_tip != (canvas_x, canvas_y):
+                    self.snap_pos = snapped_tip
+                    self.snap_type = "endpoint"
+                else:
+                    self.snap_pos = None
+                    self.snap_type = "none"
+                self.queue_draw()
 
         if self.tool_mode == "draw_walls" and self.drawing_wall and self.current_wall:
             self.wall_hover_measurements = None
@@ -718,6 +772,24 @@ class CanvasEventsMixin:
                 self.current_wall.end = (snapped_x, snapped_y)
             self.queue_draw()
 
+        _hover_snap_tools = (
+            "draw_walls",
+            "draw_rooms",
+            "add_floor_opening",
+            "add_dimension",
+            "add_dimension_chain",
+            "add_radial_dimension",
+            "add_stair",
+            "add_polyline",
+            "add_circle",
+            "add_arc",
+            "add_leader",
+            "add_beam",
+            "add_railing",
+            "add_column",
+            "draw_roof_polygon",
+            "add_roof_line",
+        )
         # Hover snap indicator for the wall tool before the first click
         if self.tool_mode == "draw_walls" and not self.drawing_wall:
             (hx, hy), self.snap_type, _, _ = self._compute_wall_draw_snap(
@@ -732,32 +804,42 @@ class CanvasEventsMixin:
             if getattr(self, "wall_hover_measurements", None) is not None:
                 self.wall_hover_measurements = None
                 self.queue_draw()
-            if self.tool_mode not in ("draw_walls", "draw_rooms", "add_floor_opening"):
+            if self.tool_mode not in _hover_snap_tools:
                 if getattr(self, "_hover_snap_shown", False):
                     self.snap_pos = None
                     self.snap_type = "none"
-        self._hover_snap_shown = self.tool_mode in ("draw_walls", "draw_rooms", "add_floor_opening")
+        self._hover_snap_shown = self.tool_mode in _hover_snap_tools
 
         # Live preview for polylines
-        if self.tool_mode == "add_polyline" and self.drawing_polyline:
-            base_x, base_y = self.current_polyline_start
-            # reuse snapping against walls/rooms
-            candidates = self._get_candidate_points() + [(base_x, base_y)]
-            polylines = [
-                pl for poly_set in self.polyline_sets for pl in poly_set]
-            (sx, sy), _ = self.snap_manager.snap_point(
-                canvas_x, canvas_y,
-                base_x, base_y,
-                self.walls, self.rooms,
-                current_wall=None, last_wall=None,
-                in_progress_points=candidates,
-                canvas_width=self.get_allocation().width or self.config.WINDOW_WIDTH,
-                zoom=self.zoom,
-                polylines=polylines
-            )
-            ax, ay, _ = self._apply_alignment_snapping(sx, sy)
-            self.current_polyline_preview = (ax, ay)
-            self.queue_draw()
+        if self.tool_mode == "add_polyline":
+            if self.drawing_polyline:
+                base_x, base_y = self.current_polyline_start
+                candidates = self._get_candidate_points() + [(base_x, base_y)]
+                polylines = [
+                    pl for poly_set in self.polyline_sets for pl in poly_set]
+                (sx, sy), stype = self.snap_manager.snap_point(
+                    canvas_x, canvas_y,
+                    base_x, base_y,
+                    self._get_snap_walls(), self.rooms,
+                    current_wall=None, last_wall=None,
+                    in_progress_points=candidates,
+                    canvas_width=self.get_allocation().width or self.config.WINDOW_WIDTH,
+                    zoom=self.zoom,
+                    polylines=polylines
+                )
+                if stype not in ("endpoint", "wall_corner", "midpoint", "wall_centerline", "face_flush", "wall_edge", "grid"):
+                    ax, ay, _ = self._apply_alignment_snapping(sx, sy)
+                else:
+                    ax, ay = sx, sy
+                self.snap_pos = (ax, ay)
+                self.snap_type = stype
+                self.current_polyline_preview = (ax, ay)
+                self.queue_draw()
+            else:
+                (sx, sy), stype = self._snap_tool_point(canvas_x, canvas_y)
+                self.snap_pos = (sx, sy)
+                self.snap_type = stype
+                self.queue_draw()
 
         elif self.tool_mode == "draw_rooms":
             (snapped_x, snapped_y), self.snap_type, _ = self._compute_room_snap(
@@ -773,44 +855,43 @@ class CanvasEventsMixin:
             self.current_opening_preview = (snapped_x, snapped_y)
             self.queue_draw()
 
-        elif self.tool_mode == "add_circle" and self.drawing_circle and self.circle_center:
-             # Update radius preview
-             # Snap the current mouse point first?
-             # For radius, usually we just want direct distance or maybe grid snap.
-             # Let's use the 'raw_point' (canvas_x, canvas_y) but maybe apply simple grid snap if enabled?
-             # For consistency with other tools, let's just use canvas_x, canvas_y for now or simple point snap.
-             
-             # Reuse snap manager for simple point snap (grid/vertex)
-             (sx, sy), _ = self.snap_manager.snap_point(
-                canvas_x, canvas_y,
-                self.circle_center[0], self.circle_center[1], # Use center as "previous point" reference
-                self.walls, self.rooms, zoom=self.zoom
-             )
-             
-             self.circle_radius_preview = math.hypot(sx - self.circle_center[0], sy - self.circle_center[1])
-             if self.config.DEBUG:
-                 print(f"DEBUG: Circle preview r={self.circle_radius_preview}")
-             self.queue_draw()
-             
-        elif self.tool_mode == "add_arc" and self.drawing_arc:
-             if self.arc_start and self.arc_end:
-                 # Update 3rd point preview
-                 (sx, sy), _ = self.snap_manager.snap_point(
-                    canvas_x, canvas_y,
-                    canvas_x, canvas_y, 
-                    self.walls, self.rooms, zoom=self.zoom
-                 )
-                 self.arc_preview_point = (sx, sy)
-                 if self.config.DEBUG:
-                     print(f"DEBUG: Arc preview pt={self.arc_preview_point}")
-                 self.queue_draw()
-             elif self.arc_start:
-                 # We are waiting for 2nd click (End point).
-                 # Just queue draw to update the dashed line to _last_mouse_pos
-                 # _last_mouse_pos is updated at start of on_motion
-                 if self.config.DEBUG:
-                     print("DEBUG: Arc preview dragging end point")
-                 self.queue_draw()
+        elif self.tool_mode == "add_circle":
+            if self.drawing_circle and self.circle_center:
+                (sx, sy), stype = self._snap_tool_point(
+                    canvas_x, canvas_y, ref_pt=self.circle_center
+                )
+                self.snap_pos = (sx, sy)
+                self.snap_type = stype
+                self.circle_radius_preview = math.hypot(
+                    sx - self.circle_center[0], sy - self.circle_center[1]
+                )
+                self.queue_draw()
+            else:
+                (sx, sy), stype = self._snap_tool_point(canvas_x, canvas_y)
+                self.snap_pos = (sx, sy)
+                self.snap_type = stype
+                self.queue_draw()
+
+        elif self.tool_mode == "add_arc":
+            if self.drawing_arc and self.arc_start and self.arc_end:
+                (sx, sy), stype = self._snap_tool_point(canvas_x, canvas_y)
+                self.snap_pos = (sx, sy)
+                self.snap_type = stype
+                self.arc_preview_point = (sx, sy)
+                self.queue_draw()
+            elif self.drawing_arc and self.arc_start:
+                (sx, sy), stype = self._snap_tool_point(
+                    canvas_x, canvas_y, ref_pt=self.arc_start
+                )
+                self.snap_pos = (sx, sy)
+                self.snap_type = stype
+                self._last_mouse_pos = (sx, sy)
+                self.queue_draw()
+            else:
+                (sx, sy), stype = self._snap_tool_point(canvas_x, canvas_y)
+                self.snap_pos = (sx, sy)
+                self.snap_type = stype
+                self.queue_draw()
 
         elif self.tool_mode == "add_stair":
             self._handle_stair_motion(x, y)

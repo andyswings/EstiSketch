@@ -27,15 +27,43 @@ def generate_auth_token() -> str:
 
 
 def is_allowed_origin(origin: str | None) -> bool:
-    """Validate that an HTTP ``Origin`` header is absent, ``null``, or loopback."""
+    """Validate that an HTTP ``Origin`` header is absent or a loopback HTTP(S) origin.
+
+    Explicitly rejects ``Origin: null`` to prevent CSRF from sandboxed iframes or ``data:`` pages.
+    """
     if origin is None or not origin.strip():
         return True
     cleaned = origin.strip()
     if cleaned.lower() == "null":
-        return True
+        return False
     parsed = urllib.parse.urlparse(cleaned)
+    if parsed.scheme.lower() not in ("http", "https"):
+        return False
     hostname = (parsed.hostname or "").lower()
     return hostname in _LOOPBACK_HOSTS
+
+
+def is_allowed_host(host_header: str | None) -> bool:
+    """Validate that an HTTP ``Host`` header targets a loopback hostname (anti-DNS-rebinding)."""
+    if host_header is None or not host_header.strip():
+        return False
+    cleaned = host_header.strip()
+    if any(ch in cleaned for ch in ("/", "\\", "@", " ", "\r", "\n")):
+        return False
+    try:
+        parsed = urllib.parse.urlparse(f"http://{cleaned}")
+        hostname = (parsed.hostname or "").lower()
+    except ValueError:
+        return False
+    return hostname in _LOOPBACK_HOSTS
+
+
+def is_json_content_type(content_type: str | None) -> bool:
+    """Return ``True`` when the HTTP ``Content-Type`` header specifies ``application/json``."""
+    if content_type is None or not content_type.strip():
+        return False
+    media_type = content_type.split(";", 1)[0].strip().lower()
+    return media_type == "application/json"
 
 
 def build_client_config_snippet(
@@ -175,6 +203,8 @@ class LocalMcpHttpServer:
         host: str = "127.0.0.1",
         port: int = 8765,
         auth_token: str = "",
+        *,
+        allow_unauthenticated: bool = False,
     ) -> None:
         """Initialize a local HTTP MCP listener bound strictly to ``127.0.0.1``.
 
@@ -182,17 +212,24 @@ class LocalMcpHttpServer:
             mcp_server: Dispatcher serving JSON-RPC requests.
             host: Must equal ``"127.0.0.1"``; any other bind host raises ``ValueError``.
             port: TCP port (``0`` selects an ephemeral free port).
-            auth_token: Optional Bearer token required in ``Authorization`` header.
+            auth_token: Bearer token required in ``Authorization`` header.
+            allow_unauthenticated: Explicit opt-in required if ``auth_token`` is empty.
         """
         if host != "127.0.0.1":
             raise ValueError(
                 f"LocalMcpHttpServer refuses to bind non-loopback host {host!r}; "
                 "only '127.0.0.1' is permitted."
             )
+        cleaned_token = str(auth_token or "").strip()
+        if not cleaned_token and not allow_unauthenticated:
+            raise ValueError(
+                "LocalMcpHttpServer requires a non-empty auth_token "
+                "unless allow_unauthenticated=True."
+            )
         self.mcp_server = mcp_server
         self.host = host
         self.requested_port = int(port)
-        self.auth_token = auth_token
+        self.auth_token = cleaned_token
         self._httpd: _QuietThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
@@ -248,6 +285,11 @@ class LocalMcpHttpServer:
                         self.wfile.write(body)
 
                 def _check_security(self) -> bool:
+                    host_hdr = self.headers.get("Host")
+                    if not is_allowed_host(host_hdr):
+                        payload = json.dumps({"error": "Forbidden Host"}).encode("utf-8")
+                        self._send_bytes(403, payload)
+                        return False
                     origin = self.headers.get("Origin")
                     if not is_allowed_origin(origin):
                         payload = json.dumps({"error": "Forbidden Origin"}).encode("utf-8")
@@ -284,6 +326,12 @@ class LocalMcpHttpServer:
                         self._send_bytes(404, b'{"error": "Not Found"}')
                         return
                     if not self._check_security():
+                        return
+                    if not is_json_content_type(self.headers.get("Content-Type")):
+                        self._send_bytes(
+                            415,
+                            b'{"error": "Unsupported Media Type: expected application/json"}',
+                        )
                         return
 
                     content_len_hdr = self.headers.get("Content-Length")

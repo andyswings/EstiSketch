@@ -272,9 +272,11 @@ def test_catalog_fetch_url_install_and_uninstall_guards(
 
     monkeypatch.setattr("EstiSketch.plugins.installer.urllib.request.urlopen", _fake_urlopen)
 
-    with pytest.raises(ValueError, match="http:// or https://"):
+    with pytest.raises(ValueError, match="https://"):
         fetch_addon_catalog("file:///etc/passwd")
-    with pytest.raises(ValueError, match="http:// or https://"):
+    with pytest.raises(ValueError, match="https://"):
+        fetch_addon_catalog("http://example.invalid/registry.json")
+    with pytest.raises(ValueError, match="https://"):
         install_from_url("file:///tmp/bad.zip", plugins_dir=tmp_path / "plugins")
 
     entries = fetch_addon_catalog("https://example.invalid/registry.json")

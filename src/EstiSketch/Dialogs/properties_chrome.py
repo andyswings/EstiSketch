@@ -20,6 +20,12 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
+from ..Canvas.stroke_utils import (  # noqa: E402
+    LINE_STYLES,
+    LINE_WEIGHTS,
+    normalize_line_style,
+    normalize_line_weight,
+)
 from ..components import ObjectGroup  # noqa: E402
 from ..plugins.api import ProjectOverviewCardSpec  # noqa: E402
 from ..ui.context_actions import ContextActionSpec, resolve_context_actions  # noqa: E402
@@ -38,7 +44,7 @@ _CHROME_CSS = """
 }
 
 .props-identity-box {
-    background-color: alpha(@window_fg_color, 0.035);
+    background-color: alpha(@theme_fg_color, 0.04);
     border: 1px solid alpha(@borders, 0.8);
     border-radius: 8px;
     padding: 6px 8px;
@@ -51,7 +57,7 @@ _CHROME_CSS = """
 }
 
 .props-overview-card {
-    background-color: alpha(@window_fg_color, 0.035);
+    background-color: alpha(@theme_fg_color, 0.04);
     border: 1px solid @borders;
     border-radius: 8px;
     padding: 8px 10px;
@@ -67,8 +73,8 @@ _CHROME_CSS = """
     font-weight: 700;
     padding: 1px 6px;
     border-radius: 999px;
-    background-color: alpha(@accent_bg_color, 0.16);
-    color: @accent_fg_color;
+    background-color: alpha(@theme_selected_bg_color, 0.18);
+    color: @theme_fg_color;
 }
 """
 _INSTALLED_CSS_DISPLAYS: set[Gdk.Display] = set()
@@ -185,6 +191,31 @@ class ObjectIdentityBar(Gtk.Box):
         self.notes_entry.add_controller(notes_focus)
         grid.attach(self.notes_entry, 1, 2, 1, 1)
 
+        line_lbl = Gtk.Label(label="Line:")
+        line_lbl.set_xalign(0.0)
+        line_lbl.add_css_class("dim-label")
+        grid.attach(line_lbl, 0, 3, 1, 1)
+
+        line_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+        self.line_style_combo = Gtk.ComboBoxText()
+        self.line_style_combo.set_hexpand(True)
+        self.line_style_combo.set_tooltip_text("Per-object 2D line type (or inherit from layer)")
+        for sid, slabel in LINE_STYLES:
+            self.line_style_combo.append(sid, slabel)
+        self.line_style_combo.connect("changed", self._on_line_style_changed)
+        line_box.append(self.line_style_combo)
+
+        self.line_weight_combo = Gtk.ComboBoxText()
+        self.line_weight_combo.set_hexpand(True)
+        self.line_weight_combo.set_tooltip_text(
+            "Per-object on-screen 2D line weight (or inherit from layer)"
+        )
+        for wid, wlabel in LINE_WEIGHTS:
+            self.line_weight_combo.append(wid, wlabel)
+        self.line_weight_combo.connect("changed", self._on_line_weight_changed)
+        line_box.append(self.line_weight_combo)
+        grid.attach(line_box, 1, 3, 1, 1)
+
         self.set_visible(False)
 
     def set_targets(self, targets: Sequence[object]) -> None:
@@ -254,6 +285,38 @@ class ObjectIdentityBar(Gtk.Box):
             self.layer_combo.set_sensitive(
                 editable and bool(layer_targets) and bool(known_layer_ids)
             )
+
+            non_group_targets = [obj for obj in self._targets if not isinstance(obj, ObjectGroup)]
+            line_editable = editable and bool(non_group_targets)
+            styles = {
+                normalize_line_style(
+                    getattr(obj, "line_style", "") or getattr(obj, "style", "by_layer")
+                )
+                for obj in non_group_targets
+            }
+            weights = {
+                normalize_line_weight(getattr(obj, "line_weight", "by_layer"))
+                for obj in non_group_targets
+            }
+            self.line_style_combo.remove_all()
+            for sid, slabel in LINE_STYLES:
+                self.line_style_combo.append(sid, slabel)
+            if len(styles) == 1:
+                self.line_style_combo.set_active_id(next(iter(styles)))
+            elif len(styles) > 1:
+                self.line_style_combo.append(_MIXED_SENTINEL, "— Mixed —")
+                self.line_style_combo.set_active_id(_MIXED_SENTINEL)
+            self.line_style_combo.set_sensitive(line_editable)
+
+            self.line_weight_combo.remove_all()
+            for wid, wlabel in LINE_WEIGHTS:
+                self.line_weight_combo.append(wid, wlabel)
+            if len(weights) == 1:
+                self.line_weight_combo.set_active_id(next(iter(weights)))
+            elif len(weights) > 1:
+                self.line_weight_combo.append(_MIXED_SENTINEL, "— Mixed —")
+                self.line_weight_combo.set_active_id(_MIXED_SENTINEL)
+            self.line_weight_combo.set_sensitive(line_editable)
         finally:
             self._block_updates = False
 
@@ -313,6 +376,59 @@ class ObjectIdentityBar(Gtk.Box):
             self._on_mutated()
         return True
 
+    def _on_line_style_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self._targets:
+            return
+        raw_id = combo.get_active_id()
+        if not raw_id or raw_id == _MIXED_SENTINEL:
+            return
+        norm = normalize_line_style(raw_id)
+        unlocked = [
+            obj
+            for obj in self._targets
+            if not isinstance(obj, ObjectGroup) and not _is_target_locked(self._canvas, obj)
+        ]
+        if not unlocked:
+            return
+        for obj in unlocked:
+            setattr(obj, "line_style", norm)
+            if hasattr(obj, "style"):
+                setattr(obj, "style", norm)
+        if hasattr(self._canvas, "save_state"):
+            self._canvas.save_state()
+        if hasattr(self._canvas, "queue_draw"):
+            self._canvas.queue_draw()
+        if hasattr(self._canvas, "emit"):
+            self._canvas.emit("content-changed")
+        if self._on_mutated is not None:
+            self._on_mutated()
+
+    def _on_line_weight_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self._targets:
+            return
+        raw_id = combo.get_active_id()
+        if not raw_id or raw_id == _MIXED_SENTINEL:
+            return
+        norm = normalize_line_weight(raw_id)
+        unlocked = [
+            obj
+            for obj in self._targets
+            if not isinstance(obj, ObjectGroup) and not _is_target_locked(self._canvas, obj)
+        ]
+        if not unlocked:
+            return
+        for obj in unlocked:
+            setattr(obj, "line_weight", norm)
+        if hasattr(self._canvas, "save_state"):
+            self._canvas.save_state()
+        if hasattr(self._canvas, "queue_draw"):
+            self._canvas.queue_draw()
+        if hasattr(self._canvas, "emit"):
+            self._canvas.emit("content-changed")
+        if self._on_mutated is not None:
+            self._on_mutated()
+        return True
+
     def _on_layer_changed(self, combo: Gtk.ComboBoxText) -> None:
         if self._block_updates or not self._targets:
             return
@@ -353,6 +469,59 @@ class ObjectIdentityBar(Gtk.Box):
         if not moved_any:
             return
 
+        if hasattr(self._canvas, "save_state"):
+            self._canvas.save_state()
+        if hasattr(self._canvas, "queue_draw"):
+            self._canvas.queue_draw()
+        if hasattr(self._canvas, "emit"):
+            self._canvas.emit("content-changed")
+        if self._on_mutated is not None:
+            self._on_mutated()
+        return True
+
+    def _on_line_style_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self._targets:
+            return
+        raw_id = combo.get_active_id()
+        if not raw_id or raw_id == _MIXED_SENTINEL:
+            return
+        norm = normalize_line_style(raw_id)
+        unlocked = [
+            obj
+            for obj in self._targets
+            if not isinstance(obj, ObjectGroup) and not _is_target_locked(self._canvas, obj)
+        ]
+        if not unlocked:
+            return
+        for obj in unlocked:
+            setattr(obj, "line_style", norm)
+            if hasattr(obj, "style"):
+                setattr(obj, "style", norm)
+        if hasattr(self._canvas, "save_state"):
+            self._canvas.save_state()
+        if hasattr(self._canvas, "queue_draw"):
+            self._canvas.queue_draw()
+        if hasattr(self._canvas, "emit"):
+            self._canvas.emit("content-changed")
+        if self._on_mutated is not None:
+            self._on_mutated()
+
+    def _on_line_weight_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._block_updates or not self._targets:
+            return
+        raw_id = combo.get_active_id()
+        if not raw_id or raw_id == _MIXED_SENTINEL:
+            return
+        norm = normalize_line_weight(raw_id)
+        unlocked = [
+            obj
+            for obj in self._targets
+            if not isinstance(obj, ObjectGroup) and not _is_target_locked(self._canvas, obj)
+        ]
+        if not unlocked:
+            return
+        for obj in unlocked:
+            setattr(obj, "line_weight", norm)
         if hasattr(self._canvas, "save_state"):
             self._canvas.save_state()
         if hasattr(self._canvas, "queue_draw"):
@@ -460,6 +629,8 @@ class ProjectOverviewCardsBox(Gtk.Box):
         self.card_widgets: dict[str, Gtk.Widget] = {}
         self.action_buttons: dict[str, Gtk.Button] = {}
         self.summary_labels: dict[str, Gtk.Label] = {}
+        self.selector_dropdowns: dict[str, Gtk.DropDown] = {}
+        self._refreshing: bool = False
 
         self.set_margin_start(4)
         self.set_margin_end(4)
@@ -482,9 +653,19 @@ class ProjectOverviewCardsBox(Gtk.Box):
         self.card_widgets.clear()
         self.action_buttons.clear()
         self.summary_labels.clear()
+        self.selector_dropdowns.clear()
 
     def refresh(self) -> list[str]:
         """Re-evaluate all registered overview cards and update the empty-state slot."""
+        if self._refreshing:
+            return list(self.card_widgets.keys())
+        self._refreshing = True
+        try:
+            return self._refresh_inner()
+        finally:
+            self._refreshing = False
+
+    def _refresh_inner(self) -> list[str]:
         self._clear()
         rendered_ids: list[str] = []
 
@@ -502,6 +683,17 @@ class ProjectOverviewCardsBox(Gtk.Box):
                     str(spec.get_badge(self._canvas) or "").strip()
                     if spec.get_badge is not None
                     else ""
+                )
+                selector_options = (
+                    list(spec.get_selector_options(self._canvas) or ())
+                    if spec.get_selector_options is not None
+                    and spec.on_select_option is not None
+                    else []
+                )
+                selected_opt = (
+                    spec.get_selected_option(self._canvas)
+                    if selector_options and spec.get_selected_option is not None
+                    else None
                 )
             except Exception as exc:  # noqa: BLE001
                 warnings.warn(
@@ -526,6 +718,36 @@ class ProjectOverviewCardsBox(Gtk.Box):
                 badge_lbl.add_css_class("props-overview-badge")
                 header_row.append(badge_lbl)
             card.append(header_row)
+
+            if selector_options and spec.on_select_option is not None:
+                opt_ids = [str(oid) for oid, _lbl in selector_options]
+                opt_labels = [str(lbl) for _oid, lbl in selector_options]
+                sel_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                if spec.selector_label:
+                    sel_lbl = Gtk.Label(label=spec.selector_label)
+                    sel_lbl.set_xalign(0.0)
+                    sel_row.append(sel_lbl)
+                dd = Gtk.DropDown(model=Gtk.StringList.new(opt_labels))
+                dd.set_hexpand(True)
+                if selected_opt is not None and str(selected_opt) in opt_ids:
+                    dd.set_selected(opt_ids.index(str(selected_opt)))
+
+                def _on_sel_changed(
+                    widget: Gtk.DropDown,
+                    _pspec: object,
+                    ids: list[str] = opt_ids,
+                    cb: Callable[[str], None] = spec.on_select_option,
+                ) -> None:
+                    if self._refreshing:
+                        return
+                    idx = int(widget.get_selected())
+                    if 0 <= idx < len(ids):
+                        cb(ids[idx])
+
+                dd.connect("notify::selected", _on_sel_changed)
+                sel_row.append(dd)
+                card.append(sel_row)
+                self.selector_dropdowns[spec.card_id] = dd
 
             if summary:
                 summary_lbl = Gtk.Label(label=summary)
@@ -556,3 +778,18 @@ class ProjectOverviewCardsBox(Gtk.Box):
 
         self.set_visible(bool(rendered_ids))
         return rendered_ids
+
+
+def _notify_canvas_changed(canvas: object | None) -> None:
+    """Sync associative dimensions, emit ``content-changed``, and queue a redraw."""
+    if canvas is None:
+        return
+    from ..geometry.annotations import sync_associative_dimensions
+
+    sync_associative_dimensions(canvas)
+    emit_fn = getattr(canvas, "emit", None)
+    if callable(emit_fn):
+        emit_fn("content-changed")
+    queue_fn = getattr(canvas, "queue_draw", None)
+    if callable(queue_fn):
+        queue_fn()

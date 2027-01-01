@@ -84,6 +84,21 @@ class WallSegmentIR:
     right_color: RgbColor | None = None
     left_baseboard: bool = False
     right_baseboard: bool = False
+    baseboard_profile: str = "colonial"
+    left_crown: str = "none"
+    right_crown: str = "none"
+    left_chair_rail: str = "none"
+    right_chair_rail: str = "none"
+    trim_color: RgbColor | None = None
+    left_tile_pattern: str = "none"
+    right_tile_pattern: str = "none"
+    left_tile_zone: str = "full"
+    right_tile_zone: str = "full"
+    left_tile_scale: float = 1.0
+    right_tile_scale: float = 1.0
+    left_tile_color: RgbColor | None = None
+    right_tile_color: RgbColor | None = None
+    stud_spacing_m: float = 0.4064
     opening_cuts: list[OpeningCutIR] = field(default_factory=list)
 
 
@@ -116,6 +131,9 @@ class OpeningIR:
     style: str
     swing: str
     orientation: str
+    casing_profile: str = "standard"
+    casing_color: RgbColor | None = None
+    panel_material: str = ""
 
 
 @dataclass
@@ -136,6 +154,10 @@ class RoomIR:
     floor_pattern: str = "none"
     pattern_rotation_deg: float = 0.0
     pattern_scale: float = 1.0
+    ceiling_pattern: str = "none"
+    ceiling_pattern_rotation_deg: float = 0.0
+    ceiling_pattern_scale: float = 1.0
+    ceiling_color: RgbColor | None = None
     guardrail_paths_m: list[list[Point3D]] = field(default_factory=list)
     guardrail_height_m: float = 0.9144
     ceiling_slab_top_m: float = 0.0

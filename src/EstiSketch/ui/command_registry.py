@@ -19,6 +19,7 @@ from .context_actions import resolve_context_actions
 
 _CATEGORY_PRIORITY: dict[str, int] = {
     "Contextual": 0,
+    "Favorites": 5,
     "2D Tools": 10,
     "3D & View": 20,
     "Edit": 30,
@@ -53,6 +54,7 @@ class CommandMatch:
     command: CommandSpec
     score: int
     is_recent: bool = False
+    is_favorite: bool = False
 
 
 def format_shortcut_spec(spec: ShortcutSpec) -> str:
@@ -362,6 +364,14 @@ def _append_2d_tool_commands(app: object, commands: list[CommandSpec]) -> None:
             None,
         ),
         (
+            "add_radial_dimension",
+            "Radial / Diameter Dimension",
+            "Shift+D",
+            "Annotate radius (R) or diameter (Ø) of a circle, arc, or curved wall",
+            ("radius", "diameter", "circle", "arc", "measure", "annotation"),
+            None,
+        ),
+        (
             "add_leader",
             "Leader Callout",
             "Shift+T",
@@ -415,6 +425,30 @@ def _append_2d_tool_commands(app: object, commands: list[CommandSpec]) -> None:
                 context="2D",
                 callback=lambda m=mode, ra=reopen_attr: _activate_2d_tool(
                     app, m, reopen_attr=ra
+                ),
+            )
+        )
+
+    from ..geometry.text_styles import load_text_styles
+
+    canvas = getattr(app, "canvas", None)
+    for idx, preset in enumerate(load_text_styles()):
+        commands.append(
+            CommandSpec(
+                command_id=f"text.style.{preset.style_id}",
+                label=f"Text Style: {preset.name}",
+                category="Annotations",
+                description=(
+                    f"Apply {preset.font_family} {preset.font_size:g}pt style "
+                    "to active/selected text"
+                ),
+                keywords=("text", "style", "font", "preset", preset.name.lower()),
+                order=200 + idx,
+                context="2D",
+                callback=lambda sid=preset.style_id: (
+                    _call_if_present(canvas, "apply_text_style_to_selection", sid)
+                    if canvas is not None
+                    else None
                 ),
             )
         )
@@ -486,6 +520,209 @@ def _append_view_and_3d_commands(app: object, commands: list[CommandSpec]) -> No
                 shortcut=shortcut,
                 keywords=kws,
                 order=idx,
+                callback=cb,
+            )
+        )
+
+    # 2D Visual Polish, Themes & Layer Color / Line Weight toggles
+    appearance_defs: tuple[tuple[str, str, str, tuple[str, ...], Callable[[], None]], ...] = (
+        (
+            "view.toggle_dark_mode",
+            "Toggle Dark Mode",
+            "Toggle between Light and Dark UI/canvas themes",
+            ("theme", "dark", "light", "appearance", "mode"),
+            lambda: _call_if_present(app, "toggle_dark_mode"),
+        ),
+        (
+            "view.theme.light",
+            "Theme: Light",
+            "Switch UI and canvas default theme to Light",
+            ("theme", "light", "appearance"),
+            lambda: _call_if_present(app, "set_ui_theme", "light"),
+        ),
+        (
+            "view.theme.dark",
+            "Theme: Dark",
+            "Switch UI and canvas default theme to Dark",
+            ("theme", "dark", "appearance"),
+            lambda: _call_if_present(app, "set_ui_theme", "dark"),
+        ),
+        (
+            "view.theme.system",
+            "Theme: System Default",
+            "Follow operating system light/dark appearance",
+            ("theme", "system", "auto", "appearance"),
+            lambda: _call_if_present(app, "set_ui_theme", "system"),
+        ),
+        (
+            "view.toggle_color_by_layer",
+            "Toggle Color by Layer",
+            "Toggle drawing 2D objects using their assigned layer colors",
+            ("layer", "color", "cad", "2d"),
+            lambda: _call_if_present(app, "toggle_color_by_layer"),
+        ),
+        (
+            "view.toggle_line_weights",
+            "Toggle On-Screen Line Weights",
+            "Show or hide per-object and per-layer 2D line weights on screen",
+            ("line", "weight", "thickness", "cad", "2d"),
+            lambda: _call_if_present(app, "toggle_line_weights"),
+        ),
+    )
+    for offset, (cid, label, desc, kws, cb) in enumerate(appearance_defs, start=60):
+        commands.append(
+            CommandSpec(
+                command_id=cid,
+                label=label,
+                category="3D & View",
+                description=desc,
+                keywords=kws,
+                order=offset,
+                callback=cb,
+            )
+        )
+
+    for offset, (skey, slabel) in enumerate(
+        (
+            ("standard", "Standard"),
+            ("sketch", "Sketch"),
+            ("blueprint", "Blueprint"),
+            ("presentation", "Presentation"),
+        ),
+        start=70,
+    ):
+        commands.append(
+            CommandSpec(
+                command_id=f"view.style_2d.{skey}",
+                label=f"2D Style: {slabel}",
+                category="3D & View",
+                description=f"Switch the 2D floor plan visual style to {slabel}",
+                keywords=("style", "2d", "render", skey),
+                order=offset,
+                callback=lambda sk=skey: _call_if_present(app, "set_2d_render_style", sk),
+            )
+        )
+
+    commands.append(
+        CommandSpec(
+            command_id="snap.toggle",
+            label="Toggle Snapping",
+            category="Settings",
+            description="Enable or disable master 2D snapping",
+            keywords=("snap", "precision", "toggle"),
+            order=80,
+            callback=lambda: _call_if_present(app, "toggle_snapping"),
+        )
+    )
+    commands.append(
+        CommandSpec(
+            command_id="snap.toggle_grid",
+            label="Toggle Snap to Grid",
+            category="Settings",
+            description="Snap placements to background grid intersections",
+            keywords=("snap", "grid", "toggle", "precision"),
+            order=80,
+            callback=lambda: _call_if_present(app, "toggle_grid_snapping"),
+        )
+    )
+    commands.append(
+        CommandSpec(
+            command_id="snap.toggle_smart_guides",
+            label="Toggle Smart Guides (Equal Spacing)",
+            category="Settings",
+            description="Suggest equal spacing and distribution guides for fixtures and columns",
+            keywords=("smart", "guides", "equal", "spacing", "distribute", "snap"),
+            order=81,
+            callback=lambda: _call_if_present(app, "toggle_smart_guides"),
+        )
+    )
+    commands.append(
+        CommandSpec(
+            command_id="snap.toggle_polar_tracking",
+            label="Toggle Polar Object Snap Tracking",
+            category="Settings",
+            description="Track polar angle rays and intersections from acquired snap points",
+            keywords=("polar", "tracking", "angle", "ray", "snap"),
+            order=82,
+            callback=lambda: _call_if_present(app, "toggle_polar_tracking"),
+        )
+    )
+    for p_idx, p_deg in enumerate((15.0, 22.5, 30.0, 45.0, 90.0), start=83):
+        p_label = f"{p_deg:g}°"
+        commands.append(
+            CommandSpec(
+                command_id=f"snap.polar_angle.{p_deg:g}",
+                label=f"Polar Tracking Angle: {p_label}",
+                category="Settings",
+                description=f"Set polar/angle snap increment to {p_label}",
+                keywords=("polar", "angle", "increment", "snap", f"{p_deg:g}"),
+                order=p_idx,
+                callback=lambda ang=p_deg: _call_if_present(
+                    app, "set_polar_angle_increment", ang
+                ),
+            )
+        )
+
+    workspace_defs: tuple[tuple[str, str, str, tuple[str, ...], Callable[[], None]], ...] = (
+        (
+            "ui.dock.toggle_side",
+            "Dock: Swap Left / Right Side",
+            "Move the Layers & Properties dock between left and right sides",
+            ("dock", "sidebar", "left", "right", "workspace", "layout"),
+            lambda: _call_if_present(app, "toggle_dock_position"),
+        ),
+        (
+            "ui.dock.left",
+            "Dock: Move to Left Side",
+            "Place the Layers & Properties dock on the left edge",
+            ("dock", "sidebar", "left", "workspace"),
+            lambda: _call_if_present(app, "set_dock_position", "left"),
+        ),
+        (
+            "ui.dock.right",
+            "Dock: Move to Right Side",
+            "Place the Layers & Properties dock on the right edge",
+            ("dock", "sidebar", "right", "workspace"),
+            lambda: _call_if_present(app, "set_dock_position", "right"),
+        ),
+        (
+            "ui.dock.toggle_visible",
+            "Dock: Toggle Visibility",
+            "Show or collapse the Layers & Properties dock panel",
+            ("dock", "sidebar", "hide", "show", "toggle", "workspace"),
+            lambda: _call_if_present(app, "toggle_properties_dock"),
+        ),
+        (
+            "ui.toolbar.normal",
+            "Toolbar Density: Standard (24 px)",
+            "Use standard 24 px toolbar icons and spacing",
+            ("toolbar", "density", "normal", "standard", "icons"),
+            lambda: _call_if_present(app, "set_toolbar_density", "normal"),
+        ),
+        (
+            "ui.toolbar.compact",
+            "Toolbar Density: Compact (20 px)",
+            "Use compact 20 px toolbar icons and tighter spacing",
+            ("toolbar", "density", "compact", "small", "icons"),
+            lambda: _call_if_present(app, "set_toolbar_density", "compact"),
+        ),
+        (
+            "ui.workspace.reset",
+            "Workspace UI: Reset Layout Defaults",
+            "Reset dock side, width, toolbar density, and flyout defaults",
+            ("workspace", "reset", "layout", "toolbar", "dock"),
+            lambda: _call_if_present(app, "reset_workspace_ui"),
+        ),
+    )
+    for w_idx, (cid, lbl, desc, kws, cb) in enumerate(workspace_defs, start=90):
+        commands.append(
+            CommandSpec(
+                command_id=cid,
+                label=lbl,
+                category="Settings",
+                description=desc,
+                keywords=kws,
+                order=w_idx,
                 callback=cb,
             )
         )
@@ -576,6 +813,92 @@ def _append_view_and_3d_commands(app: object, commands: list[CommandSpec]) -> No
             callback=lambda: _run_3d("fit_camera"),
         )
     )
+
+    commands.append(
+        CommandSpec(
+            command_id="view3d.camera.save_view",
+            label="3D Camera: Save Current View...",
+            category="3D & View",
+            description="Save the active 3D camera pose and view settings as a named bookmark",
+            keywords=("camera", "bookmark", "save", "perspective", "view", "3d"),
+            order=29,
+            context="3D",
+            callback=lambda: _run_3d("open_save_camera_view_prompt"),
+        )
+    )
+
+    list_views_fn = getattr(viewport, "list_saved_camera_views", None)
+    if callable(list_views_fn):
+        for offset, bm in enumerate(list_views_fn() or (), start=50):
+            if not isinstance(bm, dict):
+                continue
+            vid = str(bm.get("view_id") or "").strip()
+            vname = str(bm.get("name") or "Saved View").strip() or "Saved View"
+            if not vid:
+                continue
+            commands.append(
+                CommandSpec(
+                    command_id=f"view3d.saved_view.{vid}",
+                    label=f"3D View: {vname}",
+                    category="3D & View",
+                    description="Jump to saved 3D camera bookmark",
+                    keywords=("camera", "bookmark", "saved", "perspective", vname, "3d"),
+                    order=offset,
+                    context="3D",
+                    callback=lambda view_id=vid: _run_3d("jump_to_camera_bookmark", view_id),
+                )
+            )
+
+    section_defs: tuple[tuple[str, str, str, tuple[str, ...], Callable[[], None]], ...] = (
+        (
+            "view3d.section.toggle",
+            "3D Toggle Section Cut",
+            "Toggle vertical or angled 3D building section cut plane",
+            ("section", "cut", "slice", "clip", "3d"),
+            lambda: _run_3d("toggle_section_cut"),
+        ),
+        (
+            "view3d.section.axis_x",
+            "3D Section Cut: North–South (X)",
+            "Orient the 3D section plane perpendicular to the X axis",
+            ("section", "cut", "vertical", "axis", "x", "3d"),
+            lambda: _run_3d("set_section_cut_preset", "x"),
+        ),
+        (
+            "view3d.section.axis_y",
+            "3D Section Cut: East–West (Y)",
+            "Orient the 3D section plane perpendicular to the Y axis",
+            ("section", "cut", "vertical", "axis", "y", "3d"),
+            lambda: _run_3d("set_section_cut_preset", "y"),
+        ),
+        (
+            "view3d.section.flip",
+            "3D Section Cut: Flip Side",
+            "Flip which half of the building is hidden by the section cut",
+            ("section", "cut", "flip", "reverse", "3d"),
+            lambda: _run_3d("flip_section_cut"),
+        ),
+        (
+            "view3d.section.reset",
+            "3D Section Cut: Reset",
+            "Disable and center the 3D section cutting plane",
+            ("section", "cut", "reset", "clear", "3d"),
+            lambda: _run_3d("reset_section_cut"),
+        ),
+    )
+    for offset, (cid, label, desc, kws, cb) in enumerate(section_defs, start=46):
+        commands.append(
+            CommandSpec(
+                command_id=cid,
+                label=label,
+                category="3D & View",
+                description=desc,
+                keywords=kws,
+                order=offset,
+                context="3D",
+                callback=cb,
+            )
+        )
 
     style_defs: tuple[tuple[str, str], ...] = (
         ("textured", "Textured (PBR)"),
@@ -756,6 +1079,15 @@ def _append_edit_commands(app: object, commands: list[CommandSpec]) -> None:
             has_selection,
             lambda: _call_if_present(canvas, "join_selected_walls", None),
         ),
+        (
+            "constraints.solve_all",
+            "Constraints: Re-Solve All Parametric Constraints",
+            "",
+            "Re-apply all enabled parametric alignment, spacing, distance, and size rules",
+            ("parametric", "rules", "align", "spacing", "distance", "size"),
+            bool(getattr(canvas, "parametric_constraints", None)),
+            lambda: _call_if_present(canvas, "solve_all_parametric_constraints"),
+        ),
     )
     for idx, (cid, label, shortcut, desc, kws, enabled, cb) in enumerate(edit_defs):
         commands.append(
@@ -909,6 +1241,15 @@ def _append_file_io_and_dialog_commands(app: object, commands: list[CommandSpec]
             lambda: _call_if_present(app, "show_export_glb_dialog"),
         ),
         (
+            "export.obj",
+            "Export 3D Model (.obj)...",
+            "Export",
+            "",
+            "Export the 3D scene as Wavefront OBJ (.obj + .mtl)",
+            ("wavefront", "obj", "mtl", "3d"),
+            lambda: _call_if_present(app, "show_export_obj_dialog"),
+        ),
+        (
             "export.blender",
             "Open 3D in Blender...",
             "Export",
@@ -980,6 +1321,15 @@ def _append_file_io_and_dialog_commands(app: object, commands: list[CommandSpec]
             "Install, enable, disable, or update EstiSketch plugins and Pro",
             ("plugins", "extensions", "pro"),
             lambda: _call_if_present(app, "on_addon_manager_clicked", None),
+        ),
+        (
+            "tools.asset_pack_manager",
+            "Manage 3D Asset Packs (.esk-pack)...",
+            "Tools",
+            "",
+            "Install, toggle, or uninstall downloadable .esk-pack 3D model libraries",
+            ("packs", "esk-pack", "library", "assets", "3d", "models"),
+            lambda: _call_if_present(app, "show_asset_pack_manager_dialog"),
         ),
         (
             "tools.settings",
@@ -1054,6 +1404,15 @@ def _append_file_io_and_dialog_commands(app: object, commands: list[CommandSpec]
             "Watch EstiSketch video walkthroughs on YouTube",
             ("youtube", "videos", "walkthroughs", "playlist", "learn"),
             lambda: _call_if_present(app, "on_video_tutorials_clicked"),
+        ),
+        (
+            "help.guided_tour",
+            "Start Guided Tour",
+            "Help",
+            "",
+            "Launch the step-by-step interactive beginner walkthrough",
+            ("tutorial", "onboarding", "walkthrough", "first run", "learn", "beginner", "guide"),
+            lambda: _call_if_present(app, "on_guided_tour_clicked"),
         ),
         (
             "help.website",
@@ -1266,15 +1625,55 @@ def _append_plugin_commands(app: object, commands: list[CommandSpec]) -> None:
         )
 
 
+def _append_favorite_fixture_commands(app: object, commands: list[CommandSpec]) -> None:
+    """Expose favorited fixtures from ``config.FAVORITE_FIXTURES`` as quick-place commands."""
+    cfg = getattr(app, "config", None)
+    raw_favs = getattr(cfg, "FAVORITE_FIXTURES", None) if cfg is not None else None
+    if not isinstance(raw_favs, (list, tuple)) or not raw_favs:
+        return
+    from ..fixtures_catalog import FIXTURE_CATALOG
+
+    seen: set[str] = set()
+    for idx, sym_obj in enumerate(raw_favs):
+        sym = str(sym_obj or "").strip()
+        if not sym or sym in seen or sym not in FIXTURE_CATALOG:
+            continue
+        seen.add(sym)
+        spec = FIXTURE_CATALOG[sym]
+        label = str(spec.get("label") or sym)
+        cat_label = str(spec.get("category") or "")
+
+        def _place_fav(symbol: str = sym) -> None:
+            canvas = getattr(app, "canvas", None)
+            if canvas is not None:
+                setattr(canvas, "active_fixture_type", symbol)
+            _activate_2d_tool(app, "add_fixture")
+            if canvas is not None:
+                _call_if_present(canvas, "queue_draw")
+
+        commands.append(
+            CommandSpec(
+                command_id=f"fixture.place.{sym}",
+                label=f"Place Fixture: {label}",
+                category="Favorites",
+                description=f"Favorite fixture ({cat_label})" if cat_label else "Favorite fixture",
+                keywords=("favorite", "fixture", "place", sym, cat_label),
+                order=idx,
+                callback=_place_fav,
+            )
+        )
+
+
 def build_command_catalog(app: object) -> list[CommandSpec]:
     """Assemble the full live command catalog for ``app``.
 
-    Includes active contextual selection/tool actions, 2D drafting tools,
-    3D viewport modes/cameras/styles, edit commands, file/import/export
-    dialogs, settings pages, and plugin-registered commands.
+    Includes active contextual selection/tool actions, pinned favorite fixtures,
+    2D drafting tools, 3D viewport modes/cameras/styles, edit commands,
+    file/import/export dialogs, settings pages, and plugin-registered commands.
     """
     commands: list[CommandSpec] = []
     _append_contextual_commands(app, commands)
+    _append_favorite_fixture_commands(app, commands)
     _append_2d_tool_commands(app, commands)
     _append_view_and_3d_commands(app, commands)
     _append_edit_commands(app, commands)
@@ -1350,6 +1749,7 @@ def filter_commands(
     query: str,
     *,
     recent_ids: Sequence[str] = (),
+    favorite_ids: Sequence[str] = (),
     include_disabled: bool = False,
 ) -> list[CommandMatch]:
     """Filter and rank ``commands`` for ``query`` using multi-token fuzzy matching.
@@ -1358,6 +1758,7 @@ def filter_commands(
         commands: Available command catalog.
         query: Raw user search input (whitespace splits independent tokens).
         recent_ids: Recently executed ``command_id``s ordered most-recent first.
+        favorite_ids: Pinned favorite ``command_id``s ordered first.
         include_disabled: When False, omits disabled commands from results.
 
     Returns:
@@ -1367,6 +1768,10 @@ def filter_commands(
     for idx, cid in enumerate(recent_ids):
         if cid not in recent_rank:
             recent_rank[cid] = idx
+    fav_rank: dict[str, int] = {}
+    for idx, cid in enumerate(favorite_ids):
+        if cid not in fav_rank:
+            fav_rank[cid] = idx
 
     tokens = [tok for tok in query.strip().lower().split() if tok]
     matches: list[tuple[tuple[int, int, int, str], CommandMatch]] = []
@@ -1375,22 +1780,36 @@ def filter_commands(
         if not cmd.enabled and not include_disabled:
             continue
         is_recent = cmd.command_id in recent_rank
+        is_favorite = cmd.command_id in fav_rank
         cat_prio = _CATEGORY_PRIORITY.get(cmd.category, 85)
 
         if not tokens:
-            # Empty query: Contextual actions first, then recent commands, then category order.
-            if cmd.category == "Contextual":
+            # Empty query: Pinned favorites first, then Contextual, then recent, then category.
+            if is_favorite:
                 group_rank = 0
+                tie = fav_rank[cmd.command_id]
+            elif cmd.category == "Contextual":
+                group_rank = 1
                 tie = cmd.order
             elif is_recent:
-                group_rank = 1
+                group_rank = 2
                 tie = recent_rank[cmd.command_id]
             else:
-                group_rank = 2 + cat_prio
+                group_rank = 3 + cat_prio
                 tie = cmd.order
             enabled_penalty = 0 if cmd.enabled else 1
             sort_key = (enabled_penalty, group_rank, tie, cmd.label.lower())
-            matches.append((sort_key, CommandMatch(command=cmd, score=0, is_recent=is_recent)))
+            matches.append(
+                (
+                    sort_key,
+                    CommandMatch(
+                        command=cmd,
+                        score=0,
+                        is_recent=is_recent,
+                        is_favorite=is_favorite,
+                    ),
+                )
+            )
             continue
 
         total_score = 0
@@ -1408,13 +1827,23 @@ def filter_commands(
             total_score += 180
         if cmd.category == "Contextual":
             total_score += 45
+        if is_favorite:
+            total_score += 35
         if is_recent:
             total_score += max(5, 30 - recent_rank[cmd.command_id] * 4)
 
         enabled_penalty = 0 if cmd.enabled else 1
         sort_key = (enabled_penalty, -total_score, cat_prio, cmd.label.lower())
         matches.append(
-            (sort_key, CommandMatch(command=cmd, score=total_score, is_recent=is_recent))
+            (
+                sort_key,
+                CommandMatch(
+                    command=cmd,
+                    score=total_score,
+                    is_recent=is_recent,
+                    is_favorite=is_favorite,
+                ),
+            )
         )
 
     matches.sort(key=lambda pair: pair[0])

@@ -20,6 +20,11 @@ from .measurement_utils import (
     metric_spin_step_digits,
     unit_label,
 )
+from .ui.workspace_prefs import (
+    DOCK_SIDES,
+    FLYOUT_GROUP_CHOICES,
+    TOOLBAR_DENSITIES,
+)
 
 SettingKind = Literal["int", "float", "bool", "choice", "string", "file_path"]
 
@@ -152,6 +157,15 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         ),
                     ),
                     SettingField(
+                        key="SHOW_GUIDED_TOUR_ON_STARTUP",
+                        label="Show Guided Tour on startup",
+                        kind="bool",
+                        tooltip=(
+                            "Automatically start the beginner Guided Tour on startup "
+                            "when opening a blank plan or sample project."
+                        ),
+                    ),
+                    SettingField(
                         key="CHECK_FOR_UPDATES",
                         label="Check for updates on startup",
                         kind="bool",
@@ -165,6 +179,76 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         label="Layer focus mode",
                         kind="bool",
                         tooltip="Fade inactive layers so the active layer stands out.",
+                    ),
+                ),
+            ),
+            SettingGroup(
+                title="Appearance & 2D Style",
+                fields=(
+                    SettingField(
+                        key="UI_THEME",
+                        label="UI theme",
+                        kind="choice",
+                        tooltip="Follow system light/dark appearance or force Light/Dark mode.",
+                        choices=(
+                            ("system", "System Default"),
+                            ("light", "Light"),
+                            ("dark", "Dark"),
+                        ),
+                    ),
+                    SettingField(
+                        key="CANVAS_THEME",
+                        label="2D canvas theme",
+                        kind="choice",
+                        tooltip="Background color scheme for the 2D drafting board.",
+                        choices=(
+                            ("auto", "Match UI Theme"),
+                            ("light", "Classic Light Paper"),
+                            ("dark", "Dark Drafting Board"),
+                            ("warm_paper", "Warm Vellum Paper"),
+                            ("blueprint_board", "Blueprint Board"),
+                        ),
+                    ),
+                    SettingField(
+                        key="RENDER_STYLE_2D",
+                        label="2D rendering style",
+                        kind="choice",
+                        tooltip="Visual drafting style for the 2D floor plan view.",
+                        choices=(
+                            ("standard", "Standard"),
+                            ("sketch", "Sketch"),
+                            ("blueprint", "Blueprint"),
+                            ("presentation", "Presentation"),
+                        ),
+                    ),
+                    SettingField(
+                        key="COLOR_BY_LAYER",
+                        label="Color objects by layer",
+                        kind="bool",
+                        tooltip="Draw 2D objects using their assigned layer color.",
+                    ),
+                    SettingField(
+                        key="SHOW_LINE_WEIGHTS",
+                        label="Show line weights on screen",
+                        kind="bool",
+                        tooltip=(
+                            "Render object and layer line weight overrides on the 2D canvas "
+                            "(disable for uniform thin drafting lines)."
+                        ),
+                    ),
+                    SettingField(
+                        key="RENDER_QUALITY_3D",
+                        label="3D render quality",
+                        kind="choice",
+                        tooltip=(
+                            "Shadow filter quality and post-processing tier for the live "
+                            "3D viewport (Performance, Standard, or Studio)."
+                        ),
+                        choices=(
+                            ("performance", "Performance"),
+                            ("standard", "Standard"),
+                            ("studio", "Studio"),
+                        ),
                     ),
                 ),
             ),
@@ -221,6 +305,84 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         max_value=500,
                         step=5,
                         depends_on="ENABLE_UNDO_REDO_LIMIT",
+                    ),
+                ),
+            ),
+        ),
+    ),
+    SettingsPage(
+        page_id="workspace_ui",
+        title="Workspace / UI",
+        icon_name="preferences-desktop-apps-symbolic",
+        groups=(
+            SettingGroup(
+                title="Dock & Toolbar Layout",
+                description=(
+                    "Customize where the Layers & Properties dock sits, its default "
+                    "width, and toolbar icon density."
+                ),
+                fields=(
+                    SettingField(
+                        key="DOCK_POSITION",
+                        label="Properties dock position",
+                        kind="choice",
+                        tooltip="Dock the Layers & Properties panel on the left or right side.",
+                        choices=DOCK_SIDES,
+                    ),
+                    SettingField(
+                        key="SIDEBAR_WIDTH",
+                        label="Default dock width (px)",
+                        kind="int",
+                        tooltip="Preferred width in pixels for the Layers & Properties dock.",
+                        min_value=220,
+                        max_value=560,
+                        step=10,
+                    ),
+                    SettingField(
+                        key="TOOLBAR_DENSITY",
+                        label="Toolbar density",
+                        kind="choice",
+                        tooltip="Choose standard (24 px) or compact (20 px) toolbar icons.",
+                        choices=TOOLBAR_DENSITIES,
+                    ),
+                ),
+            ),
+            SettingGroup(
+                title="Toolbar Flyout Defaults",
+                description=(
+                    "Select which tool is shown by default inside each grouped "
+                    "toolbar flyout button."
+                ),
+                fields=(
+                    SettingField(
+                        key="FLYOUT_DEFAULT_STRUCTURAL",
+                        label="Structural flyout default",
+                        kind="choice",
+                        choices=FLYOUT_GROUP_CHOICES["structural"],
+                    ),
+                    SettingField(
+                        key="FLYOUT_DEFAULT_INTERIOR",
+                        label="Interior & Cabinets flyout default",
+                        kind="choice",
+                        choices=FLYOUT_GROUP_CHOICES["interior"],
+                    ),
+                    SettingField(
+                        key="FLYOUT_DEFAULT_ROOF",
+                        label="Roof Tools flyout default",
+                        kind="choice",
+                        choices=FLYOUT_GROUP_CHOICES["roof"],
+                    ),
+                    SettingField(
+                        key="FLYOUT_DEFAULT_ANNOTATE",
+                        label="Annotation Tools flyout default",
+                        kind="choice",
+                        choices=FLYOUT_GROUP_CHOICES["annotate"],
+                    ),
+                    SettingField(
+                        key="FLYOUT_DEFAULT_SHAPES",
+                        label="2D Drafting & Shapes flyout default",
+                        kind="choice",
+                        choices=FLYOUT_GROUP_CHOICES["shapes"],
                     ),
                 ),
             ),
@@ -320,6 +482,16 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         tooltip="Master toggle for geometric, grid, and angle snapping.",
                     ),
                     SettingField(
+                        key="SNAP_TO_GRID",
+                        label="Snap to background grid",
+                        kind="bool",
+                        tooltip=(
+                            "Snap placements to background grid intersections when no closer "
+                            "geometric feature is nearby."
+                        ),
+                        depends_on="SNAP_ENABLED",
+                    ),
+                    SettingField(
                         key="ENABLE_CENTERLINE_SNAPPING",
                         label="Snap to wall intersections",
                         kind="bool",
@@ -330,6 +502,26 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         label="Snap perpendicular to previous wall",
                         kind="bool",
                         tooltip="Offer 90-degree perpendicular snaps from the last wall.",
+                    ),
+                    SettingField(
+                        key="ENABLE_SMART_GUIDES",
+                        label="Smart guides (equal-spacing suggestions)",
+                        kind="bool",
+                        tooltip=(
+                            "Suggest equal spacing and distribution guides when placing "
+                            "or moving fixtures and columns."
+                        ),
+                        depends_on="SNAP_ENABLED",
+                    ),
+                    SettingField(
+                        key="ENABLE_POLAR_TRACKING",
+                        label="Polar object snap tracking",
+                        kind="bool",
+                        tooltip=(
+                            "Track polar angle rays and intersections from hovered snap "
+                            "points and active segments."
+                        ),
+                        depends_on="SNAP_ENABLED",
                     ),
                 ),
             ),

@@ -28,6 +28,7 @@ EXPECTED_IDS = {
     "carpet_plush",
     "grass",
     "metal_siding",
+    "t111_siding",
 }
 
 
@@ -104,13 +105,13 @@ def test_builtin_textures_manifest_and_png_quality() -> None:
 
 
 def test_create_native_session_registers_builtin_textures_and_renders() -> None:
-    """Verify create_native_session registers all 42 builtin maps and renders RT."""
+    """Verify create_native_session registers all 45 builtin maps and renders RT."""
     if not native_3d.is_native_3d_available():
         pytest.skip("_native_3d native extension not built")
 
     session = native_3d.create_native_session()
-    assert len(native_3d._BUILTIN_TEXTURE_CACHE) == 42
-    assert native_3d.register_builtin_textures(session) == 42
+    assert len(native_3d._BUILTIN_TEXTURE_CACHE) == 45
+    assert native_3d.register_builtin_textures(session) == 45
 
     scene = SceneIR(
         levels=[
@@ -169,3 +170,28 @@ def test_create_native_session_registers_builtin_textures_and_renders() -> None:
     # Confirm non-uniform rendered pixels
     first_px = rgba[:4]
     assert any(rgba[i:i + 4] != first_px for i in range(0, len(rgba), 4))
+
+
+def test_builtin_orm_encoding_deferred_and_prewarm_populates_cache() -> None:
+    """create_native_session defers ORM PNG encoding; async prewarm fills RGBA cache."""
+    if not native_3d.is_native_3d_available():
+        pytest.skip("_native_3d native extension not built")
+
+    with native_3d._BUILTIN_CACHE_LOCK:  # noqa: SLF001
+        native_3d._BUILTIN_TEXTURE_CACHE.clear()  # noqa: SLF001
+        native_3d._BUILTIN_ENCODED_CACHE.clear()  # noqa: SLF001
+        native_3d._PREWARM_STARTED = False  # noqa: SLF001
+
+    thread = native_3d.prewarm_builtin_textures_async()
+    assert thread is not None
+    thread.join(timeout=10.0)
+    assert not thread.is_alive()
+    assert len(native_3d._BUILTIN_TEXTURE_CACHE) == 45  # noqa: SLF001
+    # Pre-warm must not start twice
+    assert native_3d.prewarm_builtin_textures_async() is None
+
+    session = native_3d.create_native_session()
+    assert len(native_3d._BUILTIN_ENCODED_CACHE) == 0  # noqa: SLF001
+
+    assert native_3d.register_builtin_encoded_textures(session) == 45
+    assert len(native_3d._BUILTIN_ENCODED_CACHE) == 45  # noqa: SLF001

@@ -14,6 +14,7 @@ from ..geometry.beams import (
     format_beam_callout,
 )
 from ..measurement_utils import MeasurementConverter
+from .canvas_themes import adapt_ink_color, resolve_canvas_palette
 from .label_utils import upright_angle
 from .stroke_utils import resolve_stroke_width
 
@@ -60,6 +61,21 @@ def _draw_single_beam(
     ce = max(0.0, float(getattr(beam, "cantilever_end", 0.0) or 0.0))
     hw = max(0.5, float(getattr(beam, "width", 5.5) or 5.5) * 0.5)
 
+    palette = None
+    get_pal = getattr(canvas, "get_2d_palette", None)
+    if callable(get_pal):
+        palette = get_pal(printing=printing)
+    elif canvas is not None:
+        palette = resolve_canvas_palette(
+            getattr(canvas, "config", None),
+            printing=printing,
+            system_dark=bool(getattr(canvas, "_system_dark_mode", False)),
+        )
+    edge_rgb = adapt_ink_color((0.14, 0.14, 0.18), palette) if palette is not None else (0.14, 0.14, 0.18)
+    center_rgb = adapt_ink_color((0.18, 0.18, 0.24), palette) if palette is not None else (0.18, 0.18, 0.24)
+    tick_rgb = adapt_ink_color((0.75, 0.32, 0.12), palette) if palette is not None else (0.75, 0.32, 0.12)
+    text_rgb = adapt_ink_color((0.10, 0.10, 0.14), palette) if palette is not None else (0.10, 0.10, 0.14)
+
     cr.save()
     try:
         # Subtle translucent overhead footprint fill
@@ -77,13 +93,13 @@ def _draw_single_beam(
         cr.set_dash([dash_len, gap_len])
         edge_w = stroke_w * (0.9 if is_decorative else 1.25)
         cr.set_line_width(edge_w)
-        cr.set_source_rgba(0.14, 0.14, 0.18, alpha * (0.75 if is_decorative else 0.92))
+        cr.set_source_rgba(*edge_rgb, alpha * (0.75 if is_decorative else 0.92))
         cr.stroke()
 
         # Centerline dash-dot along full effective span
         cr.set_dash([9.0 * scale_dash, 3.5 * scale_dash, 2.0 * scale_dash, 3.5 * scale_dash])
         cr.set_line_width(stroke_w * 0.65)
-        cr.set_source_rgba(0.18, 0.18, 0.24, alpha * 0.60)
+        cr.set_source_rgba(*center_rgb, alpha * 0.60)
         cr.move_to(eff_start[0], eff_start[1])
         cr.line_to(eff_end[0], eff_end[1])
         cr.stroke()
@@ -93,14 +109,14 @@ def _draw_single_beam(
         tick_hw = hw + (1.5 * scale_dash)
         if cs > 1e-3:
             sx, sy = beam.start
-            cr.set_source_rgba(0.75, 0.32, 0.12, alpha * 0.85)
+            cr.set_source_rgba(*tick_rgb, alpha * 0.85)
             cr.set_line_width(stroke_w * 1.1)
             cr.move_to(sx - nx * tick_hw, sy - ny * tick_hw)
             cr.line_to(sx + nx * tick_hw, sy + ny * tick_hw)
             cr.stroke()
         if ce > 1e-3:
             ex, ey = beam.end
-            cr.set_source_rgba(0.75, 0.32, 0.12, alpha * 0.85)
+            cr.set_source_rgba(*tick_rgb, alpha * 0.85)
             cr.set_line_width(stroke_w * 1.1)
             cr.move_to(ex - nx * tick_hw, ey - ny * tick_hw)
             cr.line_to(ex + nx * tick_hw, ey + ny * tick_hw)
@@ -127,7 +143,7 @@ def _draw_single_beam(
                     ty = mid_y - lny * offset_n
                     cr.translate(tx, ty)
                     cr.rotate(angle)
-                    cr.set_source_rgba(0.10, 0.10, 0.14, alpha * 0.92)
+                    cr.set_source_rgba(*text_rgb, alpha * 0.92)
                     cr.move_to(-ext.width * 0.5, ext.height * 0.35)
                     cr.show_text(callout)
                     cr.new_path()

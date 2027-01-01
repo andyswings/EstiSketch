@@ -331,6 +331,7 @@ class WelcomePanel(Gtk.Window):
         on_import_sh3d: Callable[[], None] | None = None,
         on_select_template: Callable[[WelcomeTemplateItem], None] | None = None,
         on_browse_examples: Callable[[], None] | None = None,
+        on_guided_tour: Callable[[], None] | None = None,
         on_video_tutorials: Callable[[], None] | None = None,
         on_help_center: Callable[[], None] | None = None,
         on_about: Callable[[], None] | None = None,
@@ -368,6 +369,7 @@ class WelcomePanel(Gtk.Window):
         )
         self._parent_window: Gtk.Window | None = parent
         self._suppress_parent_refocus: bool = False
+        self.dismiss_reason: str = "closed"
         self.connect("close-request", self._on_close_request)
         self._resolved_branding: ResolvedBranding = resolve_branding(branding)
         self._release_info: ReleaseInfo = load_release_info(
@@ -425,6 +427,7 @@ class WelcomePanel(Gtk.Window):
                 on_open_plan=on_open_plan,
                 on_import_blueprint=on_import_blueprint,
                 on_import_sh3d=on_import_sh3d,
+                on_guided_tour=on_guided_tour,
                 on_video_tutorials=on_video_tutorials,
                 on_help_center=on_help_center,
                 on_about=on_about,
@@ -514,10 +517,16 @@ class WelcomePanel(Gtk.Window):
             GLib.idle_add(self._restore_parent_focus)
         return False
 
-    def _trigger_action(self, callback: Callable[[], None] | None) -> None:
+    def _trigger_action(
+        self,
+        callback: Callable[[], None] | None,
+        *,
+        reason: str = "action",
+    ) -> None:
         """Close the Welcome Panel first so modal child dialogs stack cleanly."""
         if callable(callback):
             self._suppress_parent_refocus = True
+            self.dismiss_reason = reason
         self.close()
         if callable(callback):
             defer_after_popover(callback)
@@ -626,6 +635,7 @@ class WelcomePanel(Gtk.Window):
         callback: Callable[[], None] | None,
         *,
         primary: bool = False,
+        reason: str = "action",
     ) -> Gtk.Button:
         """Create a styled action button with icon, bold label, and subtitle."""
         btn = Gtk.Button()
@@ -653,7 +663,10 @@ class WelcomePanel(Gtk.Window):
 
         row.append(text_col)
         btn.set_child(row)
-        btn.connect("clicked", lambda _b, cb=callback: self._trigger_action(cb))
+        btn.connect(
+            "clicked",
+            lambda _b, cb=callback, r=reason: self._trigger_action(cb, reason=r),
+        )
         return btn
 
     @staticmethod
@@ -667,6 +680,7 @@ class WelcomePanel(Gtk.Window):
         on_open_plan: Callable[[], None] | None,
         on_import_blueprint: Callable[[], None] | None,
         on_import_sh3d: Callable[[], None] | None,
+        on_guided_tour: Callable[[], None] | None = None,
         on_video_tutorials: Callable[[], None] | None,
         on_help_center: Callable[[], None] | None,
         on_about: Callable[[], None] | None,
@@ -696,6 +710,7 @@ class WelcomePanel(Gtk.Window):
             "Start a fresh 2D/3D floor plan",
             on_new_plan,
             primary=True,
+            reason="new_plan",
         )
         left.append(self._new_plan_btn)
 
@@ -704,6 +719,7 @@ class WelcomePanel(Gtk.Window):
             "Open Existing Plan...",
             "Open a .esk or .xml project",
             on_open_plan,
+            reason="open_file",
         )
         left.append(self._open_plan_btn)
 
@@ -713,7 +729,8 @@ class WelcomePanel(Gtk.Window):
         self._import_blueprint_btn.add_css_class("welcome-compact-btn")
         self._import_blueprint_btn.set_hexpand(True)
         self._import_blueprint_btn.connect(
-            "clicked", lambda _b: self._trigger_action(on_import_blueprint)
+            "clicked",
+            lambda _b: self._trigger_action(on_import_blueprint, reason="import_blueprint"),
         )
         import_row.append(self._import_blueprint_btn)
 
@@ -721,7 +738,8 @@ class WelcomePanel(Gtk.Window):
         self._import_sh3d_btn.add_css_class("welcome-compact-btn")
         self._import_sh3d_btn.set_hexpand(True)
         self._import_sh3d_btn.connect(
-            "clicked", lambda _b: self._trigger_action(on_import_sh3d)
+            "clicked",
+            lambda _b: self._trigger_action(on_import_sh3d, reason="import_sh3d"),
         )
         import_row.append(self._import_sh3d_btn)
         left.append(import_row)
@@ -755,7 +773,8 @@ class WelcomePanel(Gtk.Window):
                     lambda _b, path=item.path: self._trigger_action(
                         (lambda p=path: self._on_open_recent(p))
                         if callable(self._on_open_recent)
-                        else None
+                        else None,
+                        reason="open_recent",
                     ),
                 )
                 left.append(rbtn)
@@ -765,10 +784,18 @@ class WelcomePanel(Gtk.Window):
         learn_grid = Gtk.Grid(column_spacing=8, row_spacing=8)
         learn_grid.set_column_homogeneous(True)
 
+        self._guided_tour_btn = self._make_icon_compact_btn(
+            "dialog-question-symbolic",
+            "Guided Tour",
+            lambda: self._trigger_action(on_guided_tour, reason="guided_tour"),
+        )
+        self._guided_tour_btn.set_tooltip_text(
+            "Take an 8-step interactive beginner tour of EstiSketch"
+        )
         self._video_tutorials_btn = self._make_icon_compact_btn(
             "media-playback-start-symbolic",
             "Video Tutorials",
-            lambda: self._trigger_action(on_video_tutorials),
+            lambda: self._trigger_action(on_video_tutorials, reason="video_tutorials"),
         )
         self._video_tutorials_btn.set_tooltip_text(
             "Watch the EstiSketch Core Tutorial Series on YouTube"
@@ -778,7 +805,7 @@ class WelcomePanel(Gtk.Window):
         self._help_center_btn = self._make_icon_compact_btn(
             "help-browser-symbolic",
             "Help Center",
-            lambda: self._trigger_action(on_help_center),
+            lambda: self._trigger_action(on_help_center, reason="help_center"),
         )
         self._release_notes_btn = self._make_icon_compact_btn(
             "text-x-generic-symbolic",
@@ -788,12 +815,13 @@ class WelcomePanel(Gtk.Window):
         self._about_btn = self._make_icon_compact_btn(
             "dialog-information-symbolic",
             "About",
-            lambda: self._trigger_action(on_about),
+            lambda: self._trigger_action(on_about, reason="about"),
         )
-        learn_grid.attach(self._video_tutorials_btn, 0, 0, 1, 1)
-        learn_grid.attach(self._help_center_btn, 1, 0, 1, 1)
-        learn_grid.attach(self._release_notes_btn, 0, 1, 1, 1)
-        learn_grid.attach(self._about_btn, 1, 1, 1, 1)
+        learn_grid.attach(self._guided_tour_btn, 0, 0, 2, 1)
+        learn_grid.attach(self._video_tutorials_btn, 0, 1, 1, 1)
+        learn_grid.attach(self._help_center_btn, 1, 1, 1, 1)
+        learn_grid.attach(self._release_notes_btn, 0, 2, 1, 1)
+        learn_grid.attach(self._about_btn, 1, 2, 1, 1)
 
         def _visit_website() -> None:
             if callable(on_visit_website):
@@ -809,7 +837,7 @@ class WelcomePanel(Gtk.Window):
         self._website_btn.set_tooltip_text(
             "Visit https://estisketch.com for add-ons, updates, and EstiSketch Pro"
         )
-        learn_grid.attach(self._website_btn, 0, 2, 2, 1)
+        learn_grid.attach(self._website_btn, 0, 3, 2, 1)
         left.append(learn_grid)
 
         body.append(left)
@@ -872,7 +900,8 @@ class WelcomePanel(Gtk.Window):
                     lambda _b, tpl=item: self._trigger_action(
                         (lambda t=tpl: self._on_select_template(t))
                         if callable(self._on_select_template)
-                        else None
+                        else None,
+                        reason="sample",
                     ),
                 )
                 tpl_box.append(tbtn)
@@ -889,7 +918,7 @@ class WelcomePanel(Gtk.Window):
             )
             self._browse_examples_btn.connect(
                 "clicked",
-                lambda _b: self._trigger_action(on_browse_examples),
+                lambda _b: self._trigger_action(on_browse_examples, reason="open_file"),
             )
             right.append(self._browse_examples_btn)
 

@@ -22,7 +22,7 @@ from .wall_chain import collinear_chain, pocket_door_extents
 Point = tuple[float, float]
 
 _NON_SWING_DOORS = frozenset({"frame", "pocket", "sliding", "garage"})
-_HINGED_SWING_DOORS = frozenset({"single", "double"})
+_HINGED_SWING_DOORS = frozenset({"single", "double", "barn swing", "double barn swing"})
 _SINK_VANITY_SYMBOLS = frozenset({
     "vanity_single",
     "vanity_double",

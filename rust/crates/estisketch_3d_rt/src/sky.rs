@@ -13,11 +13,11 @@ const SKY_RADIANCE_SCALE: f32 = 0.09;
 /// Solar position specification synchronized with EstiSketch's viewport or compass controls.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum SunConfig {
-    /// Local time-of-day (`hour` in `6.0..=20.0`) matching the OpenGL 3.3 viewport.
+    /// Local time-of-day (`hour` in `5.0..=22.0`) matching the OpenGL 3.3 viewport.
     TimeOfDay {
         /// Plan north offset in **degrees** clockwise from `+Y`.
         north_angle_deg: f64,
-        /// Local solar hour (`6.0..=20.0`, default `13.5`).
+        /// Local solar hour (`5.0..=22.0`, default `13.5`).
         hour: f32,
     },
     /// Explicit compass azimuth and solar elevation in **degrees**.

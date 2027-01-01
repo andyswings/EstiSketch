@@ -4,8 +4,21 @@ Stair rendering logic for EstiSketch canvas.
 import math
 import cairo
 from ..components import Stair
+from .canvas_themes import canvas_label_bg, resolve_canvas_palette
 from .stroke_utils import resolve_stroke_width
 from .winder_geometry import winder_treads, polygon_centroid, l_stair_layout
+
+
+def _stair_palette(canvas):
+    get_pal = getattr(canvas, "get_2d_palette", None)
+    printing = bool(getattr(canvas, "_print_line_weights", None))
+    if callable(get_pal):
+        return get_pal(printing=printing)
+    return resolve_canvas_palette(
+        getattr(canvas, "config", None),
+        printing=printing,
+        system_dark=bool(getattr(canvas, "_system_dark_mode", False)),
+    )
 
 
 class CanvasStairRendererMixin:
@@ -63,7 +76,7 @@ class CanvasStairRendererMixin:
             cr.set_source_rgb(0.2, 0.6, 1.0)  # Blue selection
             line_width = 2.0 / scale
         else:
-            cr.set_source_rgba(0.0, 0.0, 0.0, opacity)
+            cr.set_source_rgba(*_stair_palette(self).ink, opacity)
             line_width = resolve_stroke_width(self, "stairs", 1.0, scale)
             
         cr.set_line_width(line_width)
@@ -83,7 +96,7 @@ class CanvasStairRendererMixin:
             cr.set_source_rgb(0.2, 0.6, 1.0) # Blue
             cr.arc(-handle_dist, 0, handle_size, 0, 2*math.pi)
             cr.fill()
-            cr.set_source_rgb(0.0, 0.0, 0.0) # Border
+            cr.set_source_rgb(*_stair_palette(self).ink) # Border
             cr.arc(-handle_dist, 0, handle_size, 0, 2*math.pi)
             cr.set_line_width(1.0 / scale)
             cr.stroke()
@@ -143,7 +156,7 @@ class CanvasStairRendererMixin:
         cr.restore()
         
         # Reset color
-        cr.set_source_rgb(0, 0, 0)
+        cr.set_source_rgb(*_stair_palette(self).ink)
         
     def _draw_stair_arrow(self, cr, run, scale, opacity):
         """Draw the UP arrow indicating ascent direction."""
@@ -151,7 +164,7 @@ class CanvasStairRendererMixin:
         start_x = 12.0 # Start 12 inches in
         end_x = start_x + arrow_len
         
-        cr.set_source_rgba(0.0, 0.0, 0.0, opacity)
+        cr.set_source_rgba(*_stair_palette(self).ink, opacity)
         cr.set_line_width(1.5 / scale)
         
         # Main line
@@ -193,7 +206,7 @@ class CanvasStairRendererMixin:
         cy = 0
         
         # Draw background for legibility
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.7 * opacity)
+        cr.set_source_rgba(*canvas_label_bg(_stair_palette(self), 0.82 * opacity))
         padding = 2.0 / scale
         cr.rectangle(cx - extents.width/2 - padding, 
                      cy - extents.height/2 - padding,
@@ -202,7 +215,7 @@ class CanvasStairRendererMixin:
         cr.fill()
         
         # Draw text
-        cr.set_source_rgba(0.0, 0.0, 0.0, opacity)
+        cr.set_source_rgba(*_stair_palette(self).ink, opacity)
         cr.move_to(cx - extents.width/2, cy + extents.height/2)
         cr.show_text(label)
 
@@ -250,7 +263,7 @@ class CanvasStairRendererMixin:
             cr.set_source_rgb(0.2, 0.6, 1.0)
             line_width = 2.0 / scale
         else:
-            cr.set_source_rgba(0.0, 0.0, 0.0, opacity)
+            cr.set_source_rgba(*_stair_palette(self).ink, opacity)
             line_width = resolve_stroke_width(self, "stairs", 1.0, scale)
             
         cr.set_line_width(line_width)
@@ -334,7 +347,7 @@ class CanvasStairRendererMixin:
             start_arrow_x = 12.0
             end_arrow_x = start_arrow_x + arrow_len
             
-            cr.set_source_rgba(0.0, 0.0, 0.0, opacity)
+            cr.set_source_rgba(*_stair_palette(self).ink, opacity)
             cr.set_line_width(resolve_stroke_width(self, "stairs", 1.5, scale, factor=1.2))
             
             # Main line
@@ -364,7 +377,7 @@ class CanvasStairRendererMixin:
             cy = -half_width - landing_depth / 2 if turn_direction == 'left' else half_width + landing_depth / 2
             
             # Draw background
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.7 * opacity)
+            cr.set_source_rgba(*canvas_label_bg(_stair_palette(self), 0.82 * opacity))
             padding = 2.0 / scale
             cr.rectangle(cx - extents.width/2 - padding, 
                          cy - extents.height/2 - padding,
@@ -373,7 +386,7 @@ class CanvasStairRendererMixin:
             cr.fill()
             
             # Draw text
-            cr.set_source_rgba(0.0, 0.0, 0.0, opacity)
+            cr.set_source_rgba(*_stair_palette(self).ink, opacity)
             cr.move_to(cx - extents.width/2, cy + extents.height/2)
             cr.show_text(label)
         
@@ -428,7 +441,7 @@ class CanvasStairRendererMixin:
             cr.set_source_rgb(0.2, 0.6, 1.0)
             line_width = 2.0 / scale
         else:
-            cr.set_source_rgb(0.0, 0.0, 0.0)
+            cr.set_source_rgb(*_stair_palette(self).ink)
             line_width = resolve_stroke_width(self, "stairs", 1.0, scale)
             
         cr.set_line_width(line_width)
@@ -547,7 +560,7 @@ class CanvasStairRendererMixin:
             start_arrow_x = 12.0
             end_arrow_x = start_arrow_x + arrow_len
             
-            cr.set_source_rgba(0.0, 0.0, 0.0, opacity)
+            cr.set_source_rgba(*_stair_palette(self).ink, opacity)
             cr.set_line_width(resolve_stroke_width(self, "stairs", 1.5, scale, factor=1.2))
             
             # Main line
@@ -584,7 +597,7 @@ class CanvasStairRendererMixin:
                  cy = (width + well_width) / 2.0
             
             # Draw background
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.7 * opacity)
+            cr.set_source_rgba(*canvas_label_bg(_stair_palette(self), 0.82 * opacity))
             padding = 2.0 / scale
             cr.rectangle(cx - extents.width/2 - padding, 
                          cy - extents.height/2 - padding,
@@ -593,7 +606,7 @@ class CanvasStairRendererMixin:
             cr.fill()
             
             # Draw text
-            cr.set_source_rgba(0.0, 0.0, 0.0, opacity)
+            cr.set_source_rgba(*_stair_palette(self).ink, opacity)
             cr.move_to(cx - extents.width/2, cy + extents.height/2)
             cr.show_text(label)
         
@@ -644,7 +657,7 @@ class CanvasStairRendererMixin:
             cr.set_source_rgb(0.2, 0.6, 1.0)
             line_width = 2.0 / scale
         else:
-            cr.set_source_rgba(0.0, 0.0, 0.0, opacity)
+            cr.set_source_rgba(*_stair_palette(self).ink, opacity)
             line_width = resolve_stroke_width(self, "stairs", 1.0, scale)
             
         cr.set_line_width(line_width)
@@ -705,7 +718,7 @@ class CanvasStairRendererMixin:
         center_radius = (inner_radius + outer_radius) / 2.0
         arrow_angle_end = start_angle + (rotation_rad * 0.8 * dir_mult)
         
-        cr.set_source_rgba(0.0, 0.0, 0.0, opacity)
+        cr.set_source_rgba(*_stair_palette(self).ink, opacity)
         cr.set_line_width(1.5 / scale)
         cr.new_sub_path()
         if turn_direction == 'left':
@@ -758,7 +771,7 @@ class CanvasStairRendererMixin:
             cy = (outer_radius + 4.0/scale) * math.sin(mid_angle)
             
             # Draw background
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.7 * opacity)
+            cr.set_source_rgba(*canvas_label_bg(_stair_palette(self), 0.82 * opacity))
             padding = 2.0 / scale
             cr.rectangle(cx - extents.width/2 - padding, 
                          cy - extents.height/2 - padding,
@@ -767,7 +780,7 @@ class CanvasStairRendererMixin:
             cr.fill()
             
             # Draw text
-            cr.set_source_rgba(0.0, 0.0, 0.0, opacity)
+            cr.set_source_rgba(*_stair_palette(self).ink, opacity)
             cr.move_to(cx - extents.width/2, cy + extents.height/2)
             cr.show_text(label)
 
@@ -787,7 +800,7 @@ class CanvasStairRendererMixin:
         rail_data = stair_rail_paths(stair)
 
         cr.save()
-        cr.set_source_rgba(0.1, 0.1, 0.1, opacity)
+        cr.set_source_rgba(*_stair_palette(self).ink, opacity)
         cr.set_line_width(resolve_stroke_width(self, "stairs", 2.0, scale, factor=1.35))
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)

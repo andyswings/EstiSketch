@@ -13,6 +13,7 @@ from ..geometry.ceilings import (
     effective_dropped_height,
     normalize_ceiling_type,
 )
+from ..geometry.skids import compute_room_skid_runners
 from ..material_library import resolve_material_override
 from .parsed import (
     INCH_TO_M,
@@ -468,6 +469,21 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                     right_color=seg_right_color,
                     left_baseboard=pw.left_baseboard,
                     right_baseboard=pw.right_baseboard,
+                    baseboard_profile=pw.baseboard_profile,
+                    left_crown=pw.left_crown,
+                    right_crown=pw.right_crown,
+                    left_chair_rail=pw.left_chair_rail,
+                    right_chair_rail=pw.right_chair_rail,
+                    trim_color=pw.trim_color,
+                    left_tile_pattern=pw.left_tile_pattern,
+                    right_tile_pattern=pw.right_tile_pattern,
+                    left_tile_zone=pw.left_tile_zone,
+                    right_tile_zone=pw.right_tile_zone,
+                    left_tile_scale=pw.left_tile_scale,
+                    right_tile_scale=pw.right_tile_scale,
+                    left_tile_color=pw.left_tile_color,
+                    right_tile_color=pw.right_tile_color,
+                    stud_spacing_m=max(0.10, float(pw.stud_spacing or 16.0) * INCH_TO_M),
                     opening_cuts=[],
                 )
             )
@@ -498,6 +514,9 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
         style: str,
         swing: str,
         orientation: str,
+        casing_profile: str = "standard",
+        casing_color: tuple[float, float, float] | None = None,
+        panel_material: str = "",
     ) -> None:
         host_ref = (host_pw.set_index, host_pw.wall_index)
         host_wir = wall_ir_by_ref.get(host_ref)
@@ -577,6 +596,9 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 style=style,
                 swing=swing,
                 orientation=orientation,
+                casing_profile=casing_profile,
+                casing_color=casing_color,
+                panel_material=panel_material,
             )
         )
 
@@ -593,6 +615,9 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 style=pd.door_type,
                 swing=pd.swing,
                 orientation=pd.orientation,
+                casing_profile=pd.casing_profile,
+                casing_color=pd.casing_color,
+                panel_material=pd.panel_material,
             )
 
     for pw_win in work.windows:
@@ -608,6 +633,8 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 style=pw_win.window_type,
                 swing="",
                 orientation="",
+                casing_profile=pw_win.casing_profile,
+                casing_color=pw_win.casing_color,
             )
 
     # Pre-solve roofs so cathedral/sloped room ceilings and conical tie-ins align cleanly.
@@ -617,6 +644,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
     cutouts_by_room = compute_room_hole_cutouts(work)
     seen_cutout_rail_keys: set[tuple[str, tuple[float, float], tuple[float, float]]] = set()
     rooms_ir: list[RoomIR] = []
+    skid_beams_ir: list[BeamIR] = []
     for room in work.rooms:
         lvl = level_by_id.get(room.level_id, default_level)
         outer_m = [inches_to_blender_xy(x, y, cx, cy) for x, y in room.points]
@@ -723,6 +751,10 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 floor_pattern=room.floor_pattern,
                 pattern_rotation_deg=room.pattern_rotation,
                 pattern_scale=room.pattern_scale,
+                ceiling_pattern=room.ceiling_pattern,
+                ceiling_pattern_rotation_deg=room.ceiling_pattern_rotation,
+                ceiling_pattern_scale=room.ceiling_pattern_scale,
+                ceiling_color=room.ceiling_color,
                 guardrail_paths_m=guardrail_paths_m,
                 guardrail_height_m=guardrail_h_in * INCH_TO_M,
                 ceiling_slab_top_m=ceiling_slab_top_m,
@@ -730,6 +762,39 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
                 ceiling_gable_walls_m=ceiling_gable_walls_m,
             )
         )
+        skid_poly_in = floor_outer_in if len(floor_outer_in) >= 3 else room.points
+        if (
+            getattr(room, "foundation_type", "none") == "skids"
+            and is_ground_floor_level(room.level_id, work.levels)
+            and len(skid_poly_in) >= 3
+        ):
+            runners = compute_room_skid_runners(
+                skid_poly_in,
+                skid_size=getattr(room, "skid_size", "4x6"),
+                skid_spacing_in=float(getattr(room, "skid_spacing", 48.0) or 48.0),
+                skid_direction=getattr(room, "skid_direction", "auto"),
+            )
+            for s_idx, runner in enumerate(runners):
+                sx_m, sy_m = inches_to_blender_xy(
+                    runner.start[0], runner.start[1], cx, cy
+                )
+                ex_m, ey_m = inches_to_blender_xy(
+                    runner.end[0], runner.end[1], cx, cy
+                )
+                skid_beams_ir.append(
+                    BeamIR(
+                        id=f"skid:{room.identifier}:{s_idx}",
+                        level_id=lvl.id,
+                        start_m=(sx_m, sy_m),
+                        end_m=(ex_m, ey_m),
+                        width_m=runner.width_in * INCH_TO_M,
+                        depth_m=runner.depth_in * INCH_TO_M,
+                        elevation_m=(lvl.elevation - thick_in - runner.depth_in) * INCH_TO_M,
+                        beam_type="skid",
+                        material="treated_wood",
+                        profile="rectangular",
+                    )
+                )
 
     # Roofs
     ext_siding = ""
@@ -1101,7 +1166,7 @@ def build_scene_ir(project: ParsedProject) -> SceneIR:
             )
         )
 
-    beams_ir: list[BeamIR] = []
+    beams_ir: list[BeamIR] = list(skid_beams_ir)
     for beam in getattr(work, "beams", []):
         lvl = level_by_id.get(beam.level_id, default_level)
         sx_m, sy_m = inches_to_blender_xy(beam.start[0], beam.start[1], cx, cy)

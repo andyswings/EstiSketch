@@ -607,7 +607,7 @@ def solve_roof_geometry(
 
     elif len(roof_planes) >= 3:
         # Complex or multisided roof: use complex roof solver or straight skeleton
-        from EstiSketch.Canvas.complex_roof import calculate_complex_roof_geometry
+        from .roof_complex import calculate_complex_roof_geometry
         if walls:
             markings = {rp.wall_identifier: rp.plane_type for rp in roof_planes if rp.wall_identifier}
             # Ratio from opposing eaves if present
@@ -617,7 +617,7 @@ def solve_roof_geometry(
                 s2 = eave_planes[1].pitch_slope
                 z1 = (eave_planes[0].eave_z_start + eave_planes[0].eave_z_end) / 2.0
                 z2 = (eave_planes[1].eave_z_start + eave_planes[1].eave_z_end) / 2.0
-                from EstiSketch.Canvas.roof_solver import distance_point_to_segment
+                from .roof_topology import distance_point_to_segment
                 e0_s = eave_planes[0].eave_start
                 e0_e = eave_planes[0].eave_end
                 e1_s = eave_planes[1].eave_start

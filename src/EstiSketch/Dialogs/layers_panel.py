@@ -9,10 +9,22 @@ Provides UI for:
 - Adding and removing layers
 """
 
-from gi.repository import Gtk, GObject, Pango, GLib
+from __future__ import annotations
 
+from gi.repository import Gdk, Gtk, GObject, Pango, GLib
+
+from .. import config
+from ..Canvas.stroke_utils import (
+    LAYER_DEFAULT_PALETTE,
+    LAYER_LINE_STYLES,
+    LAYER_LINE_WEIGHTS,
+    normalize_line_style,
+    normalize_line_weight,
+    resolve_layer_color,
+)
 from ..measurement_utils import format_area_sqft, format_metric, is_metric
 from ..models.building_units import assign_unit, unit_id_of
+from .window_utils import release_file_dialog, retain_file_dialog
 
 
 class LayersPanel(Gtk.Box):
@@ -28,6 +40,7 @@ class LayersPanel(Gtk.Box):
         self._updating_ui = False
         self._object_select_checks: dict[int, tuple[object, Gtk.CheckButton]] = {}
         self._group_select_checks: dict[int, tuple[object, Gtk.CheckButton]] = {}
+        self._layer_style_popovers: list[Gtk.Popover] = []
         self.canvas.connect("config-changed", lambda w: self.refresh_layers())
         self.canvas.connect("content-changed", lambda w: self.refresh_layer_contents())
         self.canvas.connect("selection-changed", self._on_canvas_selection_changed)
@@ -57,6 +70,19 @@ class LayersPanel(Gtk.Box):
 
         # Level Controls (inside Layers view)
         self.setup_level_controls(parent_box=self.layers_view)
+
+        # Layer display toggle row (Color by Layer)
+        layer_opts_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.color_by_layer_check = Gtk.CheckButton(label="Color by Layer")
+        self.color_by_layer_check.set_tooltip_text(
+            "Draw 2D objects using their assigned layer color"
+        )
+        self.color_by_layer_check.set_active(
+            bool(getattr(self.canvas.config, "COLOR_BY_LAYER", False))
+        )
+        self.color_by_layer_check.connect("toggled", self.on_color_by_layer_toggled)
+        layer_opts_row.append(self.color_by_layer_check)
+        self.layers_view.append(layer_opts_row)
 
         # Scrolled container for layer list
         scrolled = Gtk.ScrolledWindow()
@@ -566,8 +592,204 @@ class LayersPanel(Gtk.Box):
 
         dialog.present()
 
+    def on_color_by_layer_toggled(self, check: Gtk.CheckButton) -> None:
+        if self._updating_ui:
+            return
+        want = bool(check.get_active())
+        self.canvas.config.COLOR_BY_LAYER = want
+        try:
+            config.save_config(self.canvas.config.__dict__)
+        except OSError:
+            pass
+        if hasattr(self.canvas, "emit"):
+            self.canvas.emit("config-changed")
+        self.canvas.queue_draw()
+
+    def _open_layer_color_dialog(self, layer, swatch_area: Gtk.DrawingArea) -> None:
+        """Open a standalone color picker after the layer popover releases its grab."""
+        cur_rgb = resolve_layer_color(self.canvas, layer)
+        initial_rgba = Gdk.RGBA()
+        initial_rgba.red = cur_rgb[0]
+        initial_rgba.green = cur_rgb[1]
+        initial_rgba.blue = cur_rgb[2]
+        initial_rgba.alpha = 1.0
+
+        root = self.get_root()
+        parent_win = root if isinstance(root, Gtk.Window) else None
+
+        def _apply_rgb(rgb: tuple[float, float, float]) -> None:
+            layer.color = rgb
+            swatch_area.queue_draw()
+            if hasattr(self.canvas, "save_state"):
+                self.canvas.save_state()
+            self.canvas.queue_draw()
+            self.canvas.emit("content-changed")
+
+        if hasattr(Gtk, "ColorDialog"):
+            dialog = Gtk.ColorDialog()
+            dialog.set_title(f"{layer.name} Color")
+            dialog.set_with_alpha(False)
+            retain_file_dialog(dialog)
+
+            def _on_color_chosen(dlg: Gtk.ColorDialog, result: object) -> None:
+                try:
+                    chosen = dlg.choose_rgba_finish(result)
+                except GLib.Error:
+                    return
+                finally:
+                    release_file_dialog(dlg)
+                if chosen is not None:
+                    _apply_rgb((float(chosen.red), float(chosen.green), float(chosen.blue)))
+
+            dialog.choose_rgba(parent_win, initial_rgba, None, _on_color_chosen)
+            return
+
+        dlg = Gtk.ColorChooserDialog(title=f"{layer.name} Color", transient_for=parent_win)
+        dlg.set_modal(True)
+        dlg.set_use_alpha(False)
+        dlg.set_rgba(initial_rgba)
+
+        def _on_resp(d: Gtk.ColorChooserDialog, resp_id: int) -> None:
+            try:
+                if resp_id == Gtk.ResponseType.OK:
+                    chosen = d.get_rgba()
+                    _apply_rgb((float(chosen.red), float(chosen.green), float(chosen.blue)))
+            finally:
+                d.destroy()
+
+        dlg.connect("response", _on_resp)
+        dlg.present()
+
+    def _build_layer_style_popover(self, layer, swatch_area: Gtk.DrawingArea) -> Gtk.Popover:
+        pop = Gtk.Popover()
+        pop.set_autohide(True)
+        self._layer_style_popovers.append(pop)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_margin_top(8)
+        box.set_margin_bottom(8)
+        box.set_margin_start(8)
+        box.set_margin_end(8)
+
+        header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        title = Gtk.Label(label=f"{layer.name} — Defaults", xalign=0.0)
+        title.add_css_class("heading")
+        title.set_hexpand(True)
+        header.append(title)
+        close_btn = Gtk.Button.new_from_icon_name("window-close-symbolic")
+        close_btn.add_css_class("flat")
+        close_btn.set_tooltip_text("Close")
+        close_btn.connect("clicked", lambda _b: pop.popdown())
+        header.append(close_btn)
+        box.append(header)
+
+        grid = Gtk.Grid(column_spacing=4, row_spacing=4)
+        for idx, rgb in enumerate(LAYER_DEFAULT_PALETTE):
+            btn = Gtk.Button()
+            btn.set_has_frame(False)
+            dot = Gtk.DrawingArea()
+            dot.set_content_width(18)
+            dot.set_content_height(18)
+
+            def _draw_dot(_a, cr, w, h, c=rgb):
+                cr.set_source_rgb(*c)
+                cr.rectangle(1, 1, w - 2, h - 2)
+                cr.fill_preserve()
+                cr.set_source_rgba(0, 0, 0, 0.35)
+                cr.set_line_width(1.0)
+                cr.stroke()
+
+            dot.set_draw_func(_draw_dot)
+            btn.set_child(dot)
+
+            def _pick_color(_b, c=rgb):
+                layer.color = c
+                swatch_area.queue_draw()
+                if hasattr(self.canvas, "save_state"):
+                    self.canvas.save_state()
+                self.canvas.queue_draw()
+                self.canvas.emit("content-changed")
+
+            btn.connect("clicked", _pick_color)
+            grid.attach(btn, idx % 5, idx // 5, 1, 1)
+        box.append(grid)
+
+        custom_btn = Gtk.Button(label="Custom Color...")
+        custom_btn.set_tooltip_text("Choose a custom layer color")
+
+        def _on_custom_clicked(_b: Gtk.Button) -> None:
+            pop.popdown()
+            GLib.idle_add(lambda: (self._open_layer_color_dialog(layer, swatch_area), False)[1])
+
+        custom_btn.connect("clicked", _on_custom_clicked)
+        box.append(custom_btn)
+
+        wt_ids = [wid for wid, _label in LAYER_LINE_WEIGHTS]
+        wt_labels = [wlabel for _wid, wlabel in LAYER_LINE_WEIGHTS]
+        wt_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        wt_row.append(Gtk.Label(label="Weight:", xalign=0.0))
+        wt_combo = Gtk.DropDown.new_from_strings(wt_labels)
+        wt_combo.set_hexpand(True)
+        cur_wt = normalize_line_weight(
+            getattr(layer, "line_weight", "default"), allow_by_layer=False
+        )
+        wt_combo.set_selected(wt_ids.index(cur_wt) if cur_wt in wt_ids else 0)
+
+        def _on_wt(dd: Gtk.DropDown, _pspec: object) -> None:
+            idx = int(dd.get_selected())
+            if 0 <= idx < len(wt_ids):
+                layer.line_weight = normalize_line_weight(wt_ids[idx], allow_by_layer=False)
+                if hasattr(self.canvas, "save_state"):
+                    self.canvas.save_state()
+                self.canvas.queue_draw()
+                self.canvas.emit("content-changed")
+
+        wt_combo.connect("notify::selected", _on_wt)
+        wt_row.append(wt_combo)
+        box.append(wt_row)
+
+        st_ids = [sid for sid, _label in LAYER_LINE_STYLES]
+        st_labels = [slabel for _sid, slabel in LAYER_LINE_STYLES]
+        st_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        st_row.append(Gtk.Label(label="Style:", xalign=0.0))
+        st_combo = Gtk.DropDown.new_from_strings(st_labels)
+        st_combo.set_hexpand(True)
+        cur_st = normalize_line_style(
+            getattr(layer, "line_style", "solid"), allow_by_layer=False
+        )
+        st_combo.set_selected(st_ids.index(cur_st) if cur_st in st_ids else 0)
+
+        def _on_st(dd: Gtk.DropDown, _pspec: object) -> None:
+            idx = int(dd.get_selected())
+            if 0 <= idx < len(st_ids):
+                layer.line_style = normalize_line_style(st_ids[idx], allow_by_layer=False)
+                if hasattr(self.canvas, "save_state"):
+                    self.canvas.save_state()
+                self.canvas.queue_draw()
+                self.canvas.emit("content-changed")
+
+        st_combo.connect("notify::selected", _on_st)
+        st_row.append(st_combo)
+        box.append(st_row)
+
+        pop.set_child(box)
+        return pop
+
     def refresh_layers(self):
         """Rebuild the layer list UI from canvas.layers."""
+        for pop in self._layer_style_popovers:
+            pop.popdown()
+        self._layer_style_popovers.clear()
+        if hasattr(self, "color_by_layer_check"):
+            prev_upd = self._updating_ui
+            self._updating_ui = True
+            try:
+                self.color_by_layer_check.set_active(
+                    bool(getattr(self.canvas.config, "COLOR_BY_LAYER", False))
+                )
+            finally:
+                self._updating_ui = prev_upd
+
         # Clear existing
         while True:
             child = self.layer_list.get_first_child()
@@ -1016,6 +1238,29 @@ class LayersPanel(Gtk.Box):
         lock_btn.add_css_class("layer-control")
         lock_btn.connect("toggled", self.on_lock_toggled, layer)
         header_row.append(lock_btn)
+
+        # Inline layer color swatch & line defaults popover
+        swatch_btn = Gtk.MenuButton()
+        swatch_btn.set_has_frame(False)
+        swatch_btn.add_css_class("layer-control")
+        swatch_area = Gtk.DrawingArea()
+        swatch_area.set_content_width(14)
+        swatch_area.set_content_height(14)
+
+        def _draw_swatch(_a, cr, w, h, lyr=layer):
+            rgb = resolve_layer_color(self.canvas, lyr)
+            cr.set_source_rgb(*rgb)
+            cr.rectangle(1, 1, w - 2, h - 2)
+            cr.fill_preserve()
+            cr.set_source_rgba(0, 0, 0, 0.45)
+            cr.set_line_width(1.0)
+            cr.stroke()
+
+        swatch_area.set_draw_func(_draw_swatch)
+        swatch_btn.set_child(swatch_area)
+        swatch_btn.set_tooltip_text("Layer color, line weight & line style defaults")
+        swatch_btn.set_popover(self._build_layer_style_popover(layer, swatch_area))
+        header_row.append(swatch_btn)
 
         # Layer name (as button to select active layer)
         name_btn = Gtk.Button()

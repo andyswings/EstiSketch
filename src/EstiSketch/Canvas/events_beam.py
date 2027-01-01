@@ -190,14 +190,24 @@ class CanvasBeamMixin:
             self.beam_preview_end = snapped
             self.beam_snap_label = snap_lbl
             self.update_hint("Beam start set — click end support or press Esc to cancel")
+            if hasattr(self, "emit"):
+                self.emit("tool-state-changed")
             self.queue_draw()
             return
 
         end_pt, _ = self._snap_beam_point(mx, my, ref_start=start_pt)
+        self._commit_beam_segment(start_pt, end_pt)
+
+    def _commit_beam_segment(
+        self,
+        start_pt: Tuple[float, float],
+        end_pt: Tuple[float, float],
+    ) -> bool:
+        """Create and commit a beam segment between ``start_pt`` and ``end_pt`` in inches."""
         span = math.hypot(end_pt[0] - start_pt[0], end_pt[1] - start_pt[1])
         if span < 1.0:
             self.update_hint("Move cursor at least 1\" from start point to place beam.")
-            return
+            return False
 
         depth = float(getattr(self, "active_beam_depth", 11.25) or 11.25)
         beam_type = str(getattr(self, "active_beam_type", "load_bearing") or "load_bearing")
@@ -233,11 +243,16 @@ class CanvasBeamMixin:
         self.beam_start = None
         self.beam_preview_end = None
         self.beam_snap_label = None
+        inline = getattr(self, "inline_measure", None)
+        if inline is not None and hasattr(inline, "clear"):
+            inline.clear()
         self.selected_items = [{"type": "beam", "object": beam}]
         self.save_state()
         self.emit("selection-changed", self.selected_items)
         self.emit("content-changed")
+        self.emit("tool-state-changed")
         self.queue_draw()
+        return True
 
     def _handle_beam_motion(self, x: float, y: float) -> None:
         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)

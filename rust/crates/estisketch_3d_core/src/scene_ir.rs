@@ -47,6 +47,30 @@ pub struct OpeningCutIR {
     pub z1_m: f64,
 }
 
+fn default_colonial() -> String {
+    "colonial".to_string()
+}
+
+fn default_none() -> String {
+    "none".to_string()
+}
+
+fn default_full() -> String {
+    "full".to_string()
+}
+
+fn default_standard() -> String {
+    "standard".to_string()
+}
+
+fn default_one_f64() -> f64 {
+    1.0
+}
+
+fn default_stud_spacing_m() -> f64 {
+    0.4064
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WallSegmentIR {
     pub seg_index: usize,
@@ -68,8 +92,76 @@ pub struct WallSegmentIR {
     pub left_baseboard: bool,
     #[serde(default)]
     pub right_baseboard: bool,
+    #[serde(default = "default_colonial")]
+    pub baseboard_profile: String,
+    #[serde(default = "default_none")]
+    pub left_crown: String,
+    #[serde(default = "default_none")]
+    pub right_crown: String,
+    #[serde(default = "default_none")]
+    pub left_chair_rail: String,
+    #[serde(default = "default_none")]
+    pub right_chair_rail: String,
+    #[serde(default)]
+    pub trim_color: Option<RgbColor>,
+    #[serde(default = "default_none")]
+    pub left_tile_pattern: String,
+    #[serde(default = "default_none")]
+    pub right_tile_pattern: String,
+    #[serde(default = "default_full")]
+    pub left_tile_zone: String,
+    #[serde(default = "default_full")]
+    pub right_tile_zone: String,
+    #[serde(default = "default_one_f64")]
+    pub left_tile_scale: f64,
+    #[serde(default = "default_one_f64")]
+    pub right_tile_scale: f64,
+    #[serde(default)]
+    pub left_tile_color: Option<RgbColor>,
+    #[serde(default)]
+    pub right_tile_color: Option<RgbColor>,
+    #[serde(default = "default_stud_spacing_m")]
+    pub stud_spacing_m: f64,
     #[serde(default)]
     pub opening_cuts: Vec<OpeningCutIR>,
+}
+
+impl Default for WallSegmentIR {
+    fn default() -> Self {
+        Self {
+            seg_index: 0,
+            start_m: [0.0, 0.0],
+            end_m: [1.0, 0.0],
+            thickness_m: 0.14,
+            height_start_m: 2.4384,
+            height_end_m: 2.4384,
+            left_angle_rad: 0.0,
+            right_angle_rad: 0.0,
+            exterior: false,
+            left_finish: "Drywall".to_string(),
+            right_finish: "Drywall".to_string(),
+            left_color: None,
+            right_color: None,
+            left_baseboard: false,
+            right_baseboard: false,
+            baseboard_profile: default_colonial(),
+            left_crown: default_none(),
+            right_crown: default_none(),
+            left_chair_rail: default_none(),
+            right_chair_rail: default_none(),
+            trim_color: None,
+            left_tile_pattern: default_none(),
+            right_tile_pattern: default_none(),
+            left_tile_zone: default_full(),
+            right_tile_zone: default_full(),
+            left_tile_scale: 1.0,
+            right_tile_scale: 1.0,
+            left_tile_color: None,
+            right_tile_color: None,
+            stud_spacing_m: default_stud_spacing_m(),
+            opening_cuts: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -108,6 +200,34 @@ pub struct OpeningIR {
     pub swing: String,
     #[serde(default)]
     pub orientation: String,
+    #[serde(default = "default_standard")]
+    pub casing_profile: String,
+    #[serde(default)]
+    pub casing_color: Option<RgbColor>,
+    #[serde(default)]
+    pub panel_material: String,
+}
+
+impl Default for OpeningIR {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            kind: "door".to_string(),
+            host_wall_id: String::new(),
+            host_seg_index: 0,
+            x_local_m: 0.0,
+            z_local_m: 0.0,
+            width_m: 0.9144,
+            depth_m: 0.14,
+            height_m: 2.032,
+            style: "single".to_string(),
+            swing: String::new(),
+            orientation: String::new(),
+            casing_profile: default_standard(),
+            casing_color: None,
+            panel_material: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -136,6 +256,14 @@ pub struct RoomIR {
     pub pattern_rotation_deg: f64,
     #[serde(default = "default_one")]
     pub pattern_scale: f64,
+    #[serde(default)]
+    pub ceiling_pattern: String,
+    #[serde(default)]
+    pub ceiling_pattern_rotation_deg: f64,
+    #[serde(default = "default_one")]
+    pub ceiling_pattern_scale: f64,
+    #[serde(default)]
+    pub ceiling_color: Option<RgbColor>,
     #[serde(default)]
     pub guardrail_paths_m: Vec<Vec<Point3D>>,
     #[serde(default = "default_guardrail_height_m")]

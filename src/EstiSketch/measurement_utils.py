@@ -506,3 +506,10 @@ def format_ft_in(inches: float) -> str:
             rounded_rem = 0
         return f"{sign}{feet}' {rounded_rem}\""
     return f"{sign}{feet}' {rem_inches:.1f}\""
+
+
+def grid_spacings_inches(unit_system: str | None = None) -> tuple[float, float]:
+    """Return ``(minor_in, major_in)`` background grid spacings in model inches."""
+    if is_metric_system(unit_system):
+        return (25.0 / 2.54, 200.0 / 2.54)  # 0.25 m minor, 2.0 m major
+    return (12.0, 96.0)  # 1 ft minor, 8 ft major

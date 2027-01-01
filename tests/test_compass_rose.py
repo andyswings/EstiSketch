@@ -113,3 +113,48 @@ def test_draw_north_arrow_and_compass_rose_render_pixels():
     draw_north_arrow(cr2, 50, 50, 30, 315.0, show_degree_label=True, highlight=True)
     surf2.flush()
     assert any(b != 0 for b in bytes(surf2.get_data()))
+
+
+def test_draw_north_arrow_dark_mode_and_theme_adaptation():
+    def _pixel_rgb(surface: cairo.ImageSurface, x: int, y: int) -> tuple[int, int, int]:
+        surface.flush()
+        stride = surface.get_stride()
+        data = bytes(surface.get_data())
+        off = y * stride + x * 4
+        # Cairo FORMAT_ARGB32 on little-endian stores BGRA bytes.
+        return (data[off + 2], data[off + 1], data[off])
+
+    light_surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 120, 120)
+    light_cr = cairo.Context(light_surf)
+    draw_north_arrow(light_cr, 60, 60, 36, 0.0, show_degree_label=True, dark_mode=False)
+
+    dark_surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, 120, 120)
+    dark_cr = cairo.Context(dark_surf)
+    draw_north_arrow(dark_cr, 60, 60, 36, 0.0, show_degree_label=True, dark_mode=True)
+
+    # Backdrop interior pixel (off needle, inside ring) must be bright in light mode and dark in dark mode.
+    light_bg = _pixel_rgb(light_surf, 40, 60)
+    dark_bg = _pixel_rgb(dark_surf, 40, 60)
+    assert sum(light_bg) > 600
+    assert sum(dark_bg) < 200
+
+    # Right needle half (north-east of center) must invert to bright ink in dark mode.
+    light_needle = _pixel_rgb(light_surf, 64, 60)
+    dark_needle = _pixel_rgb(dark_surf, 64, 60)
+    assert sum(dark_needle) > sum(light_needle)
+
+    # Canvas draw_compass_rose switches automatically when CANVAS_THEME changes.
+    c = _make_canvas()
+    c.north_angle = 0.0
+    cx, cy, _ = c._compass_geometry(800, 600)
+
+    c.config.CANVAS_THEME = "light"
+    c_light = cairo.ImageSurface(cairo.FORMAT_ARGB32, 800, 600)
+    c.draw_compass_rose(cairo.Context(c_light), 800, 600)
+
+    c.config.CANVAS_THEME = "dark"
+    c_dark = cairo.ImageSurface(cairo.FORMAT_ARGB32, 800, 600)
+    c.draw_compass_rose(cairo.Context(c_dark), 800, 600)
+
+    assert sum(_pixel_rgb(c_light, int(cx - 18), int(cy))) > 600
+    assert sum(_pixel_rgb(c_dark, int(cx - 18), int(cy))) < 200

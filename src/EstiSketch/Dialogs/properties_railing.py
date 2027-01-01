@@ -19,6 +19,7 @@ from ..geometry.railings import (  # noqa: E402
     format_railing_callout,
 )
 from ..measurement_utils import MeasurementConverter, format_length_compact  # noqa: E402
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
 
 
 class RailingPropertiesWidget(Gtk.Box):
@@ -40,7 +41,7 @@ class RailingPropertiesWidget(Gtk.Box):
             label_text: str,
             widget: Gtk.Widget,
             extra: Gtk.Widget | None = None,
-        ) -> None:
+        ) -> Gtk.Label:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             lbl = Gtk.Label(label=label_text, xalign=0.0)
             lbl.set_size_request(116, -1)
@@ -51,6 +52,7 @@ class RailingPropertiesWidget(Gtk.Box):
             if extra is not None:
                 row.append(extra)
             parent_box.append(row)
+            return lbl
 
         def _make_section(title: str) -> Gtk.Box:
             frame = Gtk.Frame(label=title)
@@ -102,37 +104,65 @@ class RailingPropertiesWidget(Gtk.Box):
         self.height_spin = Gtk.SpinButton.new_with_range(12.0, 84.0, 1.0)
         self.height_spin.set_digits(1)
         self.height_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(dim_box, "Height (in):", self.height_spin)
+        h_lbl = _add_row(dim_box, "Height (in):", self.height_spin)
+        self._height_adapter = LengthSpinAdapter(
+            self.height_spin, 12.0, 84.0, 1.0, 1, initial_in=36.0,
+            label=h_lbl, label_template="Height ({unit}):",
+        )
 
         self.elevation_spin = Gtk.SpinButton.new_with_range(-120.0, 360.0, 1.0)
         self.elevation_spin.set_digits(2)
         self.elevation_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(dim_box, "Base Elev (in):", self.elevation_spin)
+        el_lbl = _add_row(dim_box, "Base Elev (in):", self.elevation_spin)
+        self._elevation_adapter = LengthSpinAdapter(
+            self.elevation_spin, -120.0, 360.0, 1.0, 2, initial_in=0.0,
+            label=el_lbl, label_template="Base Elev ({unit}):",
+        )
 
         self.rail_width_spin = Gtk.SpinButton.new_with_range(1.5, 12.0, 0.25)
         self.rail_width_spin.set_digits(2)
         self.rail_width_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(dim_box, "Rail Width (in):", self.rail_width_spin)
+        rw_lbl = _add_row(dim_box, "Rail Width (in):", self.rail_width_spin)
+        self._rail_width_adapter = LengthSpinAdapter(
+            self.rail_width_spin, 1.5, 12.0, 0.25, 2, initial_in=3.5,
+            label=rw_lbl, label_template="Rail Width ({unit}):",
+        )
 
         self.post_size_spin = Gtk.SpinButton.new_with_range(1.5, 12.0, 0.25)
         self.post_size_spin.set_digits(2)
         self.post_size_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(dim_box, "Post Size (in):", self.post_size_spin)
+        ps_lbl = _add_row(dim_box, "Post Size (in):", self.post_size_spin)
+        self._post_size_adapter = LengthSpinAdapter(
+            self.post_size_spin, 1.5, 12.0, 0.25, 2, initial_in=3.5,
+            label=ps_lbl, label_template="Post Size ({unit}):",
+        )
 
         self.post_spacing_spin = Gtk.SpinButton.new_with_range(12.0, 144.0, 2.0)
         self.post_spacing_spin.set_digits(1)
         self.post_spacing_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(dim_box, "Max Post Spc (in):", self.post_spacing_spin)
+        psp_lbl = _add_row(dim_box, "Max Post Spc (in):", self.post_spacing_spin)
+        self._post_spacing_adapter = LengthSpinAdapter(
+            self.post_spacing_spin, 12.0, 144.0, 2.0, 1, initial_in=72.0,
+            label=psp_lbl, label_template="Max Post Spc ({unit}):",
+        )
 
         self.baluster_spacing_spin = Gtk.SpinButton.new_with_range(1.5, 18.0, 0.5)
         self.baluster_spacing_spin.set_digits(1)
         self.baluster_spacing_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(dim_box, "Infill Spc (in):", self.baluster_spacing_spin)
+        bsp_lbl = _add_row(dim_box, "Infill Spc (in):", self.baluster_spacing_spin)
+        self._baluster_spacing_adapter = LengthSpinAdapter(
+            self.baluster_spacing_spin, 1.5, 18.0, 0.5, 1, initial_in=4.0,
+            label=bsp_lbl, label_template="Infill Spc ({unit}):",
+        )
 
         self.bottom_clear_spin = Gtk.SpinButton.new_with_range(0.0, 12.0, 0.25)
         self.bottom_clear_spin.set_digits(2)
         self.bottom_clear_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(dim_box, "Bottom Gap (in):", self.bottom_clear_spin)
+        bc_lbl = _add_row(dim_box, "Bottom Gap (in):", self.bottom_clear_spin)
+        self._bottom_clear_adapter = LengthSpinAdapter(
+            self.bottom_clear_spin, 0.0, 12.0, 0.25, 2, initial_in=2.0,
+            label=bc_lbl, label_template="Bottom Gap ({unit}):",
+        )
 
         self.summary_label = Gtk.Label(label="Length: —", xalign=0.0)
         dim_box.append(self.summary_label)
@@ -152,22 +182,38 @@ class RailingPropertiesWidget(Gtk.Box):
         self.start_x_spin = Gtk.SpinButton.new_with_range(-100000.0, 100000.0, 1.0)
         self.start_x_spin.set_digits(2)
         self.start_x_spin.connect("value-changed", self._on_endpoints_changed)
-        _add_row(end_box, "Start X (in):", self.start_x_spin)
+        sx_lbl = _add_row(end_box, "Start X (in):", self.start_x_spin)
+        self._start_x_adapter = LengthSpinAdapter(
+            self.start_x_spin, -100000.0, 100000.0, 1.0, 2, initial_in=0.0,
+            label=sx_lbl, label_template="Start X ({unit}):",
+        )
 
         self.start_y_spin = Gtk.SpinButton.new_with_range(-100000.0, 100000.0, 1.0)
         self.start_y_spin.set_digits(2)
         self.start_y_spin.connect("value-changed", self._on_endpoints_changed)
-        _add_row(end_box, "Start Y (in):", self.start_y_spin)
+        sy_lbl = _add_row(end_box, "Start Y (in):", self.start_y_spin)
+        self._start_y_adapter = LengthSpinAdapter(
+            self.start_y_spin, -100000.0, 100000.0, 1.0, 2, initial_in=0.0,
+            label=sy_lbl, label_template="Start Y ({unit}):",
+        )
 
         self.end_x_spin = Gtk.SpinButton.new_with_range(-100000.0, 100000.0, 1.0)
         self.end_x_spin.set_digits(2)
         self.end_x_spin.connect("value-changed", self._on_endpoints_changed)
-        _add_row(end_box, "End X (in):", self.end_x_spin)
+        ex_lbl = _add_row(end_box, "End X (in):", self.end_x_spin)
+        self._end_x_adapter = LengthSpinAdapter(
+            self.end_x_spin, -100000.0, 100000.0, 1.0, 2, initial_in=0.0,
+            label=ex_lbl, label_template="End X ({unit}):",
+        )
 
         self.end_y_spin = Gtk.SpinButton.new_with_range(-100000.0, 100000.0, 1.0)
         self.end_y_spin.set_digits(2)
         self.end_y_spin.connect("value-changed", self._on_endpoints_changed)
-        _add_row(end_box, "End Y (in):", self.end_y_spin)
+        ey_lbl = _add_row(end_box, "End Y (in):", self.end_y_spin)
+        self._end_y_adapter = LengthSpinAdapter(
+            self.end_y_spin, -100000.0, 100000.0, 1.0, 2, initial_in=0.0,
+            label=ey_lbl, label_template="End Y ({unit}):",
+        )
 
         flip_btn = Gtk.Button(label="Flip Start / End")
         flip_btn.connect("clicked", self._on_flip_clicked)
@@ -221,7 +267,26 @@ class RailingPropertiesWidget(Gtk.Box):
         )
 
     def refresh_unit_labels(self) -> None:
-        """Refresh railing preset button labels and summary readout for the active unit system."""
+        """Refresh railing preset buttons, length spin adapters, and summary readout."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            for adapter in (
+                self._height_adapter,
+                self._elevation_adapter,
+                self._rail_width_adapter,
+                self._post_size_adapter,
+                self._post_spacing_adapter,
+                self._baluster_spacing_adapter,
+                self._bottom_clear_adapter,
+                self._start_x_adapter,
+                self._start_y_adapter,
+                self._end_x_adapter,
+                self._end_y_adapter,
+            ):
+                adapter.refresh_units()
+        finally:
+            self._block_updates = was_blocked
         self._preset_36_btn.set_label(f"{format_length_compact(36.0)} (Res.)")
         self._preset_42_btn.set_label(f"{format_length_compact(42.0)} (Deck)")
         self._refresh_readouts()
@@ -274,21 +339,21 @@ class RailingPropertiesWidget(Gtk.Box):
             if not self.material_combo.set_active_id(first.material):
                 self.material_combo.set_active_id("wood")
 
-            self.height_spin.set_value(float(first.height))
-            self.elevation_spin.set_value(float(first.elevation))
-            self.rail_width_spin.set_value(float(first.rail_width))
-            self.post_size_spin.set_value(float(first.post_size))
-            self.post_spacing_spin.set_value(float(first.post_spacing))
-            self.baluster_spacing_spin.set_value(float(first.baluster_spacing))
-            self.bottom_clear_spin.set_value(float(first.bottom_clearance))
+            self._height_adapter.set_inches(float(first.height))
+            self._elevation_adapter.set_inches(float(first.elevation))
+            self._rail_width_adapter.set_inches(float(first.rail_width))
+            self._post_size_adapter.set_inches(float(first.post_size))
+            self._post_spacing_adapter.set_inches(float(first.post_spacing))
+            self._baluster_spacing_adapter.set_inches(float(first.baluster_spacing))
+            self._bottom_clear_adapter.set_inches(float(first.bottom_clearance))
 
             self.start_post_check.set_active(bool(first.include_start_post))
             self.end_post_check.set_active(bool(first.include_end_post))
 
-            self.start_x_spin.set_value(float(first.start[0]))
-            self.start_y_spin.set_value(float(first.start[1]))
-            self.end_x_spin.set_value(float(first.end[0]))
-            self.end_y_spin.set_value(float(first.end[1]))
+            self._start_x_adapter.set_inches(float(first.start[0]))
+            self._start_y_adapter.set_inches(float(first.start[1]))
+            self._end_x_adapter.set_inches(float(first.end[0]))
+            self._end_y_adapter.set_inches(float(first.end[1]))
             single = len(self.current_railings) == 1
             for sp in (self.start_x_spin, self.start_y_spin, self.end_x_spin, self.end_y_spin):
                 sp.set_sensitive(single)
@@ -346,7 +411,8 @@ class RailingPropertiesWidget(Gtk.Box):
     def _apply_height_preset(self, height_in: float) -> None:
         if self._block_updates or not self.current_railings:
             return
-        self.height_spin.set_value(height_in)
+        self._height_adapter.set_inches(height_in)
+        self._on_dim_changed(self.height_spin)
 
     def _on_dim_changed(self, _spin: Gtk.SpinButton) -> None:
         if self._block_updates or not self.current_railings:
@@ -354,13 +420,13 @@ class RailingPropertiesWidget(Gtk.Box):
         editable = self._editable_railings()
         if not editable:
             return
-        h = max(12.0, min(84.0, float(self.height_spin.get_value())))
-        elev = float(self.elevation_spin.get_value())
-        rw = max(1.5, float(self.rail_width_spin.get_value()))
-        ps = max(1.5, float(self.post_size_spin.get_value()))
-        psp = max(12.0, float(self.post_spacing_spin.get_value()))
-        bsp = max(1.5, float(self.baluster_spacing_spin.get_value()))
-        bc = max(0.0, float(self.bottom_clear_spin.get_value()))
+        h = max(12.0, min(84.0, float(self._height_adapter.read_inches())))
+        elev = float(self._elevation_adapter.read_inches())
+        rw = max(1.5, float(self._rail_width_adapter.read_inches()))
+        ps = max(1.5, float(self._post_size_adapter.read_inches()))
+        psp = max(12.0, float(self._post_spacing_adapter.read_inches()))
+        bsp = max(1.5, float(self._baluster_spacing_adapter.read_inches()))
+        bc = max(0.0, float(self._bottom_clear_adapter.read_inches()))
         self._ensure_undo_baseline()
         for r in editable:
             r.height = h
@@ -401,8 +467,14 @@ class RailingPropertiesWidget(Gtk.Box):
         if self._is_railing_locked(rail):
             return
         self._ensure_undo_baseline()
-        rail.start = (float(self.start_x_spin.get_value()), float(self.start_y_spin.get_value()))
-        rail.end = (float(self.end_x_spin.get_value()), float(self.end_y_spin.get_value()))
+        rail.start = (
+            float(self._start_x_adapter.read_inches()),
+            float(self._start_y_adapter.read_inches()),
+        )
+        rail.end = (
+            float(self._end_x_adapter.read_inches()),
+            float(self._end_y_adapter.read_inches()),
+        )
         self._commit()
 
     def _on_flip_clicked(self, _btn: Gtk.Button) -> None:

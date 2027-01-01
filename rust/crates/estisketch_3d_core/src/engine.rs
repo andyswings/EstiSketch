@@ -313,6 +313,7 @@ mod tests {
                     left_baseboard: false,
                     right_baseboard: false,
                     opening_cuts: Vec::new(),
+                    ..Default::default()
                 }],
                 custom_3d_override: None,
             }],
@@ -368,6 +369,10 @@ mod tests {
                 floor_pattern: "none".into(),
                 pattern_rotation_deg: 0.0,
                 pattern_scale: 1.0,
+                ceiling_pattern: String::new(),
+                ceiling_pattern_rotation_deg: 0.0,
+                ceiling_pattern_scale: 1.0,
+                ceiling_color: None,
                 guardrail_paths_m: Vec::new(),
                 guardrail_height_m: 0.9144,
                 ceiling_slab_top_m: 0.0,

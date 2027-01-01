@@ -825,6 +825,137 @@ def resolve_context_actions(
     if tool_mode == "draw_walls" and bool(getattr(canvas, "drawing_wall", False)):
         return _resolve_draw_wall_actions(canvas)
 
+    if tool_mode == "draw_rooms" and bool(getattr(canvas, "current_room_points", None)):
+        pts = getattr(canvas, "current_room_points", ()) or ()
+        return ContextBarState(
+            badge="Draw Room",
+            actions=(
+                ContextActionSpec(
+                    action_id="room_draw.finish",
+                    label="Finish Room",
+                    tooltip="Close and create the room polygon",
+                    category="Rooms",
+                    enabled=(len(pts) >= 3),
+                    callback=lambda: _call_if_present(canvas, "finalize_room"),
+                ),
+            ),
+        )
+
+    if tool_mode == "add_polyline" and bool(getattr(canvas, "drawing_polyline", False)):
+        return ContextBarState(
+            badge="Polyline",
+            actions=(
+                ContextActionSpec(
+                    action_id="polyline_draw.hint",
+                    label="Finish (Dbl-Click)",
+                    tooltip="Double-click to finalize polyline or type a length + Enter",
+                    category="Annotations",
+                    enabled=False,
+                    callback=lambda: None,
+                ),
+            ),
+        )
+
+    if tool_mode == "add_beam" and bool(getattr(canvas, "drawing_beam", False)):
+        return ContextBarState(
+            badge="Draw Beam",
+            actions=(
+                ContextActionSpec(
+                    action_id="beam_draw.cancel",
+                    label="Cancel",
+                    tooltip="Cancel beam placement (Esc)",
+                    category="Structure",
+                    shortcut="Esc",
+                    callback=lambda: _call_if_present(canvas, "_reset_beam_interaction_state"),
+                ),
+            ),
+        )
+
+    if tool_mode == "add_railing" and bool(getattr(canvas, "drawing_railing", False)):
+        return ContextBarState(
+            badge="Draw Railing",
+            actions=(
+                ContextActionSpec(
+                    action_id="railing_draw.finish",
+                    label="Finish Run",
+                    tooltip="Finish the railing run (Esc)",
+                    category="Structure",
+                    shortcut="Esc",
+                    callback=lambda: _call_if_present(canvas, "_finish_railing_chain"),
+                ),
+            ),
+        )
+
+    if tool_mode in ("add_dimension", "add_radial_dimension") and not selected_items:
+        radial_mode = str(getattr(canvas, "radial_dim_mode", "radial") or "radial")
+
+        def _activate_linear() -> None:
+            if callable(on_activate_tool):
+                on_activate_tool("add_dimension")
+            else:
+                _call_if_present(canvas, "set_tool_mode", "add_dimension")
+
+        def _activate_radial(mode: str) -> None:
+            _call_if_present(canvas, "set_radial_dim_mode", mode)
+            if callable(on_activate_tool):
+                on_activate_tool("add_radial_dimension")
+
+        return ContextBarState(
+            badge="Dimension",
+            actions=(
+                ContextActionSpec(
+                    action_id="dim.mode.linear",
+                    label="Linear",
+                    tooltip="Linear distance dimension (M)",
+                    category="Dimensions",
+                    is_toggle=True,
+                    active=(tool_mode == "add_dimension"),
+                    callback=_activate_linear,
+                ),
+                ContextActionSpec(
+                    action_id="dim.mode.radial",
+                    label="Radius (R)",
+                    tooltip="Radial dimension on circle, arc, or curved wall (Shift+D)",
+                    category="Dimensions",
+                    is_toggle=True,
+                    active=(tool_mode == "add_radial_dimension" and radial_mode == "radial"),
+                    callback=lambda: _activate_radial("radial"),
+                ),
+                ContextActionSpec(
+                    action_id="dim.mode.diameter",
+                    label="Diameter (\u00d8)",
+                    tooltip="Diameter dimension across circle, arc, or curved wall",
+                    category="Dimensions",
+                    is_toggle=True,
+                    active=(tool_mode == "add_radial_dimension" and radial_mode == "diameter"),
+                    callback=lambda: _activate_radial("diameter"),
+                ),
+            ),
+        )
+
+    if tool_mode == "add_text" and not selected_items:
+        from ..geometry.text_styles import load_text_styles
+
+        active_style = str(getattr(canvas, "active_text_style_id", "") or "")
+        presets = load_text_styles()[:5]
+        return ContextBarState(
+            badge="Text Style",
+            actions=tuple(
+                ContextActionSpec(
+                    action_id=f"text.style.{p.style_id}",
+                    label=p.name,
+                    tooltip=f"Use '{p.name}' ({p.font_family} {p.font_size:g}pt)",
+                    category="Text",
+                    is_toggle=True,
+                    active=(active_style == p.style_id),
+                    callback=lambda sid=p.style_id: _call_if_present(
+                        canvas, "apply_text_style_to_selection", sid
+                    ),
+                )
+                for p in presets
+            ),
+        )
+
     if not selected_items:
         return ContextBarState(badge="", actions=())
 
@@ -1036,17 +1167,73 @@ def resolve_context_actions(
 
     if selected_dimensions:
         dim_items = list(selected_dimensions)
+        has_linear = any(
+            str(getattr(it["object"], "dimension_type", "linear") or "linear") == "linear"
+            for it in dim_items
+        )
+        has_radial = any(
+            str(getattr(it["object"], "dimension_type", "linear") or "linear")
+            in ("radial", "diameter")
+            for it in dim_items
+        )
+        if has_linear:
+            actions.append(
+                ContextActionSpec(
+                    action_id="dimension.mirror_offset",
+                    label="Mirror Offset",
+                    tooltip="Flip selected dimension line to the opposite side",
+                    category="Dimensions",
+                    callback=lambda items=dim_items: _call_if_present(
+                        canvas, "mirror_dimension_offset", items, None
+                    ),
+                )
+            )
+        if has_radial:
+            actions.append(
+                ContextActionSpec(
+                    action_id="dimension.toggle_radial_diameter",
+                    label="R / \u00d8",
+                    tooltip="Flip selected radial dimension between Radius and Diameter",
+                    category="Dimensions",
+                    callback=lambda items=dim_items: _call_if_present(
+                        canvas, "toggle_dimension_radial_diameter", items
+                    ),
+                )
+            )
+        all_assoc = all(bool(getattr(it["object"], "associative", False)) for it in dim_items)
         actions.append(
             ContextActionSpec(
-                action_id="dimension.mirror_offset",
-                label="Mirror Offset",
-                tooltip="Flip selected dimension line to the opposite side",
+                action_id="dimension.toggle_associative",
+                label="Associative",
+                tooltip="Auto-update dimension when its linked wall, circle, or arc moves",
                 category="Dimensions",
+                is_toggle=True,
+                active=all_assoc,
                 callback=lambda items=dim_items: _call_if_present(
-                    canvas, "mirror_dimension_offset", items, None
+                    canvas, "toggle_dimension_associative", items
                 ),
             )
         )
+
+    selected_texts = buckets.get("text", [])
+    if selected_texts:
+        from ..geometry.text_styles import load_text_styles
+
+        first_sid = str(getattr(selected_texts[0]["object"], "style_id", "") or "")
+        for p in load_text_styles()[:5]:
+            actions.append(
+                ContextActionSpec(
+                    action_id=f"text.style.{p.style_id}",
+                    label=p.name,
+                    tooltip=f"Apply '{p.name}' text style to selection",
+                    category="Text",
+                    is_toggle=True,
+                    active=(first_sid == p.style_id),
+                    callback=lambda sid=p.style_id: _call_if_present(
+                        canvas, "apply_text_style_to_selection", sid
+                    ),
+                )
+            )
 
     if selected_roofs or selected_roof_lines:
         active_shed = _resolve_active_shed_roof(selected_roofs, selected_roof_lines)
@@ -1251,8 +1438,106 @@ def resolve_context_actions(
             )
         )
 
+    from ..geometry.constraints import (
+        index_canvas_objects,
+        is_object_sizable,
+        selected_constrainable_ids,
+    )
+
+    constrain_ids = selected_constrainable_ids(selected_items)
+    if len(constrain_ids) >= 2:
+        obj_index = index_canvas_objects(canvas)
+        sizable_count = sum(
+            1
+            for cid in constrain_ids
+            if cid in obj_index and is_object_sizable(obj_index[cid][0], obj_index[cid][1])
+        )
+        constraint_specs: list[tuple[str, str, str, str]] = [
+            (
+                "constraint.align_x",
+                "Align X",
+                "Add a parametric rule keeping selected objects vertically aligned on X",
+                "align_x",
+            ),
+            (
+                "constraint.align_y",
+                "Align Y",
+                "Add a parametric rule keeping selected objects horizontally aligned on Y",
+                "align_y",
+            ),
+        ]
+        if len(constrain_ids) == 2:
+            constraint_specs.append(
+                (
+                    "constraint.fixed_distance",
+                    "Lock Distance",
+                    "Lock the current center-to-center distance between these two objects",
+                    "fixed_distance",
+                )
+            )
+        if len(constrain_ids) >= 3:
+            constraint_specs.extend((
+                (
+                    "constraint.equal_spacing_x",
+                    "Equal Space X",
+                    "Keep selected objects evenly spaced horizontally",
+                    "equal_spacing_x",
+                ),
+                (
+                    "constraint.equal_spacing_y",
+                    "Equal Space Y",
+                    "Keep selected objects evenly spaced vertically",
+                    "equal_spacing_y",
+                ),
+            ))
+        if sizable_count >= 2:
+            constraint_specs.append(
+                (
+                    "constraint.equal_size",
+                    "Match Size",
+                    "Keep selected objects matched to the same width/depth",
+                    "equal_size",
+                )
+            )
+        for idx, (action_id, label, tooltip, rule_key) in enumerate(constraint_specs):
+            actions.append(
+                ContextActionSpec(
+                    action_id=action_id,
+                    label=label,
+                    tooltip=tooltip,
+                    category="Constraints",
+                    separator_before=(idx == 0 and bool(actions)),
+                    callback=lambda r=rule_key: _call_if_present(
+                        canvas, "add_parametric_constraint_for_selection", r
+                    ),
+                )
+            )
+
     if not actions:
         return ContextBarState(badge="", actions=())
 
     badge = _build_selection_badge(sel_groups, buckets, len(distinct_ids))
     return ContextBarState(badge=badge, actions=tuple(actions))
+
+
+def resolve_context_menu_actions(
+    canvas: object,
+    *,
+    exclude_ids: frozenset[str] = frozenset(),
+    categories: frozenset[str] | None = None,
+) -> tuple[ContextActionSpec, ...]:
+    """Return enabled contextual actions suitable for right-click context menus.
+
+    Bridges the shared :func:`resolve_context_actions` registry so right-click
+    popovers stay synchronized with the Contextual Action Bar,
+    ``ObjectQuickActionsBar``, and ``Ctrl+K`` Command Palette.
+    """
+    state = resolve_context_actions(canvas)
+    out: list[ContextActionSpec] = []
+    for spec in state.actions:
+        if not spec.enabled or spec.action_id in exclude_ids:
+            continue
+        if categories is not None and spec.category not in categories:
+            continue
+        out.append(spec)
+    return tuple(out)

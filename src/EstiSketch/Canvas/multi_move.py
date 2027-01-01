@@ -426,7 +426,9 @@ def apply_multi_drag_delta(
         rail.start = (orig_start[0] + dx, orig_start[1] + dy)
         rail.end = (orig_end[0] + dx, orig_end[1] + dy)
 
-    if getattr(canvas, "column_constraints", None):
+    if getattr(canvas, "column_constraints", None) or getattr(
+        canvas, "parametric_constraints", None
+    ):
         moved_ids: set[str] = set()
         for wall, _, _, _ in snapshot.walls:
             wid = getattr(wall, "identifier", "")
@@ -444,9 +446,36 @@ def apply_multi_drag_delta(
             cid = getattr(col, "identifier", "")
             if cid:
                 moved_ids.add(cid)
-        if moved_ids:
+        for fix, _, _ in snapshot.fixtures:
+            fid = getattr(fix, "identifier", "")
+            if fid:
+                moved_ids.add(fid)
+        for beam, _, _ in snapshot.beams:
+            bid = getattr(beam, "identifier", "")
+            if bid:
+                moved_ids.add(bid)
+        for rail, _, _ in snapshot.railings:
+            rid = getattr(rail, "identifier", "")
+            if rid:
+                moved_ids.add(rid)
+        for room, _ in snapshot.rooms:
+            rmid = getattr(room, "identifier", "")
+            if rmid:
+                moved_ids.add(rmid)
+        for circ, _ in snapshot.circles:
+            crid = getattr(circ, "identifier", "")
+            if crid:
+                moved_ids.add(crid)
+        for text, _, _ in snapshot.texts:
+            tid = getattr(text, "identifier", "")
+            if tid:
+                moved_ids.add(tid)
+        if moved_ids and getattr(canvas, "column_constraints", None):
             from ..geometry.columns import solve_column_constraints
             solve_column_constraints(canvas, moved_ids=moved_ids)
+        if moved_ids and getattr(canvas, "parametric_constraints", None):
+            from ..geometry.constraints import solve_parametric_constraints
+            solve_parametric_constraints(canvas, moved_ids=moved_ids)
 
     if _needs_hole_sync(snapshot) and hasattr(canvas, "rooms") and hasattr(canvas, "stairs"):
         from ..geometry.room_holes import sync_stair_holes

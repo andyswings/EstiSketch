@@ -135,10 +135,15 @@ def show_mcp_dialog(parent: Gtk.Window | None, app: object) -> Gtk.Window:
         snippet_view.get_buffer().set_text(snippet)
 
     def _apply_settings(*_args: object) -> None:
-        cfg.MCP_ENABLED = bool(enabled_switch.get_active())
+        enabled = bool(enabled_switch.get_active())
+        token_val = token_entry.get_text().strip()
+        if enabled and not token_val:
+            token_val = generate_auth_token()
+            token_entry.set_text(token_val)
+        cfg.MCP_ENABLED = enabled
         cfg.MCP_PORT = int(port_spin.get_value())
         cfg.MCP_READ_ONLY = bool(ro_switch.get_active())
-        cfg.MCP_AUTH_TOKEN = token_entry.get_text().strip()
+        cfg.MCP_AUTH_TOKEN = token_val
         config.save_config(cfg.__dict__)
         configure_fn = getattr(app, "configure_mcp_server", None)
         if callable(configure_fn):

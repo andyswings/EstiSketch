@@ -24,13 +24,99 @@ import json
 from pathlib import Path, PurePosixPath
 import tempfile
 from typing import Callable, cast
+import warnings
 import xml.etree.ElementTree as ET
 import zipfile
 
+from .config import get_config_dir
+from .security_utils import (
+    GLB_MAGIC,
+    ensure_path_within,
+    parse_xml_bytes_safe,
+    read_zip_member_bounded,
+    validate_zip_metadata,
+)
 from .version import __version__
 
 ESK_FORMAT_VERSION = 1
 _ZIP_MAGIC = b"PK\x03\x04"
+_ALLOWED_TEX_EXTENSIONS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+
+
+def _has_glb_magic(path: Path) -> bool:
+    try:
+        with path.open("rb") as fh:
+            return fh.read(4) == GLB_MAGIC
+    except OSError:
+        return False
+
+
+def _trusted_asset_roots(canvas: object) -> list[Path]:
+    cfg_dir = Path(get_config_dir())
+    roots: list[Path] = [
+        cfg_dir / "assets_3d",
+        cfg_dir / "assets_3d" / "packs",
+        Path(__file__).resolve().parent / "assets_3d",
+    ]
+    for attr in ("_esk_user_fixtures_dir", "_esk_asset_cache_dir"):
+        raw = str(getattr(canvas, attr, "") or "").strip()
+        if raw:
+            roots.append(Path(raw))
+    return roots
+
+
+def _is_path_within_any_root(path: Path, roots: list[Path]) -> bool:
+    for root in roots:
+        if not root.exists():
+            continue
+        try:
+            ensure_path_within(path, root)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def _is_allowed_embed_glb(
+    path: Path,
+    canvas: object,
+    *,
+    extra_roots: list[Path] | None = None,
+) -> bool:
+    if not path.is_file():
+        return False
+    roots = _trusted_asset_roots(canvas)
+    if extra_roots:
+        roots.extend(extra_roots)
+    if not _is_path_within_any_root(path, roots):
+        warnings.warn(
+            f"Refusing to embed GLB outside trusted asset roots: '{path}'",
+            UserWarning,
+            stacklevel=2,
+        )
+        return False
+    if not _has_glb_magic(path):
+        warnings.warn(
+            f"Refusing to embed non-GLB file: '{path}'",
+            UserWarning,
+            stacklevel=2,
+        )
+        return False
+    return True
+
+
+def _is_allowed_embed_texture(path: Path, canvas: object) -> bool:
+    if not path.is_file() or path.suffix.lower() not in _ALLOWED_TEX_EXTENSIONS:
+        return False
+    cfg_dir = Path(get_config_dir())
+    roots: list[Path] = [
+        cfg_dir,
+        Path(__file__).resolve().parent / "textures",
+    ]
+    cache_raw = str(getattr(canvas, "_esk_asset_cache_dir", "") or "").strip()
+    if cache_raw:
+        roots.append(Path(cache_raw))
+    return _is_path_within_any_root(path, roots)
 
 
 def is_esk_archive(filepath: str | Path) -> bool:
@@ -209,19 +295,29 @@ def save_esk_project(
     for fx in getattr(canvas, "fixtures", []) or []:
         sym = str(getattr(fx, "symbol_type", "") or "").lower()
         cpath = str(getattr(fx, "custom_glb_path", "") or "").strip()
-        if cpath and Path(cpath).is_file():
-            rel_glb = f"assets/user_fixtures/{Path(cpath).name}"
-            asset_files[_sanitize_archive_relpath(rel_glb)] = Path(cpath).read_bytes()
+        if cpath:
+            cpath_obj = Path(cpath)
+            if _is_allowed_embed_glb(cpath_obj, canvas):
+                raw_custom = cpath_obj.read_bytes()
+                sha_prefix = hashlib.sha256(raw_custom).hexdigest()[:12]
+                rel_glb = f"assets/user_fixtures/custom_{sha_prefix}.glb"
+                asset_files[_sanitize_archive_relpath(rel_glb)] = raw_custom
         spec = FIXTURE_CATALOG.get(sym)
-        if spec and spec.get("source_type") == "user":
+        if spec and spec.get("source_type") in ("user", "pack", "project"):
             glb_abs = str(spec.get("glb_abs_path") or "").strip()
-            if glb_abs and Path(glb_abs).is_file():
-                rel_glb = f"{sym}/model.glb"
+            manifest_root = str(spec.get("manifest_root_dir") or "").strip()
+            extra = [Path(manifest_root)] if manifest_root else None
+            if glb_abs and _is_allowed_embed_glb(Path(glb_abs), canvas, extra_roots=extra):
+                raw_glb = Path(glb_abs).read_bytes()
+                sha_prefix = hashlib.sha256(raw_glb).hexdigest()[:12]
+                rel_glb = f"custom_{sha_prefix}.glb"
                 arch_glb = f"assets/user_fixtures/{rel_glb}"
-                asset_files[_sanitize_archive_relpath(arch_glb)] = Path(glb_abs).read_bytes()
+                asset_files[_sanitize_archive_relpath(arch_glb)] = raw_glb
                 user_fx_manifest[sym] = {
                     "label": spec.get("label", sym),
                     "category": spec.get("category", "living_furniture"),
+                    "tags": list(spec.get("tags") or []),
+                    "short_tag": spec.get("short_tag", sym[:4].upper()),
                     "generator": "glb",
                     "glb": rel_glb,
                     "license": spec.get("license", "User Import"),
@@ -232,9 +328,15 @@ def save_esk_project(
                         spec.get("depth", 24.0),
                         spec.get("height", 30.0),
                     ],
+                    "default_elevation_in": float(spec.get("elevation", 0.0) or 0.0),
+                    "mount_surface": spec.get("mount_surface", "auto"),
+                    "aspect_lock": bool(spec.get("aspect_lock", False)),
+                    "tri_count": int(spec.get("tri_count", 0) or 0),
                     "anchor": "bottom_center",
-                    "recolor_slots": spec.get("recolor_slots", []),
-                    "symbol_2d": spec.get("symbol_2d", {"mode": "polylines", "outer": [], "creases": []}),
+                    "recolor_slots": list(spec.get("recolor_slots") or []),
+                    "symbol_2d": spec.get(
+                        "symbol_2d", {"mode": "polylines", "outer": [], "creases": []}
+                    ),
                 }
         mat_ov = getattr(fx, "material_overrides", None)
         if isinstance(mat_ov, dict):
@@ -242,7 +344,7 @@ def save_esk_project(
                 if not isinstance(ov, dict):
                     continue
                 _res_kw, tex_p = resolve_material_override(ov)
-                if tex_p and Path(tex_p).is_file():
+                if tex_p and _is_allowed_embed_texture(Path(tex_p), canvas):
                     tex_name = Path(tex_p).name
                     arch_tex = f"materials/{tex_name}"
                     asset_files[_sanitize_archive_relpath(arch_tex)] = Path(tex_p).read_bytes()
@@ -303,19 +405,21 @@ def open_esk_project(canvas: object, filepath: str | Path) -> tuple[int, int]:
 
     src_path = Path(filepath)
     with zipfile.ZipFile(src_path, "r") as zf:
+        validate_zip_metadata(zf)
+        running_total = [0]
         names = set(zf.namelist())
         if "project.xml" not in names:
             raise ValueError(f"Archive '{src_path}' is missing required project.xml")
         for member in names:
             _sanitize_archive_relpath(member)
 
-        xml_bytes = zf.read("project.xml")
-        root = ET.fromstring(xml_bytes)
+        xml_bytes = read_zip_member_bounded(zf, "project.xml", running_total=running_total)
+        root = parse_xml_bytes_safe(xml_bytes)
 
         def _read_member(rel_path: str) -> bytes | None:
             safe = _sanitize_archive_relpath(rel_path)
             if safe in names:
-                return zf.read(safe)
+                return read_zip_member_bounded(zf, safe, running_total=running_total)
             return None
 
         win_w, win_h = project_io.load_project_xml_root(
@@ -324,14 +428,20 @@ def open_esk_project(canvas: object, filepath: str | Path) -> tuple[int, int]:
 
         # Restore 3D views metadata
         if "views.json" in names:
-            loaded_views = json.loads(zf.read("views.json").decode("utf-8"))
+            loaded_views = json.loads(
+                read_zip_member_bounded(zf, "views.json", running_total=running_total).decode("utf-8")
+            )
             if isinstance(loaded_views, dict):
                 setattr(canvas, "views_3d", loaded_views)
 
         # Restore Tier 2A 3D overrides & embedded GLB bytes
         restored_overrides: dict[str, dict[str, object]] = {}
         if "overrides_3d.json" in names:
-            raw_ov = json.loads(zf.read("overrides_3d.json").decode("utf-8"))
+            raw_ov = json.loads(
+                read_zip_member_bounded(
+                    zf, "overrides_3d.json", running_total=running_total
+                ).decode("utf-8")
+            )
             if isinstance(raw_ov, dict):
                 for ent_id, meta in raw_ov.items():
                     if not isinstance(meta, dict):
@@ -346,7 +456,11 @@ def open_esk_project(canvas: object, filepath: str | Path) -> tuple[int, int]:
 
         # Restore Blender baseline sync state
         if "sync/blender_state.json" in names:
-            loaded_sync = json.loads(zf.read("sync/blender_state.json").decode("utf-8"))
+            loaded_sync = json.loads(
+                read_zip_member_bounded(
+                    zf, "sync/blender_state.json", running_total=running_total
+                ).decode("utf-8")
+            )
             if isinstance(loaded_sync, dict):
                 setattr(canvas, "blender_sync_state", loaded_sync)
 
@@ -359,13 +473,13 @@ def open_esk_project(canvas: object, filepath: str | Path) -> tuple[int, int]:
                 safe = _sanitize_archive_relpath(member)
                 dest = cache_dir / safe
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(zf.read(safe))
+                dest.write_bytes(read_zip_member_bounded(zf, safe, running_total=running_total))
                 has_user_fx = True
             elif member.startswith("materials/") and not member.endswith("/"):
                 safe = _sanitize_archive_relpath(member)
                 dest = cache_dir / safe
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(zf.read(safe))
+                dest.write_bytes(read_zip_member_bounded(zf, safe, running_total=running_total))
         if has_user_fx:
             setattr(canvas, "_esk_user_fixtures_dir", str(user_fx_dir))
             from .fixtures_catalog import load_manifest_into_catalog
@@ -390,7 +504,9 @@ def open_esk_project(canvas: object, filepath: str | Path) -> tuple[int, int]:
                 continue
             pid = _validate_plugin_id(parts[1])
             rel = "/".join(parts[2:])
-            restored_ext.setdefault(pid, {})[rel] = zf.read(member)
+            restored_ext.setdefault(pid, {})[rel] = read_zip_member_bounded(
+                zf, member, running_total=running_total
+            )
         setattr(canvas, "plugin_extensions", restored_ext)
 
     materialize_project_assets(canvas)

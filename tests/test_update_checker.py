@@ -461,3 +461,45 @@ exit 0
     )
     assert proc_v2_lic.returncode == 0, proc_v2_lic.stderr
     assert not (xdg_v2 / "estisketch_pro" / "license.key").exists()
+
+
+def test_present_child_window_promotes_above_active_modal() -> None:
+    """Update and child dialogs promote above visible modal windows to avoid trapped grabs."""
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+    from EstiSketch.Dialogs.update_dialog import show_update_status_dialog
+    from EstiSketch.Dialogs.window_utils import (
+        find_active_modal_window,
+        present_child_window,
+    )
+
+    app = Gtk.Application(application_id="org.estisketch.test.update.modal")
+    main_win = Gtk.Window(title="Main")
+    settings_win = Gtk.Window(title="Settings", transient_for=main_win, modal=True)
+    app.add_window(main_win)
+    app.add_window(settings_win)
+    settings_win.set_visible(True)
+
+    try:
+        assert find_active_modal_window(main_win) is settings_win
+        child = Gtk.Window(title="Child")
+        present_child_window(child, main_win)
+        assert child.get_modal() is True
+        assert child.get_transient_for() is settings_win
+        child.close()
+
+        status_ok = update_checker.UpdateCheckResult("1.0.3", None, False, None)
+        status_dlg = show_update_status_dialog(main_win, status_ok)
+        assert status_dlg.get_modal() is True
+        assert status_dlg.get_transient_for() is settings_win
+        status_dlg.emit("close-request")
+        assert status_dlg.get_modal() is False
+        assert status_dlg.get_transient_for() is None
+        status_dlg.close()
+
+        settings_win.set_visible(False)
+        assert find_active_modal_window(main_win) is None
+    finally:
+        settings_win.close()
+        main_win.close()

@@ -40,7 +40,7 @@ class CanvasWallMixin:
             candidate = None
             if self.snap_manager.snap_enabled and snap_type not in (
                 "endpoint", "wall_corner", "midpoint", "wall_centerline",
-                "face_flush", "wall_edge", "tangent"
+                "face_flush", "wall_edge", "tangent", "grid"
             ):
                 aligned_x, aligned_y, candidate = self._apply_alignment_snapping(
                     snapped_x, snapped_y
@@ -52,9 +52,27 @@ class CanvasWallMixin:
             return (snapped_x, snapped_y), snap_type, candidate, None
 
         # Active wall segment from (base_x, base_y) -> (canvas_x, canvas_y):
-        # 1. Exact endpoint and mitered corner snaps always win.
+        # 1. Exact endpoint, mitered corner, and non-orthogonal polar intersections win.
         if snap_type in ("endpoint", "wall_corner"):
             return (snapped_x, snapped_y), snap_type, None, None
+
+        if snap_type == "polar_intersect":
+            guide = getattr(self.snap_manager, "polar_track_guide", None)
+            if guide is not None:
+                a1_ortho = abs(guide.angle_deg % 90.0) <= 1e-3
+                a2_ortho = any((
+                    guide.secondary_angle_deg is None,
+                    abs((guide.secondary_angle_deg or 0.0) % 90.0) <= 1e-3,
+                ))
+                base_match_1 = (
+                    math.hypot(guide.anchor[0] - base_x, guide.anchor[1] - base_y) <= 1e-3
+                )
+                sec_anc = guide.secondary_anchor
+                base_match_2 = sec_anc is not None and (
+                    math.hypot(sec_anc[0] - base_x, sec_anc[1] - base_y) <= 1e-3
+                )
+                if not (a1_ortho and a2_ortho and (base_match_1 or base_match_2)):
+                    return (snapped_x, snapped_y), snap_type, None, None
 
         if snap_type == "tangent":
             guide = getattr(self.snap_manager, "tangent_guide", None)
@@ -72,6 +90,9 @@ class CanvasWallMixin:
             )
             return (qx, qy), snap_type, None, near_foot_info
 
+        if snap_type == "grid":
+            return (snapped_x, snapped_y), "grid", None, None
+
         # 3. Check horizontal/vertical alignment with current wall start and directional ray.
         if not self.snap_manager.snap_enabled:
             return (canvas_x, canvas_y), "none", None, None
@@ -81,7 +102,7 @@ class CanvasWallMixin:
             float(getattr(self.snap_manager, "snap_threshold", 4.0) or 4.0),
         )
 
-        dir_snap_types = ("angle", "axis", "perpendicular")
+        dir_snap_types = ("angle", "axis", "perpendicular", "polar_track")
         is_horiz = abs(canvas_y - base_y) <= align_tol or (
             snap_type in dir_snap_types and abs(snapped_y - base_y) < 1e-5
         )
@@ -214,7 +235,7 @@ class CanvasWallMixin:
 
         # Non-orthogonal (angled) wall: check parallel endpoint alignment first
         if cand_x_pt is not None or cand_y_pt is not None:
-            if snap_type in ("angle", "perpendicular"):
+            if snap_type in ("angle", "perpendicular", "polar_track"):
                 dx = snapped_x - base_x
                 dy = snapped_y - base_y
                 dlen = math.hypot(dx, dy)
@@ -530,6 +551,12 @@ class CanvasWallMixin:
         self.snap_type = "none"
         self.alignment_candidate = None
         self.raw_current_end = None
+        sm = getattr(self, "snap_manager", None)
+        if sm is not None and hasattr(sm, "clear_tracking"):
+            sm.clear_tracking()
+        inline = getattr(self, "inline_measure", None)
+        if inline is not None and hasattr(inline, "clear"):
+            inline.clear()
         self.update_hint(TOOL_HINTS["draw_walls"])
         if had_walls:
             self.save_state()
@@ -604,20 +631,19 @@ class CanvasWallMixin:
         if self.auto_dimension_mode and self.last_wall_angle is not None:
             angle = self.last_wall_angle + (math.pi / 2)
         else:
-            pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
-            if hasattr(self, "mouse_x") and hasattr(self, "mouse_y"):
+            cur_dx = self.current_wall.end[0] - start_x
+            cur_dy = self.current_wall.end[1] - start_y
+            if math.hypot(cur_dx, cur_dy) > 1e-4:
+                angle = math.atan2(cur_dy, cur_dx)
+            elif hasattr(self, "mouse_x") and hasattr(self, "mouse_y"):
+                pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
                 mx, my = self.device_to_model(
                     self.mouse_x, self.mouse_y, pixels_per_inch)
+                dx = mx - start_x
+                dy = my - start_y
+                angle = 0.0 if (dx == 0 and dy == 0) else math.atan2(dy, dx)
             else:
-                # Fallback if mouse hasn't moved yet? uses current end
-                mx, my = self.current_wall.end
-
-            dx = mx - start_x
-            dy = my - start_y
-            if dx == 0 and dy == 0:
-                angle = 0
-            else:
-                angle = math.atan2(dy, dx)
+                angle = 0.0
 
         end_x = start_x + length * math.cos(angle)
         end_y = start_y + length * math.sin(angle)

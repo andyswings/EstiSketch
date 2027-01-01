@@ -227,6 +227,7 @@ def build_file_menu_model(
     export_sub.append("Image (PNG / JPG)...", "app.export_image")
     export_sub.append("Sweet Home 3D (.sh3d)...", "app.export_sh3d")
     export_sub.append("3D Model (.glb)...", "app.export_glb")
+    export_sub.append("3D Model (.obj)...", "app.export_obj")
     export_sub.append("Open 3D in Blender...", "app.open_in_blender")
     export_sub.append("Render Image (Ray Trace)...", "app.render_photo")
     for spec in by_section["export"]:
@@ -287,12 +288,14 @@ def build_app_menu_model() -> Gio.Menu:
     menu_model = Gio.Menu()
 
     prefs_sec = Gio.Menu()
+    prefs_sec.append("Toggle Dark Mode", "app.toggle_dark_mode")
     prefs_sec.append("Add-on Manager...", "app.addon_manager")
     prefs_sec.append("Settings", "app.settings")
     menu_model.append_section(None, prefs_sec)
 
     help_sec = Gio.Menu()
     help_sec.append("Welcome Panel", "app.welcome_panel")
+    help_sec.append("Guided Tour", "app.guided_tour")
     help_sec.append("Help Center", "app.help")
     help_sec.append("Video Tutorials", "app.video_tutorials")
     help_sec.append("Visit estisketch.com", "app.open_website")
@@ -338,6 +341,7 @@ def build_macos_menubar(
     help_menu = Gio.Menu()
     help_items = Gio.Menu()
     help_items.append("Welcome Panel", "app.welcome_panel")
+    help_items.append("Guided Tour", "app.guided_tour")
     help_items.append("Help Center", "app.help")
     help_items.append("Video Tutorials", "app.video_tutorials")
     help_items.append("Report a Bug...", "app.report_bug")

@@ -251,6 +251,20 @@ class EditEventsMixin:
             "right_color",
             "left_baseboard",
             "right_baseboard",
+            "baseboard_profile",
+            "left_crown",
+            "right_crown",
+            "left_chair_rail",
+            "right_chair_rail",
+            "trim_color",
+            "left_tile_pattern",
+            "right_tile_pattern",
+            "left_tile_zone",
+            "right_tile_zone",
+            "left_tile_scale",
+            "right_tile_scale",
+            "left_tile_color",
+            "right_tile_color",
             "visible",
             "locked",
         ]:
@@ -638,7 +652,9 @@ class EditEventsMixin:
                         wall_obj.arc_center = (new_cx, new_cy)
                         wall_obj.arc_radius = new_radius
 
-            if getattr(self, "column_constraints", None):
+            if getattr(self, "column_constraints", None) or getattr(
+                self, "parametric_constraints", None
+            ):
                 moved_ids = {
                     getattr(w, "identifier", "")
                     for w, _ in getattr(self, "connected_endpoints", [])
@@ -647,9 +663,12 @@ class EditEventsMixin:
                 ew_id = getattr(self.editing_wall, "identifier", "")
                 if ew_id:
                     moved_ids.add(ew_id)
-                if moved_ids:
+                if moved_ids and getattr(self, "column_constraints", None):
                     from ..geometry.columns import solve_column_constraints
                     solve_column_constraints(self, moved_ids=moved_ids)
+                if moved_ids and getattr(self, "parametric_constraints", None):
+                    from ..geometry.constraints import solve_parametric_constraints
+                    solve_parametric_constraints(self, moved_ids=moved_ids)
 
             self.queue_draw()
             return
@@ -772,7 +791,46 @@ class EditEventsMixin:
             dy = offset_y / T
             
             start_x, start_y = self.stair_drag_start_pos
-            self.dragging_stair.start_point = (start_x + dx, start_y + dy)
+            target_x, target_y = start_x + dx, start_y + dy
+            sm = getattr(self, "snap_manager", None)
+            if sm is not None and getattr(sm, "snap_enabled", False):
+                alloc = self.get_allocation() if hasattr(self, "get_allocation") else None
+                canvas_width = (
+                    (alloc.width if alloc and alloc.width else 0)
+                    or getattr(getattr(self, "config", None), "WINDOW_WIDTH", 1024)
+                )
+                walls = (
+                    self._get_snap_walls()
+                    if hasattr(self, "_get_snap_walls")
+                    else list(getattr(self, "walls", []))
+                )
+                candidates = (
+                    self._get_candidate_points()
+                    if hasattr(self, "_get_candidate_points")
+                    else []
+                )
+                polylines = [
+                    pl for poly_set in getattr(self, "polyline_sets", []) for pl in poly_set
+                ]
+                snapped, snap_type = sm.snap_point(
+                    target_x,
+                    target_y,
+                    start_x,
+                    start_y,
+                    walls,
+                    getattr(self, "rooms", []),
+                    in_progress_points=candidates,
+                    canvas_width=canvas_width,
+                    zoom=getattr(self, "zoom", 1.0),
+                    polylines=polylines,
+                )
+                self.dragging_stair.start_point = (float(snapped[0]), float(snapped[1]))
+                self.snap_pos = (float(snapped[0]), float(snapped[1]))
+                self.snap_type = str(snap_type or "none")
+            else:
+                self.dragging_stair.start_point = (target_x, target_y)
+                self.snap_pos = None
+                self.snap_type = "none"
             
             self.queue_draw()
             return
@@ -1040,14 +1098,25 @@ class EditEventsMixin:
             dx = current_model[0] - self.dimension_drag_start_model[0]
             dy = current_model[1] - self.dimension_drag_start_model[1]
 
-            # Update all selected dimensions by moving both endpoints
+            # Update all selected dimensions (radial/diameter rotate leader & adjust offset).
             for dim_info in self.dragging_dimensions:
                 dim = dim_info["dimension"]
-                orig_start = dim_info["original_start"]
-                orig_end = dim_info["original_end"]
+                dim_type = str(getattr(dim, "dimension_type", "linear") or "linear")
+                if dim_type in ("radial", "diameter"):
+                    from ..geometry.annotations import dimension_radius_inches
 
-                dim.start = (orig_start[0] + dx, orig_start[1] + dy)
-                dim.end = (orig_end[0] + dx, orig_end[1] + dy)
+                    cx, cy = float(dim.start[0]), float(dim.start[1])
+                    dist = math.hypot(current_model[0] - cx, current_model[1] - cy)
+                    if dist > 1e-3:
+                        theta = math.atan2(current_model[1] - cy, current_model[0] - cx)
+                        r = dimension_radius_inches(dim)
+                        dim.end = (cx + r * math.cos(theta), cy + r * math.sin(theta))
+                        dim.offset = max(0.0, dist - r)
+                else:
+                    orig_start = dim_info["original_start"]
+                    orig_end = dim_info["original_end"]
+                    dim.start = (orig_start[0] + dx, orig_start[1] + dy)
+                    dim.end = (orig_end[0] + dx, orig_end[1] + dy)
 
             self.queue_draw()
             return
@@ -1294,6 +1363,15 @@ class EditEventsMixin:
                 fix.rotation = orig_rot
                 clamp_fixture_out_of_walls(fix, structural_walls, orig_pos=(ox, oy))
                 resolve_fixture_surface(fix, rooms)
+            if getattr(self, "parametric_constraints", None):
+                fix_ids = {
+                    getattr(fix, "identifier", "")
+                    for fix, *_ in self.dragging_fixtures
+                    if getattr(fix, "identifier", "")
+                }
+                if fix_ids:
+                    from ..geometry.constraints import solve_parametric_constraints
+                    solve_parametric_constraints(self, moved_ids=fix_ids)
             self.queue_draw()
             return
 
@@ -1315,7 +1393,10 @@ class EditEventsMixin:
             )
             from ..geometry.design_checks import clamp_fixture_out_of_walls
             self.fixture_snap_guide = None
-            if getattr(getattr(self, "snap_manager", None), "snap_enabled", True):
+            sm = getattr(self, "snap_manager", None)
+            if sm is not None and hasattr(sm, "smart_guides"):
+                sm.smart_guides = ()
+            if getattr(sm, "snap_enabled", True):
                 if fixture_skips_wall_snap(fix.symbol_type, getattr(fix, "mount_surface", "")):
                     sx, sy, rot, wall_hit = nx, ny, orig_rot, None
                 else:
@@ -1329,7 +1410,7 @@ class EditEventsMixin:
                     if hasattr(self, "_get_visible_fixtures")
                     else []
                 )
-                sx, sy, rot, _fix_hit, snap_guide = snap_fixture_to_fixtures(
+                sx, sy, rot, fix_hit, snap_guide = snap_fixture_to_fixtures(
                     sx,
                     sy,
                     fix.width,
@@ -1344,6 +1425,36 @@ class EditEventsMixin:
                     height=fix.height,
                     exclude=[fix],
                 )
+                if all((
+                    fix_hit is None,
+                    sm is not None,
+                    getattr(sm, "smart_guides_enabled", False),
+                    hasattr(sm, "snap_smart_guides"),
+                    hasattr(self, "_fixture_peer_bounds"),
+                )):
+                    from ..geometry.smart_guides import rotated_aabb
+
+                    ax0, ay0, ax1, ay1 = rotated_aabb(sx, sy, fix.width, fix.depth, rot)
+                    allow_x, allow_y = True, True
+                    if wall_hit is not None:
+                        ws = getattr(wall_hit, "start", None)
+                        we = getattr(wall_hit, "end", None)
+                        if ws is not None and we is not None:
+                            dx_w = abs(float(we[0]) - float(ws[0]))
+                            dy_w = abs(float(we[1]) - float(ws[1]))
+                            allow_x = dx_w >= dy_w
+                            allow_y = dy_w > dx_w
+                    sg_res = sm.snap_smart_guides(
+                        sx,
+                        sy,
+                        ax1 - ax0,
+                        ay1 - ay0,
+                        self._fixture_peer_bounds(exclude=[fix]),
+                        allow_x=allow_x,
+                        allow_y=allow_y,
+                    )
+                    if sg_res.snapped:
+                        sx, sy = sg_res.snapped_pos
                 fix.x, fix.y, fix.rotation = sx, sy, rot
                 self.fixture_snap_guide = snap_guide
             else:
@@ -1355,6 +1466,10 @@ class EditEventsMixin:
             )
             clamp_fixture_out_of_walls(fix, structural_walls, orig_pos=(ox, oy))
             resolve_fixture_surface(fix, getattr(self, "rooms", []))
+            fid = getattr(fix, "identifier", "")
+            if fid and getattr(self, "parametric_constraints", None):
+                from ..geometry.constraints import solve_parametric_constraints
+                solve_parametric_constraints(self, moved_ids={fid})
             self.queue_draw()
             return
 
@@ -1393,6 +1508,9 @@ class EditEventsMixin:
             if moved_ids and getattr(self, "column_constraints", None):
                 from ..geometry.columns import solve_column_constraints
                 solve_column_constraints(self, moved_ids=moved_ids)
+            if moved_ids and getattr(self, "parametric_constraints", None):
+                from ..geometry.constraints import solve_parametric_constraints
+                solve_parametric_constraints(self, moved_ids=moved_ids)
             self.queue_draw()
             return
 
@@ -1410,8 +1528,36 @@ class EditEventsMixin:
                 sx, sy = self._snap_column_point(nx, ny)
             else:
                 sx, sy = nx, ny
-            col.x, col.y = sx, sy
             sm = getattr(self, "snap_manager", None)
+            if sm is not None and hasattr(sm, "smart_guides"):
+                sm.smart_guides = ()
+                if all((
+                    getattr(sm, "snap_enabled", True),
+                    getattr(sm, "smart_guides_enabled", False),
+                    hasattr(self, "_column_peer_bounds"),
+                )):
+                    from ..geometry.smart_guides import rotated_aabb
+
+                    cw = float(getattr(col, "width", 5.5) or 5.5)
+                    shape = str(getattr(col, "shape", "square") or "square")
+                    cd = (
+                        cw
+                        if shape in ("square", "round")
+                        else float(getattr(col, "depth", cw) or cw)
+                    )
+                    ax0, ay0, ax1, ay1 = rotated_aabb(
+                        sx, sy, cw, cd, float(getattr(col, "rotation", 0.0) or 0.0)
+                    )
+                    sg_res = sm.snap_smart_guides(
+                        sx,
+                        sy,
+                        ax1 - ax0,
+                        ay1 - ay0,
+                        self._column_peer_bounds(exclude=[col]),
+                    )
+                    if sg_res.snapped:
+                        sx, sy = sg_res.snapped_pos
+            col.x, col.y = sx, sy
             if sm is None or getattr(sm, "snap_enabled", True):
                 from ..geometry.columns import clamp_column_onto_slab
 
@@ -1425,6 +1571,9 @@ class EditEventsMixin:
             if cid and getattr(self, "column_constraints", None):
                 from ..geometry.columns import solve_column_constraints
                 solve_column_constraints(self, moved_ids={cid})
+            if cid and getattr(self, "parametric_constraints", None):
+                from ..geometry.constraints import solve_parametric_constraints
+                solve_parametric_constraints(self, moved_ids={cid})
             self.queue_draw()
             return
 
@@ -1455,6 +1604,15 @@ class EditEventsMixin:
             for beam, orig_start, orig_end in self.dragging_beams:
                 beam.start = (orig_start[0] + dx, orig_start[1] + dy)
                 beam.end = (orig_end[0] + dx, orig_end[1] + dy)
+            if getattr(self, "parametric_constraints", None):
+                beam_ids = {
+                    getattr(beam, "identifier", "")
+                    for beam, _os, _oe in self.dragging_beams
+                    if getattr(beam, "identifier", "")
+                }
+                if beam_ids:
+                    from ..geometry.constraints import solve_parametric_constraints
+                    solve_parametric_constraints(self, moved_ids=beam_ids)
             self.queue_draw()
             return
 
@@ -1489,6 +1647,15 @@ class EditEventsMixin:
             for rail, orig_start, orig_end in self.dragging_railings:
                 rail.start = (orig_start[0] + dx, orig_start[1] + dy)
                 rail.end = (orig_end[0] + dx, orig_end[1] + dy)
+            if getattr(self, "parametric_constraints", None):
+                rail_ids = {
+                    getattr(rail, "identifier", "")
+                    for rail, _os, _oe in self.dragging_railings
+                    if getattr(rail, "identifier", "")
+                }
+                if rail_ids:
+                    from ..geometry.constraints import solve_parametric_constraints
+                    solve_parametric_constraints(self, moved_ids=rail_ids)
             self.queue_draw()
             return
 
@@ -1750,7 +1917,9 @@ class EditEventsMixin:
                 else:
                     wall_obj.end = new_end
 
-            if getattr(self, "column_constraints", None):
+            if getattr(self, "column_constraints", None) or getattr(
+                self, "parametric_constraints", None
+            ):
                 moved_ids = {
                     getattr(w, "identifier", "")
                     for w, _ in (
@@ -1762,9 +1931,12 @@ class EditEventsMixin:
                 wid = getattr(wall, "identifier", "")
                 if wid:
                     moved_ids.add(wid)
-                if moved_ids:
+                if moved_ids and getattr(self, "column_constraints", None):
                     from ..geometry.columns import solve_column_constraints
                     solve_column_constraints(self, moved_ids=moved_ids)
+                if moved_ids and getattr(self, "parametric_constraints", None):
+                    from ..geometry.constraints import solve_parametric_constraints
+                    solve_parametric_constraints(self, moved_ids=moved_ids)
 
             self.queue_draw()
             return

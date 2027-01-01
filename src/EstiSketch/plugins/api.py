@@ -211,6 +211,10 @@ class ProjectOverviewCardSpec:
     get_detail: Callable[[object], str] | None = None
     get_badge: Callable[[object], str] | None = None
     is_visible: Callable[[object], bool] | None = None
+    selector_label: str = ""
+    get_selector_options: Callable[[object], Sequence[tuple[str, str]]] | None = None
+    get_selected_option: Callable[[object], str | None] | None = None
+    on_select_option: Callable[[str], None] | None = None
     priority: int = 0
 
 

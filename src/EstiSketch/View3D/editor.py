@@ -16,6 +16,14 @@ from typing import Literal, Protocol, cast
 from ..fixtures_catalog import snap_fixture_to_fixtures
 from ..geometry.columns import get_constraints_for_column, solve_column_constraints
 from ..geometry.design_checks import clamp_fixture_out_of_walls
+from ..geometry.moldings import (
+    normalize_baseboard_profile,
+    normalize_casing_profile,
+    normalize_chair_rail_profile,
+    normalize_crown_profile,
+    normalize_wall_tile_pattern,
+    normalize_wall_tile_zone,
+)
 from ..geometry.wall_chain import (
     collinear_chain,
     pocket_door_extents,
@@ -34,8 +42,12 @@ ROOF_MATERIAL_OPTIONS: tuple[str, ...] = ("asphalt_shingle", "metal", "tile", "s
 _COUNTERTOP_SUB_PARTS: frozenset[str] = frozenset(
     {"RunCountertop", "CornerCountertop", "Countertop", "Backsplash"}
 )
-_LEFT_WALL_SUB_PARTS: frozenset[str] = frozenset({"LeftFace", "BaseboardLeft"})
-_RIGHT_WALL_SUB_PARTS: frozenset[str] = frozenset({"RightFace", "BaseboardRight"})
+_LEFT_WALL_SUB_PARTS: frozenset[str] = frozenset(
+    {"LeftFace", "BaseboardLeft", "LeftBacksplash"}
+)
+_RIGHT_WALL_SUB_PARTS: frozenset[str] = frozenset(
+    {"RightFace", "BaseboardRight", "RightBacksplash"}
+)
 
 
 class _WallLike(Protocol):
@@ -52,6 +64,17 @@ class _WallLike(Protocol):
     right_finish: str
     left_color: tuple[float, float, float] | None
     right_color: tuple[float, float, float] | None
+    left_baseboard: bool
+    right_baseboard: bool
+    baseboard_profile: str
+    left_crown: str
+    right_crown: str
+    left_chair_rail: str
+    right_chair_rail: str
+    left_tile_pattern: str
+    right_tile_pattern: str
+    left_tile_zone: str
+    right_tile_zone: str
 
 
 class _OpeningLike(Protocol):
@@ -60,6 +83,7 @@ class _OpeningLike(Protocol):
     visible: bool
     locked: bool
     width: float
+    casing_profile: str
 
 
 class _RoomLike(Protocol):
@@ -69,6 +93,8 @@ class _RoomLike(Protocol):
     locked: bool
     points: list[Point2D]
     floor_pattern: str
+    ceiling_pattern: str
+    ceiling_color: tuple[float, float, float] | None
     name: str
 
 
@@ -148,7 +174,15 @@ class PaintBrushState:
 
     wall_finish: str = "Painted Drywall"
     wall_color: str = "#EAE6DF"
+    wall_tile_pattern: str = "none"
+    wall_tile_zone: str = "full"
+    baseboard_profile: str = "colonial"
+    crown_molding: str = "none"
+    chair_rail: str = "none"
+    casing_profile: str = "standard"
     floor_pattern: str = "wood_plank"
+    ceiling_pattern: str = "none"
+    ceiling_color: str = ""
     roof_material: str = "asphalt_shingle"
     fixture_color: str = "#E8E2D6"
     countertop_color: str = "#D4CFC7"
@@ -577,15 +611,46 @@ def _rgb_to_hex(color: object, default_hex: str) -> str:
 
 
 def _paint_wall_side(
-    wall: _WallLike, side: Literal["left", "right"], finish: str, color_hex: str
+    wall: _WallLike,
+    side: Literal["left", "right"],
+    finish: str,
+    color_hex: str,
+    tile_pattern: str = "none",
+    tile_zone: str = "full",
 ) -> None:
     rgb = _hex_to_rgb(color_hex)
+    norm_pat = normalize_wall_tile_pattern(tile_pattern)
+    norm_zone = normalize_wall_tile_zone(tile_zone)
     if side == "left":
         wall.left_finish = finish
         wall.left_color = rgb
+        wall.left_tile_pattern = norm_pat
+        wall.left_tile_zone = norm_zone
     else:
         wall.right_finish = finish
         wall.right_color = rgb
+        wall.right_tile_pattern = norm_pat
+        wall.right_tile_zone = norm_zone
+
+
+def _paint_wall_moldings(
+    wall: _WallLike,
+    side: Literal["left", "right"],
+    baseboard_profile: str,
+    crown_molding: str,
+    chair_rail: str,
+) -> None:
+    wall.baseboard_profile = normalize_baseboard_profile(baseboard_profile)
+    norm_crown = normalize_crown_profile(crown_molding)
+    norm_rail = normalize_chair_rail_profile(chair_rail)
+    if side == "left":
+        wall.left_baseboard = True
+        wall.left_crown = norm_crown
+        wall.left_chair_rail = norm_rail
+    else:
+        wall.right_baseboard = True
+        wall.right_crown = norm_crown
+        wall.right_chair_rail = norm_rail
 
 
 def _replace_opening_in_list_and_selection(
@@ -1080,16 +1145,64 @@ class Editor3DController:
             if side == "left":
                 self.brush.wall_finish = wall.left_finish or "Drywall"
                 self.brush.wall_color = _rgb_to_hex(wall.left_color, "#FFFFFF")
+                self.brush.wall_tile_pattern = normalize_wall_tile_pattern(
+                    getattr(wall, "left_tile_pattern", "none")
+                )
+                self.brush.wall_tile_zone = normalize_wall_tile_zone(
+                    getattr(wall, "left_tile_zone", "full")
+                )
+                self.brush.crown_molding = normalize_crown_profile(
+                    getattr(wall, "left_crown", "none")
+                )
+                self.brush.chair_rail = normalize_chair_rail_profile(
+                    getattr(wall, "left_chair_rail", "none")
+                )
             else:
                 self.brush.wall_finish = wall.right_finish or "Drywall"
                 self.brush.wall_color = _rgb_to_hex(wall.right_color, "#FFFFFF")
+                self.brush.wall_tile_pattern = normalize_wall_tile_pattern(
+                    getattr(wall, "right_tile_pattern", "none")
+                )
+                self.brush.wall_tile_zone = normalize_wall_tile_zone(
+                    getattr(wall, "right_tile_zone", "full")
+                )
+                self.brush.crown_molding = normalize_crown_profile(
+                    getattr(wall, "right_crown", "none")
+                )
+                self.brush.chair_rail = normalize_chair_rail_profile(
+                    getattr(wall, "right_chair_rail", "none")
+                )
+            self.brush.baseboard_profile = normalize_baseboard_profile(
+                getattr(wall, "baseboard_profile", "colonial")
+            )
             return EditActionResult(
                 handled=True,
                 brush_sampled=True,
                 hud_message=f"Sampled {side} wall: {self.brush.wall_finish} ({self.brush.wall_color})",
             )
+        if sel_type in ("door", "window"):
+            opening = cast(_OpeningLike, primary)
+            self.brush.casing_profile = normalize_casing_profile(
+                getattr(opening, "casing_profile", "standard")
+            )
+            return EditActionResult(
+                handled=True,
+                brush_sampled=True,
+                hud_message=f"Sampled {sel_type} casing: {self.brush.casing_profile}",
+            )
         if sel_type == "room":
             room = cast(_RoomLike, primary)
+            if hit.sub_part == "Ceiling":
+                self.brush.ceiling_pattern = getattr(room, "ceiling_pattern", "none") or "none"
+                raw_col = getattr(room, "ceiling_color", None)
+                self.brush.ceiling_color = (
+                    _rgb_to_hex(raw_col, "") if raw_col is not None else ""
+                )
+                return EditActionResult(
+                    handled=True,
+                    brush_sampled=True,
+                    hud_message=f"Sampled ceiling: {self.brush.ceiling_pattern}",
+                )
             self.brush.floor_pattern = room.floor_pattern or "none"
             return EditActionResult(
                 handled=True,
@@ -1195,6 +1308,41 @@ class Editor3DController:
         if sel_type == "wall":
             wall = cast(_WallLike, primary)
             side = _wall_side_from_hit(wall, hit)
+            if hit.sub_part == "Baseboard":
+                if room_wide:
+                    painted = self._paint_room_walls(canvas, wall, side, moldings_only=True)
+                    if painted > 0:
+                        commit_canvas_mutation(canvas)
+                        return EditActionResult(
+                            handled=True,
+                            mutated=True,
+                            commit_undo=True,
+                            needs_mesh_sync=True,
+                            needs_render=True,
+                            hud_message=(
+                                f"Applied trim to {painted} room wall face(s): "
+                                f"{self.brush.baseboard_profile}"
+                            ),
+                        )
+                _paint_wall_moldings(
+                    wall,
+                    side,
+                    self.brush.baseboard_profile,
+                    self.brush.crown_molding,
+                    self.brush.chair_rail,
+                )
+                commit_canvas_mutation(canvas)
+                return EditActionResult(
+                    handled=True,
+                    mutated=True,
+                    commit_undo=True,
+                    needs_mesh_sync=True,
+                    needs_render=True,
+                    hud_message=(
+                        f"Applied {side} trim: {self.brush.baseboard_profile} / "
+                        f"crown {self.brush.crown_molding}"
+                    ),
+                )
             if room_wide:
                 painted = self._paint_room_walls(canvas, wall, side)
                 if painted > 0:
@@ -1209,7 +1357,14 @@ class Editor3DController:
                             f"Painted {painted} room wall face(s): {self.brush.wall_finish}"
                         ),
                     )
-            _paint_wall_side(wall, side, self.brush.wall_finish, self.brush.wall_color)
+            _paint_wall_side(
+                wall,
+                side,
+                self.brush.wall_finish,
+                self.brush.wall_color,
+                self.brush.wall_tile_pattern,
+                self.brush.wall_tile_zone,
+            )
             commit_canvas_mutation(canvas)
             return EditActionResult(
                 handled=True,
@@ -1220,8 +1375,35 @@ class Editor3DController:
                 hud_message=f"Painted {side} face: {self.brush.wall_finish}",
             )
 
+        if sel_type in ("door", "window"):
+            opening = cast(_OpeningLike, primary)
+            opening.casing_profile = normalize_casing_profile(self.brush.casing_profile)
+            commit_canvas_mutation(canvas)
+            return EditActionResult(
+                handled=True,
+                mutated=True,
+                commit_undo=True,
+                needs_mesh_sync=True,
+                needs_render=True,
+                hud_message=f"Painted {sel_type} casing: {opening.casing_profile}",
+            )
+
         if sel_type == "room":
             room = cast(_RoomLike, primary)
+            if hit.sub_part == "Ceiling":
+                room.ceiling_pattern = self.brush.ceiling_pattern or "none"
+                raw_hex = str(self.brush.ceiling_color or "").strip()
+                if raw_hex:
+                    room.ceiling_color = _hex_to_rgb(raw_hex)
+                commit_canvas_mutation(canvas)
+                return EditActionResult(
+                    handled=True,
+                    mutated=True,
+                    commit_undo=True,
+                    needs_mesh_sync=True,
+                    needs_render=True,
+                    hud_message=f"Painted ceiling: {room.ceiling_pattern}",
+                )
             room.floor_pattern = self.brush.floor_pattern
             commit_canvas_mutation(canvas)
             return EditActionResult(
@@ -1366,6 +1548,8 @@ class Editor3DController:
         canvas: object,
         clicked_wall: _WallLike,
         clicked_side: Literal["left", "right"],
+        *,
+        moldings_only: bool = False,
     ) -> int:
         rooms = getattr(canvas, "rooms", []) or []
         if not rooms:
@@ -1407,7 +1591,23 @@ class Editor3DController:
             wall = cast(_WallLike, w_obj)
             side = _room_wall_interior_side(wall, target_room)
             if side is not None:
-                _paint_wall_side(wall, side, self.brush.wall_finish, self.brush.wall_color)
+                if moldings_only:
+                    _paint_wall_moldings(
+                        wall,
+                        side,
+                        self.brush.baseboard_profile,
+                        self.brush.crown_molding,
+                        self.brush.chair_rail,
+                    )
+                else:
+                    _paint_wall_side(
+                        wall,
+                        side,
+                        self.brush.wall_finish,
+                        self.brush.wall_color,
+                        self.brush.wall_tile_pattern,
+                        self.brush.wall_tile_zone,
+                    )
                 count += 1
         return count
 

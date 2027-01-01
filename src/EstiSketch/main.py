@@ -17,7 +17,7 @@ from .measurement_utils import UNIT_SYSTEMS, set_unit_system  # noqa: E402
 from .autosave import AutoSaveManager, RecoveryEntry  # noqa: E402
 from .crash_handler import CrashHandler, CrashReport  # noqa: E402
 from .project_io import save_project, open_project
-from .sample_projects import SampleProject, find_sample_by_id  # noqa: E402
+from .sample_projects import SampleProject, discover_sample_projects, find_sample_by_id  # noqa: E402
 from .sh3d_exporter import export_sh3d  # noqa: E402
 from .sh3d_importer import apply_sh3d_import_to_canvas, import_sh3d  # noqa: E402
 from .file_menu import (  # noqa: E402
@@ -63,8 +63,11 @@ from .components import CustomAsset
 from . import toolbar
 from . import config
 from .ui.command_palette import CommandPaletteDialog  # noqa: E402
+from .guided_tour import should_auto_start_tour  # noqa: E402
+from .ui.guided_tour_overlay import GuidedTourOverlay  # noqa: E402
 from .ui.command_registry import build_command_catalog  # noqa: E402
 from .ui.context_action_bar import ContextActionBar  # noqa: E402
+from .ui.icons import ensure_icon_theme_registered  # noqa: E402
 from .mcp import LocalMcpHttpServer, McpSession, build_mcp_server  # noqa: E402
 from . import blender_bridge
 from .blender_bridge.live_delta import DeltaWatcher, apply_live_delta
@@ -232,6 +235,8 @@ class EstimatorApp(Gtk.Application):
         self._building_units_window: Optional[Gtk.Window] = None
         self._wall_cleanup_window: Optional[Gtk.Window] = None
         self._welcome_panel: Optional[WelcomePanel] = None
+        self._guided_tour: Optional[GuidedTourOverlay] = None
+        self._welcome_dismiss_outcome: str = "closed"
         self._addon_manager_dialog: Optional[AddonManagerDialog] = None
         self._update_dialog: Optional[Gtk.Window] = None
         self._sample_projects_dialog: Optional[SampleProjectsDialog] = None
@@ -306,6 +311,10 @@ class EstimatorApp(Gtk.Application):
         self._connect_app_action(export_glb_action, self.on_export_glb)
         self.add_action(export_glb_action)
 
+        export_obj_action = Gio.SimpleAction.new("export_obj", None)
+        self._connect_app_action(export_obj_action, self.on_export_obj)
+        self.add_action(export_obj_action)
+
         # Import 3D fixture / model (.obj / .glb / .gltf)
         import_asset_action = Gio.SimpleAction.new("import_3d_asset", None)
         self._connect_app_action(import_asset_action, self.on_import_3d_asset)
@@ -348,6 +357,11 @@ class EstimatorApp(Gtk.Application):
         welcome_action = Gio.SimpleAction.new("welcome_panel", None)
         self._connect_app_action(welcome_action, self.on_welcome_panel_clicked)
         self.add_action(welcome_action)
+
+        # Interactive first-run Guided Tour
+        guided_tour_action = Gio.SimpleAction.new("guided_tour", None)
+        self._connect_app_action(guided_tour_action, self.on_guided_tour_clicked)
+        self.add_action(guided_tour_action)
 
         # In-app bug reporter
         report_bug_action = Gio.SimpleAction.new("report_bug", None)
@@ -451,6 +465,10 @@ class EstimatorApp(Gtk.Application):
         self._connect_app_action(quit_action, self.on_exit)
         self.add_action(quit_action)
 
+        dark_mode_action = Gio.SimpleAction.new("toggle_dark_mode", None)
+        self._connect_app_action(dark_mode_action, lambda _a, _p: self.toggle_dark_mode())
+        self.add_action(dark_mode_action)
+
         self.set_accels_for_action("app.quit", ["<Primary>q"])
         self.set_accels_for_action("app.settings", ["<Primary>comma"])
         if sys.platform == "darwin":
@@ -535,6 +553,8 @@ class EstimatorApp(Gtk.Application):
             if self._splash is not None:
                 self._splash.close()
                 self._splash = None
+            if not os.environ.get("PYTEST_CURRENT_TEST"):
+                GLib.idle_add(lambda: (native_3d.prewarm_builtin_textures_async(), False)[1])
             if self._demo_replay_path is not None:
                 GLib.timeout_add(350, self._start_demo_replay)
             else:
@@ -597,8 +617,7 @@ class EstimatorApp(Gtk.Application):
             _icon_texture = Gdk.Texture.new_from_file(icon_file)
             display = Gdk.Display.get_default()
             if display is not None:
-                icon_theme = Gtk.IconTheme.get_for_display(display)
-                icon_theme.add_search_path(os.path.join(os.path.dirname(__file__), "Icons"))
+                ensure_icon_theme_registered(display)
             self.window.set_icon_name("estisketch")
             Gtk.Window.set_default_icon_name("estisketch")
         self._base_app_title: str = str(
@@ -606,7 +625,9 @@ class EstimatorApp(Gtk.Application):
         )
 
         vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.window.set_child(vbox)
+        self.window_overlay = Gtk.Overlay()
+        self.window_overlay.set_child(vbox)
+        self.window.set_child(self.window_overlay)
         state["vbox"] = vbox
 
         self.canvas = canvas_area.create_canvas_area(self.config)
@@ -704,10 +725,7 @@ class EstimatorApp(Gtk.Application):
             icon_name = branding.app_icon_name.strip() or "estisketch"
 
         if icon_name == "estisketch" and display is not None:
-            free_icons_dir = os.path.join(os.path.dirname(__file__), "Icons")
-            icon_theme = Gtk.IconTheme.get_for_display(display)
-            if free_icons_dir not in set(icon_theme.get_search_path() or ()):
-                icon_theme.add_search_path(free_icons_dir)
+            ensure_icon_theme_registered(display)
         win.set_icon_name(icon_name)
         Gtk.Window.set_default_icon_name(icon_name)
 
@@ -815,6 +833,7 @@ class EstimatorApp(Gtk.Application):
         self.viewport_3d = Viewport3DWidget(
             self.canvas,
             on_export_glb=self.show_export_glb_dialog,
+            on_export_obj=self.show_export_obj_dialog,
             on_export_image=lambda: self.show_image_export_dialog(initial_source="3d"),
             on_render_image=self.show_photo_render_dialog,
             framing_provider=(
@@ -847,7 +866,7 @@ class EstimatorApp(Gtk.Application):
             "add_doors", "add_windows", "add_polyline", "add_dimension",
             "add_text", "add_stair", "add_fixture", "add_kitchen_layout",
             "draw_cabinet_run", "add_column", "add_column_array", "add_beam", "add_railing",
-            "panning", "add_dimension_chain",
+            "panning", "add_dimension_chain", "add_radial_dimension",
             "add_leader", "design_roof", "draw_roof_polygon", "add_arc", "add_circle",
         ]
 
@@ -1033,6 +1052,9 @@ class EstimatorApp(Gtk.Application):
         def on_add_dimension_chain_toggled(toggle_button):
             on_btn_toggled("add_dimension_chain", toggle_button, TOGGLE_BTNS)
 
+        def on_add_radial_dimension_toggled(toggle_button):
+            on_btn_toggled("add_radial_dimension", toggle_button, TOGGLE_BTNS)
+
         def on_add_leader_toggled(toggle_button):
             on_btn_toggled("add_leader", toggle_button, TOGGLE_BTNS)
 
@@ -1047,6 +1069,7 @@ class EstimatorApp(Gtk.Application):
             "add_polyline": on_add_polyline_toggled,
             "add_dimension": on_add_dimension_toggled,
             "add_dimension_chain": on_add_dimension_chain_toggled,
+            "add_radial_dimension": on_add_radial_dimension_toggled,
             "add_leader": on_add_leader_toggled,
             "add_text": on_add_text_toggled,
             "add_circle": on_add_circle_toggled,
@@ -1116,6 +1139,7 @@ class EstimatorApp(Gtk.Application):
         )
         self.canvas_overlay.add_overlay(self.context_action_bar)
         self.workspace_paned.set_start_child(self.canvas_overlay)
+        self.workspace_paned.set_end_child(self.viewport_3d)
         self.viewport_3d.set_visible(False)
 
         main_paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
@@ -1144,15 +1168,14 @@ class EstimatorApp(Gtk.Application):
             main_paned.set_shrink_start_child(True)
 
             def set_initial_position(*_args):
-                width = self.window.get_width()
-                if width > 0:
-                    main_paned.set_position(width - 320)
+                self.apply_workspace_ui_from_config()
                 return False
 
             self.window.connect("map", set_initial_position)
             self.properties_dock.connect(
                 "sidebar-toggled", self.on_sidebar_toggled
             )
+            self.apply_workspace_ui_from_config()
 
         vbox.append(main_paned)
 
@@ -1208,6 +1231,25 @@ class EstimatorApp(Gtk.Application):
         self.units_dropdown.connect("notify::selected", self._on_quick_units_changed)
         self._sync_units_dropdown()
 
+        self._style_2d_ids: tuple[str, ...] = (
+            "standard",
+            "sketch",
+            "blueprint",
+            "presentation",
+        )
+        self._syncing_style_2d_dropdown = False
+        self.style_2d_dropdown = Gtk.DropDown.new_from_strings(
+            ["2D: Standard", "2D: Sketch", "2D: Blueprint", "2D: Presentation"]
+        )
+        self.style_2d_dropdown.add_css_class("flat")
+        self.style_2d_dropdown.set_tooltip_text(
+            "2D rendering style (also in Settings -> General & Canvas)"
+        )
+        self.style_2d_dropdown.connect("notify::selected", self._on_quick_style_2d_changed)
+        self._sync_2d_style_dropdown()
+
+        self._build_snap_quick_popover()
+
         self.version_label = Gtk.Label(label=f"v{__version__}")
         self.version_label.add_css_class("dim-label")
         self.version_label.set_tooltip_text(f"EstiSketch {__version__}")
@@ -1229,12 +1271,17 @@ class EstimatorApp(Gtk.Application):
 
         status_end_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         status_end_box.append(self.status_task_pill)
+        status_end_box.append(self.style_2d_dropdown)
+        status_end_box.append(self.snap_menu_btn)
         status_end_box.append(self.units_dropdown)
         status_end_box.append(self.version_label)
         status_box.set_end_widget(status_end_box)
 
         self.canvas.connect("status-update", self.on_status_update)
         self.canvas.connect("config-changed", lambda _c: self._sync_units_dropdown())
+        self.canvas.connect("config-changed", lambda _c: self._sync_2d_style_dropdown())
+        self.canvas.connect("config-changed", lambda _c: self._sync_snap_popover())
+        self.apply_theme_from_config()
 
     def _finalize_workspace(self, _state: dict[str, object]) -> None:
         """Connect shortcuts, dirty state tracking, close handler, and autosave."""
@@ -1304,6 +1351,338 @@ class EstimatorApp(Gtk.Application):
         if not (0 <= idx < len(UNIT_SYSTEMS)):
             return
         self.set_measurement_units(UNIT_SYSTEMS[idx])
+
+    def _sync_2d_style_dropdown(self) -> None:
+        """Synchronize the status-bar 2D style picker with ``config.RENDER_STYLE_2D``."""
+        dropdown = getattr(self, "style_2d_dropdown", None)
+        if dropdown is None:
+            return
+        ids = getattr(self, "_style_2d_ids", ("standard", "sketch", "blueprint", "presentation"))
+        current = str(getattr(self.config, "RENDER_STYLE_2D", "standard") or "standard").lower()
+        idx = ids.index(current) if current in ids else 0
+        self._syncing_style_2d_dropdown = True
+        try:
+            if int(dropdown.get_selected()) != idx:
+                dropdown.set_selected(idx)
+        finally:
+            self._syncing_style_2d_dropdown = False
+
+    def _on_quick_style_2d_changed(
+        self, dropdown: Gtk.DropDown, _pspec: object
+    ) -> None:
+        if getattr(self, "_syncing_style_2d_dropdown", False):
+            return
+        ids = getattr(self, "_style_2d_ids", ("standard", "sketch", "blueprint", "presentation"))
+        idx = int(dropdown.get_selected())
+        if 0 <= idx < len(ids):
+            self.set_2d_render_style(ids[idx])
+
+    def _build_snap_quick_popover(self) -> None:
+        """Create the status-bar Snapping quick popover next to the Units switcher."""
+        from .geometry.smart_guides import POLAR_ANGLE_PRESETS
+
+        self._polar_angle_presets: tuple[float, ...] = POLAR_ANGLE_PRESETS
+        self._syncing_snap_popover = False
+
+        self.snap_popover = Gtk.Popover()
+        pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        pop_box.set_margin_top(10)
+        pop_box.set_margin_bottom(10)
+        pop_box.set_margin_start(12)
+        pop_box.set_margin_end(12)
+
+        self.snap_master_check = Gtk.CheckButton(label="Enable Snapping")
+        self.snap_master_check.connect("toggled", self._on_snap_popover_master_toggled)
+        pop_box.append(self.snap_master_check)
+
+        pop_box.append(Gtk.Separator.new(Gtk.Orientation.HORIZONTAL))
+
+        self.snap_grid_check = Gtk.CheckButton(label="Snap to Grid")
+        self.snap_grid_check.connect("toggled", self._on_snap_popover_grid_toggled)
+        pop_box.append(self.snap_grid_check)
+
+        self.snap_smart_guides_check = Gtk.CheckButton(
+            label="Smart Guides (Equal Spacing)"
+        )
+        self.snap_smart_guides_check.connect(
+            "toggled", self._on_snap_popover_smart_guides_toggled
+        )
+        pop_box.append(self.snap_smart_guides_check)
+
+        self.snap_polar_check = Gtk.CheckButton(label="Polar Object Snap Tracking")
+        self.snap_polar_check.connect("toggled", self._on_snap_popover_polar_toggled)
+        pop_box.append(self.snap_polar_check)
+
+        angle_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        angle_lbl = Gtk.Label(label="Polar angle:")
+        angle_lbl.set_xalign(0.0)
+        angle_row.append(angle_lbl)
+        self.snap_polar_angle_dropdown = Gtk.DropDown.new_from_strings(
+            [f"{ang:g}°" for ang in self._polar_angle_presets]
+        )
+        self.snap_polar_angle_dropdown.connect(
+            "notify::selected", self._on_snap_popover_angle_changed
+        )
+        angle_row.append(self.snap_polar_angle_dropdown)
+        pop_box.append(angle_row)
+
+        self.snap_perp_check = Gtk.CheckButton(label="Perpendicular Snap")
+        self.snap_perp_check.connect("toggled", self._on_snap_popover_perp_toggled)
+        pop_box.append(self.snap_perp_check)
+
+        self.snap_centerline_check = Gtk.CheckButton(label="Wall Intersections")
+        self.snap_centerline_check.connect(
+            "toggled", self._on_snap_popover_centerline_toggled
+        )
+        pop_box.append(self.snap_centerline_check)
+
+        pop_box.append(Gtk.Separator.new(Gtk.Orientation.HORIZONTAL))
+
+        settings_btn = Gtk.Button(label="Snapping Settings...")
+        settings_btn.add_css_class("flat")
+        settings_btn.connect("clicked", self._on_snap_popover_open_settings)
+        pop_box.append(settings_btn)
+
+        self.snap_popover.set_child(pop_box)
+        self.snap_menu_btn = Gtk.MenuButton()
+        self.snap_menu_btn.add_css_class("flat")
+        self.snap_menu_btn.set_popover(self.snap_popover)
+        self.snap_menu_btn.set_tooltip_text(
+            "Quick snapping, smart guides, and polar tracking options"
+        )
+        self._sync_snap_popover()
+
+    def _sync_snap_popover(self) -> None:
+        """Synchronize the status-bar Snapping quick popover with ``self.config``."""
+        btn = getattr(self, "snap_menu_btn", None)
+        if btn is None:
+            return
+        cfg = self.config
+        snap_on = bool(getattr(cfg, "SNAP_ENABLED", True))
+        grid_on = bool(getattr(cfg, "SNAP_TO_GRID", False))
+        smart_on = bool(getattr(cfg, "ENABLE_SMART_GUIDES", True))
+        polar_on = bool(getattr(cfg, "ENABLE_POLAR_TRACKING", True))
+        perp_on = bool(getattr(cfg, "ENABLE_PERPENDICULAR_SNAPPING", True))
+        cl_on = bool(getattr(cfg, "ENABLE_CENTERLINE_SNAPPING", True))
+        try:
+            angle_deg = float(getattr(cfg, "SNAP_TO_ANGLE_INCREMENT", 22.5))
+        except (TypeError, ValueError):
+            angle_deg = 22.5
+
+        presets = getattr(
+            self, "_polar_angle_presets", (5.0, 10.0, 15.0, 22.5, 30.0, 45.0, 90.0)
+        )
+        best_idx = min(range(len(presets)), key=lambda i: abs(presets[i] - angle_deg))
+
+        self._syncing_snap_popover = True
+        try:
+            if not snap_on:
+                label = "Snap: Off"
+            elif grid_on:
+                label = f"Snap: On · {angle_deg:g}° · Grid"
+            else:
+                label = f"Snap: On · {angle_deg:g}°"
+            btn.set_label(label)
+            self.snap_master_check.set_active(snap_on)
+            self.snap_grid_check.set_active(grid_on)
+            self.snap_smart_guides_check.set_active(smart_on)
+            self.snap_polar_check.set_active(polar_on)
+            self.snap_perp_check.set_active(perp_on)
+            self.snap_centerline_check.set_active(cl_on)
+            if int(self.snap_polar_angle_dropdown.get_selected()) != best_idx:
+                self.snap_polar_angle_dropdown.set_selected(best_idx)
+            for widget in (
+                self.snap_grid_check,
+                self.snap_smart_guides_check,
+                self.snap_polar_check,
+                self.snap_perp_check,
+                self.snap_centerline_check,
+            ):
+                widget.set_sensitive(snap_on)
+            self.snap_polar_angle_dropdown.set_sensitive(snap_on and polar_on)
+        finally:
+            self._syncing_snap_popover = False
+
+    def _apply_snap_config_change(self, key: str, value: object) -> None:
+        setattr(self.config, key, value)
+        sm = getattr(self.canvas, "snap_manager", None)
+        if sm is not None and hasattr(sm, "sync_from_config"):
+            sm.sync_from_config()
+            if not getattr(sm, "polar_tracking_enabled", True) and hasattr(sm, "clear_tracking"):
+                sm.clear_tracking()
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self._sync_snap_popover()
+        self.canvas.emit("config-changed")
+        self.canvas.queue_draw()
+
+    def toggle_snapping(self) -> None:
+        """Toggle master 2D snapping on or off."""
+        self._apply_snap_config_change(
+            "SNAP_ENABLED", not bool(getattr(self.config, "SNAP_ENABLED", True))
+        )
+
+    def toggle_grid_snapping(self) -> None:
+        """Toggle snapping to background grid intersections on or off."""
+        self._apply_snap_config_change(
+            "SNAP_TO_GRID", not bool(getattr(self.config, "SNAP_TO_GRID", False))
+        )
+
+    def toggle_smart_guides(self) -> None:
+        """Toggle equal-spacing smart guides on or off."""
+        self._apply_snap_config_change(
+            "ENABLE_SMART_GUIDES",
+            not bool(getattr(self.config, "ENABLE_SMART_GUIDES", True)),
+        )
+
+    def toggle_polar_tracking(self) -> None:
+        """Toggle polar object snap tracking on or off."""
+        self._apply_snap_config_change(
+            "ENABLE_POLAR_TRACKING",
+            not bool(getattr(self.config, "ENABLE_POLAR_TRACKING", True)),
+        )
+
+    def toggle_perpendicular_snapping(self) -> None:
+        """Toggle perpendicular wall snapping on or off."""
+        self._apply_snap_config_change(
+            "ENABLE_PERPENDICULAR_SNAPPING",
+            not bool(getattr(self.config, "ENABLE_PERPENDICULAR_SNAPPING", True)),
+        )
+
+    def toggle_centerline_snapping(self) -> None:
+        """Toggle wall intersection snapping on or off."""
+        self._apply_snap_config_change(
+            "ENABLE_CENTERLINE_SNAPPING",
+            not bool(getattr(self.config, "ENABLE_CENTERLINE_SNAPPING", True)),
+        )
+
+    def set_polar_angle_increment(self, angle_deg: float) -> None:
+        """Set the polar/angle snap increment in degrees and update the canvas."""
+        clamped = max(1.0, min(90.0, float(angle_deg)))
+        self._apply_snap_config_change("SNAP_TO_ANGLE_INCREMENT", clamped)
+
+    def _on_snap_popover_master_toggled(self, check: Gtk.CheckButton) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        self._apply_snap_config_change("SNAP_ENABLED", bool(check.get_active()))
+
+    def _on_snap_popover_grid_toggled(self, check: Gtk.CheckButton) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        self._apply_snap_config_change("SNAP_TO_GRID", bool(check.get_active()))
+
+    def _on_snap_popover_smart_guides_toggled(self, check: Gtk.CheckButton) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        self._apply_snap_config_change("ENABLE_SMART_GUIDES", bool(check.get_active()))
+
+    def _on_snap_popover_polar_toggled(self, check: Gtk.CheckButton) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        self._apply_snap_config_change("ENABLE_POLAR_TRACKING", bool(check.get_active()))
+
+    def _on_snap_popover_perp_toggled(self, check: Gtk.CheckButton) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        self._apply_snap_config_change(
+            "ENABLE_PERPENDICULAR_SNAPPING", bool(check.get_active())
+        )
+
+    def _on_snap_popover_centerline_toggled(self, check: Gtk.CheckButton) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        self._apply_snap_config_change(
+            "ENABLE_CENTERLINE_SNAPPING", bool(check.get_active())
+        )
+
+    def _on_snap_popover_angle_changed(
+        self, dropdown: Gtk.DropDown, _pspec: object
+    ) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        idx = int(dropdown.get_selected())
+        presets = getattr(self, "_polar_angle_presets", ())
+        if 0 <= idx < len(presets):
+            self.set_polar_angle_increment(presets[idx])
+
+    def _on_snap_popover_open_settings(self, _btn: Gtk.Button) -> None:
+        pop = getattr(self, "snap_popover", None)
+        if pop is not None:
+            pop.popdown()
+        GLib.idle_add(
+            lambda: (self.on_settings_clicked(None, initial_page_id="snapping"), False)[1]
+        )
+
+    def apply_theme_from_config(self) -> None:
+        """Apply ``UI_THEME`` to GTK settings and refresh 2D canvas theme state."""
+        ui_theme = str(getattr(self.config, "UI_THEME", "system") or "system").lower()
+        gtk_settings = Gtk.Settings.get_default()
+        if gtk_settings is not None:
+            if ui_theme == "dark":
+                gtk_settings.set_property("gtk-application-prefer-dark-theme", True)
+                self.canvas._system_dark_mode = True
+            elif ui_theme == "light":
+                gtk_settings.set_property("gtk-application-prefer-dark-theme", False)
+                self.canvas._system_dark_mode = False
+            else:
+                try:
+                    self.canvas._system_dark_mode = bool(
+                        gtk_settings.get_property("gtk-application-prefer-dark-theme")
+                    )
+                except (TypeError, ValueError):
+                    self.canvas._system_dark_mode = False
+        self._sync_2d_style_dropdown()
+        if hasattr(self, "canvas") and self.canvas is not None:
+            self.canvas.queue_draw()
+
+    def set_ui_theme(self, theme_id: str) -> None:
+        """Set ``UI_THEME`` (``system``, ``light``, or ``dark``), persist, and apply."""
+        norm = str(theme_id or "system").strip().lower()
+        if norm not in ("system", "light", "dark"):
+            return
+        self.config.UI_THEME = norm
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.apply_theme_from_config()
+        self.canvas.emit("config-changed")
+
+    def toggle_dark_mode(self) -> None:
+        """Toggle quickly between Light and Dark UI/canvas theme modes."""
+        cur = str(getattr(self.config, "UI_THEME", "system") or "system").lower()
+        if cur == "dark":
+            self.set_ui_theme("light")
+        else:
+            self.set_ui_theme("dark")
+
+    def set_2d_render_style(self, style_id: str) -> None:
+        """Switch active 2D rendering style and sync config, status bar, and canvas."""
+        norm = str(style_id or "standard").strip().lower()
+        if norm not in ("standard", "sketch", "blueprint", "presentation"):
+            return
+        self.config.RENDER_STYLE_2D = norm
+        self._sync_2d_style_dropdown()
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+        self.canvas.queue_draw()
+
+    def toggle_color_by_layer(self) -> None:
+        """Toggle ``COLOR_BY_LAYER`` mode across canvas, LayersPanel, and config."""
+        self.config.COLOR_BY_LAYER = not bool(getattr(self.config, "COLOR_BY_LAYER", False))
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+        self.canvas.queue_draw()
+
+    def toggle_line_weights(self) -> None:
+        """Toggle ``SHOW_LINE_WEIGHTS`` on-screen display and redraw 2D canvas."""
+        self.config.SHOW_LINE_WEIGHTS = not bool(
+            getattr(self.config, "SHOW_LINE_WEIGHTS", True)
+        )
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+        self.canvas.queue_draw()
 
     def on_toolset_changed(self, dropdown: Gtk.DropDown, pspec: GObject.ParamSpec) -> None:
         """
@@ -1448,7 +1827,12 @@ class EstimatorApp(Gtk.Application):
             return False
         self._present_pending_crash_report()
         if bool(getattr(self.config, "SHOW_WELCOME_PANEL", True)):
-            self.show_welcome_panel()
+            self.show_welcome_panel(from_startup=True)
+        elif should_auto_start_tour(
+            bool(getattr(self.config, "SHOW_GUIDED_TOUR_ON_STARTUP", True)),
+            "no_welcome",
+        ):
+            GLib.idle_add(lambda: (self.start_guided_tour(), False)[1])
         self._schedule_startup_update_check()
         return False
 
@@ -1549,6 +1933,21 @@ class EstimatorApp(Gtk.Application):
         )
         shift_pressed = bool(state & Gdk.ModifierType.SHIFT_MASK)
         alt_pressed = bool(state & Gdk.ModifierType.ALT_MASK)
+
+        # Route inline modeless measurement keys before Escape or single-letter shortcuts.
+        if all((
+            not ctrl_pressed,
+            not alt_pressed,
+            getattr(self, "view_mode", "2d") != "3d",
+        )):
+            focus_w = self.window.get_focus() if hasattr(self, "window") and self.window else None
+            in_text = isinstance(focus_w, (Gtk.Editable, Gtk.TextView))
+            inline_active_fn = getattr(self.canvas, "is_inline_measurement_active", None)
+            if not in_text and callable(inline_active_fn) and bool(inline_active_fn()):
+                uni = Gdk.keyval_to_unicode(keyval)
+                ch = chr(uni) if uni and uni > 0 else ""
+                if self.canvas.handle_inline_measurement_key(keyname, ch):
+                    return True
 
         # Handle Escape regardless of Shift so holding Shift+Esc still cancels/finishes.
         if keyname == "escape" and not ctrl_pressed:
@@ -1693,6 +2092,17 @@ class EstimatorApp(Gtk.Application):
                     self.canvas.update_hint(TOOL_HINTS["add_dimension"])
                     self.canvas.queue_draw()
                     return True
+                elif self.canvas.tool_mode == "add_radial_dimension" and getattr(
+                    self.canvas, "drawing_radial_dimension", False
+                ):
+                    self.canvas.drawing_radial_dimension = False
+                    self.canvas.radial_dim_center = None
+                    self.canvas.radial_dim_radius = None
+                    self.canvas.radial_dim_target = None
+                    from EstiSketch.Resources.tool_hints import TOOL_HINTS
+                    self.canvas.update_hint(TOOL_HINTS["add_radial_dimension"])
+                    self.canvas.queue_draw()
+                    return True
                 elif self.canvas.tool_mode == "add_circle" and getattr(self.canvas, "drawing_circle", False):
                     self.canvas.drawing_circle = False
                     self.canvas.circle_center = None
@@ -1800,6 +2210,9 @@ class EstimatorApp(Gtk.Application):
             elif keyname == "m":
                  self.tool_buttons["add_dimension_chain"].set_active(True)
                  return True
+            elif keyname == "d":
+                self.tool_buttons["add_radial_dimension"].set_active(True)
+                return True
             elif keyname == "t":
                  self.tool_buttons["add_leader"].set_active(True)
                  return True
@@ -1914,6 +2327,45 @@ class EstimatorApp(Gtk.Application):
         self._command_palette_recent.insert(0, cid)
         del self._command_palette_recent[12:]
 
+    def _get_favorite_command_ids(self) -> list[str]:
+        """Return combined favorite command IDs and favorite fixture quick-place IDs."""
+        cfg = self.config
+        fav_cmds = [
+            str(cid) for cid in (getattr(cfg, "FAVORITE_COMMANDS", None) or []) if cid
+        ]
+        fav_fix = [
+            f"fixture.place.{sym}"
+            for sym in (getattr(cfg, "FAVORITE_FIXTURES", None) or [])
+            if sym
+        ]
+        return list(dict.fromkeys(fav_cmds + fav_fix))
+
+    def _toggle_favorite_command(self, cmd: CommandSpec) -> bool:
+        """Pin or unpin ``cmd`` in ``FAVORITE_COMMANDS`` or ``FAVORITE_FIXTURES``."""
+        cid = cmd.command_id
+        if cid.startswith("fixture.place."):
+            sym = cid[len("fixture.place."):]
+            cur = [str(x) for x in (getattr(self.config, "FAVORITE_FIXTURES", None) or []) if x]
+            if sym in cur:
+                cur = [x for x in cur if x != sym]
+                now_fav = False
+            else:
+                cur.insert(0, sym)
+                now_fav = True
+            self.config.FAVORITE_FIXTURES = cur
+        else:
+            cur = [str(x) for x in (getattr(self.config, "FAVORITE_COMMANDS", None) or []) if x]
+            if cid in cur:
+                cur = [x for x in cur if x != cid]
+                now_fav = False
+            else:
+                cur.insert(0, cid)
+                now_fav = True
+            self.config.FAVORITE_COMMANDS = cur
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        return now_fav
+
     def open_command_palette(self, *_args: object) -> CommandPaletteDialog | None:
         """Open (or toggle closed) the global ``Ctrl+K`` Command Palette dialog."""
         existing = self._command_palette
@@ -1927,6 +2379,8 @@ class EstimatorApp(Gtk.Application):
             getattr(self, "window", None),
             commands,
             recent_ids=self._command_palette_recent,
+            favorite_ids=self._get_favorite_command_ids(),
+            on_toggle_favorite=self._toggle_favorite_command,
             on_executed=self._record_recent_command,
         )
 
@@ -2061,33 +2515,101 @@ class EstimatorApp(Gtk.Application):
             return
         self.view_mode = norm
         canvas_widget = getattr(self, "canvas_overlay", None) or self.canvas
-        self.workspace_paned.set_start_child(None)
-        self.workspace_paned.set_end_child(None)
+        if self.workspace_paned.get_start_child() is not canvas_widget:
+            self.workspace_paned.set_start_child(canvas_widget)
+        if self.workspace_paned.get_end_child() is not self.viewport_3d:
+            self.workspace_paned.set_end_child(self.viewport_3d)
         if norm == "2d":
             self.canvas.set_visible(True)
             canvas_widget.set_visible(True)
             self.viewport_3d.set_visible(False)
-            self.workspace_paned.set_start_child(canvas_widget)
         elif norm == "3d":
             self.canvas.set_visible(False)
             canvas_widget.set_visible(False)
             self.viewport_3d.set_visible(True)
-            self.workspace_paned.set_end_child(self.viewport_3d)
-            self.viewport_3d.mark_dirty()
+            self.viewport_3d.ensure_synced_for_display()
         else:
             self.canvas.set_visible(True)
             canvas_widget.set_visible(True)
             self.viewport_3d.set_visible(True)
-            self.workspace_paned.set_start_child(canvas_widget)
-            self.workspace_paned.set_end_child(self.viewport_3d)
             alloc_w = self.workspace_paned.get_allocated_width()
             if alloc_w > 100:
                 self.workspace_paned.set_position(alloc_w // 2)
-            self.viewport_3d.mark_dirty()
+            self.viewport_3d.ensure_synced_for_display()
+        if self._guided_tour is not None:
+            self._guided_tour.notify_view_mode(self.view_mode)
+        if hasattr(self, "style_2d_dropdown"):
+            self.style_2d_dropdown.set_visible(norm != "3d")
+        if hasattr(self, "snap_menu_btn"):
+            self.snap_menu_btn.set_visible(norm != "3d")
 
     def on_export_glb(self, action: Gio.SimpleAction, parameter: object) -> None:
         """Handle File -> Export 3D Model (.glb) action."""
         self.show_export_glb_dialog()
+
+    def on_export_obj(self, action: Gio.SimpleAction, parameter: object) -> None:
+        """Handle File -> Export 3D Model (.obj) action."""
+        self.show_export_obj_dialog()
+
+    def show_export_obj_dialog(
+        self,
+        *,
+        cancellable: Gio.Cancellable | None = None,
+        initial_name: str | None = None,
+    ) -> Gtk.FileDialog:
+        """Prompt user for a destination path and export the 3D scene as `.obj` + `.mtl`."""
+        dlg = Gtk.FileDialog.new()
+        dlg.set_title("Export 3D Model (.obj)")
+        dlg.set_modal(True)
+        if initial_name:
+            dlg.set_initial_name(initial_name)
+        elif self.current_filepath:
+            stem = os.path.splitext(os.path.basename(self.current_filepath))[0]
+            dlg.set_initial_name(f"{stem}.obj")
+        elif self._project_display_name:
+            dlg.set_initial_name(f"{self._project_display_name}.obj")
+        else:
+            dlg.set_initial_name("house.obj")
+
+        obj_filter = Gtk.FileFilter()
+        obj_filter.set_name("Wavefront OBJ (*.obj)")
+        obj_filter.add_pattern("*.obj")
+        filter_store = Gio.ListStore.new(Gtk.FileFilter)
+        filter_store.append(obj_filter)
+        dlg.set_filters(filter_store)
+        dlg.set_default_filter(obj_filter)
+
+        retain_file_dialog(dlg)
+        dlg.save(self.window, cancellable, self._on_export_obj_done, None)
+        return dlg
+
+    def _on_export_obj_done(
+        self, obj: Gtk.FileDialog, result: Gio.AsyncResult, _user_data: object
+    ) -> None:
+        try:
+            file = obj.save_finish(result)
+        except Exception:
+            return
+        finally:
+            release_file_dialog(obj)
+        if not file:
+            return
+        path = file.get_path()
+        if not path:
+            return
+        if not path.lower().endswith(".obj"):
+            path += ".obj"
+        try:
+            nbytes = self.viewport_3d.export_obj_to_path(path)
+            mtl_path = os.path.splitext(path)[0] + ".mtl"
+            if hasattr(self.canvas, "update_hint"):
+                self.canvas.update_hint(
+                    f"Exported 3D model ({nbytes} bytes): {path} (+ {os.path.basename(mtl_path)})"
+                )
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._show_message_dialog(
+                "Unable to Export .obj", str(exc), Gtk.MessageType.ERROR
+            )
 
     def show_export_glb_dialog(
         self,
@@ -2219,16 +2741,54 @@ class EstimatorApp(Gtk.Application):
         self.show_import_3d_asset_dialog()
 
     def show_import_3d_asset_dialog(self, initial_path: str = "") -> None:
-        """Open the interactive editable 3D fixture importer dialog."""
-        from .Dialogs.asset_import_dialog import AssetImportDialog
+        """Open the 4-step `.glb`/`.gltf`/`.obj` Import Wizard dialog."""
+        from .Dialogs.asset_import_wizard import AssetImportWizard
 
-        dlg = AssetImportDialog(
+        dlg = AssetImportWizard(
             self.window,
             canvas=self.canvas,
             initial_path=initial_path,
             on_imported=self._on_fixture_asset_imported,
         )
         present_child_window(dlg, self.window)
+
+    def show_asset_pack_manager_dialog(self) -> None:
+        """Open or focus the non-modal `.esk-pack` Asset Pack Manager dialog."""
+        existing = getattr(self, "_asset_pack_manager_dialog", None)
+        if existing is not None and existing.get_visible():
+            existing.present()
+            return
+        from .Dialogs.asset_pack_manager import AssetPackManagerDialog
+
+        dlg = AssetPackManagerDialog(
+            parent=self.window,
+            config_ns=self.config,
+            on_packs_changed=self._on_asset_packs_changed,
+        )
+
+        def _clear_pack_ref(*_a: object) -> bool:
+            if getattr(self, "_asset_pack_manager_dialog", None) is dlg:
+                self._asset_pack_manager_dialog = None
+            return False
+
+        dlg.connect("close-request", _clear_pack_ref)
+        dlg.connect("destroy", lambda *_a: _clear_pack_ref())
+        self._asset_pack_manager_dialog = dlg
+        present_child_window(dlg, self.window)
+
+    def _on_asset_packs_changed(self) -> None:
+        """Refresh dock combos, browser, and 3D viewport after `.esk-pack` changes."""
+        if hasattr(self, "properties_dock") and self.properties_dock:
+            fp = getattr(self.properties_dock, "fixture_page", None)
+            if fp is not None and hasattr(fp, "refresh_catalog_choices"):
+                fp.refresh_catalog_choices()
+        fb = getattr(self, "_fixture_browser_win", None)
+        if fb is not None and hasattr(fb, "_populate_list"):
+            fb._populate_list()
+        if hasattr(self, "viewport_3d") and self.viewport_3d is not None:
+            if hasattr(self.viewport_3d, "register_user_asset_roots"):
+                self.viewport_3d.register_user_asset_roots(force=True)
+            self.viewport_3d.mark_dirty()
 
     def on_import_material(
         self, action: Gio.SimpleAction, parameter: object
@@ -2257,7 +2817,7 @@ class EstimatorApp(Gtk.Application):
             fb._populate_list()
         if hasattr(self, "viewport_3d") and self.viewport_3d is not None:
             if hasattr(self.viewport_3d, "register_user_asset_roots"):
-                self.viewport_3d.register_user_asset_roots()
+                self.viewport_3d.register_user_asset_roots(force=True)
             self.viewport_3d.mark_dirty()
         if hasattr(self.canvas, "update_hint"):
             self.canvas.update_hint(f"Imported 3D fixture '{symbol_type}'")
@@ -2574,12 +3134,14 @@ class EstimatorApp(Gtk.Application):
         """Open or focus the single-instance application settings dialog."""
         existing = getattr(self, "_settings_dialog", None)
         if existing is not None:
-            if initial_page_id:
-                sel = getattr(existing, "select_page", None)
-                if callable(sel):
-                    sel(initial_page_id)
-            existing.present()
-            return
+            if bool(existing.get_visible()):
+                if initial_page_id:
+                    sel = getattr(existing, "select_page", None)
+                    if callable(sel):
+                        sel(initial_page_id)
+                existing.present()
+                return
+            self._settings_dialog = None
         extra_groups = (
             self.plugin_context.settings_groups
             if self.plugin_context is not None
@@ -2623,9 +3185,22 @@ class EstimatorApp(Gtk.Application):
                 self.recent_files = self.recent_files[:max_recent]
                 self.config.RECENT_FILES = self.recent_files
             config.save_config(self.config.__dict__)
+            sm = getattr(self.canvas, "snap_manager", None)
+            if sm is not None and hasattr(sm, "sync_from_config"):
+                sm.sync_from_config()
             self._sync_units_dropdown()
+            self._sync_snap_popover()
+            self.apply_theme_from_config()
+            self.apply_workspace_ui_from_config()
+            viewport_3d = getattr(self, "viewport_3d", None)
+            if viewport_3d is not None and hasattr(
+                viewport_3d, "sync_render_quality_from_config"
+            ):
+                viewport_3d.sync_render_quality_from_config()
             self._configure_autosave_timer()
             self.configure_mcp_server()
+        if getattr(self, "_settings_dialog", None) is dialog:
+            self._settings_dialog = None
         dialog.destroy()
 
     def on_mcp_server(self, *_args: object) -> None:
@@ -2674,7 +3249,13 @@ class EstimatorApp(Gtk.Application):
 
         port = int(getattr(self.config, "MCP_PORT", 8765) or 8765)
         read_only = bool(getattr(self.config, "MCP_READ_ONLY", False))
-        auth_token = str(getattr(self.config, "MCP_AUTH_TOKEN", "") or "")
+        auth_token = str(getattr(self.config, "MCP_AUTH_TOKEN", "") or "").strip()
+        if not auth_token:
+            from .mcp.transports import generate_auth_token
+
+            auth_token = generate_auth_token()
+            self.config.MCP_AUTH_TOKEN = auth_token
+            config.save_config(self.config.__dict__)
         session = McpSession(
             canvas=self.canvas,
             app=self,
@@ -2720,6 +3301,7 @@ class EstimatorApp(Gtk.Application):
             plugin_manager=self.plugin_manager,
             config_ns=self.config,
             on_plugins_changed=self.reload_plugins,
+            on_packs_changed=self._on_asset_packs_changed,
             on_open_website=self.on_open_website,
         )
 
@@ -2852,11 +3434,158 @@ class EstimatorApp(Gtk.Application):
         """Handle Help -> Welcome Panel action."""
         self.show_welcome_panel()
 
-    def show_welcome_panel(self) -> Optional[WelcomePanel]:
+    def on_guided_tour_clicked(self, *_args: object) -> None:
+        """Handle Help -> Guided Tour and Command Palette launch."""
+        self.start_guided_tour()
+
+    def _set_show_guided_tour_on_startup(self, enabled: bool) -> None:
+        """Persist the Guided Tour startup visibility preference."""
+        self.config.SHOW_GUIDED_TOUR_ON_STARTUP = bool(enabled)
+        try:
+            config.save_config(self.config.__dict__)
+        except OSError as exc:
+            warnings.warn(f"Unable to save Guided Tour setting: {exc}", UserWarning)
+
+    def _resolve_guided_tour_target(self, target_key: str) -> Optional[Gtk.Widget]:
+        """Resolve a symbolic Guided Tour target key to its live GTK4 widget."""
+        if target_key == "canvas":
+            return getattr(self, "canvas", None)
+        if target_key == "draw_walls":
+            return getattr(self, "tool_buttons", {}).get("draw_walls")
+        if target_key == "draw_rooms":
+            return getattr(self, "tool_buttons", {}).get("draw_rooms")
+        if target_key == "add_doors":
+            return getattr(self, "tool_buttons", {}).get("add_doors")
+        if target_key == "flyout_interior":
+            groups = getattr(self, "toolset_info", {}).get("flyout_groups", {})
+            interior = groups.get("interior", {}) if isinstance(groups, dict) else {}
+            container = interior.get("container") if isinstance(interior, dict) else None
+            if container is not None:
+                return container
+            return getattr(self, "tool_buttons", {}).get("add_fixture")
+        if target_key == "properties_dock":
+            return getattr(self, "properties_dock", None)
+        if target_key == "view_mode_3d":
+            return getattr(self, "_view_mode_buttons", {}).get("3d")
+        if target_key == "save_and_help":
+            return getattr(self, "tool_buttons", {}).get("save")
+        return None
+
+    def _ensure_guided_tour_target_visible(self, target_key: str) -> None:
+        """Expand collapsed docks before anchoring a Guided Tour step to them."""
+        if target_key != "properties_dock":
+            return
+        dock = getattr(self, "properties_dock", None)
+        if dock is None:
+            return
+        paned = getattr(dock, "content_paned", None)
+        toggle = getattr(dock, "toggle_button", None)
+        toggle_fn = getattr(dock, "_on_toggle_sidebar", None)
+        if paned is not None and not paned.get_visible() and callable(toggle_fn):
+            toggle_fn(toggle)
+
+    def _handle_guided_tour_helper_action(self, action_id: str) -> None:
+        """Run optional 'Activate ...' helper buttons inside Guided Tour cards."""
+        if action_id.startswith("tool:"):
+            tool_key = action_id.split(":", 1)[1]
+            if getattr(self, "view_mode", "2d") == "3d":
+                btn_2d = getattr(self, "_view_mode_buttons", {}).get("2d")
+                if btn_2d is not None:
+                    btn_2d.set_active(True)
+                else:
+                    self.set_view_mode("2d")
+            tool_btn = getattr(self, "tool_buttons", {}).get(tool_key)
+            if tool_btn is not None and hasattr(tool_btn, "set_active"):
+                tool_btn.set_active(True)
+        elif action_id == "view:3d":
+            btn_3d = getattr(self, "_view_mode_buttons", {}).get("3d")
+            if btn_3d is not None:
+                btn_3d.set_active(True)
+            else:
+                self.set_view_mode("3d")
+
+    def _open_guided_tour_sample_house(self) -> None:
+        """Open a starter sample house from the final step of the Guided Tour."""
+        preferred_id = "demo_houses/2 Bed 1.5 Bath 1200 sq ft"
+        if find_sample_by_id(preferred_id) is not None:
+            self.open_sample_project(preferred_id)
+            return
+        samples = discover_sample_projects()
+        if samples:
+            self.open_sample_project(samples[0].sample_id)
+            return
+        self.on_browse_examples()
+
+    def start_guided_tour(self) -> Optional[GuidedTourOverlay]:
+        """Start (or restart) the interactive beginner Guided Tour from Step 1."""
+        overlay = getattr(self, "window_overlay", None)
+        if overlay is None:
+            return None
+
+        if self._welcome_panel is not None and self._welcome_panel.get_visible():
+            self._welcome_panel.dismiss_reason = "guided_tour"
+            self._welcome_dismiss_outcome = "guided_tour"
+            self._welcome_panel.close()
+
+        if self._guided_tour is None:
+            def _on_complete() -> None:
+                self._set_show_guided_tour_on_startup(False)
+                lbl = getattr(self, "status_label", None)
+                if lbl is not None:
+                    lbl.set_text(
+                        "Guided Tour complete! Restart anytime from Help -> Guided Tour"
+                    )
+
+            def _on_skip() -> None:
+                self._set_show_guided_tour_on_startup(False)
+                lbl = getattr(self, "status_label", None)
+                if lbl is not None:
+                    lbl.set_text(
+                        "Tour skipped \u2014 restart anytime from Help -> Guided Tour"
+                    )
+
+            self._guided_tour = GuidedTourOverlay(
+                overlay,
+                canvas=getattr(self, "canvas", None),
+                resolve_target=self._resolve_guided_tour_target,
+                ensure_target_visible=self._ensure_guided_tour_target_visible,
+                get_view_mode=lambda: getattr(self, "view_mode", "2d"),
+                on_helper_action=self._handle_guided_tour_helper_action,
+                on_complete=_on_complete,
+                on_skip=_on_skip,
+                on_open_sample=self._open_guided_tour_sample_house,
+                on_video_tutorials=self.on_video_tutorials_clicked,
+            )
+
+        self._guided_tour.start()
+        return self._guided_tour
+
+    def show_welcome_panel(self, *, from_startup: bool = False) -> Optional[WelcomePanel]:
         """Show or focus the startup Welcome Panel styled with active branding."""
         if self._welcome_panel is not None:
             self._welcome_panel.present()
             return self._welcome_panel
+
+        outcome_holder = ["closed"]
+        self._welcome_dismiss_outcome = "closed"
+
+        def _wrap_outcome(outcome: str, fn: Callable[[], None]) -> Callable[[], None]:
+            def _run() -> None:
+                outcome_holder[0] = outcome
+                self._welcome_dismiss_outcome = outcome
+                fn()
+
+            return _run
+
+        def _wrap_recent(path: str) -> None:
+            outcome_holder[0] = "open_recent"
+            self._welcome_dismiss_outcome = "open_recent"
+            self.open_recent_project_path(path)
+
+        def _wrap_template(item: WelcomeTemplateItem) -> None:
+            outcome_holder[0] = "sample"
+            self._welcome_dismiss_outcome = "sample"
+            self._on_welcome_template_selected(item)
 
         plugin_templates = (
             self.plugin_context.welcome_templates
@@ -2869,23 +3598,39 @@ class EstimatorApp(Gtk.Application):
             recent_files=self.recent_files,
             plugin_templates=plugin_templates,
             show_on_startup=bool(getattr(self.config, "SHOW_WELCOME_PANEL", True)),
-            on_new_plan=lambda: self.on_new(None, None),
-            on_open_plan=self.show_open_dialog,
-            on_open_recent=self.open_recent_project_path,
-            on_import_blueprint=lambda: self.on_import_blueprint(None, None),
-            on_import_sh3d=lambda: self.on_import_sh3d(None, None),
-            on_select_template=self._on_welcome_template_selected,
-            on_browse_examples=self.on_browse_examples,
-            on_video_tutorials=self.on_video_tutorials_clicked,
-            on_help_center=lambda: self.on_help_clicked(None),
-            on_about=self.on_about_clicked,
-            on_visit_website=self.on_open_website,
+            on_new_plan=_wrap_outcome("new_plan", lambda: self.on_new(None, None)),
+            on_open_plan=_wrap_outcome("open_file", self.show_open_dialog),
+            on_open_recent=_wrap_recent,
+            on_import_blueprint=_wrap_outcome(
+                "import_blueprint", lambda: self.on_import_blueprint(None, None)
+            ),
+            on_import_sh3d=_wrap_outcome(
+                "import_sh3d", lambda: self.on_import_sh3d(None, None)
+            ),
+            on_select_template=_wrap_template,
+            on_browse_examples=_wrap_outcome("open_file", self.on_browse_examples),
+            on_guided_tour=_wrap_outcome("guided_tour", self.on_guided_tour_clicked),
+            on_video_tutorials=_wrap_outcome("video_tutorials", self.on_video_tutorials_clicked),
+            on_help_center=_wrap_outcome("help_center", lambda: self.on_help_clicked(None)),
+            on_about=_wrap_outcome("about", self.on_about_clicked),
+            on_visit_website=_wrap_outcome("website", self.on_open_website),
             on_toggle_show_on_startup=self._set_show_welcome_on_startup,
         )
+
+        auto_tour_triggered = [False]
 
         def _clear_welcome_ref(*_args: object) -> bool:
             if self._welcome_panel is panel:
                 self._welcome_panel = None
+            if from_startup and not auto_tour_triggered[0]:
+                auto_tour_triggered[0] = True
+                reason = getattr(panel, "dismiss_reason", outcome_holder[0])
+                self._welcome_dismiss_outcome = str(reason)
+                if should_auto_start_tour(
+                    bool(getattr(self.config, "SHOW_GUIDED_TOUR_ON_STARTUP", True)),
+                    str(reason),
+                ):
+                    GLib.idle_add(lambda: (self.start_guided_tour(), False)[1])
             return False
 
         panel.connect("close-request", _clear_welcome_ref)
@@ -3687,6 +4432,14 @@ class EstimatorApp(Gtk.Application):
 
     def _close_secondary_windows(self) -> None:
         """Close or destroy open secondary dialogs/windows so ``Gtk.Application`` exits cleanly."""
+        tour = getattr(self, "_guided_tour", None)
+        if tour is not None:
+            try:
+                tour.cleanup()
+            except (AttributeError, RuntimeError):
+                pass
+            self._guided_tour = None
+
         tracked_attrs = (
             "_welcome_panel",
             "_help_window",
@@ -3826,6 +4579,104 @@ class EstimatorApp(Gtk.Application):
 
         return True
 
+    def apply_workspace_ui_from_config(self) -> None:
+        """Apply toolbar density, flyout defaults, and dock side/width from ``self.config``."""
+        from .ui.workspace_prefs import normalize_dock_side, normalize_dock_width
+
+        tinfo = getattr(self, "toolset_info", None)
+        if isinstance(tinfo, dict):
+            apply_fn = tinfo.get("apply_workspace_ui")
+            if callable(apply_fn):
+                apply_fn(self.config)
+
+        paned = getattr(self, "main_paned", None)
+        dock = getattr(self, "properties_dock", None)
+        ws = getattr(self, "workspace_paned", None)
+        if paned is None or dock is None or ws is None:
+            return
+
+        side = normalize_dock_side(getattr(self.config, "DOCK_POSITION", "right"))
+        dock_w = normalize_dock_width(getattr(self.config, "SIDEBAR_WIDTH", 320))
+        win = getattr(self, "window", None)
+        total_w = int(win.get_width()) if win is not None and hasattr(win, "get_width") else 0
+        if total_w <= 0 and win is not None and hasattr(win, "get_allocated_width"):
+            total_w = int(win.get_allocated_width())
+
+        cur_start = paned.get_start_child()
+        want_left = side == "left"
+        if (want_left and cur_start is not dock) or (not want_left and cur_start is not ws):
+            paned.set_start_child(None)
+            paned.set_end_child(None)
+            if want_left:
+                paned.set_start_child(dock)
+                paned.set_end_child(ws)
+                paned.set_resize_start_child(False)
+                paned.set_shrink_start_child(False)
+                paned.set_resize_end_child(True)
+                paned.set_shrink_end_child(True)
+            else:
+                paned.set_start_child(ws)
+                paned.set_end_child(dock)
+                paned.set_resize_start_child(True)
+                paned.set_shrink_start_child(True)
+                paned.set_resize_end_child(False)
+                paned.set_shrink_end_child(False)
+
+        if total_w > 0:
+            if want_left:
+                paned.set_position(dock_w)
+            else:
+                paned.set_position(max(200, total_w - dock_w))
+
+    def set_dock_position(self, side: str) -> None:
+        """Move the Layers & Properties dock to ``'left'`` or ``'right'`` and persist."""
+        from .ui.workspace_prefs import normalize_dock_side
+
+        norm = normalize_dock_side(side)
+        self.config.DOCK_POSITION = norm
+        self.apply_workspace_ui_from_config()
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+
+    def toggle_dock_position(self) -> None:
+        """Switch the Layers & Properties dock between left and right sides."""
+        from .ui.workspace_prefs import normalize_dock_side
+
+        cur = normalize_dock_side(getattr(self.config, "DOCK_POSITION", "right"))
+        self.set_dock_position("left" if cur == "right" else "right")
+
+    def toggle_properties_dock(self) -> None:
+        """Toggle visibility of the Layers & Properties dock panel."""
+        dock = getattr(self, "properties_dock", None)
+        if dock is None:
+            return
+        vis = bool(dock.stack.get_visible()) if hasattr(dock, "stack") else bool(dock.get_visible())
+        if hasattr(dock, "stack"):
+            dock.stack.set_visible(not vis)
+        self.on_sidebar_toggled(dock, not vis)
+
+    def set_toolbar_density(self, density: str) -> None:
+        """Switch toolbar icon density between ``'normal'`` and ``'compact'``."""
+        from .ui.workspace_prefs import normalize_toolbar_density
+
+        self.config.TOOLBAR_DENSITY = normalize_toolbar_density(density)
+        self.apply_workspace_ui_from_config()
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+
+    def reset_workspace_ui(self) -> None:
+        """Reset dock position, width, toolbar density, and flyout defaults."""
+        from .ui.workspace_prefs import WORKSPACE_UI_DEFAULTS
+
+        for key, value in WORKSPACE_UI_DEFAULTS.items():
+            setattr(self.config, key, value)
+        self.apply_workspace_ui_from_config()
+        if not self._is_demo_active():
+            config.save_config(self.config.__dict__)
+        self.canvas.emit("config-changed")
+
     def on_sidebar_toggled(self, dock: Gtk.Box, visible: bool) -> None:
         """
         Handle visibility changes for the properties sidebar.
@@ -3834,14 +4685,16 @@ class EstimatorApp(Gtk.Application):
         collapses it to the minimal icon-bar width when hidden by adjusting
         the Gtk.Paned divider position.
         """
+        from .ui.workspace_prefs import normalize_dock_side, normalize_dock_width
+
+        side = normalize_dock_side(getattr(self.config, "DOCK_POSITION", "right"))
+        total_w = self.window.get_allocated_width()
         if visible:
-            # Restore previous width if known, else default
-            width = getattr(self.config, 'SIDEBAR_WIDTH', 300)
-            target_pos = self.window.get_allocated_width() - width
+            width = normalize_dock_width(getattr(self.config, "SIDEBAR_WIDTH", 320))
+            target_pos = width if side == "left" else total_w - width
             self.main_paned.set_position(target_pos)
         else:
-            # When hiding, we want it to be minimum size (icon bar only)
-            target_pos = self.window.get_allocated_width() - 40
+            target_pos = 40 if side == "left" else total_w - 40
             self.main_paned.set_position(target_pos)
 
     def on_window_destroy(self, widget: Gtk.Window) -> bool:
@@ -3859,7 +4712,11 @@ class EstimatorApp(Gtk.Application):
             if hasattr(
                     self,
                     'properties_dock') and self.properties_dock.stack.get_visible():
-                width = self.window.get_allocated_width() - self.main_paned.get_position()
+                from .ui.workspace_prefs import normalize_dock_side
+
+                side = normalize_dock_side(getattr(self.config, "DOCK_POSITION", "right"))
+                pos = self.main_paned.get_position()
+                width = pos if side == "left" else self.window.get_allocated_width() - pos
                 if width > 50:  # Sanity check
                     self.config.SIDEBAR_WIDTH = width
             
@@ -3905,7 +4762,15 @@ class EstimatorApp(Gtk.Application):
             "SIDEBAR_WIDTH": getattr(
                 self.config,
                 "SIDEBAR_WIDTH",
-                300),
+                320),
+            "DOCK_POSITION": getattr(
+                self.config,
+                "DOCK_POSITION",
+                "right"),
+            "TOOLBAR_DENSITY": getattr(
+                self.config,
+                "TOOLBAR_DENSITY",
+                "normal"),
             "LAYERS_PROPERTIES_SPLIT": getattr(
                 self.config,
                 "LAYERS_PROPERTIES_SPLIT",

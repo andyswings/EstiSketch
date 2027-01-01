@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 from .measurement_utils import detect_locale_unit_system
+from .security_utils import write_private_file
 from .settings_schema import normalize_settings
 
 
@@ -78,9 +79,16 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "DEFAULT_WALL_WIDTH": 5.5,
     "UNITS": "feet_inches",
     "SNAP_ENABLED": True,
+    "SNAP_TO_GRID": False,
     "SNAP_THRESHOLD": 4,
     "SHOW_GRID": True,
     "SHOW_ROOM_TAGS": True,
+    "UI_THEME": "system",
+    "CANVAS_THEME": "auto",
+    "RENDER_STYLE_2D": "standard",
+    "RENDER_QUALITY_3D": "studio",
+    "COLOR_BY_LAYER": False,
+    "SHOW_LINE_WEIGHTS": True,
     "FONT": "Sans 10",
     "SHOW_RULERS": True,
     "WALL_DISPLAY_PATTERN": "solid",
@@ -102,6 +110,8 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "SNAP_TO_ANGLE_INCREMENT": 22.5,
     "ENABLE_PERPENDICULAR_SNAPPING": True,
     "ENABLE_CENTERLINE_SNAPPING": True,
+    "ENABLE_SMART_GUIDES": True,
+    "ENABLE_POLAR_TRACKING": True,
     "ENABLE_UNDO_REDO_LIMIT": True,
     "UNDO_REDO_LIMIT": 50,
     "ENABLE_OBJECT_LOCKING": True,
@@ -126,6 +136,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "SHOW_PROPERTIES_PANEL": True,
     "SHOW_SPLASH_SCREEN": True,
     "SHOW_WELCOME_PANEL": True,
+    "SHOW_GUIDED_TOUR_ON_STARTUP": True,
     "CHECK_FOR_UPDATES": True,
     "SKIPPED_UPDATE_VERSION": "",
     "LAYERS_PROPERTIES_SPLIT": 200,
@@ -135,8 +146,18 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "BLENDER_ASSET_SOURCE": "estisketch",
     "ADDON_REGISTRY_URL": DEFAULT_ADDON_REGISTRY_URL,
     "DISABLED_PLUGINS": [],
+    "DISABLED_ASSET_PACKS": [],
     "FAVORITE_FIXTURES": [],
+    "FAVORITE_COMMANDS": [],
     "RECENT_FIXTURES": [],
+    "DOCK_POSITION": "right",
+    "SIDEBAR_WIDTH": 320,
+    "TOOLBAR_DENSITY": "normal",
+    "FLYOUT_DEFAULT_STRUCTURAL": "add_column",
+    "FLYOUT_DEFAULT_INTERIOR": "add_fixture",
+    "FLYOUT_DEFAULT_ROOF": "design_roof",
+    "FLYOUT_DEFAULT_ANNOTATE": "add_dimension",
+    "FLYOUT_DEFAULT_SHAPES": "add_polyline",
     "MCP_ENABLED": False,
     "MCP_PORT": 8765,
     "MCP_READ_ONLY": False,
@@ -164,7 +185,5 @@ def load_config() -> dict[str, object]:
 
 
 def save_config(settings: dict[str, object]) -> None:
-    """Persist user settings JSON to the writable ``CONFIG_FILE``."""
-    os.makedirs(os.path.dirname(CONFIG_FILE), exist_ok=True)
-    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(settings, f, indent=4)
+    """Persist user settings JSON atomically with owner-only permissions on POSIX."""
+    write_private_file(Path(CONFIG_FILE), json.dumps(settings, indent=4))

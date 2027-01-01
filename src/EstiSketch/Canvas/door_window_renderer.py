@@ -1,5 +1,10 @@
 import math
 from typing import Optional
+from .canvas_themes import (
+    adapt_ink_color,
+    canvas_label_bg,
+    resolve_canvas_palette,
+)
 from .label_utils import (
     OrientedBox,
     Point,
@@ -27,6 +32,18 @@ def get_wall_direction(wall, ratio):
     return arc_wall_tangent(wall, ratio)
 
 
+def _get_dw_palette(canvas):
+    get_pal = getattr(canvas, "get_2d_palette", None)
+    printing = bool(getattr(canvas, "_print_line_weights", None))
+    if callable(get_pal):
+        return get_pal(printing=printing)
+    return resolve_canvas_palette(
+        getattr(canvas, "config", None),
+        printing=printing,
+        system_dark=bool(getattr(canvas, "_system_dark_mode", False)),
+    )
+
+
 def _draw_opening_cutout(
     cr,
     wall,
@@ -39,6 +56,7 @@ def _draw_opening_cutout(
     opacity,
     zoom_transform,
     jamb_lw: Optional[float] = None,
+    palette=None,
 ):
     """Erase the wall segment under a door/window and return ``(jamb_start, jamb_end)``.
 
@@ -46,6 +64,8 @@ def _draw_opening_cutout(
     radial jamb cuts at ``opening_width`` chord distance and strokes crisp radial
     jamb end-caps, preventing black wall crescents from intruding into openings.
     """
+    bg = palette.bg if palette is not None else (1.0, 1.0, 1.0)
+    ink = palette.ink if palette is not None else (0.0, 0.0, 0.0)
     if is_curved_wall(wall):
         cut = arc_opening_cutout(wall, ratio, opening_width)
         if cut is not None:
@@ -58,7 +78,7 @@ def _draw_opening_cutout(
             r_outer = radius + half_w + 0.35
 
             cr.save()
-            cr.set_source_rgba(1, 1, 1, opacity)
+            cr.set_source_rgba(bg[0], bg[1], bg[2], opacity)
             cr.new_path()
             cr.arc(cx, cy, r_outer, theta_lo, theta_hi)
             if r_inner > 0.0:
@@ -69,7 +89,7 @@ def _draw_opening_cutout(
             cr.fill()
 
             # Stroke radial jamb end-caps across the curved wall thickness
-            cr.set_source_rgba(0, 0, 0, opacity)
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)
             cr.set_line_width(jamb_lw if jamb_lw is not None else 1.0 / zoom_transform)
             r_cap_in = max(0.0, radius - half_w)
             r_cap_out = radius + half_w
@@ -81,12 +101,12 @@ def _draw_opening_cutout(
             cr.restore()
             return cut["jamb_start"], cut["jamb_end"]
 
-    # Straight wall (or fallback): white rectangle cutout
+    # Straight wall (or fallback): background rectangle cutout
     P1 = (H_start[0] - (wall_width / 2) * p[0], H_start[1] - (wall_width / 2) * p[1])
     P2 = (H_start[0] + (wall_width / 2) * p[0], H_start[1] + (wall_width / 2) * p[1])
     P3 = (H_end[0] + (wall_width / 2) * p[0], H_end[1] + (wall_width / 2) * p[1])
     P4 = (H_end[0] - (wall_width / 2) * p[0], H_end[1] - (wall_width / 2) * p[1])
-    cr.set_source_rgba(1, 1, 1, opacity)
+    cr.set_source_rgba(bg[0], bg[1], bg[2], opacity)
     cr.move_to(*P1)
     cr.line_to(*P2)
     cr.line_to(*P3)
@@ -235,6 +255,7 @@ def _draw_opening_label(
     building_center: Optional[Point] = None,
     extra_offset_pos: float = 0.0,
     extra_offset_neg: float = 0.0,
+    palette=None,
 ) -> None:
     """Measure, place on the clearest wall side, and draw a readable opening label."""
     cr.save()
@@ -287,13 +308,26 @@ def _draw_opening_label(
             pill_h,
             2.0 / zoom_transform,
         )
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.85 * opacity)
-        cr.fill()
+        if palette is not None:
+            bg_rgba = canvas_label_bg(palette, 0.88 * opacity)
+            cr.set_source_rgba(*bg_rgba)
+            if palette.dark_canvas:
+                cr.fill_preserve()
+                cr.set_source_rgba(*palette.ink, 0.30 * opacity)
+                cr.set_line_width(max(0.5, 0.8 / zoom_transform))
+                cr.stroke()
+            else:
+                cr.fill()
+            ink = palette.ink
+        else:
+            cr.set_source_rgba(1.0, 1.0, 1.0, 0.85 * opacity)
+            cr.fill()
+            ink = (0.0, 0.0, 0.0)
 
         x_text = -(ext.x_bearing + ext.width * 0.5)
         y_text = -(ext.y_bearing + ext.height * 0.5)
         cr.move_to(x_text, y_text)
-        cr.set_source_rgba(0.0, 0.0, 0.0, opacity)
+        cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)
         cr.show_text(text)
     finally:
         cr.restore()
@@ -304,6 +338,10 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
     # Draw doors
     cr.save()
     zoom_transform = self.zoom * pixels_per_inch
+    palette = _get_dw_palette(self)
+    ink = palette.ink
+    bg = palette.bg
+    barn_rgb = adapt_ink_color((0.34, 0.20, 0.08), palette)
     opening_lw = resolve_stroke_width(self, "openings", 1.0, zoom_transform)
     opening_thin_lw = resolve_stroke_width(self, "openings", 0.8, zoom_transform, factor=0.75)
 
@@ -358,7 +396,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
         H_end = (H[0] + (w / 2) * d[0], H[1] + (w / 2) * d[1])
 
         H_start, H_end = _draw_opening_cutout(
-            cr, wall, ratio, w, t, H_start, H_end, p, opacity, zoom_transform, jamb_lw=opening_lw
+            cr, wall, ratio, w, t, H_start, H_end, p, opacity, zoom_transform, jamb_lw=opening_lw, palette=palette
         )
 
         raw_door_type = getattr(door, "door_type", "single") or "single"
@@ -369,10 +407,16 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             door_type = "double bi-fold"
         elif door_type == "door frame":
             door_type = "frame"
+        is_barn = door_type in ("barn swing", "double barn swing")
+        render_door_type = (
+            "single"
+            if door_type == "barn swing"
+            else ("double" if door_type == "double barn swing" else door_type)
+        )
 
         preferred_side: Optional[Point] = None
 
-        if door_type == "single":
+        if render_door_type == "single":
 
             if door.orientation == "inswing":
                 current_normal = p
@@ -416,11 +460,32 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             preferred_side = (-current_normal[0], -current_normal[1])
 
             # Draw the door leaf line
-            cr.set_source_rgba(0, 0, 0, opacity)  # Black color
-            cr.set_line_width(opening_lw)
+            if is_barn:
+                cr.set_source_rgba(barn_rgb[0], barn_rgb[1], barn_rgb[2], opacity)
+                cr.set_line_width(opening_lw * 1.65)
+            else:
+                cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)
+                cr.set_line_width(opening_lw)
             cr.move_to(*hinge)
             cr.line_to(*F)
             cr.stroke()
+            if is_barn:
+                # Perpendicular T-strap hinge accent near the hinge end of the leaf.
+                tick_len = min(max(w * 0.14, 2.0), 4.5)
+                t_pos = (
+                    hinge[0] + 0.12 * (F[0] - hinge[0]),
+                    hinge[1] + 0.12 * (F[1] - hinge[1]),
+                )
+                cr.set_line_width(opening_lw * 1.1)
+                cr.move_to(
+                    t_pos[0] - tick_len * 0.5 * d[0],
+                    t_pos[1] - tick_len * 0.5 * d[1],
+                )
+                cr.line_to(
+                    t_pos[0] + tick_len * 0.5 * d[0],
+                    t_pos[1] + tick_len * 0.5 * d[1],
+                )
+                cr.stroke()
 
             # Draw the swing arc
             angle_closed = math.atan2(
@@ -463,7 +528,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.stroke()  # Render the dashed arc
             cr.set_dash([])  # Reset dash pattern
 
-        if door_type == "double":
+        if render_door_type == "double":
             # Double doors always treated as "left" swing since they open both ways
             # Override n to always use left swing direction
             n_override = (-p[0], -p[1])  # Same as left swing
@@ -501,14 +566,35 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
                 swing_normal[1])  # Right leaf
 
             # Draw door leaves
-            cr.set_source_rgba(0, 0, 0, opacity)
-            cr.set_line_width(opening_lw)
+            if is_barn:
+                cr.set_source_rgba(barn_rgb[0], barn_rgb[1], barn_rgb[2], opacity)
+                cr.set_line_width(opening_lw * 1.65)
+            else:
+                cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)
+                cr.set_line_width(opening_lw)
             cr.move_to(*hinge1)
             cr.line_to(*F1)
             cr.stroke()
             cr.move_to(*hinge2)
             cr.line_to(*F2)
             cr.stroke()
+            if is_barn:
+                tick_len = min(max(w_half * 0.16, 2.0), 4.5)
+                cr.set_line_width(opening_lw * 1.1)
+                for h_pt, f_pt in ((hinge1, F1), (hinge2, F2)):
+                    t_pos = (
+                        h_pt[0] + 0.12 * (f_pt[0] - h_pt[0]),
+                        h_pt[1] + 0.12 * (f_pt[1] - h_pt[1]),
+                    )
+                    cr.move_to(
+                        t_pos[0] - tick_len * 0.5 * d[0],
+                        t_pos[1] - tick_len * 0.5 * d[1],
+                    )
+                    cr.line_to(
+                        t_pos[0] + tick_len * 0.5 * d[0],
+                        t_pos[1] + tick_len * 0.5 * d[1],
+                    )
+                    cr.stroke()
 
             # Draw swing arcs for both leaves
             angle_closed = math.atan2(d[1], d[0])  # Along wall direction
@@ -664,7 +750,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.set_line_width(opening_lw)
 
             # Draw solid black outline of door opening
-            cr.set_source_rgba(0, 0, 0, opacity)  # Black
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)  # Black
             cr.move_to(*wall_start)
             cr.line_to(*wall_end)  # Top (outside wall)
             cr.line_to(*wall_inside_end)  # Right side
@@ -673,14 +759,14 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.stroke()
 
             # Draw left leaf (black outline, white fill)
-            cr.set_source_rgba(1, 1, 1, opacity)  # White fill
+            cr.set_source_rgba(bg[0], bg[1], bg[2], opacity)  # White fill
             cr.move_to(*left_top_start)
             cr.line_to(*left_top_end)
             cr.line_to(*left_bottom_end)
             cr.line_to(*left_bottom_start)
             cr.close_path()
             cr.fill()
-            cr.set_source_rgba(0, 0, 0, opacity)  # Black outline
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)  # Black outline
             cr.move_to(*left_top_start)
             cr.line_to(*left_top_end)
             cr.line_to(*left_bottom_end)
@@ -689,14 +775,14 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.stroke()
 
             # Draw right leaf (black outline, white fill)
-            cr.set_source_rgba(1, 1, 1, opacity)  # White fill
+            cr.set_source_rgba(bg[0], bg[1], bg[2], opacity)  # White fill
             cr.move_to(*right_top_start)
             cr.line_to(*right_top_end)
             cr.line_to(*right_bottom_end)
             cr.line_to(*right_bottom_start)
             cr.close_path()
             cr.fill()
-            cr.set_source_rgba(0, 0, 0, opacity)  # Black outline
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)  # Black outline
             cr.move_to(*right_top_start)
             cr.line_to(*right_top_end)
             cr.line_to(*right_bottom_end)
@@ -805,7 +891,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.set_line_width(opening_lw)
 
             # Draw solid black outline of door opening
-            cr.set_source_rgba(0, 0, 0, opacity)  # Black
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)  # Black
             cr.move_to(*wall_start)
             cr.line_to(*wall_end)  # Top (outside wall)
             cr.line_to(*wall_inside_end)  # Right side
@@ -815,7 +901,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
 
             # Draw door leaf as a rectangle (black outline, white fill)
             # Fill with white first
-            cr.set_source_rgba(1, 1, 1, opacity)  # White
+            cr.set_source_rgba(bg[0], bg[1], bg[2], opacity)  # White
             cr.move_to(*door_top_start)
             cr.line_to(*door_top_end)
             cr.line_to(*door_bottom_end)
@@ -850,7 +936,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.restore()
 
             # Draw black outline of pocket door leaf
-            cr.set_source_rgba(0, 0, 0, opacity)  # Black
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)  # Black
             cr.move_to(*door_top_start)
             cr.line_to(*door_top_end)
             cr.line_to(*door_bottom_end)
@@ -924,7 +1010,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
                     end1[1] + w_half * math.sin(angle2))
 
             # Draw the door leaf.
-            cr.set_source_rgba(0, 0, 0, opacity)           # Black lines.
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)           # Black lines.
             cr.set_line_width(opening_lw)
             cr.move_to(*hinge)
             cr.line_to(*end1)
@@ -955,7 +1041,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             angle_closed = math.atan2(d[1], d[0])
 
             # Set drawing properties
-            cr.set_source_rgba(0, 0, 0, opacity)           # Black lines
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)           # Black lines
             cr.set_line_width(opening_lw)
 
             # --- Left Leaf Geometry ---
@@ -1036,7 +1122,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
                 inside_end[1] - depth * n[1])
 
             # Set drawing properties
-            cr.set_source_rgba(0, 0, 0, opacity)  # Black lines
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)  # Black lines
             cr.set_line_width(opening_lw)
 
             # Draw outer box (solid lines)
@@ -1083,6 +1169,7 @@ def draw_doors(self, cr, pixels_per_inch, items=None, opacity_override=None):
             wall_boxes=other_walls,
             preferred_side=preferred_side,
             building_center=building_center,
+            palette=palette,
         )
     cr.restore()
 
@@ -1091,6 +1178,9 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
     """Draw windows. ``items``/``opacity_override`` let callers draw a ghost."""
     cr.save()
     zoom_transform = self.zoom * pixels_per_inch
+    palette = _get_dw_palette(self)
+    ink = palette.ink
+    bg = palette.bg
     opening_lw = resolve_stroke_width(self, "openings", 1.0, zoom_transform)
     opening_thin_lw = resolve_stroke_width(self, "openings", 0.8, zoom_transform, factor=0.75)
 
@@ -1143,7 +1233,7 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
         H_end = (H[0] + (w / 2) * d[0], H[1] + (w / 2) * d[1])
 
         H_start, H_end = _draw_opening_cutout(
-            cr, wall, ratio, w, t, H_start, H_end, p, opacity, zoom_transform, jamb_lw=opening_lw
+            cr, wall, ratio, w, t, H_start, H_end, p, opacity, zoom_transform, jamb_lw=opening_lw, palette=palette
         )
 
         # Opening rectangle corners
@@ -1248,7 +1338,7 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.set_line_width(opening_lw)
 
             # Draw solid black outline of window opening
-            cr.set_source_rgba(0, 0, 0, opacity)  # Black
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)  # Black
             cr.move_to(*wall_start)
             cr.line_to(*wall_end)  # Top (outside wall)
             cr.line_to(*wall_inside_end)  # Right side
@@ -1257,14 +1347,14 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.stroke()
 
             # Draw left pane (black outline, white fill)
-            cr.set_source_rgba(1, 1, 1, opacity)  # White fill
+            cr.set_source_rgba(bg[0], bg[1], bg[2], opacity)  # White fill
             cr.move_to(*left_top_start)
             cr.line_to(*left_top_end)
             cr.line_to(*left_bottom_end)
             cr.line_to(*left_bottom_start)
             cr.close_path()
             cr.fill()
-            cr.set_source_rgba(0, 0, 0, opacity)  # Black outline
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)  # Black outline
             cr.move_to(*left_top_start)
             cr.line_to(*left_top_end)
             cr.line_to(*left_bottom_end)
@@ -1273,14 +1363,14 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.stroke()
 
             # Draw right pane (black outline, white fill)
-            cr.set_source_rgba(1, 1, 1, opacity)  # White fill
+            cr.set_source_rgba(bg[0], bg[1], bg[2], opacity)  # White fill
             cr.move_to(*right_top_start)
             cr.line_to(*right_top_end)
             cr.line_to(*right_bottom_end)
             cr.line_to(*right_bottom_start)
             cr.close_path()
             cr.fill()
-            cr.set_source_rgba(0, 0, 0, opacity)  # Black outline
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)  # Black outline
             cr.move_to(*right_top_start)
             cr.line_to(*right_top_end)
             cr.line_to(*right_bottom_end)
@@ -1304,7 +1394,7 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
             wall_mid_end = (H_end[0], H_end[1])        # Midpoint at end
 
             # Draw a single rectangle outline for fixed window
-            cr.set_source_rgba(0, 0, 0, opacity)  # Black outline
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)  # Black outline
             cr.set_line_width(opening_lw)
             cr.move_to(*P1)
             cr.line_to(*P2)
@@ -1348,7 +1438,7 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
 
             # Draw the extension rectangle outline
             # Black outline (or choose a different color/style if desired)
-            cr.set_source_rgba(0, 0, 0, opacity)
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)
             cr.move_to(*rect_left_start)
             cr.line_to(*rect_right_start)
             cr.line_to(*rect_right_outer)
@@ -1372,7 +1462,7 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
             wall_mid_end = (H_end[0], H_end[1])        # Midpoint at end
 
             # Draw a single rectangle outline for fixed window
-            cr.set_source_rgba(0, 0, 0, opacity)  # Black outline
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)  # Black outline
             cr.set_line_width(opening_lw)
             cr.move_to(*P1)
             cr.line_to(*P2)
@@ -1387,7 +1477,7 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.stroke()
 
         if window.window_type == "casement":
-            cr.set_source_rgba(0, 0, 0, opacity)
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)
             cr.set_line_width(opening_lw)
             cr.move_to(*P1)
             cr.line_to(*P2)
@@ -1416,7 +1506,7 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
             cr.restore()
 
         if window.window_type == "awning":
-            cr.set_source_rgba(0, 0, 0, opacity)
+            cr.set_source_rgba(ink[0], ink[1], ink[2], opacity)
             cr.set_line_width(opening_lw)
             cr.move_to(*P1)
             cr.line_to(*P2)
@@ -1466,5 +1556,6 @@ def draw_windows(self, cr, pixels_per_inch, items=None, opacity_override=None):
             wall_boxes=other_walls,
             building_center=building_center,
             extra_offset_pos=extra_offset_pos,
+            palette=palette,
         )
     cr.restore()

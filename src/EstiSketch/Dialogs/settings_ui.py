@@ -468,6 +468,49 @@ def create_settings_dialog(
         )
         all_fields.extend(group.fields)
 
+    from ..ui.workspace_prefs import PINNABLE_SHORTCUT_COMMANDS, merge_pinned_commands
+
+    pinned_checks: dict[str, Gtk.CheckButton] = {}
+    workspace_box = page_containers.get("workspace_ui")
+    if workspace_box is not None:
+        workspace_box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        pin_section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        pin_title = Gtk.Label(label="Pinned Quick-Access Shortcuts (Ctrl+K)")
+        pin_title.set_xalign(0.0)
+        pin_title.add_css_class("heading")
+        pin_section.append(pin_title)
+        pin_desc = Gtk.Label(
+            label=(
+                "Checked actions stay pinned at the top of the Ctrl+K Command Palette. "
+                "Custom commands pinned with Ctrl+D are preserved."
+            )
+        )
+        pin_desc.set_xalign(0.0)
+        pin_desc.set_wrap(True)
+        pin_desc.add_css_class("dim-label")
+        pin_section.append(pin_desc)
+
+        pin_grid = Gtk.Grid(column_spacing=16, row_spacing=4)
+        cur_pinned = {
+            str(cid) for cid in (getattr(config_constants, "FAVORITE_COMMANDS", None) or [])
+        }
+        for idx, (cmd_id, cmd_label) in enumerate(PINNABLE_SHORTCUT_COMMANDS):
+            chk = Gtk.CheckButton(label=cmd_label)
+            chk.set_active(cmd_id in cur_pinned)
+            pinned_checks[cmd_id] = chk
+            pin_grid.attach(chk, idx % 2, idx // 2, 1, 1)
+        pin_section.append(pin_grid)
+
+        clear_pins_btn = Gtk.Button(label="Clear Pinned Shortcuts")
+        clear_pins_btn.add_css_class("flat")
+        clear_pins_btn.set_halign(Gtk.Align.START)
+        clear_pins_btn.connect(
+            "clicked",
+            lambda _b: [c.set_active(False) for c in pinned_checks.values()],
+        )
+        pin_section.append(clear_pins_btn)
+        workspace_box.append(pin_section)
+
     # Display active autosave & rolling backup folder paths on the Files & Recovery page.
     files_box = page_containers.get("files")
     if files_box is not None:
@@ -579,6 +622,9 @@ def create_settings_dialog(
             setter = setters.get(field.key)
             if setter is not None:
                 setter(defaults.get(field.key))
+        default_pins = {str(cid) for cid in (defaults.get("FAVORITE_COMMANDS") or [])}
+        for cmd_id, chk in pinned_checks.items():
+            chk.set_active(cmd_id in default_pins)
         _sync_dependencies()
 
     restore_btn.connect("clicked", _on_restore_defaults)
@@ -591,6 +637,15 @@ def create_settings_dialog(
             raw_val = getter()
             coerced = coerce_setting_value(field, raw_val, defaults.get(field.key))
             setattr(config_constants, field.key, coerced)
+
+        if pinned_checks:
+            existing_pins = [
+                str(cid) for cid in (getattr(config_constants, "FAVORITE_COMMANDS", None) or [])
+            ]
+            checked_map = {cid: bool(chk.get_active()) for cid, chk in pinned_checks.items()}
+            config_constants.FAVORITE_COMMANDS = merge_pinned_commands(
+                existing_pins, checked_map
+            )
 
         set_unit_system(str(getattr(config_constants, "UNITS", "feet_inches")))
 
@@ -627,6 +682,11 @@ def create_settings_dialog(
             setter = setters.get(field.key)
             if setter is not None:
                 setter(getattr(config_constants, field.key, defaults.get(field.key)))
+        cur_pins = {
+            str(cid) for cid in (getattr(config_constants, "FAVORITE_COMMANDS", None) or [])
+        }
+        for cmd_id, chk in pinned_checks.items():
+            chk.set_active(cmd_id in cur_pins)
         _sync_dependencies()
 
     dialog.refresh_from_config = _refresh_from_config  # type: ignore[attr-defined]

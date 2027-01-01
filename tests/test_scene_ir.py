@@ -831,3 +831,90 @@ def test_two_story_kitchen_partial_roof_keeps_full_ceiling(tmp_path: Path) -> No
     )
     assert len(kitchen.ceiling_facets_m) >= 2
     assert ceil_area == pytest.approx(floor_area, rel=1e-3, abs=1e-3)
+
+
+@pytest.mark.parametrize("num_steps,sbl", [(13, 0), (14, 5), (14, 8), (14, 7)])
+@pytest.mark.parametrize("turn_direction", ["left", "right"])
+@pytest.mark.parametrize("inner_radius", [0.0, 6.0, 24.0])
+@pytest.mark.parametrize("opening_clearance", [0.0, 2.0])
+def test_u_shaped_stair_footprint_orthogonal_and_exact_area(
+    num_steps: int,
+    sbl: int,
+    turn_direction: str,
+    inner_radius: float,
+    opening_clearance: float,
+) -> None:
+    """U-shaped stair footprints are simple, orthogonal, and preserve exact width and area."""
+    from EstiSketch.geometry.room_holes import polygon_area
+    from EstiSketch.scene_ir.parsed import ParsedStair
+    from EstiSketch.scene_ir.solvers import compute_stair_footprint_parts
+
+    width = 36.0
+    tread = 11.0
+    ld = 36.0
+    st = ParsedStair(
+        identifier="st_u_matrix",
+        layer_id="lay0",
+        level_id="l0",
+        start_level_id="l0",
+        end_level_id="l1",
+        stair_type="u-shaped",
+        start_point=(100.0, 100.0),
+        direction_angle=0.0,
+        width=width,
+        total_rise=106.0,
+        riser_height=106.0 / num_steps,
+        num_steps=num_steps,
+        tread_depth=tread,
+        total_run=120.0,
+        nosing=1.0,
+        has_left_rail=True,
+        has_right_rail=True,
+        rail_height=36.0,
+        landing_depth=ld,
+        turn_direction=turn_direction,
+        steps_before_landing=sbl,
+        winder_count=0,
+        inner_radius=inner_radius,
+        rotation_degrees=270.0,
+        opening_clearance=opening_clearance,
+    )
+    parts = compute_stair_footprint_parts(st)
+    assert len(parts) == 1
+    poly = parts[0]
+    assert _is_simple_polygon(poly)
+
+    # All edges must be strictly horizontal or vertical when direction_angle == 0.
+    for i in range(len(poly)):
+        p0, p1 = poly[i], poly[(i + 1) % len(poly)]
+        assert abs(p1[0] - p0[0]) < 1e-6 or abs(p1[1] - p0[1]) < 1e-6, (
+            f"non-orthogonal edge {p0} -> {p1}"
+        )
+
+    # Outer span across both flights + well + both clearances.
+    ys = [p[1] for p in poly]
+    assert (max(ys) - min(ys)) == pytest.approx(2.0 * width + inner_radius + 2.0 * opening_clearance)
+
+    before = sbl if 0 < sbl < num_steps else num_steps // 2
+    after = num_steps - before
+    rb = (before - 1) * tread
+    ra = (after - 1) * tread
+    m = opening_clearance
+    u_f1, u_f2, u_well, u_end = -m, rb - ra - m, rb - m, rb + ld + m
+    if inner_radius - 2.0 * m >= 12.0 and u_well > max(u_f1, u_f2) + 1e-3:
+        assert len(poly) == 8
+        expected_area = (
+            (u_end - u_well) * (2 * width + inner_radius + 2 * m)
+            + (u_well - u_f1) * (width + 2 * m)
+            + (u_well - u_f2) * (width + 2 * m)
+        )
+    else:
+        span_total = 2 * width + inner_radius + 2 * m
+        f_w = width + 2 * m
+        if abs(u_f1 - u_f2) <= 1e-3:
+            expected_area = (u_end - u_f1) * span_total
+        elif u_f2 > u_f1:
+            expected_area = (u_end - u_f2) * span_total + (u_f2 - u_f1) * f_w
+        else:
+            expected_area = (u_end - u_f1) * span_total + (u_f1 - u_f2) * f_w
+    assert polygon_area(poly) == pytest.approx(expected_area, abs=1e-4)

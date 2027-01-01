@@ -15,10 +15,30 @@ from .shed_roof import clean_footprint_polygon, offset_polygon_per_edge
 Point2D = tuple[float, float]
 Point3D = tuple[float, float, float]
 
+CEILING_PATTERNS: tuple[tuple[str, str], ...] = (
+    ("none", "Plain Matte White"),
+    ("wood_plank", "Wood Plank (Tongue & Groove)"),
+    ("shiplap", "Shiplap (White)"),
+    ("beadboard", "Beadboard"),
+    ("coffered", "Coffered Grid"),
+    ("acoustic_tile", "Acoustic Tile (2'x2')"),
+    ("popcorn", "Textured / Knockdown"),
+    ("tin_tile", "Pressed Tin Tile"),
+    ("concrete_stipple", "Exposed Concrete"),
+)
+
+VALID_CEILING_PATTERNS: frozenset[str] = frozenset(pid for pid, _ in CEILING_PATTERNS)
+
 VALID_CEILING_TYPES: frozenset[str] = frozenset(
     {"flat", "dropped", "vaulted", "tray", "cathedral", "none"}
 )
 VALID_VAULT_DIRECTIONS: frozenset[str] = frozenset({"auto", "x", "y", "single_slope"})
+
+
+def normalize_ceiling_pattern(raw: str | None) -> str:
+    """Normalize a raw room ``ceiling_pattern`` string into a supported key."""
+    val = str(raw or "none").strip().lower()
+    return val if val in VALID_CEILING_PATTERNS else "none"
 
 
 def normalize_ceiling_type(raw: str | None) -> str:

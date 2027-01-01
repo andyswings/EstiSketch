@@ -28,7 +28,7 @@ class CanvasRoomMixin:
         candidate = None
         if self.snap_manager.snap_enabled and snap_type not in (
                 "endpoint", "wall_corner", "midpoint", "wall_centerline",
-                "face_flush", "wall_edge"):
+                "face_flush", "wall_edge", "grid"):
             ax, ay, candidate = self._apply_alignment_snapping(sx, sy)
             if candidate is not None:
                 sx, sy = ax, ay
@@ -64,6 +64,8 @@ class CanvasRoomMixin:
             # Removed save_state here - only save when room is complete
             self.current_room_points.append((snapped_x, snapped_y))
             self.update_hint(TOOL_HINTS["draw_rooms_active"])
+            if hasattr(self, "emit"):
+                self.emit("tool-state-changed")
             self.queue_draw()
         elif n_press == 2:
             active_layer = self.get_layer_by_id(self.active_layer_id) if hasattr(self, "get_layer_by_id") else None
@@ -121,9 +123,13 @@ class CanvasRoomMixin:
         # Clear the temporary room points and preview
         self.current_room_points = []
         self.current_room_preview = None
+        inline = getattr(self, "inline_measure", None)
+        if inline is not None and hasattr(inline, "clear"):
+            inline.clear()
         
         self.update_hint(TOOL_HINTS["draw_rooms"])
         self.emit('content-changed')
+        self.emit('tool-state-changed')
         self.queue_draw()
 
     # ─────────────────────────────────────────────────────────────────────────
@@ -153,7 +159,7 @@ class CanvasRoomMixin:
         candidate = None
         if self.snap_manager.snap_enabled and snap_type not in (
                 "endpoint", "wall_corner", "midpoint", "wall_centerline",
-                "face_flush", "wall_edge"):
+                "face_flush", "wall_edge", "grid"):
             ax, ay, candidate = self._apply_alignment_snapping(sx, sy)
             if candidate is not None:
                 sx, sy = ax, ay

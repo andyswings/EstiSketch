@@ -138,10 +138,12 @@ _WALL_FINISH_PRESETS: Dict[str, Tuple[str, Tuple[float, float, float], Optional[
     "vinyl siding": ("TILE", (0.76, 0.79, 0.81), (0.58, 0.61, 0.64), 0.52, {"tile_w": 2.4, "tile_h": 7 * INCH_TO_M, "running_bond": False, "grout_size": 0.006}),
     "hardie lap siding": ("TILE", (0.62, 0.66, 0.64), (0.44, 0.48, 0.46), 0.62, {"tile_w": 2.4, "tile_h": 7 * INCH_TO_M, "running_bond": False, "grout_size": 0.007}),
     "metal siding": ("TILE", (0.58, 0.62, 0.66), (0.42, 0.46, 0.50), 0.40, {"tile_w": 9 * INCH_TO_M, "tile_h": 3.0, "running_bond": False, "grout_size": 0.008}),
+    "t-111 siding": ("TILE", (0.66, 0.52, 0.36), (0.42, 0.31, 0.20), 0.82, {"tile_w": 8 * INCH_TO_M, "tile_h": 2.44, "running_bond": False, "grout_size": 0.010}),
     "stucco": ("SOLID", (0.84, 0.79, 0.70), None, 0.88, {}),
     "brick": ("TILE", (0.55, 0.24, 0.17), (0.72, 0.70, 0.66), 0.82, {"tile_w": 8 * INCH_TO_M, "tile_h": 2.67 * INCH_TO_M, "running_bond": True, "grout_size": 0.010}),
     "stone veneer": ("STONE", (0.54, 0.52, 0.48), (0.36, 0.34, 0.32), 0.82, {}),
     "exposed concrete": ("SOLID", (0.56, 0.56, 0.55), None, 0.85, {}),
+    "bare studs": ("SOLID", (0.74, 0.61, 0.42), None, 0.78, {}),
     "none": ("SOLID", (0.68, 0.58, 0.42), None, 0.80, {}),
 }
 
@@ -173,6 +175,8 @@ def _get_or_create_wall_finish_material(
     if preset is None:
         if "metal" in key:
             preset = _WALL_FINISH_PRESETS["metal siding"]
+        elif "t-111" in key or "t111" in key:
+            preset = _WALL_FINISH_PRESETS["t-111 siding"]
         elif "siding" in key:
             preset = _WALL_FINISH_PRESETS["hardie lap siding"]
         elif "stucco" in key:
@@ -1383,7 +1387,7 @@ def _build_stair_object(
             landing_height_m = total_rise_m / 2.0
         hb_type = {"straight": "STRAIGHT", "l-shaped": "L_SHAPE", "u-shaped": "U_SHAPE"}[ps.stair_type]
         hb_turn = "LEFT" if ps.turn_direction == "left" else "RIGHT"
-        gap_m = max(0.0, ps.inner_radius * INCH_TO_M) if ps.stair_type == "u-shaped" and ps.inner_radius != 6.0 else 0.0
+        gap_m = max(0.0, ps.inner_radius * INCH_TO_M) if ps.stair_type == "u-shaped" else 0.0
 
         mesh = ops_stairs.create_stair_mesh(
             width_m,

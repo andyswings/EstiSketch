@@ -15,6 +15,7 @@ pub(crate) mod hvac_fixtures;
 pub mod materials;
 pub mod mesh;
 pub mod mesher;
+pub mod obj_export;
 pub mod openings;
 pub mod picking;
 pub mod procedural;
@@ -48,8 +49,9 @@ pub use mesh::{
     PbrMaterialParams, Vertex,
 };
 pub use mesher::{build_scene_mesh, build_scene_mesh_with_assets};
+pub use obj_export::{build_obj_and_mtl, write_obj_file};
 pub use openings::extract_opening_portal;
-pub use picking::{is_part_visible, PickFilter, PickHit, ScenePicker};
+pub use picking::{is_part_visible, PickFilter, PickHit, ScenePicker, SectionPlane};
 pub use procedural::{evaluate_ground_macro_modulation, evaluate_procedural_srgb};
 pub use scene_ir::{
     CustomAssetIR, FixtureIR, FooterIR, GableInfillIR, LevelIR, MaterialOverrideIR, OpeningCutIR,

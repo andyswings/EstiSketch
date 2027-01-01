@@ -297,7 +297,7 @@ def stair_footprint_parts(stair) -> List[List[Point]]:
 
     if stype == "U-shaped":
         ld = getattr(stair, "landing_depth", 36.0)
-        well = getattr(stair, "inner_radius", 0.0)
+        well = max(0.0, float(getattr(stair, "inner_radius", 0.0) or 0.0))
         total = stair.num_steps
         sbl = getattr(stair, "steps_before_landing", 0)
         before = sbl if 0 < sbl < total else total // 2
@@ -316,6 +316,13 @@ def stair_footprint_parts(stair) -> List[List[Point]]:
             o = (rb, width + well)
         if ra > 0:
             local.append(_sub_frame(o, math.pi, _rect(0, -hw, ra, hw)))
+        if 0.0 < well < 12.0 and rb > 0 and ra > 0:
+            u_well_start = max(0.0, rb - ra)
+            if rb > u_well_start:
+                if turn == "left":
+                    local.append(_rect(u_well_start, -hw - well, rb, -hw))
+                else:
+                    local.append(_rect(u_well_start, hw, rb, hw + well))
         return [_xf(start, ang, p) for p in local]
 
     # straight

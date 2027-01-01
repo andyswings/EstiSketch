@@ -227,6 +227,24 @@ class HeadlessCanvas(CanvasStateMixin, CanvasRoofEventsMixin, EventsHelpersMixin
         return level
 
 
+_ALLOWED_PROJECT_SUFFIXES: tuple[str, ...] = (".esk", ".xml")
+
+
+def _validate_project_filepath(filepath: str) -> str:
+    """Validate that an MCP project filepath is a non-directory ``.esk``/``.xml`` path."""
+    if "\x00" in filepath:
+        raise ValueError("Project file path must not contain NUL bytes.")
+    path = Path(filepath).expanduser()
+    if path.suffix.lower() not in _ALLOWED_PROJECT_SUFFIXES:
+        raise ValueError(
+            f"Unsupported project file extension {path.suffix!r}; "
+            "only '.esk' and '.xml' are permitted."
+        )
+    if path.exists() and path.is_dir():
+        raise ValueError(f"Project file path is a directory: '{path}'")
+    return str(path)
+
+
 @dataclass
 class McpSession:
     """Binds MCP tools to either a live GUI ``EstimatorApp`` or ``HeadlessCanvas``."""
@@ -279,7 +297,7 @@ class McpSession:
 
     def load_project_file(self, filepath: str) -> dict[str, object]:
         """Open an ``.esk`` or ``.xml`` project file into the bound canvas."""
-        resolved = str(Path(filepath).expanduser())
+        resolved = _validate_project_filepath(filepath)
         if self.app is not None and hasattr(self.app, "_load_project_from_path"):
             self.app._load_project_from_path(resolved)
             if hasattr(self.app, "add_to_recent"):
@@ -311,7 +329,7 @@ class McpSession:
         target = filepath or self.get_current_project_path()
         if not target:
             raise ValueError("No project file path specified and no project is currently open.")
-        resolved = str(Path(target).expanduser())
+        resolved = _validate_project_filepath(target)
 
         if self.app is not None and hasattr(self.app, "_save_project_to_path"):
             self.app.current_filepath = resolved

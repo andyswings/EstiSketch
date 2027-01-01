@@ -1,4 +1,14 @@
+from collections.abc import Sequence
 import math
+
+from .geometry.smart_guides import (
+    Bounds2D,
+    EqualSpacingGuide,
+    PolarTrackGuide,
+    PolarTracker,
+    SmartGuideSnapResult,
+    compute_equal_spacing_snap,
+)
 
 from .geometry.wall_joins import (
     WallJoinSegment,
@@ -50,13 +60,16 @@ class SnappingManager:
         "wall_centerline": 2.5,  # Snap to wall centerline
         "face_flush": 3,        # Parallel wall face/center alignment
         "wall_edge": 3.5,       # Wall outer/inner face edge
+        "polar_intersect": 3.8,  # Intersection of two tracked polar rays
         "alignment_cross": 4,   # Snapped to both H and V alignment with points
+        "smart_guide": 4.2,     # Equal-spacing / distribution smart guide
         "alignment_vertical": 5,
         "alignment_horizontal": 5,
+        "polar_track": 5.5,     # Polar ray tracking off acquired snap point
         "angle": 6,
         "axis": 7,
         "perpendicular": 8,
-        "grid": 9,
+        "grid": 5.8,
         "distance": 10,
         "none": 100,
     }
@@ -83,6 +96,19 @@ class SnappingManager:
         # (guide_start, guide_end, kind) or None.
         self.tangent_guide = None
         self._tangent_guides = {}
+        self.smart_guides_enabled: bool = (
+            bool(getattr(config, "ENABLE_SMART_GUIDES", True)) if config is not None else True
+        )
+        self.polar_tracking_enabled: bool = (
+            bool(getattr(config, "ENABLE_POLAR_TRACKING", True)) if config is not None else True
+        )
+        self.snap_to_grid_enabled: bool = (
+            bool(getattr(config, "SNAP_TO_GRID", False)) if config is not None else False
+        )
+        self.polar_tracker = PolarTracker()
+        self.polar_track_guide: PolarTrackGuide | None = None
+        self.smart_guides: tuple[EqualSpacingGuide, ...] = ()
+        self._polar_guides: dict[tuple[float, float], PolarTrackGuide] = {}
 
     @staticmethod
     def _curved_endpoint_and_mid_edge_points(wall):
@@ -527,6 +553,15 @@ class SnappingManager:
         if self.config is None:
             return
         self.snap_enabled = bool(getattr(self.config, "SNAP_ENABLED", self.snap_enabled))
+        self.smart_guides_enabled = bool(
+            getattr(self.config, "ENABLE_SMART_GUIDES", self.smart_guides_enabled)
+        )
+        self.polar_tracking_enabled = bool(
+            getattr(self.config, "ENABLE_POLAR_TRACKING", self.polar_tracking_enabled)
+        )
+        self.snap_to_grid_enabled = bool(
+            getattr(self.config, "SNAP_TO_GRID", self.snap_to_grid_enabled)
+        )
         try:
             self.snap_threshold = float(
                 getattr(self.config, "SNAP_THRESHOLD", self.snap_threshold)
@@ -534,6 +569,71 @@ class SnappingManager:
         except (TypeError, ValueError):
             pass
         self._sync_allowed_angles_from_config()
+
+    def clear_tracking(self) -> None:
+        """Clear acquired polar tracking anchors and active visual smart/polar guides."""
+        self.polar_tracker.clear()
+        self.polar_track_guide = None
+        self._polar_guides.clear()
+        self.smart_guides = ()
+
+    def snap_to_polar_tracking(
+        self,
+        x: float,
+        y: float,
+        base_x: float,
+        base_y: float,
+    ) -> tuple[tuple[float, float], str]:
+        """Snap to polar tracking rays or two-ray intersections from acquired anchors."""
+        self._polar_guides.clear()
+        if not self.polar_tracking_enabled:
+            return (x, y), "none"
+        inc = self._sync_allowed_angles_from_config()
+        base_pt = (
+            (float(base_x), float(base_y))
+            if math.hypot(x - base_x, y - base_y) > 1e-4
+            else None
+        )
+        pt, kind, guide = self.polar_tracker.track_point(
+            float(x),
+            float(y),
+            base_pt,
+            inc,
+            float(self.snap_threshold),
+        )
+        if guide is not None:
+            self._polar_guides[pt] = guide
+        return pt, kind
+
+    def snap_smart_guides(
+        self,
+        cx: float,
+        cy: float,
+        width: float,
+        height: float,
+        peer_bounds: Sequence[Bounds2D],
+        tolerance: float | None = None,
+        *,
+        allow_x: bool = True,
+        allow_y: bool = True,
+    ) -> SmartGuideSnapResult:
+        """Evaluate equal-spacing smart guides against ``peer_bounds`` in inches."""
+        if not self.snap_enabled or not self.smart_guides_enabled:
+            self.smart_guides = ()
+            return SmartGuideSnapResult((cx, cy), False, ())
+        tol = float(self.snap_threshold) if tolerance is None else float(tolerance)
+        result = compute_equal_spacing_snap(
+            cx,
+            cy,
+            width,
+            height,
+            peer_bounds,
+            tolerance_in=tol,
+            allow_x=allow_x,
+            allow_y=allow_y,
+        )
+        self.smart_guides = result.guides
+        return result
 
     def snap_to_angle(self, x, y, base_x, base_y):
         dx, dy = x - base_x, y - base_y
@@ -626,17 +726,18 @@ class SnappingManager:
             return (x, y)
         return None
 
-    def snap_to_grid(self, x, y, grid_spacing, canvas_width, zoom):
-        if canvas_width <= 0 or zoom <= 0:
-            return (x, y), "none"
-        grid_spacing_pixels = grid_spacing / (60.0 / canvas_width) * zoom
-        if grid_spacing_pixels == 0:
-            return (x, y), "none"
-        snapped_x = round(x / grid_spacing_pixels) * grid_spacing_pixels
-        snapped_y = round(y / grid_spacing_pixels) * grid_spacing_pixels
-        if math.sqrt((x - snapped_x) ** 2 + (y - snapped_y)
-                     ** 2) < self.snap_threshold:
-            # print(f"Snapped to grid: ({snapped_x}, {snapped_y})")
+    def snap_to_grid(self, x, y, grid_spacing=None, canvas_width=1024, zoom=1.0):
+        from .measurement_utils import grid_spacings_inches
+
+        if grid_spacing is not None and float(grid_spacing) > 0.0:
+            spacing = float(grid_spacing)
+        else:
+            spacing = grid_spacings_inches()[0]
+        snapped_x = round(x / spacing) * spacing
+        snapped_y = round(y / spacing) * spacing
+        if self.snap_to_grid_enabled:
+            return (snapped_x, snapped_y), "grid"
+        if math.hypot(x - snapped_x, y - snapped_y) <= self.snap_threshold:
             return (snapped_x, snapped_y), "grid"
         return (x, y), "none"
 
@@ -1016,6 +1117,7 @@ class SnappingManager:
             wall_direction=None):
         self.face_flush_guide = None
         self.tangent_guide = None
+        self.polar_track_guide = None
         if not self.snap_enabled:
             print("Snapping disabled")
             return (x, y), "none"
@@ -1039,15 +1141,13 @@ class SnappingManager:
             self.snap_to_angle(x, y, base_x, base_y),    # Angle
             self.snap_to_axis(x, y, base_x, base_y),
             self.snap_to_perpendicular(x, y, base_x, base_y, last_wall),
-            self.snap_to_grid(
-                x,
-                y,
-                self.config.GRID_SPACING if self.config else 20,
-                canvas_width,
-                zoom),
             self.snap_to_distance(x, y, base_x, base_y),
             self.snap_to_arc_tangent(x, y, base_x, base_y, walls, last_wall=last_wall),
         ]
+        if self.snap_to_grid_enabled:
+            candidates.append(self.snap_to_grid(x, y))
+        if self.polar_tracking_enabled:
+            candidates.append(self.snap_to_polar_tracking(x, y, base_x, base_y))
 
         # Define priority: lower number means higher priority.
         priority_map = self.SNAP_PRIORITY
@@ -1056,7 +1156,7 @@ class SnappingManager:
             dist = math.sqrt(
                 (x - snap_candidate[0])**2 + (y - snap_candidate[1])**2)
             # print(f"Candidate: ({snap_candidate[0]}, {snap_candidate[1]}), type: {snap_type}, distance: {dist}")
-            if dist <= self.snap_threshold and snap_type != "none":
+            if snap_type != "none" and (dist <= self.snap_threshold or snap_type == "grid"):
                 valid_candidates.append(
                     (snap_candidate,
                      snap_type,
@@ -1104,6 +1204,32 @@ class SnappingManager:
             self.face_flush_guide = self._face_guides.get(best_candidate)
         elif best_type == "tangent":
             self.tangent_guide = self._tangent_guides.get(best_candidate)
+        elif best_type in ("polar_intersect", "polar_track"):
+            self.polar_track_guide = self._polar_guides.get(best_candidate)
+        elif all((
+            best_type in ("angle", "axis"),
+            self.polar_tracking_enabled,
+            math.hypot(best_candidate[0] - base_x, best_candidate[1] - base_y) > 1e-4,
+        )):
+            dx_a = best_candidate[0] - base_x
+            dy_a = best_candidate[1] - base_y
+            dist_a = math.hypot(dx_a, dy_a)
+            ang_deg = math.degrees(math.atan2(dy_a, dx_a)) % 360.0
+            ux_a, uy_a = dx_a / dist_a, dy_a / dist_a
+            self.polar_track_guide = PolarTrackGuide(
+                anchor=(float(base_x), float(base_y)),
+                target=best_candidate,
+                ray_end=(
+                    best_candidate[0] + ux_a * 120.0,
+                    best_candidate[1] + uy_a * 120.0,
+                ),
+                angle_deg=ang_deg,
+                distance_in=dist_a,
+                kind="polar",
+            )
+
+        if best_type in ("endpoint", "wall_corner", "midpoint") and self.polar_tracking_enabled:
+            self.polar_tracker.acquire_point(best_candidate)
 
         # print(f"Final snap: {best_candidate}, type: {best_type}")
         return best_candidate, best_type

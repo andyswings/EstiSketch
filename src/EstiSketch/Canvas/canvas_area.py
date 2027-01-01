@@ -28,8 +28,8 @@ from .blueprint import CanvasBlueprintMixin
 from .blueprint_straighten import CanvasBlueprintStraightenMixin
 from ..snapping_manager import SnappingManager
 from ..components import (
-    Wall, Room, FloorOpening, Fixture, Column, ColumnConstraint, Beam, Railing,
-    Text, Dimension, Layer, Level, DimensionChain, LeaderCallout, ObjectGroup,
+    Wall, Room, FloorOpening, Fixture, Column, ColumnConstraint, ParametricConstraint,
+    Beam, Railing, Text, Dimension, Layer, Level, DimensionChain, LeaderCallout, ObjectGroup,
 )
 from ..measurement_utils import MeasurementConverter
 from gi.repository import Gtk, Gdk, GObject
@@ -188,6 +188,7 @@ class CanvasArea(Gtk.DrawingArea,
         # position_ratio)
         self.windows = []
         self.texts = []  # List of Text objects
+        self.active_text_style_id: str = ""
 
         # Dimension drawing state
         self.dimensions = []  # List of finalized Dimension objects
@@ -195,6 +196,11 @@ class CanvasArea(Gtk.DrawingArea,
         self.dimension_start = None  # First click point (x, y)
         self.dimension_end = None  # Second click point (x, y)
         self.dimension_offset_preview: Optional[Tuple[float, float]] = None  # Mouse position for offset preview
+        self.drawing_radial_dimension = False
+        self.radial_dim_center: Optional[Tuple[float, float]] = None
+        self.radial_dim_radius: Optional[float] = None
+        self.radial_dim_target: Optional[Tuple[str, str]] = None
+        self.radial_dim_mode: str = "radial"  # "radial" or "diameter"
 
         # Dimension chain & leader callout state
         self.dimension_chains = []  # List of DimensionChain objects
@@ -212,6 +218,9 @@ class CanvasArea(Gtk.DrawingArea,
         # Alignment snapping (used for walls and rooms)
         self.alignment_candidate = None
         self.raw_current_end = None
+        from ..geometry.inline_measurement import InlineMeasurementState
+
+        self.inline_measure = InlineMeasurementState()
 
         self.snap_type = "none"
         # Face-flush guide (line_start, line_end, kind) shown while editing
@@ -257,6 +266,8 @@ class CanvasArea(Gtk.DrawingArea,
         self.Fixture = Fixture
         self.Column = Column
         self.ColumnConstraint = ColumnConstraint
+        self.ParametricConstraint = ParametricConstraint
+        self.parametric_constraints: list[ParametricConstraint] = []
         self.Text = Text
         self.Dimension = Dimension
         self.DimensionChain = DimensionChain
@@ -420,6 +431,7 @@ class CanvasArea(Gtk.DrawingArea,
             self._reset_fixture_interaction_state()
         self.columns = []
         self.column_constraints = []
+        self.parametric_constraints = []
         if hasattr(self, "_reset_column_interaction_state"):
             self._reset_column_interaction_state()
         self.beams = []
@@ -452,6 +464,10 @@ class CanvasArea(Gtk.DrawingArea,
         self.dimension_start = None
         self.dimension_end = None
         self.dimension_offset_preview = None
+        self.drawing_radial_dimension = False
+        self.radial_dim_center = None
+        self.radial_dim_radius = None
+        self.radial_dim_target = None
         self.drawing_circle = False
         self.circle_center = None
         self.circle_radius_preview: Optional[float] = None
@@ -1166,6 +1182,9 @@ class CanvasArea(Gtk.DrawingArea,
         from ..geometry.columns import prune_column_constraints
         prune_column_constraints(self)
 
+        from ..geometry.constraints import prune_parametric_constraints
+        prune_parametric_constraints(self)
+
         if hasattr(self, "prune_groups"):
             self.prune_groups()
 
@@ -1852,6 +1871,34 @@ class CanvasArea(Gtk.DrawingArea,
 
         self.emit('content-changed')
         self.emit('selection-changed', self.selected_items)
+
+    def add_parametric_constraint_for_selection(self, rule_type: str) -> object | None:
+        """Create and solve a parametric constraint linking the current selection."""
+        from ..geometry.constraints import (
+            create_parametric_constraint,
+            selected_constrainable_ids,
+        )
+
+        target_ids = selected_constrainable_ids(getattr(self, "selected_items", ()))
+        try:
+            constraint = create_parametric_constraint(self, rule_type, target_ids)
+        except ValueError:
+            return None
+        self.save_state()
+        self.queue_draw()
+        self.emit("content-changed")
+        return constraint
+
+    def solve_all_parametric_constraints(self) -> int:
+        """Re-solve every enabled parametric constraint on the canvas."""
+        from ..geometry.constraints import solve_parametric_constraints
+
+        changed = solve_parametric_constraints(self)
+        if changed > 0:
+            self.save_state()
+            self.queue_draw()
+            self.emit("content-changed")
+        return changed
 
 
 def create_canvas_area(config_constants):

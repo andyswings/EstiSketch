@@ -15,6 +15,14 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..components import normalize_door_panel_material
+from ..geometry.skids import (
+    normalize_foundation_type,
+    normalize_skid_direction,
+    normalize_skid_size,
+)
+from ..security_utils import parse_xml_file_safe
+
 INCH_TO_M: float = 0.0254
 
 Point2D = tuple[float, float]
@@ -61,10 +69,25 @@ class ParsedWall:
     right_color: RgbColor | None = None
     left_baseboard: bool = False
     right_baseboard: bool = False
+    baseboard_profile: str = "colonial"
+    left_crown: str = "none"
+    right_crown: str = "none"
+    left_chair_rail: str = "none"
+    right_chair_rail: str = "none"
+    trim_color: RgbColor | None = None
+    left_tile_pattern: str = "none"
+    right_tile_pattern: str = "none"
+    left_tile_zone: str = "full"
+    right_tile_zone: str = "full"
+    left_tile_scale: float = 1.0
+    right_tile_scale: float = 1.0
+    left_tile_color: RgbColor | None = None
+    right_tile_color: RgbColor | None = None
     footer: bool = False
     footer_left_offset: float = 6.0  # inches
     footer_right_offset: float = 6.0  # inches
     footer_depth: float = 8.0  # inches
+    stud_spacing: float = 16.0  # inches
     unit_id: str = ""
 
 
@@ -80,6 +103,10 @@ class ParsedRoom:
     floor_type: str = "default"
     is_slab: bool = False
     slab_thickness: float = 4.0  # inches
+    foundation_type: str = "none"  # none | slab | skids
+    skid_size: str = "4x6"
+    skid_spacing: float = 48.0  # inches
+    skid_direction: str = "auto"  # auto | x | y
     floor_pattern: str = "none"
     pattern_rotation: float = 0.0  # degrees
     pattern_scale: float = 1.0
@@ -91,6 +118,10 @@ class ParsedRoom:
     vault_direction: str = "auto"
     vault_flat_peak: float = 0.0  # inches
     tray_border_width: float = 24.0  # inches
+    ceiling_pattern: str = "none"
+    ceiling_pattern_rotation: float = 0.0  # degrees
+    ceiling_pattern_scale: float = 1.0
+    ceiling_color: RgbColor | None = None
     unit_id: str = ""
 
 
@@ -108,6 +139,9 @@ class ParsedDoor:
     swing: str
     orientation: str
     level_id: str
+    casing_profile: str = "standard"
+    casing_color: RgbColor | None = None
+    panel_material: str = "T-111"
 
 
 @dataclass
@@ -122,6 +156,8 @@ class ParsedWindow:
     width: float  # inches
     height: float  # inches
     level_id: str
+    casing_profile: str = "standard"
+    casing_color: RgbColor | None = None
 
 
 @dataclass
@@ -563,6 +599,25 @@ def _coerce_point2d(val: object, default: Point2D = (0.0, 0.0)) -> Point2D:
     return default
 
 
+def _parse_optional_rgb(text: str) -> RgbColor | None:
+    s = (text or "").strip()
+    if not s:
+        return None
+    if s.startswith("#"):
+        return _parse_hex_rgb(s)
+    parts = [p.strip() for p in s.split(",")]
+    if len(parts) < 3:
+        return None
+    try:
+        return (
+            max(0.0, min(1.0, float(parts[0]))),
+            max(0.0, min(1.0, float(parts[1]))),
+            max(0.0, min(1.0, float(parts[2]))),
+        )
+    except ValueError:
+        return None
+
+
 def _coerce_rgb(val: object) -> RgbColor | None:
     if val is None:
         return None
@@ -606,8 +661,7 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
     Returns:
         A ``ParsedProject`` whose dimensions are stored in EstiSketch inches.
     """
-    tree = ET.parse(xml_path)
-    root = tree.getroot()
+    root = parse_xml_file_safe(xml_path)
 
     levels: list[ParsedLevel] = []
     levels_elem = root.find("Levels")
@@ -702,10 +756,35 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                         right_color=_parse_hex_rgb(_elem_text(wall_el, "RightColor", "")),
                         left_baseboard=_elem_bool(wall_el, "LeftBaseboard", False),
                         right_baseboard=_elem_bool(wall_el, "RightBaseboard", False),
+                        baseboard_profile=_elem_text(
+                            wall_el, "BaseboardProfile", "colonial"
+                        ) or "colonial",
+                        left_crown=_elem_text(wall_el, "LeftCrown", "none") or "none",
+                        right_crown=_elem_text(wall_el, "RightCrown", "none") or "none",
+                        left_chair_rail=_elem_text(
+                            wall_el, "LeftChairRail", "none"
+                        ) or "none",
+                        right_chair_rail=_elem_text(
+                            wall_el, "RightChairRail", "none"
+                        ) or "none",
+                        trim_color=_parse_hex_rgb(_elem_text(wall_el, "TrimColor", "")),
+                        left_tile_pattern=_elem_text(
+                            wall_el, "LeftTilePattern", "none"
+                        ) or "none",
+                        right_tile_pattern=_elem_text(
+                            wall_el, "RightTilePattern", "none"
+                        ) or "none",
+                        left_tile_zone=_elem_text(wall_el, "LeftTileZone", "full") or "full",
+                        right_tile_zone=_elem_text(wall_el, "RightTileZone", "full") or "full",
+                        left_tile_scale=_elem_float(wall_el, "LeftTileScale", 1.0),
+                        right_tile_scale=_elem_float(wall_el, "RightTileScale", 1.0),
+                        left_tile_color=_parse_hex_rgb(_elem_text(wall_el, "LeftTileColor", "")),
+                        right_tile_color=_parse_hex_rgb(_elem_text(wall_el, "RightTileColor", "")),
                         footer=has_footer,
                         footer_left_offset=_elem_float(wall_el, "FooterLeftOffset", 6.0),
                         footer_right_offset=_elem_float(wall_el, "FooterRightOffset", 6.0),
                         footer_depth=_elem_float(wall_el, "FooterDepth", 8.0),
+                        stud_spacing=_elem_float(wall_el, "StudSpacing", 16.0),
                         unit_id=(wall_el.get("unit_id") or "").strip(),
                     )
                 )
@@ -729,6 +808,10 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                 continue
             layer_id = _elem_text(room_el, "LayerId", "")
             room_id = room_el.get("identifier") or _elem_text(room_el, "Identifier", "")
+            raw_is_slab = _elem_bool(room_el, "IsSlab", False)
+            f_type = normalize_foundation_type(
+                _elem_text(room_el, "FoundationType", ""), is_slab=raw_is_slab
+            )
             rooms.append(
                 ParsedRoom(
                     identifier=room_id or f"room_{room_idx}",
@@ -737,8 +820,18 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                     height=_elem_float(room_el, "Height", 96.0),
                     level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
                     floor_type=_elem_text(room_el, "FloorType", "default"),
-                    is_slab=_elem_bool(room_el, "IsSlab", False),
+                    is_slab=(f_type == "slab"),
                     slab_thickness=_elem_float(room_el, "SlabThickness", 4.0),
+                    foundation_type=f_type,
+                    skid_size=normalize_skid_size(
+                        _elem_text(room_el, "SkidSize", "4x6")
+                    ),
+                    skid_spacing=max(
+                        12.0, _elem_float(room_el, "SkidSpacing", 48.0)
+                    ),
+                    skid_direction=normalize_skid_direction(
+                        _elem_text(room_el, "SkidDirection", "auto")
+                    ),
                     floor_pattern=_elem_text(room_el, "FloorPattern", "none") or "none",
                     pattern_rotation=_elem_float(room_el, "PatternRotation", 0.0),
                     pattern_scale=max(
@@ -756,6 +849,14 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                     ),
                     vault_flat_peak=max(0.0, _elem_float(room_el, "VaultFlatPeak", 0.0)),
                     tray_border_width=max(1.0, _elem_float(room_el, "TrayBorderWidth", 24.0)),
+                    ceiling_pattern=(
+                        (_elem_text(room_el, "CeilingPattern", "none") or "none").strip().lower()
+                    ),
+                    ceiling_pattern_rotation=_elem_float(room_el, "CeilingPatternRotation", 0.0),
+                    ceiling_pattern_scale=max(
+                        0.25, min(4.0, _elem_float(room_el, "CeilingPatternScale", 1.0))
+                    ),
+                    ceiling_color=_parse_optional_rgb(_elem_text(room_el, "CeilingColor", "")),
                     unit_id=(room_el.get("unit_id") or "").strip(),
                 )
             )
@@ -804,6 +905,11 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                     swing=_elem_text(door_el, "Swing", "left").lower(),
                     orientation=_elem_text(door_el, "Orientation", "inswing").lower(),
                     level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                    casing_profile=_elem_text(door_el, "CasingProfile", "standard") or "standard",
+                    casing_color=_parse_hex_rgb(_elem_text(door_el, "CasingColor", "")),
+                    panel_material=normalize_door_panel_material(
+                        _elem_text(door_el, "PanelMaterial", "T-111")
+                    ),
                 )
             )
 
@@ -837,6 +943,8 @@ def parse_estisketch_xml(xml_path: str | Path) -> ParsedProject:
                     width=_elem_float(win_el, "Width", 36.0),
                     height=_elem_float(win_el, "Height", 36.0),
                     level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                    casing_profile=_elem_text(win_el, "CasingProfile", "standard") or "standard",
+                    casing_color=_parse_hex_rgb(_elem_text(win_el, "CasingColor", "")),
                 )
             )
 
@@ -1319,10 +1427,35 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                     right_color=_coerce_rgb(getattr(wall, "right_color", None)),
                     left_baseboard=_coerce_bool(getattr(wall, "left_baseboard", False), False),
                     right_baseboard=_coerce_bool(getattr(wall, "right_baseboard", False), False),
+                    baseboard_profile=(
+                        _coerce_str(getattr(wall, "baseboard_profile", "colonial")) or "colonial"
+                    ),
+                    left_crown=_coerce_str(getattr(wall, "left_crown", "none")) or "none",
+                    right_crown=_coerce_str(getattr(wall, "right_crown", "none")) or "none",
+                    left_chair_rail=(
+                        _coerce_str(getattr(wall, "left_chair_rail", "none")) or "none"
+                    ),
+                    right_chair_rail=(
+                        _coerce_str(getattr(wall, "right_chair_rail", "none")) or "none"
+                    ),
+                    trim_color=_coerce_rgb(getattr(wall, "trim_color", None)),
+                    left_tile_pattern=(
+                        _coerce_str(getattr(wall, "left_tile_pattern", "none")) or "none"
+                    ),
+                    right_tile_pattern=(
+                        _coerce_str(getattr(wall, "right_tile_pattern", "none")) or "none"
+                    ),
+                    left_tile_zone=_coerce_str(getattr(wall, "left_tile_zone", "full")) or "full",
+                    right_tile_zone=_coerce_str(getattr(wall, "right_tile_zone", "full")) or "full",
+                    left_tile_scale=_coerce_float(getattr(wall, "left_tile_scale", 1.0), 1.0),
+                    right_tile_scale=_coerce_float(getattr(wall, "right_tile_scale", 1.0), 1.0),
+                    left_tile_color=_coerce_rgb(getattr(wall, "left_tile_color", None)),
+                    right_tile_color=_coerce_rgb(getattr(wall, "right_tile_color", None)),
                     footer=has_footer,
                     footer_left_offset=_coerce_float(
                         getattr(wall, "footer_left_offset", 6.0), 6.0
                     ),
+                    stud_spacing=_coerce_float(getattr(wall, "stud_spacing", 16.0), 16.0),
                     footer_right_offset=_coerce_float(
                         getattr(wall, "footer_right_offset", 6.0), 6.0
                     ),
@@ -1346,6 +1479,11 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
         pat_scale = max(
             0.25, min(4.0, _coerce_float(getattr(room, "pattern_scale", 1.0), 1.0))
         )
+        raw_is_slab = _coerce_bool(getattr(room, "is_slab", False), False)
+        f_type = normalize_foundation_type(
+            _coerce_str(getattr(room, "foundation_type", ""), ""),
+            is_slab=raw_is_slab,
+        )
         rooms.append(
             ParsedRoom(
                 identifier=room_id,
@@ -1354,8 +1492,18 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 height=_coerce_float(getattr(room, "height", 96.0), 96.0),
                 level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
                 floor_type=_coerce_str(getattr(room, "floor_type", "default"), "default"),
-                is_slab=_coerce_bool(getattr(room, "is_slab", False), False),
+                is_slab=(f_type == "slab"),
                 slab_thickness=_coerce_float(getattr(room, "slab_thickness", 4.0), 4.0),
+                foundation_type=f_type,
+                skid_size=normalize_skid_size(
+                    _coerce_str(getattr(room, "skid_size", "4x6"), "4x6")
+                ),
+                skid_spacing=max(
+                    12.0, _coerce_float(getattr(room, "skid_spacing", 48.0), 48.0)
+                ),
+                skid_direction=normalize_skid_direction(
+                    _coerce_str(getattr(room, "skid_direction", "auto"), "auto")
+                ),
                 floor_pattern=floor_pattern,
                 pattern_rotation=_coerce_float(getattr(room, "pattern_rotation", 0.0), 0.0),
                 pattern_scale=pat_scale,
@@ -1375,6 +1523,17 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 tray_border_width=max(
                     1.0, _coerce_float(getattr(room, "tray_border_width", 24.0), 24.0)
                 ),
+                ceiling_pattern=(
+                    _coerce_str(getattr(room, "ceiling_pattern", "none"), "none") or "none"
+                ).strip().lower(),
+                ceiling_pattern_rotation=_coerce_float(
+                    getattr(room, "ceiling_pattern_rotation", 0.0), 0.0
+                ),
+                ceiling_pattern_scale=max(
+                    0.25,
+                    min(4.0, _coerce_float(getattr(room, "ceiling_pattern_scale", 1.0), 1.0)),
+                ),
+                ceiling_color=_coerce_rgb(getattr(room, "ceiling_color", None)),
                 unit_id=_coerce_str(getattr(room, "unit_id", "")),
             )
         )
@@ -1421,6 +1580,13 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                     _coerce_str(getattr(door, "orientation", "inswing")) or "inswing"
                 ).lower(),
                 level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                casing_profile=(
+                    _coerce_str(getattr(door, "casing_profile", "standard")) or "standard"
+                ).lower(),
+                casing_color=_coerce_rgb(getattr(door, "casing_color", None)),
+                panel_material=normalize_door_panel_material(
+                    _coerce_str(getattr(door, "panel_material", "T-111"), "T-111")
+                ),
             )
         )
 
@@ -1453,6 +1619,10 @@ def parse_estisketch_canvas(canvas: object) -> ParsedProject:
                 width=_coerce_float(getattr(win_obj, "width", 36.0), 36.0),
                 height=_coerce_float(getattr(win_obj, "height", 36.0), 36.0),
                 level_id=_resolve_level_id(layer_id, layer_to_level, default_level_id),
+                casing_profile=(
+                    _coerce_str(getattr(win_obj, "casing_profile", "standard")) or "standard"
+                ).lower(),
+                casing_color=_coerce_rgb(getattr(win_obj, "casing_color", None)),
             )
         )
 
