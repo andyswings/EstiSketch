@@ -14,21 +14,30 @@ from ..components import (  # noqa: E402
     is_layer_on_ground_floor,
 )
 from ..geometry.moldings import (  # noqa: E402
-    BASEBOARD_PROFILES,
-    CHAIR_RAIL_PROFILES,
-    CROWN_PROFILES,
     WALL_TILE_PATTERNS,
-    WALL_TILE_ZONES,
+    baseboard_profile_choices,
+    chair_rail_profile_choices,
+    crown_profile_choices,
     normalize_baseboard_profile,
     normalize_chair_rail_profile,
     normalize_crown_profile,
     normalize_wall_tile_pattern,
     normalize_wall_tile_zone,
+    wall_tile_zone_choices,
+)
+from ..measurement_utils import (  # noqa: E402
+    MeasurementConverter,
+    format_length_compact,
+    is_metric,
 )
 from .properties_chrome import (  # noqa: E402
     _notify_canvas_changed,
 )
-from .unit_widgets import LengthSpinAdapter  # noqa: E402
+from .unit_widgets import (  # noqa: E402
+    LengthSpinAdapter,
+    repopulate_id_combo,
+    repopulate_length_preset_combo,
+)
 
 
 class WallPropertiesWidget(Gtk.Box):
@@ -51,15 +60,20 @@ class WallPropertiesWidget(Gtk.Box):
 
         # Thickness dropdown
         self.available_thicknesses = [3.5, 5.5, 7.25]
+        self._thickness_stud_labels = ("2x4 wall", "2x6 wall", "2x8 wall")
         thickness_row = Gtk.Box(
             orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         thickness_row.append(Gtk.Label(label="Thickness:"))
         self.thickness_combo = Gtk.ComboBoxText()
         self.thickness_handler_id = self.thickness_combo.connect(
             "changed", self.on_thickness_changed)
-        for val in ['3.5" (2x4 wall)', '5.5" (2x6 wall)', '7.25" (2x8 wall)', 'Custom']:
-            self.thickness_combo.append_text(val)
-        self.thickness_combo.set_active(1)  # default 5.5"
+        repopulate_length_preset_combo(
+            self.thickness_combo,
+            self.available_thicknesses,
+            format_item=self._format_thickness_preset,
+            include_custom=True,
+            default_index=1,
+        )
         thickness_row.append(self.thickness_combo)
         geo_box.append(thickness_row)
 
@@ -102,9 +116,13 @@ class WallPropertiesWidget(Gtk.Box):
         self.height_combo = Gtk.ComboBoxText()
         self.height_handler_id = self.height_combo.connect(
             "changed", self.on_height_changed)
-        for val in ["8'", "9'", "10'", "12'", "14'", "16'", "Custom"]:
-            self.height_combo.append_text(val)
-        self.height_combo.set_active(0)  # default 8'
+        repopulate_length_preset_combo(
+            self.height_combo,
+            [float(h) * 12.0 for h in self.available_heights],
+            format_item=self._format_height_preset,
+            include_custom=True,
+            default_index=0,
+        )
         height_row.append(self.height_combo)
         geo_box.append(height_row)
 
@@ -144,9 +162,13 @@ class WallPropertiesWidget(Gtk.Box):
         self.height_end_combo = Gtk.ComboBoxText()
         self.height_end_handler_id = self.height_end_combo.connect(
             "changed", self.on_height_end_changed)
-        for val in ["8'", "9'", "10'", "12'", "14'", "16'", "Custom"]:
-            self.height_end_combo.append_text(val)
-        self.height_end_combo.set_active(0)  # default 8'
+        repopulate_length_preset_combo(
+            self.height_end_combo,
+            [float(h) * 12.0 for h in self.available_heights],
+            format_item=self._format_height_preset,
+            include_custom=True,
+            default_index=0,
+        )
         self.height_end_row.append(self.height_end_combo)
         self.height_end_row.set_visible(False)
         geo_box.append(self.height_end_row)
@@ -217,9 +239,12 @@ class WallPropertiesWidget(Gtk.Box):
         left_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         left_row.append(Gtk.Label(label="Left Offset:"))
         self.footer_left_combo = Gtk.ComboBoxText()
-        for val in ['1"', '2"', '3"', '4"', '5"', '6"', 'Custom']:
-            self.footer_left_combo.append_text(val)
-        self.footer_left_combo.set_active(5)  # default 6"
+        repopulate_length_preset_combo(
+            self.footer_left_combo,
+            self.available_footer_offsets,
+            include_custom=True,
+            default_index=5,
+        )
         left_row.append(self.footer_left_combo)
         foot_box.append(left_row)
 
@@ -251,9 +276,12 @@ class WallPropertiesWidget(Gtk.Box):
         right_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         right_row.append(Gtk.Label(label="Right Offset:"))
         self.footer_right_combo = Gtk.ComboBoxText()
-        for val in ['1"', '2"', '3"', '4"', '5"', '6"', 'Custom']:
-            self.footer_right_combo.append_text(val)
-        self.footer_right_combo.set_active(5)
+        repopulate_length_preset_combo(
+            self.footer_right_combo,
+            self.available_footer_offsets,
+            include_custom=True,
+            default_index=5,
+        )
         right_row.append(self.footer_right_combo)
         foot_box.append(right_row)
 
@@ -286,9 +314,12 @@ class WallPropertiesWidget(Gtk.Box):
         depth_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         depth_row.append(Gtk.Label(label="Depth:"))
         self.footer_depth_combo = Gtk.ComboBoxText()
-        for val in ['8"', '10"', '12"', 'Custom']:
-            self.footer_depth_combo.append_text(val)
-        self.footer_depth_combo.set_active(0)  # default 8"
+        repopulate_length_preset_combo(
+            self.footer_depth_combo,
+            self.available_footer_depths,
+            include_custom=True,
+            default_index=0,
+        )
         depth_row.append(self.footer_depth_combo)
         foot_box.append(depth_row)
 
@@ -366,9 +397,7 @@ class WallPropertiesWidget(Gtk.Box):
         self.left_tile_pattern_combo.set_hexpand(True)
         left_tile_row.append(self.left_tile_pattern_combo)
         self.left_tile_zone_combo = Gtk.ComboBoxText()
-        for zid, zlabel in WALL_TILE_ZONES:
-            self.left_tile_zone_combo.append(zid, zlabel)
-        self.left_tile_zone_combo.set_active_id("full")
+        repopulate_id_combo(self.left_tile_zone_combo, wall_tile_zone_choices(), default_id="full")
         self.left_tile_zone_combo.set_sensitive(False)
         left_tile_row.append(self.left_tile_zone_combo)
         mat_box.append(left_tile_row)
@@ -402,9 +431,7 @@ class WallPropertiesWidget(Gtk.Box):
         self.right_tile_pattern_combo.set_hexpand(True)
         right_tile_row.append(self.right_tile_pattern_combo)
         self.right_tile_zone_combo = Gtk.ComboBoxText()
-        for zid, zlabel in WALL_TILE_ZONES:
-            self.right_tile_zone_combo.append(zid, zlabel)
-        self.right_tile_zone_combo.set_active_id("full")
+        repopulate_id_combo(self.right_tile_zone_combo, wall_tile_zone_choices(), default_id="full")
         self.right_tile_zone_combo.set_sensitive(False)
         right_tile_row.append(self.right_tile_zone_combo)
         mat_box.append(right_tile_row)
@@ -428,9 +455,9 @@ class WallPropertiesWidget(Gtk.Box):
         bb_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         bb_row.append(Gtk.Label(label="Baseboard Profile:"))
         self.baseboard_profile_combo = Gtk.ComboBoxText()
-        for pid, plabel in BASEBOARD_PROFILES:
-            self.baseboard_profile_combo.append(pid, plabel)
-        self.baseboard_profile_combo.set_active_id("colonial")
+        repopulate_id_combo(
+            self.baseboard_profile_combo, baseboard_profile_choices(), default_id="colonial"
+        )
         self.baseboard_profile_combo.set_hexpand(True)
         bb_row.append(self.baseboard_profile_combo)
         trim_box.append(bb_row)
@@ -438,9 +465,7 @@ class WallPropertiesWidget(Gtk.Box):
         lcrown_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         lcrown_row.append(Gtk.Label(label="Left Crown:"))
         self.left_crown_combo = Gtk.ComboBoxText()
-        for cid, clabel in CROWN_PROFILES:
-            self.left_crown_combo.append(cid, clabel)
-        self.left_crown_combo.set_active_id("none")
+        repopulate_id_combo(self.left_crown_combo, crown_profile_choices(), default_id="none")
         self.left_crown_combo.set_hexpand(True)
         lcrown_row.append(self.left_crown_combo)
         trim_box.append(lcrown_row)
@@ -448,9 +473,7 @@ class WallPropertiesWidget(Gtk.Box):
         rcrown_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         rcrown_row.append(Gtk.Label(label="Right Crown:"))
         self.right_crown_combo = Gtk.ComboBoxText()
-        for cid, clabel in CROWN_PROFILES:
-            self.right_crown_combo.append(cid, clabel)
-        self.right_crown_combo.set_active_id("none")
+        repopulate_id_combo(self.right_crown_combo, crown_profile_choices(), default_id="none")
         self.right_crown_combo.set_hexpand(True)
         rcrown_row.append(self.right_crown_combo)
         trim_box.append(rcrown_row)
@@ -458,9 +481,9 @@ class WallPropertiesWidget(Gtk.Box):
         lrail_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         lrail_row.append(Gtk.Label(label="Left Chair Rail:"))
         self.left_chair_rail_combo = Gtk.ComboBoxText()
-        for rid, rlabel in CHAIR_RAIL_PROFILES:
-            self.left_chair_rail_combo.append(rid, rlabel)
-        self.left_chair_rail_combo.set_active_id("none")
+        repopulate_id_combo(
+            self.left_chair_rail_combo, chair_rail_profile_choices(), default_id="none"
+        )
         self.left_chair_rail_combo.set_hexpand(True)
         lrail_row.append(self.left_chair_rail_combo)
         trim_box.append(lrail_row)
@@ -468,9 +491,9 @@ class WallPropertiesWidget(Gtk.Box):
         rrail_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         rrail_row.append(Gtk.Label(label="Right Chair Rail:"))
         self.right_chair_rail_combo = Gtk.ComboBoxText()
-        for rid, rlabel in CHAIR_RAIL_PROFILES:
-            self.right_chair_rail_combo.append(rid, rlabel)
-        self.right_chair_rail_combo.set_active_id("none")
+        repopulate_id_combo(
+            self.right_chair_rail_combo, chair_rail_profile_choices(), default_id="none"
+        )
         self.right_chair_rail_combo.set_hexpand(True)
         rrail_row.append(self.right_chair_rail_combo)
         trim_box.append(rrail_row)
@@ -501,9 +524,12 @@ class WallPropertiesWidget(Gtk.Box):
         stud_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         stud_row.append(Gtk.Label(label="Stud Spacing:"))
         self.stud_combo = Gtk.ComboBoxText()
-        for val in ['12"', '16"', '24"', 'Custom']:
-            self.stud_combo.append_text(val)
-        self.stud_combo.set_active(1)  # default 16"
+        repopulate_length_preset_combo(
+            self.stud_combo,
+            self.available_stud_spacings,
+            include_custom=True,
+            default_index=1,
+        )
         stud_row.append(self.stud_combo)
         struct_box.append(stud_row)
 
@@ -575,7 +601,18 @@ class WallPropertiesWidget(Gtk.Box):
         self.radius_spin = Gtk.SpinButton.new_with_range(1, 10000, 1)
         self.radius_spin.set_digits(1)
         radius_row.append(self.radius_spin)
-        radius_row.append(Gtk.Label(label="in"))
+        self.radius_unit_label = Gtk.Label(label="in")
+        radius_row.append(self.radius_unit_label)
+        self._radius_adapter = LengthSpinAdapter(
+            self.radius_spin,
+            1.0,
+            10000.0,
+            1.0,
+            1,
+            initial_in=1.0,
+            label=self.radius_unit_label,
+            label_template="{unit}",
+        )
         curve_box.append(radius_row)
 
         # Arc Length display (read-only)
@@ -592,7 +629,18 @@ class WallPropertiesWidget(Gtk.Box):
         self.sagitta_spin = Gtk.SpinButton.new_with_range(-1000, 1000, 0.5)
         self.sagitta_spin.set_digits(1)
         sagitta_row.append(self.sagitta_spin)
-        sagitta_row.append(Gtk.Label(label="in"))
+        self.sagitta_unit_label = Gtk.Label(label="in")
+        sagitta_row.append(self.sagitta_unit_label)
+        self._sagitta_adapter = LengthSpinAdapter(
+            self.sagitta_spin,
+            -1000.0,
+            1000.0,
+            0.5,
+            1,
+            initial_in=0.0,
+            label=self.sagitta_unit_label,
+            label_template="{unit}",
+        )
         curve_box.append(sagitta_row)
 
         # ───── wire signals ─────
@@ -643,6 +691,21 @@ class WallPropertiesWidget(Gtk.Box):
                 return i
         return 0
 
+    def _format_thickness_preset(self, value_in: float) -> str:
+        idx = self._match_float_preset(self.available_thicknesses, value_in)
+        stud = (
+            self._thickness_stud_labels[idx]
+            if 0 <= idx < len(self._thickness_stud_labels)
+            else ""
+        )
+        dim = format_length_compact(value_in)
+        return f"{dim} ({stud})" if stud else dim
+
+    def _format_height_preset(self, value_in: float) -> str:
+        if is_metric():
+            return format_length_compact(value_in)
+        return f"{int(round(value_in / 12.0))}'"
+
     def _match_float_preset(self, presets: list[float], value: float) -> int:
         """Return matching preset index within tolerance, or ``len(presets)`` for Custom."""
         target = float(value)
@@ -656,13 +719,11 @@ class WallPropertiesWidget(Gtk.Box):
         if self._block_updates or not self.current_walls:
             return
 
-        text = combo.get_active_text()
-        if not text:
+        idx = combo.get_active()
+        if idx < 0:
             return
 
-        token = text.split()[0]
-
-        if token.lower().startswith("custom"):
+        if idx >= len(self.available_thicknesses):
             self._block_updates = True
             try:
                 self.custom_thickness_spin.handler_block(self.custom_thickness_handler_id)
@@ -675,11 +736,7 @@ class WallPropertiesWidget(Gtk.Box):
             self.custom_thickness_row.set_visible(True)
             return
 
-        try:
-            value = float(token.split('"')[0])
-        except ValueError:
-            return
-
+        value = float(self.available_thicknesses[idx])
         self.custom_thickness_row.set_visible(False)
         self._block_updates = True
         try:
@@ -727,12 +784,10 @@ class WallPropertiesWidget(Gtk.Box):
     def on_height_changed(self, combo):
         if self._block_updates or not self.current_walls:
             return
-        txt = combo.get_active_text()
-        if txt is not None:
-            txt = txt.split()[0]
-        else:
+        idx = combo.get_active()
+        if idx < 0:
             return
-        if txt.lower() == "custom":
+        if idx >= len(self.available_heights):
             self.custom_height_row.set_visible(True)
             height_inches = float(self._custom_height_adapter.read_inches())
             for wall in self.current_walls:
@@ -741,9 +796,7 @@ class WallPropertiesWidget(Gtk.Box):
                     wall.height_at_end = height_inches
         else:
             self.custom_height_row.set_visible(False)
-            height_feet = float(txt.split("'")[0])
-            # Wall.height is stored in inches, UI shows feet, so convert
-            height_inches = height_feet * 12.0
+            height_inches = float(self.available_heights[idx]) * 12.0
             self.custom_height_spin.handler_block(self.custom_height_handler_id)
             try:
                 self._custom_height_adapter.set_inches(height_inches)
@@ -770,20 +823,17 @@ class WallPropertiesWidget(Gtk.Box):
     def on_height_end_changed(self, combo):
         if self._block_updates or not self.current_walls:
             return
-        txt = combo.get_active_text()
-        if txt is not None:
-            txt = txt.split()[0]
-        else:
+        idx = combo.get_active()
+        if idx < 0:
             return
-        if txt.lower() == "custom":
+        if idx >= len(self.available_heights):
             self.custom_height_end_row.set_visible(self.sloped_check.get_active())
             height_inches = float(self._custom_height_end_adapter.read_inches())
             for wall in self.current_walls:
                 wall.height_at_end = height_inches
         else:
             self.custom_height_end_row.set_visible(False)
-            height_feet = float(txt.split("'")[0])
-            height_inches = height_feet * 12.0
+            height_inches = float(self.available_heights[idx]) * 12.0
             self.custom_height_end_spin.handler_block(self.custom_height_end_handler_id)
             try:
                 self._custom_height_end_adapter.set_inches(height_inches)
@@ -864,11 +914,10 @@ class WallPropertiesWidget(Gtk.Box):
     def on_footer_left_changed(self, combo):
         if self._block_updates or not self.current_walls:
             return
-        raw = combo.get_active_text()
-        if not raw:
+        idx = combo.get_active()
+        if idx < 0:
             return
-        text = raw.strip().strip('"')
-        if text.lower() == "custom":
+        if idx >= len(self.available_footer_offsets):
             self._block_updates = True
             try:
                 self.custom_footer_left_spin.handler_block(self.custom_footer_left_handler_id)
@@ -882,7 +931,7 @@ class WallPropertiesWidget(Gtk.Box):
                 self._block_updates = False
             self.custom_footer_left_row.set_visible(True)
             return
-        offset = float(text)
+        offset = float(self.available_footer_offsets[idx])
         self.custom_footer_left_row.set_visible(False)
         self._block_updates = True
         try:
@@ -908,11 +957,10 @@ class WallPropertiesWidget(Gtk.Box):
     def on_footer_right_changed(self, combo):
         if self._block_updates or not self.current_walls:
             return
-        raw = combo.get_active_text()
-        if not raw:
+        idx = combo.get_active()
+        if idx < 0:
             return
-        text = raw.strip().strip('"')
-        if text.lower() == "custom":
+        if idx >= len(self.available_footer_offsets):
             self._block_updates = True
             try:
                 self.custom_footer_right_spin.handler_block(self.custom_footer_right_handler_id)
@@ -928,7 +976,7 @@ class WallPropertiesWidget(Gtk.Box):
                 self._block_updates = False
             self.custom_footer_right_row.set_visible(True)
             return
-        offset = float(text)
+        offset = float(self.available_footer_offsets[idx])
         self.custom_footer_right_row.set_visible(False)
         self._block_updates = True
         try:
@@ -954,11 +1002,10 @@ class WallPropertiesWidget(Gtk.Box):
     def on_footer_depth_changed(self, combo):
         if self._block_updates or not self.current_walls:
             return
-        raw = combo.get_active_text()
-        if not raw:
+        idx = combo.get_active()
+        if idx < 0:
             return
-        text = raw.strip().strip('"')
-        if text.lower() == "custom":
+        if idx >= len(self.available_footer_depths):
             self._block_updates = True
             try:
                 self.custom_footer_depth_spin.handler_block(self.custom_footer_depth_handler_id)
@@ -974,7 +1021,7 @@ class WallPropertiesWidget(Gtk.Box):
                 self._block_updates = False
             self.custom_footer_depth_row.set_visible(True)
             return
-        depth = float(text)
+        depth = float(self.available_footer_depths[idx])
         self.custom_footer_depth_row.set_visible(False)
         self._block_updates = True
         try:
@@ -1222,11 +1269,10 @@ class WallPropertiesWidget(Gtk.Box):
     def on_stud_spacing_changed(self, combo):
         if self._block_updates or not self.current_walls:
             return
-        raw = combo.get_active_text()
-        if not raw:
+        idx = combo.get_active()
+        if idx < 0:
             return
-        text = raw.strip().strip('"')
-        if text.lower() == "custom":
+        if idx >= len(self.available_stud_spacings):
             self._block_updates = True
             try:
                 self.custom_stud_spin.handler_block(self.custom_stud_handler_id)
@@ -1238,7 +1284,7 @@ class WallPropertiesWidget(Gtk.Box):
                 self._block_updates = False
             self.custom_stud_row.set_visible(True)
             return
-        spacing = float(text)
+        spacing = float(self.available_stud_spacings[idx])
         self.custom_stud_row.set_visible(False)
         self._block_updates = True
         try:
@@ -1262,7 +1308,7 @@ class WallPropertiesWidget(Gtk.Box):
         self.emit_property_changed()
 
     def refresh_unit_labels(self) -> None:
-        """Refresh all custom wall length spin adapters for the active unit system."""
+        """Refresh all wall preset combos, molding choices, and length spin adapters."""
         was_blocked = self._block_updates
         self._block_updates = True
         try:
@@ -1274,8 +1320,71 @@ class WallPropertiesWidget(Gtk.Box):
                 self._custom_footer_right_adapter,
                 self._custom_footer_depth_adapter,
                 self._custom_stud_adapter,
+                self._radius_adapter,
+                self._sagitta_adapter,
             ):
                 adapter.refresh_units()
+
+            heights_in = [float(h) * 12.0 for h in self.available_heights]
+            repopulate_length_preset_combo(
+                self.thickness_combo,
+                self.available_thicknesses,
+                format_item=self._format_thickness_preset,
+                include_custom=True,
+                default_index=1,
+            )
+            repopulate_length_preset_combo(
+                self.height_combo,
+                heights_in,
+                format_item=self._format_height_preset,
+                include_custom=True,
+                default_index=0,
+            )
+            repopulate_length_preset_combo(
+                self.height_end_combo,
+                heights_in,
+                format_item=self._format_height_preset,
+                include_custom=True,
+                default_index=0,
+            )
+            repopulate_length_preset_combo(
+                self.footer_left_combo,
+                self.available_footer_offsets,
+                include_custom=True,
+                default_index=5,
+            )
+            repopulate_length_preset_combo(
+                self.footer_right_combo,
+                self.available_footer_offsets,
+                include_custom=True,
+                default_index=5,
+            )
+            repopulate_length_preset_combo(
+                self.footer_depth_combo,
+                self.available_footer_depths,
+                include_custom=True,
+                default_index=0,
+            )
+            repopulate_length_preset_combo(
+                self.stud_combo,
+                self.available_stud_spacings,
+                include_custom=True,
+                default_index=1,
+            )
+
+            zones = wall_tile_zone_choices()
+            crowns = crown_profile_choices()
+            rails = chair_rail_profile_choices()
+            repopulate_id_combo(self.left_tile_zone_combo, zones, default_id="full")
+            repopulate_id_combo(self.right_tile_zone_combo, zones, default_id="full")
+            repopulate_id_combo(
+                self.baseboard_profile_combo, baseboard_profile_choices(), default_id="colonial"
+            )
+            repopulate_id_combo(self.left_crown_combo, crowns, default_id="none")
+            repopulate_id_combo(self.right_crown_combo, crowns, default_id="none")
+            repopulate_id_combo(self.left_chair_rail_combo, rails, default_id="none")
+            repopulate_id_combo(self.right_chair_rail_combo, rails, default_id="none")
+            self._update_arc_length_display()
         finally:
             self._block_updates = was_blocked
 
@@ -1345,7 +1454,7 @@ class WallPropertiesWidget(Gtk.Box):
             return
         import math
         
-        new_radius = spin.get_value()
+        new_radius = float(self._radius_adapter.read_inches())
         
         for wall in self.current_walls:
             if not wall.is_curved or not wall.arc_center:
@@ -1362,7 +1471,7 @@ class WallPropertiesWidget(Gtk.Box):
             if new_radius < half_chord:
                 new_radius = half_chord + 0.1
                 self._block_updates = True
-                spin.set_value(new_radius)
+                self._radius_adapter.set_inches(new_radius)
                 self._block_updates = False
             
             # Get current arc direction (which side of chord is center)
@@ -1406,7 +1515,7 @@ class WallPropertiesWidget(Gtk.Box):
             return
         import math
         
-        sagitta = spin.get_value()
+        sagitta = float(self._sagitta_adapter.read_inches())
         
         for wall in self.current_walls:
             if not wall.is_curved:
@@ -1465,7 +1574,7 @@ class WallPropertiesWidget(Gtk.Box):
         self.sagitta_spin.set_sensitive(is_curved)
         
         if is_curved and first_wall.arc_radius:
-            self.radius_spin.set_value(first_wall.arc_radius)
+            self._radius_adapter.set_inches(float(first_wall.arc_radius))
             
             # Calculate sagitta
             start_x, start_y = first_wall.start
@@ -1495,10 +1604,10 @@ class WallPropertiesWidget(Gtk.Box):
                     if center_side < 0:
                         sagitta = -sagitta
                     
-                    self.sagitta_spin.set_value(sagitta)
+                    self._sagitta_adapter.set_inches(float(sagitta))
         else:
-            self.radius_spin.set_value(0)
-            self.sagitta_spin.set_value(0)
+            self._radius_adapter.set_inches(1.0)
+            self._sagitta_adapter.set_inches(0.0)
         
         self._update_arc_length_display()
         self._block_updates = False
@@ -1510,7 +1619,7 @@ class WallPropertiesWidget(Gtk.Box):
         first_wall = self.current_walls[0]
         if first_wall.is_curved and first_wall.arc_radius:
             self._block_updates = True
-            self.radius_spin.set_value(first_wall.arc_radius)
+            self._radius_adapter.set_inches(float(first_wall.arc_radius))
             self._block_updates = False
 
     def _update_arc_length_display(self):
@@ -1542,11 +1651,7 @@ class WallPropertiesWidget(Gtk.Box):
         arc_length = abs(angle_diff) * radius
         
         # Format display
-        if hasattr(self, 'canvas') and hasattr(self.canvas, 'converter'):
-            arc_str = self.canvas.converter.format_measurement(arc_length, use_fraction=False)
-        else:
-            arc_str = f"{arc_length:.1f}\""
-        
+        arc_str = MeasurementConverter.format_measurement(arc_length, use_fraction=False)
         self.arc_length_label.set_text(arc_str)
 
 
@@ -1804,7 +1909,7 @@ class WallPropertiesWidget(Gtk.Box):
         self.sagitta_spin.set_sensitive(is_curved)
         
         if is_curved and first_wall.arc_radius:
-            self.radius_spin.set_value(first_wall.arc_radius)
+            self._radius_adapter.set_inches(float(first_wall.arc_radius))
             
             # Calculate and display sagitta
             import math
@@ -1832,10 +1937,10 @@ class WallPropertiesWidget(Gtk.Box):
                     if center_side < 0:
                         sagitta = -sagitta
                     
-                    self.sagitta_spin.set_value(sagitta)
+                    self._sagitta_adapter.set_inches(float(sagitta))
         else:
-            self.radius_spin.set_value(0)
-            self.sagitta_spin.set_value(0)
+            self._radius_adapter.set_inches(1.0)
+            self._sagitta_adapter.set_inches(0.0)
         
         self._update_arc_length_display()
 

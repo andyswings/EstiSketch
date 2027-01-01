@@ -12,6 +12,7 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 from ..components import COLUMN_MATERIALS  # noqa: E402
 from ..geometry.columns import compute_edge_column_positions  # noqa: E402
 from ..measurement_utils import MeasurementConverter  # noqa: E402
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
 
 
 class ColumnArrayDialog(Gtk.Window):
@@ -66,12 +67,17 @@ class ColumnArrayDialog(Gtk.Window):
         self.mode_combo.connect("changed", self._on_param_changed)
         grid.attach(self.mode_combo, 1, 0, 1, 1)
 
-        grid.attach(Gtk.Label(label="Target Spacing (in):", xalign=0.0), 0, 1, 1, 1)
+        spacing_lbl = Gtk.Label(label="Target Spacing (in):", xalign=0.0)
+        grid.attach(spacing_lbl, 0, 1, 1, 1)
         self.spacing_spin = Gtk.SpinButton.new_with_range(6.0, 600.0, 6.0)
         self.spacing_spin.set_digits(1)
         self.spacing_spin.set_value(72.0)
         self.spacing_spin.connect("value-changed", self._on_param_changed)
         grid.attach(self.spacing_spin, 1, 1, 1, 1)
+        self._spacing_adapter = LengthSpinAdapter(
+            self.spacing_spin, 6.0, 600.0, 6.0, 1, initial_in=72.0,
+            label=spacing_lbl, label_template="Target Spacing ({unit}):",
+        )
 
         grid.attach(Gtk.Label(label="Post Count:", xalign=0.0), 0, 2, 1, 1)
         self.count_spin = Gtk.SpinButton.new_with_range(1, 50, 1)
@@ -93,18 +99,28 @@ class ColumnArrayDialog(Gtk.Window):
         self._last_auto_inset = 0.5 * float(default_width)
         self._last_auto_offset = 0.5 * eff_depth
 
-        grid.attach(Gtk.Label(label="End Inset (in):", xalign=0.0), 0, 4, 1, 1)
+        inset_lbl = Gtk.Label(label="End Inset (in):", xalign=0.0)
+        grid.attach(inset_lbl, 0, 4, 1, 1)
         self.inset_spin = Gtk.SpinButton.new_with_range(0.0, 240.0, 0.5)
         self.inset_spin.set_digits(2)
         self.inset_spin.set_value(self._last_auto_inset)
         self.inset_spin.connect("value-changed", self._on_param_changed)
         grid.attach(self.inset_spin, 1, 4, 1, 1)
+        self._inset_adapter = LengthSpinAdapter(
+            self.inset_spin, 0.0, 240.0, 0.5, 2, initial_in=self._last_auto_inset,
+            label=inset_lbl, label_template="End Inset ({unit}):",
+        )
 
-        grid.attach(Gtk.Label(label="Edge Offset (in, +inward):", xalign=0.0), 0, 5, 1, 1)
+        offset_lbl = Gtk.Label(label="Edge Offset (in, +inward):", xalign=0.0)
+        grid.attach(offset_lbl, 0, 5, 1, 1)
         self.offset_spin = Gtk.SpinButton.new_with_range(-60.0, 240.0, 0.5)
         self.offset_spin.set_digits(2)
         self.offset_spin.set_value(self._last_auto_offset)
         grid.attach(self.offset_spin, 1, 5, 1, 1)
+        self._offset_adapter = LengthSpinAdapter(
+            self.offset_spin, -60.0, 240.0, 0.5, 2, initial_in=self._last_auto_offset,
+            label=offset_lbl, label_template="Edge Offset ({unit}, +inward):",
+        )
 
         self.summary_label = Gtk.Label(label="", xalign=0.0)
         self.summary_label.add_css_class("accent")
@@ -127,26 +143,41 @@ class ColumnArrayDialog(Gtk.Window):
         self.shape_combo.connect("changed", self._on_shape_changed)
         pgrid.attach(self.shape_combo, 1, 0, 1, 1)
 
-        pgrid.attach(Gtk.Label(label="Width / Dia (in):", xalign=0.0), 0, 1, 1, 1)
+        width_lbl = Gtk.Label(label="Width / Dia (in):", xalign=0.0)
+        pgrid.attach(width_lbl, 0, 1, 1, 1)
         self.width_spin = Gtk.SpinButton.new_with_range(1.0, 60.0, 0.5)
         self.width_spin.set_digits(2)
         self.width_spin.set_value(float(default_width))
         self.width_spin.connect("value-changed", self._on_dim_changed)
         pgrid.attach(self.width_spin, 1, 1, 1, 1)
+        self._width_adapter = LengthSpinAdapter(
+            self.width_spin, 1.0, 60.0, 0.5, 2, initial_in=float(default_width),
+            label=width_lbl, label_template="Width / Dia ({unit}):",
+        )
 
-        pgrid.attach(Gtk.Label(label="Depth (in):", xalign=0.0), 0, 2, 1, 1)
+        depth_lbl = Gtk.Label(label="Depth (in):", xalign=0.0)
+        pgrid.attach(depth_lbl, 0, 2, 1, 1)
         self.depth_spin = Gtk.SpinButton.new_with_range(1.0, 60.0, 0.5)
         self.depth_spin.set_digits(2)
         self.depth_spin.set_value(float(default_depth))
         self.depth_spin.set_sensitive(self.shape_combo.get_active_id() == "rectangular")
         self.depth_spin.connect("value-changed", self._on_dim_changed)
         pgrid.attach(self.depth_spin, 1, 2, 1, 1)
+        self._depth_adapter = LengthSpinAdapter(
+            self.depth_spin, 1.0, 60.0, 0.5, 2, initial_in=float(default_depth),
+            label=depth_lbl, label_template="Depth ({unit}):",
+        )
 
-        pgrid.attach(Gtk.Label(label="Height (in):", xalign=0.0), 0, 3, 1, 1)
+        height_lbl = Gtk.Label(label="Height (in):", xalign=0.0)
+        pgrid.attach(height_lbl, 0, 3, 1, 1)
         self.height_spin = Gtk.SpinButton.new_with_range(6.0, 360.0, 1.0)
         self.height_spin.set_digits(2)
         self.height_spin.set_value(float(default_height))
         pgrid.attach(self.height_spin, 1, 3, 1, 1)
+        self._height_adapter = LengthSpinAdapter(
+            self.height_spin, 6.0, 360.0, 1.0, 2, initial_in=float(default_height),
+            label=height_lbl, label_template="Height ({unit}):",
+        )
 
         pgrid.attach(Gtk.Label(label="Material:", xalign=0.0), 0, 4, 1, 1)
         self.material_combo = Gtk.ComboBoxText()
@@ -203,14 +234,14 @@ class ColumnArrayDialog(Gtk.Window):
     def _sync_flush_defaults(self) -> None:
         """Keep automatic end_inset / edge_offset flush inside the slab when dimensions change."""
         shape = self.shape_combo.get_active_id() or "square"
-        w = float(self.width_spin.get_value())
-        d = float(self.depth_spin.get_value()) if shape == "rectangular" else w
+        w = float(self._width_adapter.read_inches())
+        d = float(self._depth_adapter.read_inches()) if shape == "rectangular" else w
         new_inset = 0.5 * w
         new_offset = 0.5 * d
-        if abs(float(self.inset_spin.get_value()) - self._last_auto_inset) <= 1e-3:
-            self.inset_spin.set_value(new_inset)
-        if abs(float(self.offset_spin.get_value()) - self._last_auto_offset) <= 1e-3:
-            self.offset_spin.set_value(new_offset)
+        if abs(float(self._inset_adapter.read_inches()) - self._last_auto_inset) <= 1e-3:
+            self._inset_adapter.set_inches(new_inset)
+        if abs(float(self._offset_adapter.read_inches()) - self._last_auto_offset) <= 1e-3:
+            self._offset_adapter.set_inches(new_offset)
         self._last_auto_inset = new_inset
         self._last_auto_offset = new_offset
 
@@ -218,12 +249,12 @@ class ColumnArrayDialog(Gtk.Window):
         is_rect = self.shape_combo.get_active_id() == "rectangular"
         self.depth_spin.set_sensitive(is_rect)
         if not is_rect:
-            self.depth_spin.set_value(self.width_spin.get_value())
+            self._depth_adapter.set_inches(float(self._width_adapter.read_inches()))
         self._sync_flush_defaults()
 
     def _on_dim_changed(self, _spin: Gtk.SpinButton) -> None:
         if self.shape_combo.get_active_id() != "rectangular":
-            self.depth_spin.set_value(self.width_spin.get_value())
+            self._depth_adapter.set_inches(float(self._width_adapter.read_inches()))
         self._sync_flush_defaults()
 
     def _on_param_changed(self, _widget: Gtk.Widget) -> None:
@@ -239,10 +270,10 @@ class ColumnArrayDialog(Gtk.Window):
             (self._edge_length, 0.0),
             (0.0, 1.0),
             mode=mode,
-            spacing=float(self.spacing_spin.get_value()),
+            spacing=float(self._spacing_adapter.read_inches()),
             count=int(self.count_spin.get_value()),
             include_ends=bool(self.include_ends_check.get_active()),
-            end_inset=float(self.inset_spin.get_value()),
+            end_inset=float(self._inset_adapter.read_inches()),
             edge_offset=0.0,
         )
         n = len(positions)
@@ -254,19 +285,19 @@ class ColumnArrayDialog(Gtk.Window):
 
     def _on_place_clicked(self, _btn: Gtk.Button | None) -> None:
         shape = self.shape_combo.get_active_id() or "square"
-        width = float(self.width_spin.get_value())
-        depth = float(self.depth_spin.get_value()) if shape == "rectangular" else width
+        width = float(self._width_adapter.read_inches())
+        depth = float(self._depth_adapter.read_inches()) if shape == "rectangular" else width
         params: dict[str, Any] = {
             "mode": self.mode_combo.get_active_id() or "spacing",
-            "spacing": float(self.spacing_spin.get_value()),
+            "spacing": float(self._spacing_adapter.read_inches()),
             "count": int(self.count_spin.get_value()),
             "include_ends": bool(self.include_ends_check.get_active()),
-            "end_inset": float(self.inset_spin.get_value()),
-            "edge_offset": float(self.offset_spin.get_value()),
+            "end_inset": float(self._inset_adapter.read_inches()),
+            "edge_offset": float(self._offset_adapter.read_inches()),
             "shape": shape,
             "width": width,
             "depth": depth,
-            "height": float(self.height_spin.get_value()),
+            "height": float(self._height_adapter.read_inches()),
             "material": self.material_combo.get_active_id() or "wood",
             "has_base_trim": bool(self.base_trim_check.get_active()),
             "has_capital": bool(self.capital_check.get_active()),

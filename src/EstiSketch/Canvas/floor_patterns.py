@@ -6,6 +6,8 @@ from typing import Iterable, List, Optional, Tuple
 
 import cairo
 
+from ..measurement_utils import format_length_compact
+
 FLOOR_PATTERNS: List[Tuple[str, str]] = [
     ("none", "None (Solid)"),
     ("wood_plank", "Wood Plank"),
@@ -25,6 +27,30 @@ FLOOR_PATTERNS: List[Tuple[str, str]] = [
 ]
 
 _VALID_PATTERNS = {pid for pid, _ in FLOOR_PATTERNS}
+
+
+def floor_pattern_choices(unit_system: str | None = None) -> List[Tuple[str, str]]:
+    """Return floor/ceiling pattern choices formatted in the active or specified unit system."""
+    s12 = format_length_compact(12.0, unit_system, imperial_decimals=0)
+    s18 = format_length_compact(18.0, unit_system, imperial_decimals=0)
+    s24 = format_length_compact(24.0, unit_system, imperial_decimals=0)
+    return [
+        ("none", "None (Solid)"),
+        ("wood_plank", "Wood Plank"),
+        ("vinyl_plank", "LVP / Laminate Plank"),
+        ("herringbone", "Herringbone"),
+        ("chevron", "Chevron Wood"),
+        ("tile_12", f"Tile Grid ({s12})"),
+        ("tile_18", f"Tile Grid ({s18})"),
+        ("tile_24", f"Tile Grid ({s24})"),
+        ("tile_offset_half", f"Tile 1/2 Offset ({s12}x{s24})"),
+        ("tile_offset_third", f"Tile 1/3 Offset ({s12}x{s24})"),
+        ("tile_hex", "Hexagon Tile"),
+        ("tile_basketweave", "Basketweave Tile"),
+        ("carpet_stipple", "Carpet (Plush)"),
+        ("carpet_weave", "Carpet (Berber Weave)"),
+        ("concrete_stipple", "Concrete Stipple"),
+    ]
 
 _BASE_COLORS = {
     "wood_plank": (0.95, 0.90, 0.82),

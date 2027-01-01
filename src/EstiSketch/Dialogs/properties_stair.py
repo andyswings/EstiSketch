@@ -7,6 +7,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import GObject, Gtk  # noqa: E402
 
 from ..measurement_utils import format_length_compact  # noqa: E402
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
 
 
 class StairPropertiesWidget(Gtk.Box):
@@ -40,13 +41,17 @@ class StairPropertiesWidget(Gtk.Box):
         self.spin_width.connect("value-changed", self.on_width_changed)
         row_width.append(lbl_width)
         row_width.append(self.spin_width)
+        self._width_adapter = LengthSpinAdapter(
+            self.spin_width, 24.0, 120.0, 1.0, 1, initial_in=36.0,
+            label=lbl_width, label_template="Width ({unit}):",
+        )
         dim_box.append(row_width)
         
         # Total Rise (Display Only mostly, or trigger recalc)
         row_rise = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        lbl_rise = Gtk.Label(label="Total Rise (in):")
+        lbl_rise = Gtk.Label(label="Total Rise:")
         lbl_rise.set_xalign(0)
-        self.lbl_rise_val = Gtk.Label(label="106.0")
+        self.lbl_rise_val = Gtk.Label(label=format_length_compact(106.0, imperial_decimals=2))
         row_rise.append(lbl_rise)
         row_rise.append(self.lbl_rise_val)
         dim_box.append(row_rise)
@@ -69,6 +74,10 @@ class StairPropertiesWidget(Gtk.Box):
         self.spin_tread.connect("value-changed", self.on_tread_changed)
         row_tread.append(lbl_tread)
         row_tread.append(self.spin_tread)
+        self._tread_adapter = LengthSpinAdapter(
+            self.spin_tread, 8.0, 24.0, 0.25, 2, initial_in=10.0,
+            label=lbl_tread, label_template="Tread Depth ({unit}):",
+        )
         dim_box.append(row_tread)
         
         # --- Stair Type Frame ---
@@ -110,6 +119,10 @@ class StairPropertiesWidget(Gtk.Box):
         self.spin_landing.connect("value-changed", self.on_landing_changed)
         row_landing.append(lbl_landing)
         row_landing.append(self.spin_landing)
+        self._landing_adapter = LengthSpinAdapter(
+            self.spin_landing, 30.0, 72.0, 6.0, 1, initial_in=36.0,
+            label=lbl_landing, label_template="Landing Depth ({unit}):",
+        )
         type_box.append(row_landing)
         self.row_landing = row_landing  # Save reference for show/hide
         
@@ -143,6 +156,10 @@ class StairPropertiesWidget(Gtk.Box):
         self.spin_well.connect("value-changed", self.on_well_changed)
         row_well.append(lbl_well)
         row_well.append(self.spin_well)
+        self._well_adapter = LengthSpinAdapter(
+            self.spin_well, 0.0, 48.0, 1.0, 1, initial_in=0.0,
+            label=lbl_well, label_template="Well Width ({unit}):",
+        )
         type_box.append(row_well)
         self.row_well = row_well
         self.lbl_well = lbl_well # Save ref to change label
@@ -170,6 +187,10 @@ class StairPropertiesWidget(Gtk.Box):
         self.spin_clearance.connect("value-changed", self.on_clearance_changed)
         row_clear.append(lbl_clear)
         row_clear.append(self.spin_clearance)
+        self._clearance_adapter = LengthSpinAdapter(
+            self.spin_clearance, 0.0, 48.0, 0.5, 1, initial_in=0.0,
+            label=lbl_clear, label_template="Opening clearance ({unit}):",
+        )
         type_box.append(row_clear)
         self.row_clearance = row_clear
 
@@ -208,6 +229,10 @@ class StairPropertiesWidget(Gtk.Box):
         self.spin_rail_height.connect("value-changed", self.on_rail_height_changed)
         rail_h_row.append(lbl_rail_h)
         rail_h_row.append(self.spin_rail_height)
+        self._rail_height_adapter = LengthSpinAdapter(
+            self.spin_rail_height, 24.0, 60.0, 1.0, 1, initial_in=36.0,
+            label=lbl_rail_h, label_template="Railing height ({unit}):",
+        )
         rail_box.append(rail_h_row)
         
         # --- Code Compliance Frame ---
@@ -237,16 +262,16 @@ class StairPropertiesWidget(Gtk.Box):
         # Use first stair for values (multi-edit could be complex)
         stair = stairs[0]
         
-        self.spin_width.set_value(stair.width)
-        self.lbl_rise_val.set_label(f"{stair.total_rise:.2f}")
+        self._width_adapter.set_inches(float(stair.width))
+        self.lbl_rise_val.set_label(format_length_compact(stair.total_rise, imperial_decimals=2))
         self.spin_steps.set_value(stair.num_steps)
-        self.spin_tread.set_value(stair.tread_depth)
+        self._tread_adapter.set_inches(float(stair.tread_depth))
         
         self.check_left_rail.set_active(stair.has_left_rail)
         self.check_right_rail.set_active(stair.has_right_rail)
         self.check_opening_rail.set_active(bool(getattr(stair, 'has_opening_railing', False)))
-        self.spin_rail_height.set_value(float(getattr(stair, 'rail_height', 36.0) or 36.0))
-        self.spin_clearance.set_value(getattr(stair, 'opening_clearance', 0.0) or 0.0)
+        self._rail_height_adapter.set_inches(float(getattr(stair, 'rail_height', 36.0) or 36.0))
+        self._clearance_adapter.set_inches(float(getattr(stair, 'opening_clearance', 0.0) or 0.0))
         
         # Set stair type
         stair_type = getattr(stair, 'stair_type', 'straight')
@@ -271,10 +296,10 @@ class StairPropertiesWidget(Gtk.Box):
         self.row_winders.set_visible(stair_type == 'L-shaped')
         
         self.row_well.set_visible(is_u_shaped or is_spiral)
-        if is_spiral:
-            self.lbl_well.set_label("Inner Radius (in):")
-        else:
-            self.lbl_well.set_label("Well Width (in):")
+        self._well_adapter.label_template = (
+            "Inner Radius ({unit}):" if is_spiral else "Well Width ({unit}):"
+        )
+        self._well_adapter.refresh_units()
             
         self.row_rotation.set_visible(is_spiral)
         
@@ -287,7 +312,7 @@ class StairPropertiesWidget(Gtk.Box):
             
         if is_multi_segment:
             landing_depth = getattr(stair, 'landing_depth', 36.0)
-            self.spin_landing.set_value(landing_depth)
+            self._landing_adapter.set_inches(float(landing_depth))
             
             # Steps before landing
             stored_steps = getattr(stair, 'steps_before_landing', 0)
@@ -300,7 +325,7 @@ class StairPropertiesWidget(Gtk.Box):
         if is_u_shaped or is_spiral:
             # We reuse inner_radius for U-shape gap and Spiral inner radius
             val = getattr(stair, 'inner_radius', 0.0)
-            self.spin_well.set_value(val)
+            self._well_adapter.set_inches(float(val))
             
         if is_spiral:
             rot = getattr(stair, 'rotation_degrees', 270.0)
@@ -310,11 +335,36 @@ class StairPropertiesWidget(Gtk.Box):
         
         self._block_updates = False
         
-    def on_width_changed(self, spin):
+    def refresh_unit_labels(self) -> None:
+        """Refresh all stair length spin adapters, total rise, and compliance readout."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            for adapter in (
+                self._width_adapter,
+                self._tread_adapter,
+                self._landing_adapter,
+                self._well_adapter,
+                self._clearance_adapter,
+                self._rail_height_adapter,
+            ):
+                adapter.refresh_units()
+        finally:
+            self._block_updates = was_blocked
+        stairs = getattr(self, "current_stairs", None) or []
+        if stairs:
+            self.lbl_rise_val.set_label(
+                format_length_compact(stairs[0].total_rise, imperial_decimals=2)
+            )
+            self._update_compliance_display(stairs[0])
+        else:
+            self.lbl_rise_val.set_label(format_length_compact(106.0, imperial_decimals=2))
+
+    def on_width_changed(self, _spin):
         if self._block_updates or not self.current_stairs:
             return
         
-        val = spin.get_value()
+        val = float(self._width_adapter.read_inches())
         for stair in self.current_stairs:
             stair.width = val
             
@@ -335,11 +385,11 @@ class StairPropertiesWidget(Gtk.Box):
         self._update_compliance_display(self.current_stairs[0])
         self.emit_property_changed()
         
-    def on_tread_changed(self, spin):
+    def on_tread_changed(self, _spin):
         if self._block_updates or not self.current_stairs:
             return
             
-        val = spin.get_value()
+        val = float(self._tread_adapter.read_inches())
         for stair in self.current_stairs:
             stair.tread_depth = val
             # Recalculate total run
@@ -363,10 +413,10 @@ class StairPropertiesWidget(Gtk.Box):
             
         self.emit_property_changed()
         
-    def on_rail_height_changed(self, spin):
+    def on_rail_height_changed(self, _spin):
         if self._block_updates or not self.current_stairs:
             return
-        val = float(spin.get_value())
+        val = float(self._rail_height_adapter.read_inches())
         for stair in self.current_stairs:
             stair.rail_height = val
         self.emit_property_changed()
@@ -449,10 +499,10 @@ class StairPropertiesWidget(Gtk.Box):
         
         # Well/Gap row is reused for Inner Radius in Spiral
         self.row_well.set_visible(is_u_shaped or is_spiral)
-        if is_spiral:
-            self.lbl_well.set_label("Inner Radius (in):")
-        else:
-            self.lbl_well.set_label("Well Width (in):")
+        self._well_adapter.label_template = (
+            "Inner Radius ({unit}):" if is_spiral else "Well Width ({unit}):"
+        )
+        self._well_adapter.refresh_units()
             
         self.row_rotation.set_visible(is_spiral)
         
@@ -471,12 +521,12 @@ class StairPropertiesWidget(Gtk.Box):
         
         self.emit_property_changed()
     
-    def on_landing_changed(self, spin):
+    def on_landing_changed(self, _spin):
         """Handle landing depth change."""
         if self._block_updates or not self.current_stairs:
             return
         
-        val = spin.get_value()
+        val = float(self._landing_adapter.read_inches())
         for stair in self.current_stairs:
             stair.landing_depth = val
         
@@ -516,22 +566,22 @@ class StairPropertiesWidget(Gtk.Box):
 
         self.emit_property_changed()
 
-    def on_clearance_changed(self, spin):
+    def on_clearance_changed(self, _spin):
         """Handle floor-opening clearance change."""
         if self._block_updates or not self.current_stairs:
             return
-        val = spin.get_value()
+        val = float(self._clearance_adapter.read_inches())
         for stair in self.current_stairs:
             stair.opening_clearance = val
         # Holes are regenerated from stairs before draw/takeoff.
         self.emit_property_changed()
 
-    def on_well_changed(self, spin):
+    def on_well_changed(self, _spin):
         """Handle well width (gap) change."""
         if self._block_updates or not self.current_stairs:
             return
             
-        val = spin.get_value()
+        val = float(self._well_adapter.read_inches())
         for stair in self.current_stairs:
             # We use inner_radius to store the well/gap width
             stair.inner_radius = val

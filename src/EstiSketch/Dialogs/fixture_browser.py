@@ -20,6 +20,7 @@ from ..fixtures_catalog import (  # noqa: E402
 )
 from ..measurement_utils import format_metric, is_metric  # noqa: E402
 from ._tab_memory import bind_stack_tab_memory  # noqa: E402
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
 
 
 def _load_fixture_pref_list(key: str) -> list[str]:
@@ -620,6 +621,7 @@ class KitchenLayoutDialog(Gtk.Window):
             r.append(lbl)
             r.append(widget)
             root.append(r)
+            return lbl
 
         self.preset_combo = Gtk.ComboBoxText()
         for key, label in LAYOUT_PRESETS:
@@ -628,12 +630,30 @@ class KitchenLayoutDialog(Gtk.Window):
         add_row("Layout Preset:", self.preset_combo)
 
         self.run_a_spin = Gtk.SpinButton.new_with_range(36, 360, 6)
-        self.run_a_spin.set_value(float(existing_cfg.get("run_a", 120)))
-        add_row("Primary Run Width (in):", self.run_a_spin)
+        run_a_lbl = add_row("Primary Run Width (in):", self.run_a_spin)
+        self._run_a_adapter = LengthSpinAdapter(
+            self.run_a_spin,
+            36.0,
+            360.0,
+            6.0,
+            1,
+            initial_in=float(existing_cfg.get("run_a", 120)),
+            label=run_a_lbl,
+            label_template="Primary Run Width ({unit}):",
+        )
 
         self.run_b_spin = Gtk.SpinButton.new_with_range(36, 360, 6)
-        self.run_b_spin.set_value(float(existing_cfg.get("run_b", 108)))
-        add_row("Secondary Wing / Depth (in):", self.run_b_spin)
+        run_b_lbl = add_row("Secondary Wing / Depth (in):", self.run_b_spin)
+        self._run_b_adapter = LengthSpinAdapter(
+            self.run_b_spin,
+            36.0,
+            360.0,
+            6.0,
+            1,
+            initial_in=float(existing_cfg.get("run_b", 108)),
+            label=run_b_lbl,
+            label_template="Secondary Wing / Depth ({unit}):",
+        )
 
         self.material_combo = Gtk.ComboBoxText()
         for mat in COUNTERTOP_MATERIALS:
@@ -801,8 +821,8 @@ class KitchenLayoutDialog(Gtk.Window):
     def get_config(self) -> dict:
         return {
             "layout_type": self.preset_combo.get_active_id() or "one_wall",
-            "run_a": float(self.run_a_spin.get_value()),
-            "run_b": float(self.run_b_spin.get_value()),
+            "run_a": float(self._run_a_adapter.read_inches()),
+            "run_b": float(self._run_b_adapter.read_inches()),
             "countertop_material": self.material_combo.get_active_id() or "quartz",
             "rotation_deg": float(self.rot_combo.get_active_id() or "0"),
             "include_uppers": bool(self.uppers_switch.get_active()),

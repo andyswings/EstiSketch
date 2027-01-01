@@ -245,7 +245,24 @@ class ContextActionBar(Gtk.Box):
                 self.append(Gtk.Separator.new(Gtk.Orientation.VERTICAL))
             entry = Gtk.Entry()
             entry.set_width_chars(13)
-            entry.set_placeholder_text('Length (e.g. 12\' 6")')
+            from ..measurement_utils import (  # noqa: PLC0415
+                UNITS_CENTIMETERS,
+                UNITS_METERS,
+                get_unit_system,
+                is_metric,
+            )
+
+            if is_metric():
+                us = get_unit_system()
+                if us == UNITS_METERS:
+                    placeholder = "Length (e.g. 3.5 m)"
+                elif us == UNITS_CENTIMETERS:
+                    placeholder = "Length (e.g. 350 cm)"
+                else:
+                    placeholder = "Length (e.g. 3500 mm)"
+            else:
+                placeholder = 'Length (e.g. 12\' 6")'
+            entry.set_placeholder_text(placeholder)
             inline_state = getattr(self._canvas, "inline_measure", None)
             if inline_state is not None:
                 self._syncing_inline_entry = True

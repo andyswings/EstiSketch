@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 import math
 
+from ..measurement_utils import format_length_compact
+
 BASEBOARD_PROFILES: tuple[tuple[str, str], ...] = (
     ("colonial", 'Colonial (4.5")'),
     ("craftsman", 'Craftsman (5.5")'),
@@ -63,6 +65,63 @@ _VALID_CHAIR_RAILS = {k for k, _ in CHAIR_RAIL_PROFILES}
 _VALID_CASINGS = {k for k, _ in CASING_PROFILES}
 _VALID_TILE_PATTERNS = {k for k, _ in WALL_TILE_PATTERNS}
 _VALID_TILE_ZONES = {k for k, _ in WALL_TILE_ZONES}
+
+
+def baseboard_profile_choices(unit_system: str | None = None) -> tuple[tuple[str, str], ...]:
+    """Return baseboard profile choices formatted in the active or specified unit system."""
+    return (
+        ("colonial", f"Colonial ({format_length_compact(4.5, unit_system, imperial_decimals=1)})"),
+        ("craftsman", f"Craftsman ({format_length_compact(5.5, unit_system, imperial_decimals=1)})"),
+        ("modern", f"Modern Flat ({format_length_compact(3.5, unit_system, imperial_decimals=1)})"),
+        ("victorian", f"Victorian Tall ({format_length_compact(7.0, unit_system, imperial_decimals=1)})"),
+    )
+
+
+def crown_profile_choices(unit_system: str | None = None) -> tuple[tuple[str, str], ...]:
+    """Return crown molding profile choices formatted in the active or specified unit system."""
+    return (
+        ("none", "None"),
+        ("cove", f"Cove ({format_length_compact(3.5, unit_system, imperial_decimals=1)})"),
+        ("colonial", f"Colonial ({format_length_compact(4.5, unit_system, imperial_decimals=1)})"),
+        ("craftsman", f"Craftsman Box ({format_length_compact(4.0, unit_system, imperial_decimals=1)})"),
+        ("modern", f"Modern Shadow ({format_length_compact(2.5, unit_system, imperial_decimals=1)})"),
+    )
+
+
+def chair_rail_profile_choices(unit_system: str | None = None) -> tuple[tuple[str, str], ...]:
+    """Return chair rail profile choices formatted in the active or specified unit system."""
+    h36 = format_length_compact(36.0, unit_system, imperial_decimals=0)
+    h42 = format_length_compact(42.0, unit_system, imperial_decimals=0)
+    return (
+        ("none", "None"),
+        ("traditional", f"Traditional ({h36})"),
+        ("craftsman", f"Craftsman Flat ({h36})"),
+        ("wainscot_cap", f"Wainscot Cap ({h42})"),
+    )
+
+
+def casing_profile_choices(unit_system: str | None = None) -> tuple[tuple[str, str], ...]:
+    """Return door/window casing choices formatted in the active or specified unit system."""
+    return (
+        ("standard", f"Standard ({format_length_compact(2.5, unit_system)})"),
+        ("craftsman", f"Craftsman Header ({format_length_compact(3.5, unit_system)})"),
+        ("colonial", f"Colonial Backband ({format_length_compact(3.25, unit_system)})"),
+        ("modern", f"Modern Slim ({format_length_compact(1.75, unit_system)})"),
+        ("none", "None (Drywall Return)"),
+    )
+
+
+def wall_tile_zone_choices(unit_system: str | None = None) -> tuple[tuple[str, str], ...]:
+    """Return wall tile vertical zone choices formatted in the active or specified unit system."""
+    z0 = format_length_compact(0.0, unit_system, imperial_decimals=0)
+    z36 = format_length_compact(36.0, unit_system, imperial_decimals=0)
+    z42 = format_length_compact(42.0, unit_system, imperial_decimals=0)
+    z54 = format_length_compact(54.0, unit_system, imperial_decimals=0)
+    return (
+        ("full", "Full Wall"),
+        ("backsplash", f"Backsplash ({z36}–{z54})"),
+        ("wainscot", f"Wainscot ({z0}–{z42})"),
+    )
 
 
 def _normalize_choice(value: object, valid: set[str], default: str) -> str:

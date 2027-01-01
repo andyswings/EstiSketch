@@ -8,7 +8,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GObject, Gtk  # noqa: E402
 
-from ..Canvas.floor_patterns import FLOOR_PATTERNS  # noqa: E402
+from ..Canvas.floor_patterns import floor_pattern_choices  # noqa: E402
 from ..components import (  # noqa: E402
     CEILING_TYPES,
     FLOOR_OPENING_DEFAULT_LABELS,
@@ -24,9 +24,9 @@ from ..geometry.ceilings import (  # noqa: E402
     resolve_vault_frame,
 )
 from ..geometry.moldings import (  # noqa: E402
-    BASEBOARD_PROFILES,
-    CHAIR_RAIL_PROFILES,
-    CROWN_PROFILES,
+    baseboard_profile_choices,
+    chair_rail_profile_choices,
+    crown_profile_choices,
     find_walls_bordering_room,
     normalize_baseboard_profile,
     normalize_chair_rail_profile,
@@ -53,7 +53,12 @@ from ..measurement_utils import (  # noqa: E402
     format_linear_ft,
     linear_unit_label,
 )
-from .unit_widgets import LengthSpinAdapter, PitchSpinAdapter  # noqa: E402
+from .unit_widgets import (  # noqa: E402
+    LengthSpinAdapter,
+    PitchSpinAdapter,
+    repopulate_id_combo,
+    repopulate_length_preset_combo,
+)
 
 
 class RoomPropertiesWidget(Gtk.Box):
@@ -320,9 +325,7 @@ class RoomPropertiesWidget(Gtk.Box):
         pattern_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         pattern_row.append(Gtk.Label(label="Pattern:"))
         self.pattern_combo = Gtk.ComboBoxText()
-        for pid, plabel in FLOOR_PATTERNS:
-            self.pattern_combo.append(pid, plabel)
-        self.pattern_combo.set_active_id("none")
+        repopulate_id_combo(self.pattern_combo, floor_pattern_choices(), default_id="none")
         pattern_row.append(self.pattern_combo)
         basic_box.append(pattern_row)
 
@@ -361,9 +364,11 @@ class RoomPropertiesWidget(Gtk.Box):
         self.room_baseboard_check.set_active(True)
         room_bb_row.append(self.room_baseboard_check)
         self.room_baseboard_profile_combo = Gtk.ComboBoxText()
-        for pid, plabel in BASEBOARD_PROFILES:
-            self.room_baseboard_profile_combo.append(pid, plabel)
-        self.room_baseboard_profile_combo.set_active_id("colonial")
+        repopulate_id_combo(
+            self.room_baseboard_profile_combo,
+            baseboard_profile_choices(),
+            default_id="colonial",
+        )
         self.room_baseboard_profile_combo.set_hexpand(True)
         room_bb_row.append(self.room_baseboard_profile_combo)
         room_trim_box.append(room_bb_row)
@@ -371,9 +376,7 @@ class RoomPropertiesWidget(Gtk.Box):
         room_crown_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         room_crown_row.append(Gtk.Label(label="Crown:"))
         self.room_crown_combo = Gtk.ComboBoxText()
-        for cid, clabel in CROWN_PROFILES:
-            self.room_crown_combo.append(cid, clabel)
-        self.room_crown_combo.set_active_id("none")
+        repopulate_id_combo(self.room_crown_combo, crown_profile_choices(), default_id="none")
         self.room_crown_combo.set_hexpand(True)
         room_crown_row.append(self.room_crown_combo)
         room_trim_box.append(room_crown_row)
@@ -381,9 +384,9 @@ class RoomPropertiesWidget(Gtk.Box):
         room_rail_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         room_rail_row.append(Gtk.Label(label="Chair Rail:"))
         self.room_chair_rail_combo = Gtk.ComboBoxText()
-        for rid, rlabel in CHAIR_RAIL_PROFILES:
-            self.room_chair_rail_combo.append(rid, rlabel)
-        self.room_chair_rail_combo.set_active_id("none")
+        repopulate_id_combo(
+            self.room_chair_rail_combo, chair_rail_profile_choices(), default_id="none"
+        )
         self.room_chair_rail_combo.set_hexpand(True)
         room_rail_row.append(self.room_chair_rail_combo)
         room_trim_box.append(room_rail_row)
@@ -418,12 +421,16 @@ class RoomPropertiesWidget(Gtk.Box):
         self.slab_options_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
 
         # Thickness
+        self.available_slab_thicknesses = [4.0, 6.0, 8.0]
         thickness_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         thickness_row.append(Gtk.Label(label="Thickness:"))
         self.thickness_combo = Gtk.ComboBoxText()
-        for t in ['4"', '6"', '8"']:
-            self.thickness_combo.append_text(t)
-        self.thickness_combo.set_active(0)
+        repopulate_length_preset_combo(
+            self.thickness_combo,
+            self.available_slab_thicknesses,
+            include_custom=False,
+            default_index=0,
+        )
         thickness_row.append(self.thickness_combo)
         self.slab_options_box.append(thickness_row)
 
@@ -831,7 +838,7 @@ class RoomPropertiesWidget(Gtk.Box):
     def on_skid_spacing_changed(self, spin: Gtk.SpinButton) -> None:
         if self._block_updates or not self.current_rooms:
             return
-        val = max(12.0, float(self._skid_spacing_adapter.get_inches()))
+        val = max(12.0, float(self._skid_spacing_adapter.read_inches()))
         for room in self.current_rooms:
             room.skid_spacing = val
         self.emit_property_changed()
@@ -855,8 +862,10 @@ class RoomPropertiesWidget(Gtk.Box):
     def on_thickness_changed(self, combo):
         if self._block_updates or not self.current_rooms:
             return
-        text = combo.get_active_text().strip('"')
-        thickness = float(text)
+        idx = combo.get_active()
+        if not (0 <= idx < len(self.available_slab_thicknesses)):
+            return
+        thickness = float(self.available_slab_thicknesses[idx])
         for room in self.current_rooms:
             room.slab_thickness = thickness
         self.emit_property_changed()
@@ -1021,8 +1030,13 @@ class RoomPropertiesWidget(Gtk.Box):
         self.foundation_type_combo.set_active_id(ftype)
         self._update_foundation_visibility(ftype)
 
-        thickness_str = f'{int(getattr(first_room, "slab_thickness", 4.0))}"'
-        self.thickness_combo.set_active(self._find_combo_index(self.thickness_combo, thickness_str))
+        slab_thick = float(getattr(first_room, "slab_thickness", 4.0) or 4.0)
+        slab_idx = 0
+        for i, val in enumerate(self.available_slab_thicknesses):
+            if abs(val - slab_thick) < 1e-4:
+                slab_idx = i
+                break
+        self.thickness_combo.set_active(slab_idx)
 
         self.reinforce_combo.set_active(self._find_combo_index(
             self.reinforce_combo, getattr(first_room, 'slab_reinforcement', 'wire_mesh')))
@@ -1052,6 +1066,22 @@ class RoomPropertiesWidget(Gtk.Box):
             self._vault_pitch_adapter.refresh_units()
             self._vault_peak_adapter.refresh_units()
             self._skid_spacing_adapter.refresh_units()
+            repopulate_length_preset_combo(
+                self.thickness_combo,
+                self.available_slab_thicknesses,
+                include_custom=False,
+                default_index=0,
+            )
+            repopulate_id_combo(self.pattern_combo, floor_pattern_choices(), default_id="none")
+            repopulate_id_combo(
+                self.room_baseboard_profile_combo,
+                baseboard_profile_choices(),
+                default_id="colonial",
+            )
+            repopulate_id_combo(self.room_crown_combo, crown_profile_choices(), default_id="none")
+            repopulate_id_combo(
+                self.room_chair_rail_combo, chair_rail_profile_choices(), default_id="none"
+            )
         finally:
             self._block_updates = was_blocked
         self.show_area_check.set_label(f"Show Net Area ({area_unit_label()})")
@@ -1143,12 +1173,23 @@ class FloorOpeningPropertiesWidget(Gtk.Box):
         box.append(self.railing_check)
 
         rail_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        rail_row.append(Gtk.Label(label="Railing height (in):"))
+        rail_h_lbl = Gtk.Label(label="Railing height (in):")
+        rail_row.append(rail_h_lbl)
         self.rail_height_spin = Gtk.SpinButton.new_with_range(24.0, 60.0, 1.0)
         self.rail_height_spin.set_value(36.0)
         self.rail_height_spin.set_hexpand(True)
         self.rail_height_spin.connect("value-changed", self.on_rail_height_changed)
         rail_row.append(self.rail_height_spin)
+        self._rail_height_adapter = LengthSpinAdapter(
+            self.rail_height_spin,
+            24.0,
+            60.0,
+            1.0,
+            1,
+            initial_in=36.0,
+            label=rail_h_lbl,
+            label_template="Railing height ({unit}):",
+        )
         box.append(rail_row)
 
         # Read-only area readout
@@ -1220,13 +1261,28 @@ class FloorOpeningPropertiesWidget(Gtk.Box):
         self.rail_height_spin.set_sensitive(val and not self.ceiling_only_check.get_active())
         self._commit_changes()
 
-    def on_rail_height_changed(self, spin):
+    def on_rail_height_changed(self, _spin):
         if self._block_updates or not self.current_openings:
             return
-        val = float(spin.get_value())
+        val = float(self._rail_height_adapter.read_inches())
         for op in self.current_openings:
             op.rail_height = val
         self._commit_changes()
+
+    def refresh_unit_labels(self) -> None:
+        """Refresh opening railing height adapter and area readout for active units."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            self._rail_height_adapter.refresh_units()
+        finally:
+            self._block_updates = was_blocked
+        openings = getattr(self, "current_openings", None) or []
+        if openings:
+            total_sqin = sum(polygon_area(getattr(op, "points", [])) for op in openings)
+            self.area_label.set_label(f"Area: {format_area_sqft(total_sqin / 144.0)}")
+        else:
+            self.area_label.set_label(f"Area: {format_area_sqft(0.0)}")
 
     def set_opening(self, openings):
         """Populate UI widgets from one or more FloorOpening objects."""
@@ -1253,7 +1309,7 @@ class FloorOpeningPropertiesWidget(Gtk.Box):
         rail_h = float(getattr(first, "rail_height", 36.0) or 36.0)
         self.ceiling_only_check.set_active(ceil_only)
         self.railing_check.set_active(has_rail)
-        self.rail_height_spin.set_value(rail_h)
+        self._rail_height_adapter.set_inches(rail_h)
         self.railing_check.set_sensitive(not ceil_only)
         self.rail_height_spin.set_sensitive((not ceil_only) and has_rail)
         total_sqin = sum(polygon_area(getattr(op, "points", [])) for op in openings)

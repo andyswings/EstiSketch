@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -9,6 +11,7 @@ from gi.repository import Gtk  # noqa: E402
 
 from ..measurement_utils import (  # noqa: E402
     degrees_to_pitch_rise,
+    format_length_compact,
     get_unit_system,
     inches_to_unit,
     is_metric_system,
@@ -17,6 +20,53 @@ from ..measurement_utils import (  # noqa: E402
     unit_suffix,
     unit_to_inches,
 )
+
+
+def repopulate_length_preset_combo(
+    combo: Gtk.ComboBoxText,
+    presets_in: Sequence[float],
+    *,
+    format_item: Callable[[float], str] | None = None,
+    include_custom: bool = True,
+    default_index: int = 0,
+    unit_system: str | None = None,
+) -> None:
+    """Repopulate a ``Gtk.ComboBoxText`` of length presets in the active unit system.
+
+    Preserves the active index (including the trailing ``Custom`` option when present).
+    """
+    prev_idx = combo.get_active()
+    if prev_idx < 0:
+        prev_idx = int(default_index)
+    combo.remove_all()
+    formatter = format_item or (lambda val: format_length_compact(val, unit_system))
+    for preset_in in presets_in:
+        combo.append_text(formatter(float(preset_in)))
+    total = len(presets_in)
+    if include_custom:
+        combo.append_text("Custom")
+        total += 1
+    if total > 0:
+        combo.set_active(max(0, min(prev_idx, total - 1)))
+
+
+def repopulate_id_combo(
+    combo: Gtk.ComboBoxText,
+    choices: Sequence[tuple[str, str]],
+    *,
+    default_id: str | None = None,
+) -> None:
+    """Repopulate a keyed ``Gtk.ComboBoxText`` while preserving its active ID."""
+    prev_id = combo.get_active_id() or default_id
+    combo.remove_all()
+    for cid, label in choices:
+        combo.append(str(cid), str(label))
+    if prev_id is not None and combo.set_active_id(str(prev_id)):
+        return
+    if default_id is not None and combo.set_active_id(str(default_id)):
+        return
+    if choices:
+        combo.set_active(0)
 
 
 class LengthSpinAdapter:

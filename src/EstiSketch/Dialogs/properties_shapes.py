@@ -12,6 +12,7 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 from .properties_chrome import (  # noqa: E402
     _notify_canvas_changed,
 )
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
 
 
 class CirclePropertiesWidget(Gtk.Box):
@@ -30,11 +31,22 @@ class CirclePropertiesWidget(Gtk.Box):
         frame.set_child(box)
         self.append(frame)
 
-        # Radius (displayed in inches)
+        # Radius
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        row.append(Gtk.Label(label="Radius:"))
+        r_lbl = Gtk.Label(label="Radius:")
+        row.append(r_lbl)
         self.radius_spin = Gtk.SpinButton.new_with_range(1, 10000, 1)
         self.radius_spin.set_digits(2)
+        self._radius_adapter = LengthSpinAdapter(
+            self.radius_spin,
+            1.0,
+            10000.0,
+            1.0,
+            2,
+            initial_in=12.0,
+            label=r_lbl,
+            label_template="Radius ({unit}):",
+        )
         self.radius_spin.connect("value-changed", self.on_radius_changed)
         row.append(self.radius_spin)
         box.append(row)
@@ -60,7 +72,7 @@ class CirclePropertiesWidget(Gtk.Box):
     def on_radius_changed(self, spin):
         if self._block_updates or not self.current_circles:
             return
-        radius = spin.get_value()
+        radius = self._radius_adapter.read_inches()
         for circle in self.current_circles:
             circle.radius = radius
         self.emit_property_changed()
@@ -86,6 +98,14 @@ class CirclePropertiesWidget(Gtk.Box):
     def emit_property_changed(self):
         _notify_canvas_changed(getattr(self, "canvas", None))
 
+    def refresh_unit_labels(self) -> None:
+        prev_block = self._block_updates
+        self._block_updates = True
+        try:
+            self._radius_adapter.refresh_units()
+        finally:
+            self._block_updates = prev_block
+
     def set_circle(self, circles):
         self._block_updates = True
         if not isinstance(circles, list):
@@ -100,7 +120,7 @@ class CirclePropertiesWidget(Gtk.Box):
 
         # Radius
         # Check if all same
-        self.radius_spin.set_value(first.radius)
+        self._radius_adapter.set_inches(float(first.radius))
 
         # Line Style
         style = getattr(first, 'line_style', 'solid')
@@ -137,9 +157,20 @@ class ArcPropertiesWidget(Gtk.Box):
 
         # Radius
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        row.append(Gtk.Label(label="Radius:"))
+        r_lbl = Gtk.Label(label="Radius:")
+        row.append(r_lbl)
         self.radius_spin = Gtk.SpinButton.new_with_range(1, 10000, 1)
         self.radius_spin.set_digits(2)
+        self._radius_adapter = LengthSpinAdapter(
+            self.radius_spin,
+            1.0,
+            10000.0,
+            1.0,
+            2,
+            initial_in=12.0,
+            label=r_lbl,
+            label_template="Radius ({unit}):",
+        )
         self.radius_spin.connect("value-changed", self.on_radius_changed)
         row.append(self.radius_spin)
         box.append(row)
@@ -181,7 +212,7 @@ class ArcPropertiesWidget(Gtk.Box):
     def on_radius_changed(self, spin):
         if self._block_updates or not self.current_arcs:
             return
-        radius = spin.get_value()
+        radius = self._radius_adapter.read_inches()
         for arc in self.current_arcs:
             arc.radius = radius
         self.emit_property_changed()
@@ -221,6 +252,14 @@ class ArcPropertiesWidget(Gtk.Box):
     def emit_property_changed(self):
         _notify_canvas_changed(getattr(self, "canvas", None))
 
+    def refresh_unit_labels(self) -> None:
+        prev_block = self._block_updates
+        self._block_updates = True
+        try:
+            self._radius_adapter.refresh_units()
+        finally:
+            self._block_updates = prev_block
+
     def set_arc(self, arcs):
         self._block_updates = True
         if not isinstance(arcs, list):
@@ -234,7 +273,7 @@ class ArcPropertiesWidget(Gtk.Box):
         first = arcs[0]
 
         # Radius
-        self.radius_spin.set_value(first.radius)
+        self._radius_adapter.set_inches(float(first.radius))
 
         # Angles (radians to degrees)
         import math

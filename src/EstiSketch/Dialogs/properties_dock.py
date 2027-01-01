@@ -945,14 +945,17 @@ class PropertiesDock(Gtk.Box):
         if hasattr(self, "room_page") and hasattr(self.room_page, "refresh_unit_labels"):
             self.room_page.refresh_unit_labels()
         if hasattr(self, "floor_opening_page"):
-            openings = getattr(self.floor_opening_page, "current_openings", None) or []
-            if openings:
-                total_sqin = sum(polygon_area(getattr(op, "points", [])) for op in openings)
-                self.floor_opening_page.area_label.set_label(
-                    f"Area: {format_area_sqft(total_sqin / 144.0)}"
-                )
+            if hasattr(self.floor_opening_page, "refresh_unit_labels"):
+                self.floor_opening_page.refresh_unit_labels()
             else:
-                self.floor_opening_page.area_label.set_label(f"Area: {format_area_sqft(0.0)}")
+                openings = getattr(self.floor_opening_page, "current_openings", None) or []
+                if openings:
+                    total_sqin = sum(polygon_area(getattr(op, "points", [])) for op in openings)
+                    self.floor_opening_page.area_label.set_label(
+                        f"Area: {format_area_sqft(total_sqin / 144.0)}"
+                    )
+                else:
+                    self.floor_opening_page.area_label.set_label(f"Area: {format_area_sqft(0.0)}")
         if hasattr(self, "wall_page") and hasattr(self.wall_page, "refresh_unit_labels"):
             self.wall_page.refresh_unit_labels()
         if hasattr(self, "window_page") and hasattr(self.window_page, "refresh_unit_labels"):
@@ -964,19 +967,44 @@ class PropertiesDock(Gtk.Box):
                 self.door_page._update_pocket_width_label()
         if hasattr(self, "roof_page") and hasattr(self.roof_page, "refresh_unit_labels"):
             self.roof_page.refresh_unit_labels()
-        if hasattr(self, "beam_page") and hasattr(self.beam_page, "_refresh_readouts"):
-            self.beam_page._refresh_readouts()
+        if hasattr(self, "beam_page"):
+            if hasattr(self.beam_page, "refresh_unit_labels"):
+                self.beam_page.refresh_unit_labels()
+            elif hasattr(self.beam_page, "_refresh_readouts"):
+                self.beam_page._refresh_readouts()
         if hasattr(self, "railing_page"):
             if hasattr(self.railing_page, "refresh_unit_labels"):
                 self.railing_page.refresh_unit_labels()
             elif hasattr(self.railing_page, "_refresh_readouts"):
                 self.railing_page._refresh_readouts()
-        if hasattr(self, "column_page") and hasattr(self.column_page, "_refresh_constraint_ui"):
-            self.column_page._refresh_constraint_ui()
+        if hasattr(self, "column_page"):
+            if hasattr(self.column_page, "refresh_unit_labels"):
+                self.column_page.refresh_unit_labels()
+            elif hasattr(self.column_page, "_refresh_constraint_ui"):
+                self.column_page._refresh_constraint_ui()
+        if hasattr(self, "fixture_page") and hasattr(self.fixture_page, "refresh_unit_labels"):
+            self.fixture_page.refresh_unit_labels()
+        if hasattr(self, "group_page") and hasattr(self.group_page, "refresh_unit_labels"):
+            self.group_page.refresh_unit_labels()
+        if hasattr(self, "dimension_page") and hasattr(self.dimension_page, "refresh_unit_labels"):
+            self.dimension_page.refresh_unit_labels()
+        if hasattr(self, "dimension_chain_page") and hasattr(
+            self.dimension_chain_page, "refresh_unit_labels"
+        ):
+            self.dimension_chain_page.refresh_unit_labels()
+        if hasattr(self, "circle_page") and hasattr(self.circle_page, "refresh_unit_labels"):
+            self.circle_page.refresh_unit_labels()
+        if hasattr(self, "arc_page") and hasattr(self.arc_page, "refresh_unit_labels"):
+            self.arc_page.refresh_unit_labels()
+        if hasattr(self, "polyline_page") and hasattr(self.polyline_page, "refresh_unit_labels"):
+            self.polyline_page.refresh_unit_labels()
         if hasattr(self, "stair_page"):
-            stairs = getattr(self.stair_page, "current_stairs", None) or []
-            if stairs and hasattr(self.stair_page, "_update_compliance_display"):
-                self.stair_page._update_compliance_display(stairs[0])
+            if hasattr(self.stair_page, "refresh_unit_labels"):
+                self.stair_page.refresh_unit_labels()
+            else:
+                stairs = getattr(self.stair_page, "current_stairs", None) or []
+                if stairs and hasattr(self.stair_page, "_update_compliance_display"):
+                    self.stair_page._update_compliance_display(stairs[0])
 
     def _reset_properties_scroll(self) -> None:
         """Reset vertical scroll position to top when switching property pages."""

@@ -8,9 +8,11 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
+from ..measurement_utils import MeasurementConverter  # noqa: E402
 from .properties_chrome import (  # noqa: E402
     _notify_canvas_changed,
 )
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
 
 
 class TextPropertiesWidget(Gtk.Box):
@@ -390,7 +392,9 @@ class DimensionPropertiesWidget(Gtk.Box):
         # Measurement display (read-only)
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         row.append(Gtk.Label(label="Measurement:"))
-        self.measurement_label = Gtk.Label(label="0' 0\"")
+        self.measurement_label = Gtk.Label(
+            label=MeasurementConverter.format_measurement(0.0, use_fraction=False)
+        )
         self.measurement_label.set_halign(Gtk.Align.START)
         row.append(self.measurement_label)
         box.append(row)
@@ -515,6 +519,24 @@ class DimensionPropertiesWidget(Gtk.Box):
     def emit_property_changed(self):
         _notify_canvas_changed(getattr(self, "canvas", None))
 
+    def refresh_unit_labels(self) -> None:
+        prev_block = self._block_updates
+        self._block_updates = True
+        try:
+            if self.current_dimension is not None:
+                from ..geometry.annotations import format_dimension_label
+
+                converter = getattr(getattr(self, "canvas", None), "converter", None)
+                self.measurement_label.set_text(
+                    format_dimension_label(self.current_dimension, converter)
+                )
+            else:
+                self.measurement_label.set_text(
+                    MeasurementConverter.format_measurement(0.0, use_fraction=False)
+                )
+        finally:
+            self._block_updates = prev_block
+
     def set_dimension(self, dimension):
         """Set dimension to edit"""
         self._block_updates = True
@@ -589,7 +611,9 @@ class DimensionChainPropertiesWidget(Gtk.Box):
 
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         row.append(Gtk.Label(label="Total Length:"))
-        self.measurement_label = Gtk.Label(label="0' 0\"")
+        self.measurement_label = Gtk.Label(
+            label=MeasurementConverter.format_measurement(0.0, use_fraction=False)
+        )
         self.measurement_label.set_halign(Gtk.Align.START)
         row.append(self.measurement_label)
         box.append(row)
@@ -629,16 +653,38 @@ class DimensionChainPropertiesWidget(Gtk.Box):
 
         # Summary Offset
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        row.append(Gtk.Label(label="Summary Offset:"))
+        sum_off_lbl = Gtk.Label(label="Summary Offset:")
+        row.append(sum_off_lbl)
         self.summary_offset_spin = Gtk.SpinButton.new_with_range(6, 120, 1)
+        self._summary_offset_adapter = LengthSpinAdapter(
+            self.summary_offset_spin,
+            6.0,
+            120.0,
+            1.0,
+            1,
+            initial_in=16.0,
+            label=sum_off_lbl,
+            label_template="Summary Offset ({unit}):",
+        )
         self.summary_offset_spin.connect("value-changed", self.on_summary_offset_changed)
         row.append(self.summary_offset_spin)
         box.append(row)
 
         # Offset
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        row.append(Gtk.Label(label="Offset:"))
+        off_lbl = Gtk.Label(label="Offset:")
+        row.append(off_lbl)
         self.offset_spin = Gtk.SpinButton.new_with_range(-240, 240, 1)
+        self._offset_adapter = LengthSpinAdapter(
+            self.offset_spin,
+            -240.0,
+            240.0,
+            1.0,
+            1,
+            initial_in=18.0,
+            label=off_lbl,
+            label_template="Offset ({unit}):",
+        )
         self.offset_spin.connect("value-changed", self.on_offset_changed)
         row.append(self.offset_spin)
         box.append(row)
@@ -654,7 +700,7 @@ class DimensionChainPropertiesWidget(Gtk.Box):
     def on_offset_changed(self, spin):
         if self._block_updates or not self.current_chain:
             return
-        self.current_chain.offset = spin.get_value()
+        self.current_chain.offset = self._offset_adapter.read_inches()
         self.emit_property_changed()
 
     def on_text_size_changed(self, spin):
@@ -684,7 +730,7 @@ class DimensionChainPropertiesWidget(Gtk.Box):
     def on_summary_offset_changed(self, spin):
         if self._block_updates or not self.current_chain:
             return
-        self.current_chain.summary_offset = spin.get_value()
+        self.current_chain.summary_offset = self._summary_offset_adapter.read_inches()
         self.emit_property_changed()
 
     def on_color_changed(self, color_button):
@@ -698,6 +744,21 @@ class DimensionChainPropertiesWidget(Gtk.Box):
         if hasattr(self, "canvas") and self.canvas:
             self.canvas.save_state()
             _notify_canvas_changed(self.canvas)
+
+    def refresh_unit_labels(self) -> None:
+        prev_block = self._block_updates
+        self._block_updates = True
+        try:
+            self._summary_offset_adapter.refresh_units()
+            self._offset_adapter.refresh_units()
+            total_l = getattr(self.current_chain, "total_length", 0.0) if self.current_chain else 0.0
+            if hasattr(self, "canvas") and hasattr(self.canvas, "converter"):
+                measurement_str = self.canvas.converter.format_measurement(total_l, use_fraction=False)
+            else:
+                measurement_str = MeasurementConverter.format_measurement(total_l, use_fraction=False)
+            self.measurement_label.set_text(measurement_str)
+        finally:
+            self._block_updates = prev_block
 
     def set_chain(self, chain):
         self._block_updates = True
@@ -714,15 +775,15 @@ class DimensionChainPropertiesWidget(Gtk.Box):
         if hasattr(self, "canvas") and hasattr(self.canvas, "converter"):
             measurement_str = self.canvas.converter.format_measurement(total_l, use_fraction=False)
         else:
-            measurement_str = f"{total_l:.2f}\""
+            measurement_str = MeasurementConverter.format_measurement(total_l, use_fraction=False)
         self.measurement_label.set_text(measurement_str)
 
-        self.offset_spin.set_value(getattr(chain, "offset", 18.0))
+        self._offset_adapter.set_inches(float(getattr(chain, "offset", 18.0)))
         self.text_size_spin.set_value(getattr(chain, "text_size", 12.0))
         self.arrow_style_combo.set_active_id(getattr(chain, "arrow_style", "architectural_tick"))
         self.line_style_combo.set_active_id(getattr(chain, "line_style", "solid"))
         self.summary_check.set_active(getattr(chain, "summary_dimension", True))
-        self.summary_offset_spin.set_value(getattr(chain, "summary_offset", 16.0))
+        self._summary_offset_adapter.set_inches(float(getattr(chain, "summary_offset", 16.0)))
 
         color = getattr(chain, "color", (0.0, 0.0, 0.0))
         from gi.repository import Gdk

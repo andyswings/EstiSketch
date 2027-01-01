@@ -25,6 +25,8 @@ from ..fixtures_catalog import (  # noqa: E402
     resolve_fixture_surface,
 )
 from ..material_library import get_all_materials  # noqa: E402
+from ..measurement_utils import format_length_compact  # noqa: E402
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
 
 
 class FixturePropertiesWidget(Gtk.Box):
@@ -59,6 +61,7 @@ class FixturePropertiesWidget(Gtk.Box):
             if extra is not None:
                 row.append(extra)
             parent_box.append(row)
+            return lbl
 
         self.symbol_combo = Gtk.ComboBoxText()
         self.refresh_catalog_choices()
@@ -76,11 +79,19 @@ class FixturePropertiesWidget(Gtk.Box):
 
         self.width_spin = Gtk.SpinButton.new_with_range(2.0, 240.0, 1.0)
         _bind_spin(self.width_spin, self.on_width_changed)
-        add_row(box, "Width (in):", self.width_spin)
+        w_lbl = add_row(box, "Width (in):", self.width_spin)
+        self._width_adapter = LengthSpinAdapter(
+            self.width_spin, 2.0, 240.0, 1.0, 2, initial_in=24.0,
+            label=w_lbl, label_template="Width ({unit}):",
+        )
 
         self.depth_spin = Gtk.SpinButton.new_with_range(2.0, 120.0, 1.0)
         _bind_spin(self.depth_spin, self.on_depth_changed)
-        add_row(box, "Depth (in):", self.depth_spin)
+        d_lbl = add_row(box, "Depth (in):", self.depth_spin)
+        self._depth_adapter = LengthSpinAdapter(
+            self.depth_spin, 2.0, 120.0, 1.0, 2, initial_in=24.0,
+            label=d_lbl, label_template="Depth ({unit}):",
+        )
 
         self.aspect_lock_check = Gtk.CheckButton(label="Lock W/D Aspect Ratio")
         self.aspect_lock_check.connect("toggled", self._on_aspect_lock_toggled)
@@ -88,11 +99,19 @@ class FixturePropertiesWidget(Gtk.Box):
 
         self.height_spin = Gtk.SpinButton.new_with_range(0.5, 120.0, 0.5)
         _bind_spin(self.height_spin, self.on_height_changed)
-        add_row(box, "Height (in):", self.height_spin)
+        h_lbl = add_row(box, "Height (in):", self.height_spin)
+        self._height_adapter = LengthSpinAdapter(
+            self.height_spin, 0.5, 120.0, 0.5, 2, initial_in=34.5,
+            label=h_lbl, label_template="Height ({unit}):",
+        )
 
         self.elev_spin = Gtk.SpinButton.new_with_range(0.0, 120.0, 1.0)
         _bind_spin(self.elev_spin, self.on_elev_changed)
-        add_row(box, "Elevation (in):", self.elev_spin)
+        el_lbl = add_row(box, "Elevation (in):", self.elev_spin)
+        self._elev_adapter = LengthSpinAdapter(
+            self.elev_spin, 0.0, 120.0, 1.0, 2, initial_in=0.0,
+            label=el_lbl, label_template="Elevation ({unit}):",
+        )
 
         rot_btn = Gtk.Button(label="↻ 90°")
         rot_btn.connect("clicked", self.on_rotate_90_clicked)
@@ -168,13 +187,23 @@ class FixturePropertiesWidget(Gtk.Box):
 
         self.ct_overhang_spin = Gtk.SpinButton.new_with_range(0.0, 24.0, 0.5)
         self.ct_overhang_spin.connect("value-changed", self.on_ct_changed)
-        add_row(ct_box, "Overhang (in):", self.ct_overhang_spin)
+        oh_lbl = add_row(ct_box, "Overhang (in):", self.ct_overhang_spin)
+        self._ct_overhang_adapter = LengthSpinAdapter(
+            self.ct_overhang_spin, 0.0, 24.0, 0.5, 2, initial_in=1.0,
+            label=oh_lbl, label_template="Overhang ({unit}):",
+        )
 
         self.ct_thick_spin = Gtk.SpinButton.new_with_range(0.5, 6.0, 0.25)
         self.ct_thick_spin.connect("value-changed", self.on_ct_changed)
-        add_row(ct_box, "Thickness (in):", self.ct_thick_spin)
+        th_lbl = add_row(ct_box, "Thickness (in):", self.ct_thick_spin)
+        self._ct_thick_adapter = LengthSpinAdapter(
+            self.ct_thick_spin, 0.5, 6.0, 0.25, 2, initial_in=1.5,
+            label=th_lbl, label_template="Thickness ({unit}):",
+        )
 
-        self.backsplash_check = Gtk.CheckButton(label="Include 4\" Backsplash")
+        self.backsplash_check = Gtk.CheckButton(
+            label=f"Include {format_length_compact(4.0)} Backsplash"
+        )
         self.backsplash_check.connect("toggled", self.on_ct_changed)
         ct_box.append(self.backsplash_check)
 
@@ -202,7 +231,11 @@ class FixturePropertiesWidget(Gtk.Box):
 
         self.sh_tile_h_spin = Gtk.SpinButton.new_with_range(36.0, 120.0, 1.0)
         _bind_spin(self.sh_tile_h_spin, self.on_shower_specs_changed)
-        add_row(sh_box, "Tile Height (in):", self.sh_tile_h_spin)
+        sh_lbl = add_row(sh_box, "Tile Height (in):", self.sh_tile_h_spin)
+        self._sh_tile_h_adapter = LengthSpinAdapter(
+            self.sh_tile_h_spin, 36.0, 120.0, 1.0, 1, initial_in=84.0,
+            label=sh_lbl, label_template="Tile Height ({unit}):",
+        )
 
         self.sh_tile_ceil_check = Gtk.CheckButton(label="Tile Ceiling")
         self.sh_tile_ceil_check.connect("toggled", self.on_shower_specs_changed)
@@ -256,14 +289,37 @@ class FixturePropertiesWidget(Gtk.Box):
             return
         first = self.current_fixtures[0]
         base_z = float(getattr(first, "base_elevation", 0.0) or 0.0)
+        top_txt = format_length_compact(first.total_top_elevation, imperial_decimals=1)
         if base_z > 0.0:
+            base_txt = format_length_compact(base_z, imperial_decimals=1)
             self.surface_status_lbl.set_label(
-                f"Surface: Concrete Slab (+{base_z:.1f}\") | Top: {first.total_top_elevation:.1f}\""
+                f"Surface: Concrete Slab (+{base_txt}) | Top: {top_txt}"
             )
         else:
+            zero_txt = format_length_compact(0.0, imperial_decimals=1)
             self.surface_status_lbl.set_label(
-                f"Surface: Floor (0.0\") | Top: {first.total_top_elevation:.1f}\""
+                f"Surface: Floor ({zero_txt}) | Top: {top_txt}"
             )
+
+    def refresh_unit_labels(self) -> None:
+        """Refresh all fixture length spin adapters, backsplash label, and surface readout."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            for adapter in (
+                self._width_adapter,
+                self._depth_adapter,
+                self._height_adapter,
+                self._elev_adapter,
+                self._ct_overhang_adapter,
+                self._ct_thick_adapter,
+                self._sh_tile_h_adapter,
+            ):
+                adapter.refresh_units()
+        finally:
+            self._block_updates = was_blocked
+        self.backsplash_check.set_label(f"Include {format_length_compact(4.0)} Backsplash")
+        self._refresh_surface_label()
 
     def refresh_catalog_choices(self) -> None:
         """Repopulate ``symbol_combo`` and material slots after a catalog/material import."""
@@ -282,9 +338,9 @@ class FixturePropertiesWidget(Gtk.Box):
             self._rebuild_material_slots()
 
     def _on_aspect_lock_toggled(self, check: Gtk.CheckButton) -> None:
-        if check.get_active() and self.depth_spin.get_value() > 0.01:
-            self._aspect_ratio_wd = float(self.width_spin.get_value()) / float(
-                self.depth_spin.get_value()
+        if check.get_active() and self._depth_adapter.get_inches() > 0.01:
+            self._aspect_ratio_wd = float(self._width_adapter.get_inches()) / float(
+                self._depth_adapter.get_inches()
             )
 
     def _on_reset_native_size(self, _btn: Gtk.Button) -> None:
@@ -304,9 +360,9 @@ class FixturePropertiesWidget(Gtk.Box):
             h_in = float(spec.get("height", first.height))
         self._block_updates = True
         try:
-            self.width_spin.set_value(w_in)
-            self.depth_spin.set_value(d_in)
-            self.height_spin.set_value(h_in)
+            self._width_adapter.set_inches(w_in)
+            self._depth_adapter.set_inches(d_in)
+            self._height_adapter.set_inches(h_in)
             self._aspect_ratio_wd = w_in / max(0.5, d_in)
         finally:
             self._block_updates = False
@@ -573,7 +629,8 @@ class FixturePropertiesWidget(Gtk.Box):
     def _sync_shower_widgets(self, fx) -> None:
         ss = normalize_shower_specs(getattr(fx, "shower_specs", None))
         self.sh_walls_combo.set_active_id(str(ss["tiled_walls"]))
-        self.sh_tile_h_spin.set_value(float(ss["tile_height_in"]))  # type: ignore[arg-type]
+        self.sh_tile_h_adapter_val = float(ss["tile_height_in"])  # type: ignore[arg-type]
+        self._sh_tile_h_adapter.set_inches(self.sh_tile_h_adapter_val)
         self.sh_tile_ceil_check.set_active(bool(ss["tile_ceiling"]))
         self.sh_pan_combo.set_active_id(str(ss["pan_type"]))
         self.sh_wp_combo.set_active_id(str(ss["waterproofing_system"]))
@@ -588,7 +645,7 @@ class FixturePropertiesWidget(Gtk.Box):
     def on_shower_specs_changed(self, widget) -> None:
         if self._block_updates or not self.current_fixtures:
             return
-        tile_h = float(self.sh_tile_h_spin.get_value())
+        tile_h = float(self._sh_tile_h_adapter.read_inches())
         updated = normalize_shower_specs({
             "tiled_walls": int(self.sh_walls_combo.get_active_id() or 3),
             "tile_height_in": tile_h,
@@ -615,7 +672,7 @@ class FixturePropertiesWidget(Gtk.Box):
         if sync_height:
             self._block_updates = True
             try:
-                self.height_spin.set_value(tile_h)
+                self._height_adapter.set_inches(tile_h)
             finally:
                 self._block_updates = False
         self._commit()
@@ -623,13 +680,13 @@ class FixturePropertiesWidget(Gtk.Box):
     def on_width_changed(self, _spin):
         if self._block_updates or not self.current_fixtures:
             return
-        w = float(self.width_spin.get_value())
+        w = float(self._width_adapter.read_inches())
         new_d: float | None = None
         if self.aspect_lock_check.get_active() and self._aspect_ratio_wd > 0.01:
             new_d = max(2.0, min(120.0, round(w / self._aspect_ratio_wd, 2)))
             self._block_updates = True
             try:
-                self.depth_spin.set_value(new_d)
+                self._depth_adapter.set_inches(new_d)
             finally:
                 self._block_updates = False
         for f in self.current_fixtures:
@@ -641,13 +698,13 @@ class FixturePropertiesWidget(Gtk.Box):
     def on_depth_changed(self, _spin):
         if self._block_updates or not self.current_fixtures:
             return
-        d = float(self.depth_spin.get_value())
+        d = float(self._depth_adapter.read_inches())
         new_w: float | None = None
         if self.aspect_lock_check.get_active() and self._aspect_ratio_wd > 0.01:
             new_w = max(2.0, min(240.0, round(d * self._aspect_ratio_wd, 2)))
             self._block_updates = True
             try:
-                self.width_spin.set_value(new_w)
+                self._width_adapter.set_inches(new_w)
             finally:
                 self._block_updates = False
         for f in self.current_fixtures:
@@ -659,7 +716,7 @@ class FixturePropertiesWidget(Gtk.Box):
     def on_height_changed(self, _spin):
         if self._block_updates or not self.current_fixtures:
             return
-        h = float(self.height_spin.get_value())
+        h = float(self._height_adapter.read_inches())
         for f in self.current_fixtures:
             f.height = h
         self._commit()
@@ -667,7 +724,7 @@ class FixturePropertiesWidget(Gtk.Box):
     def on_elev_changed(self, _spin):
         if self._block_updates or not self.current_fixtures:
             return
-        el = float(self.elev_spin.get_value())
+        el = float(self._elev_adapter.read_inches())
         for f in self.current_fixtures:
             f.elevation = el
         self._commit()
@@ -683,10 +740,10 @@ class FixturePropertiesWidget(Gtk.Box):
     def on_dim_changed(self, _spin):
         if self._block_updates or not self.current_fixtures:
             return
-        w = float(self.width_spin.get_value())
-        d = float(self.depth_spin.get_value())
-        h = float(self.height_spin.get_value())
-        el = float(self.elev_spin.get_value())
+        w = float(self._width_adapter.read_inches())
+        d = float(self._depth_adapter.read_inches())
+        h = float(self._height_adapter.read_inches())
+        el = float(self._elev_adapter.read_inches())
         rot = float(self.rot_spin.get_value()) % 360.0
         for f in self.current_fixtures:
             f.width = w
@@ -723,8 +780,8 @@ class FixturePropertiesWidget(Gtk.Box):
             return
         has_ct = bool(self.has_ct_check.get_active())
         mat = self.ct_mat_combo.get_active_id() or "quartz"
-        oh = float(self.ct_overhang_spin.get_value())
-        th = float(self.ct_thick_spin.get_value())
+        oh = float(self._ct_overhang_adapter.read_inches())
+        th = float(self._ct_thick_adapter.read_inches())
         bs = bool(self.backsplash_check.get_active())
         prev_has_ct = any(
             bool(getattr(f, "has_countertop", False)) for f in self.current_fixtures
@@ -766,10 +823,10 @@ class FixturePropertiesWidget(Gtk.Box):
         first = fixtures[0]
         if not self.symbol_combo.set_active_id(first.symbol_type):
             self.symbol_combo.set_active_id("base_cabinet")
-        self.width_spin.set_value(float(first.width))
-        self.depth_spin.set_value(float(first.depth))
-        self.height_spin.set_value(float(first.height))
-        self.elev_spin.set_value(float(first.elevation))
+        self._width_adapter.set_inches(float(first.width))
+        self._depth_adapter.set_inches(float(first.depth))
+        self._height_adapter.set_inches(float(first.height))
+        self._elev_adapter.set_inches(float(first.elevation))
         self.rot_spin.set_value(float(first.rotation) % 360.0)
         if not self.mount_combo.set_active_id(first.mount_surface or "auto"):
             self.mount_combo.set_active_id("auto")
@@ -778,8 +835,8 @@ class FixturePropertiesWidget(Gtk.Box):
         self.has_ct_check.set_active(bool(first.has_countertop))
         if not self.ct_mat_combo.set_active_id(first.countertop_material or "quartz"):
             self.ct_mat_combo.set_active_id("quartz")
-        self.ct_overhang_spin.set_value(float(first.countertop_overhang))
-        self.ct_thick_spin.set_value(float(first.countertop_thickness))
+        self._ct_overhang_adapter.set_inches(float(first.countertop_overhang))
+        self._ct_thick_adapter.set_inches(float(first.countertop_thickness))
         self.backsplash_check.set_active(bool(getattr(first, "has_backsplash", True)))
         spec = get_fixture_spec(first.symbol_type)
         self._aspect_ratio_wd = float(first.width) / max(0.5, float(first.depth))

@@ -8,6 +8,9 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
+from ..measurement_utils import unit_suffix  # noqa: E402
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
+
 
 
 class GroupPropertiesWidget(Gtk.Box):
@@ -61,10 +64,10 @@ class GroupPropertiesWidget(Gtk.Box):
 
         box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
-        # Move (inches)
-        move_hdr = Gtk.Label(label="Move Group (in)", xalign=0.0)
-        move_hdr.add_css_class("heading")
-        box.append(move_hdr)
+        # Move (unit-aware)
+        self._move_hdr = Gtk.Label(label=f"Move Group ({unit_suffix()})", xalign=0.0)
+        self._move_hdr.add_css_class("heading")
+        box.append(self._move_hdr)
 
         move_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         move_row.append(Gtk.Label(label="ΔX:"))
@@ -72,11 +75,17 @@ class GroupPropertiesWidget(Gtk.Box):
         self.dx_spin.set_digits(2)
         self.dx_spin.set_hexpand(True)
         move_row.append(self.dx_spin)
+        self._dx_adapter = LengthSpinAdapter(
+            self.dx_spin, -10000.0, 10000.0, 1.0, 2, initial_in=0.0
+        )
         move_row.append(Gtk.Label(label="ΔY:"))
         self.dy_spin = Gtk.SpinButton.new_with_range(-10000.0, 10000.0, 1.0)
         self.dy_spin.set_digits(2)
         self.dy_spin.set_hexpand(True)
         move_row.append(self.dy_spin)
+        self._dy_adapter = LengthSpinAdapter(
+            self.dy_spin, -10000.0, 10000.0, 1.0, 2, initial_in=0.0
+        )
         self.move_btn = Gtk.Button(label="Move")
         self.move_btn.connect("clicked", self._on_move_clicked)
         move_row.append(self.move_btn)
@@ -228,11 +237,22 @@ class GroupPropertiesWidget(Gtk.Box):
             self.canvas.emit("content-changed")
         self.canvas.queue_draw()
 
+    def refresh_unit_labels(self) -> None:
+        """Refresh group move header and delta spin adapters for the active unit system."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            self._dx_adapter.refresh_units()
+            self._dy_adapter.refresh_units()
+        finally:
+            self._block_updates = was_blocked
+        self._move_hdr.set_label(f"Move Group ({unit_suffix()})")
+
     def _on_move_clicked(self, _btn: object) -> None:
         if self._block_updates or not self.current_groups or not self.canvas:
             return
-        dx = float(self.dx_spin.get_value())
-        dy = float(self.dy_spin.get_value())
+        dx = float(self._dx_adapter.read_inches())
+        dy = float(self._dy_adapter.read_inches())
         if abs(dx) <= 1e-9 and abs(dy) <= 1e-9:
             return
         moved_any = False

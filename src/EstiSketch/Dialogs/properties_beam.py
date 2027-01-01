@@ -16,7 +16,8 @@ from ..components import (  # noqa: E402
     Beam,
 )
 from ..geometry.beams import format_beam_callout  # noqa: E402
-from ..measurement_utils import format_length_compact  # noqa: E402
+from ..measurement_utils import format_length_compact, unit_suffix  # noqa: E402
+from .unit_widgets import LengthSpinAdapter  # noqa: E402
 
 
 class BeamPropertiesWidget(Gtk.Box):
@@ -38,7 +39,7 @@ class BeamPropertiesWidget(Gtk.Box):
             label_text: str,
             widget: Gtk.Widget,
             extra: Gtk.Widget | None = None,
-        ) -> None:
+        ) -> Gtk.Label:
             row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             lbl = Gtk.Label(label=label_text, xalign=0.0)
             lbl.set_size_request(112, -1)
@@ -49,6 +50,7 @@ class BeamPropertiesWidget(Gtk.Box):
             if extra is not None:
                 row.append(extra)
             parent_box.append(row)
+            return lbl
 
         # --- Beam Type & Material ---
         type_frame = Gtk.Frame(label="Beam Classification & Profile")
@@ -91,24 +93,44 @@ class BeamPropertiesWidget(Gtk.Box):
         self.width_spin = Gtk.SpinButton.new_with_range(1.0, 48.0, 0.25)
         self.width_spin.set_digits(2)
         self.width_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(dim_box, "Width (in):", self.width_spin)
+        w_lbl = _add_row(dim_box, "Width (in):", self.width_spin)
+        self._width_adapter = LengthSpinAdapter(
+            self.width_spin, 1.0, 48.0, 0.25, 2, initial_in=5.5,
+            label=w_lbl, label_template="Width ({unit}):",
+        )
 
         self.depth_spin = Gtk.SpinButton.new_with_range(2.0, 60.0, 0.25)
         self.depth_spin.set_digits(2)
         self.depth_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(dim_box, "Depth (in):", self.depth_spin)
+        d_lbl = _add_row(dim_box, "Depth (in):", self.depth_spin)
+        self._depth_adapter = LengthSpinAdapter(
+            self.depth_spin, 2.0, 60.0, 0.25, 2, initial_in=9.25,
+            label=d_lbl, label_template="Depth ({unit}):",
+        )
 
         flush_btn = Gtk.Button(label="Flush Ceiling")
         flush_btn.connect("clicked", self._on_flush_ceiling_clicked)
         self.elevation_spin = Gtk.SpinButton.new_with_range(-120.0, 360.0, 1.0)
         self.elevation_spin.set_digits(2)
         self.elevation_spin.connect("value-changed", self._on_dim_changed)
-        _add_row(dim_box, "Bottom Elev (in):", self.elevation_spin, extra=flush_btn)
+        el_lbl = _add_row(dim_box, "Bottom Elev (in):", self.elevation_spin, extra=flush_btn)
+        self._elevation_adapter = LengthSpinAdapter(
+            self.elevation_spin, -120.0, 360.0, 1.0, 2, initial_in=84.0,
+            label=el_lbl, label_template="Bottom Elev ({unit}):",
+        )
 
-        self.top_elev_label = Gtk.Label(label='Top Elev: 96.0"', xalign=0.0)
+        self.top_elev_label = Gtk.Label(
+            label=f"Top Elev: {format_length_compact(96.0, imperial_decimals=1)}", xalign=0.0
+        )
         dim_box.append(self.top_elev_label)
 
-        self.span_label = Gtk.Label(label='Span: 0.0" (Total: 0.0")', xalign=0.0)
+        self.span_label = Gtk.Label(
+            label=(
+                f"Span: {format_length_compact(0.0, imperial_decimals=1)} "
+                f"(Total: {format_length_compact(0.0, imperial_decimals=1)})"
+            ),
+            xalign=0.0,
+        )
         dim_box.append(self.span_label)
 
         # --- Cantilever Overhangs ---
@@ -124,44 +146,68 @@ class BeamPropertiesWidget(Gtk.Box):
         self.cant_start_spin = Gtk.SpinButton.new_with_range(0.0, 240.0, 1.0)
         self.cant_start_spin.set_digits(2)
         self.cant_start_spin.connect("value-changed", self._on_cantilever_changed)
-        _add_row(cant_box, "Start Overhang (in):", self.cant_start_spin)
+        cs_lbl = _add_row(cant_box, "Start Overhang (in):", self.cant_start_spin)
+        self._cant_start_adapter = LengthSpinAdapter(
+            self.cant_start_spin, 0.0, 240.0, 1.0, 2, initial_in=0.0,
+            label=cs_lbl, label_template="Start Overhang ({unit}):",
+        )
 
         flip_btn = Gtk.Button(label="Flip")
         flip_btn.connect("clicked", self._on_flip_cantilever_clicked)
         self.cant_end_spin = Gtk.SpinButton.new_with_range(0.0, 240.0, 1.0)
         self.cant_end_spin.set_digits(2)
         self.cant_end_spin.connect("value-changed", self._on_cantilever_changed)
-        _add_row(cant_box, "End Overhang (in):", self.cant_end_spin, extra=flip_btn)
+        ce_lbl = _add_row(cant_box, "End Overhang (in):", self.cant_end_spin, extra=flip_btn)
+        self._cant_end_adapter = LengthSpinAdapter(
+            self.cant_end_spin, 0.0, 240.0, 1.0, 2, initial_in=0.0,
+            label=ce_lbl, label_template="End Overhang ({unit}):",
+        )
 
         # --- Endpoints ---
-        end_frame = Gtk.Frame(label="Bearing Endpoints (in)")
+        self.end_frame = Gtk.Frame(label=f"Bearing Endpoints ({unit_suffix()})")
         end_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         end_box.set_margin_top(6)
         end_box.set_margin_bottom(6)
         end_box.set_margin_start(6)
         end_box.set_margin_end(6)
-        end_frame.set_child(end_box)
-        self.append(end_frame)
+        self.end_frame.set_child(end_box)
+        self.append(self.end_frame)
 
         self.start_x_spin = Gtk.SpinButton.new_with_range(-100000.0, 100000.0, 1.0)
         self.start_x_spin.set_digits(2)
         self.start_x_spin.connect("value-changed", self._on_endpoints_changed)
-        _add_row(end_box, "Start X (in):", self.start_x_spin)
+        sx_lbl = _add_row(end_box, "Start X (in):", self.start_x_spin)
+        self._start_x_adapter = LengthSpinAdapter(
+            self.start_x_spin, -100000.0, 100000.0, 1.0, 2, initial_in=0.0,
+            label=sx_lbl, label_template="Start X ({unit}):",
+        )
 
         self.start_y_spin = Gtk.SpinButton.new_with_range(-100000.0, 100000.0, 1.0)
         self.start_y_spin.set_digits(2)
         self.start_y_spin.connect("value-changed", self._on_endpoints_changed)
-        _add_row(end_box, "Start Y (in):", self.start_y_spin)
+        sy_lbl = _add_row(end_box, "Start Y (in):", self.start_y_spin)
+        self._start_y_adapter = LengthSpinAdapter(
+            self.start_y_spin, -100000.0, 100000.0, 1.0, 2, initial_in=0.0,
+            label=sy_lbl, label_template="Start Y ({unit}):",
+        )
 
         self.end_x_spin = Gtk.SpinButton.new_with_range(-100000.0, 100000.0, 1.0)
         self.end_x_spin.set_digits(2)
         self.end_x_spin.connect("value-changed", self._on_endpoints_changed)
-        _add_row(end_box, "End X (in):", self.end_x_spin)
+        ex_lbl = _add_row(end_box, "End X (in):", self.end_x_spin)
+        self._end_x_adapter = LengthSpinAdapter(
+            self.end_x_spin, -100000.0, 100000.0, 1.0, 2, initial_in=0.0,
+            label=ex_lbl, label_template="End X ({unit}):",
+        )
 
         self.end_y_spin = Gtk.SpinButton.new_with_range(-100000.0, 100000.0, 1.0)
         self.end_y_spin.set_digits(2)
         self.end_y_spin.connect("value-changed", self._on_endpoints_changed)
-        _add_row(end_box, "End Y (in):", self.end_y_spin)
+        ey_lbl = _add_row(end_box, "End Y (in):", self.end_y_spin)
+        self._end_y_adapter = LengthSpinAdapter(
+            self.end_y_spin, -100000.0, 100000.0, 1.0, 2, initial_in=0.0,
+            label=ey_lbl, label_template="End Y ({unit}):",
+        )
 
         # --- Appearance ---
         app_frame = Gtk.Frame(label="Appearance")
@@ -238,6 +284,28 @@ class BeamPropertiesWidget(Gtk.Box):
             f"Span: {span_txt}  |  Total: {tot_txt}"
         )
 
+    def refresh_unit_labels(self) -> None:
+        """Refresh all beam length spin adapters, frame label, and readouts."""
+        was_blocked = self._block_updates
+        self._block_updates = True
+        try:
+            for adapter in (
+                self._width_adapter,
+                self._depth_adapter,
+                self._elevation_adapter,
+                self._cant_start_adapter,
+                self._cant_end_adapter,
+                self._start_x_adapter,
+                self._start_y_adapter,
+                self._end_x_adapter,
+                self._end_y_adapter,
+            ):
+                adapter.refresh_units()
+        finally:
+            self._block_updates = was_blocked
+        self.end_frame.set_label(f"Bearing Endpoints ({unit_suffix()})")
+        self._refresh_readouts()
+
     def _refresh_layers_combo(self, active_layer_id: str) -> None:
         self.layer_combo.remove_all()
         self._layer_ids = []
@@ -278,16 +346,16 @@ class BeamPropertiesWidget(Gtk.Box):
             if not self.profile_combo.set_active_id(first.profile):
                 self.profile_combo.set_active_id("rectangular")
 
-            self.width_spin.set_value(float(first.width))
-            self.depth_spin.set_value(float(first.depth))
-            self.elevation_spin.set_value(float(first.elevation))
-            self.cant_start_spin.set_value(float(first.cantilever_start))
-            self.cant_end_spin.set_value(float(first.cantilever_end))
+            self._width_adapter.set_inches(float(first.width))
+            self._depth_adapter.set_inches(float(first.depth))
+            self._elevation_adapter.set_inches(float(first.elevation))
+            self._cant_start_adapter.set_inches(float(first.cantilever_start))
+            self._cant_end_adapter.set_inches(float(first.cantilever_end))
 
-            self.start_x_spin.set_value(float(first.start[0]))
-            self.start_y_spin.set_value(float(first.start[1]))
-            self.end_x_spin.set_value(float(first.end[0]))
-            self.end_y_spin.set_value(float(first.end[1]))
+            self._start_x_adapter.set_inches(float(first.start[0]))
+            self._start_y_adapter.set_inches(float(first.start[1]))
+            self._end_x_adapter.set_inches(float(first.end[0]))
+            self._end_y_adapter.set_inches(float(first.end[1]))
             single_end = len(self.current_beams) == 1
             self.start_x_spin.set_sensitive(single_end)
             self.start_y_spin.set_sensitive(single_end)
@@ -370,9 +438,9 @@ class BeamPropertiesWidget(Gtk.Box):
     def _on_dim_changed(self, _spin: Gtk.SpinButton) -> None:
         if self._block_updates or not self.current_beams:
             return
-        w = max(1.0, float(self.width_spin.get_value()))
-        d = max(1.0, float(self.depth_spin.get_value()))
-        elev = float(self.elevation_spin.get_value())
+        w = max(1.0, float(self._width_adapter.read_inches()))
+        d = max(1.0, float(self._depth_adapter.read_inches()))
+        elev = float(self._elevation_adapter.read_inches())
         editable = self._editable_beams()
         if not editable:
             return
@@ -393,14 +461,15 @@ class BeamPropertiesWidget(Gtk.Box):
             if self.canvas is not None and hasattr(self.canvas, "_default_beam_level_height")
             else 96.0
         )
-        d = max(1.0, float(self.depth_spin.get_value()))
-        self.elevation_spin.set_value(max(0.0, lvl_h - d))
+        d = max(1.0, float(self._depth_adapter.get_inches()))
+        self._elevation_adapter.set_inches(max(0.0, lvl_h - d))
+        self._on_dim_changed(self.elevation_spin)
 
     def _on_cantilever_changed(self, _spin: Gtk.SpinButton) -> None:
         if self._block_updates or not self.current_beams:
             return
-        cs = max(0.0, float(self.cant_start_spin.get_value()))
-        ce = max(0.0, float(self.cant_end_spin.get_value()))
+        cs = max(0.0, float(self._cant_start_adapter.read_inches()))
+        ce = max(0.0, float(self._cant_end_adapter.read_inches()))
         editable = self._editable_beams()
         if not editable:
             return
@@ -415,11 +484,11 @@ class BeamPropertiesWidget(Gtk.Box):
     def _on_flip_cantilever_clicked(self, _btn: Gtk.Button) -> None:
         if self._block_updates or not self.current_beams:
             return
-        cs = float(self.cant_start_spin.get_value())
-        ce = float(self.cant_end_spin.get_value())
+        cs = float(self._cant_start_adapter.get_inches())
+        ce = float(self._cant_end_adapter.get_inches())
         self._block_updates = True
-        self.cant_start_spin.set_value(ce)
-        self.cant_end_spin.set_value(cs)
+        self._cant_start_adapter.set_inches(ce)
+        self._cant_end_adapter.set_inches(cs)
         self._block_updates = False
         self._on_cantilever_changed(self.cant_start_spin)
 
@@ -429,8 +498,14 @@ class BeamPropertiesWidget(Gtk.Box):
         beam = self.current_beams[0]
         if self._is_beam_locked(beam):
             return
-        beam.start = (float(self.start_x_spin.get_value()), float(self.start_y_spin.get_value()))
-        beam.end = (float(self.end_x_spin.get_value()), float(self.end_y_spin.get_value()))
+        beam.start = (
+            float(self._start_x_adapter.read_inches()),
+            float(self._start_y_adapter.read_inches()),
+        )
+        beam.end = (
+            float(self._end_x_adapter.read_inches()),
+            float(self._end_y_adapter.read_inches()),
+        )
         self._commit()
 
     def _on_color_set(self, btn: Gtk.ColorButton) -> None:
