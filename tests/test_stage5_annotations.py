@@ -378,3 +378,51 @@ def test_ui_widgets_toolbar_context_actions_and_commands() -> None:
     cmd_ids = {c.command_id for c in build_command_catalog(app_stub)}
     assert "tool.add_radial_dimension" in cmd_ids
     assert "text.style.room_label" in cmd_ids
+
+
+def test_box_select_radial_and_diameter_dimensions() -> None:
+    """Box selection intersects radial and diameter dimensions in model coordinates."""
+    if not Gtk.init_check():
+        pytest.skip("GTK4 display not available")
+    canvas = _make_canvas()
+    dim_r = Dimension(
+        start=(100.0, 100.0),
+        end=(130.0, 100.0),
+        offset=14.0,
+        dimension_type="radial",
+        radius=30.0,
+    )
+    dim_d = Dimension(
+        start=(300.0, 100.0),
+        end=(324.0, 100.0),
+        offset=10.0,
+        dimension_type="diameter",
+        radius=24.0,
+    )
+    canvas.dimensions.extend([dim_r, dim_d])
+
+    def _box_select(start: tuple[float, float], end: tuple[float, float]) -> list[object]:
+        canvas.tool_mode = "pointer"
+        canvas.selected_items = []
+        canvas.box_selecting = True
+        canvas.box_select_start = start
+        canvas.box_select_end = end
+        canvas.on_drag_end(None, 0.0, 0.0)
+        return [
+            item["object"]
+            for item in canvas.selected_items
+            if item.get("type") == "dimension"
+        ]
+
+    # Box covering both radial and diameter dimensions selects both.
+    both = _box_select((80.0, 60.0), (360.0, 140.0))
+    assert dim_r in both
+    assert dim_d in both
+
+    # Box covering only the radial dimension selects only it.
+    only_r = _box_select((90.0, 80.0), (160.0, 120.0))
+    assert only_r == [dim_r]
+
+    # Box far away selects neither.
+    none_sel = _box_select((500.0, 500.0), (600.0, 600.0))
+    assert none_sel == []

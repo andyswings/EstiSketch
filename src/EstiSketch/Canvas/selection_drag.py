@@ -1382,15 +1382,14 @@ class CanvasSelectionDragMixin:
                 if dim_type in ("radial", "diameter"):
                     from ..geometry.annotations import radial_dimension_geometry
 
-                    _c, p_start, _p_end, p_tip, _r = radial_dimension_geometry(dimension)
-                    dim_start_dev = self.model_to_device(p_start[0], p_start[1], pixels_per_inch)
-                    dim_end_dev = self.model_to_device(p_tip[0], p_tip[1], pixels_per_inch)
-                    dist = self.distance_point_to_segment(
-                        click_pt, dim_start_dev, dim_end_dev
-                    )
-                    if dist < fixed_threshold:
-                        selected_item = {"type": "dimension", "object": dimension}
-                        break
+                    _c, p_start, p_end, p_tip, _r = radial_dimension_geometry(dimension)
+                    if (
+                        self.line_intersects_rect(p_start, p_tip, rect)
+                        or self.line_intersects_rect(p_start, p_end, rect)
+                    ):
+                        new_selection.append(
+                            {"type": "dimension", "object": dimension}
+                        )
                     continue
 
                 start = dimension.start
