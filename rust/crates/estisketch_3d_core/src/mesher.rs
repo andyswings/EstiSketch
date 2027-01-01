@@ -721,8 +721,16 @@ fn emit_wall_meshes(
         }
 
         if seg_bare {
-            let y_min = if left_bare { -half_t } else { -half_t + sheath_t };
-            let y_max = if right_bare { half_t } else { half_t - sheath_t };
+            let y_min = if left_bare {
+                -half_t
+            } else {
+                -half_t + sheath_t
+            };
+            let y_max = if right_bare {
+                half_t
+            } else {
+                half_t - sheath_t
+            };
             emit_bare_stud_framing_for_segment(
                 seg,
                 &valid_cuts,
