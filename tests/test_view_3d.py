@@ -306,7 +306,7 @@ def test_viewport_3d_keeps_gl_realized_and_deduplicates_asset_roots(
     assert len(native_3d._BUILTIN_ENCODED_CACHE) == 0  # noqa: SLF001
     glb_out = tmp_path / "lazy_enc.glb"
     assert widget.export_glb_to_path(str(glb_out)) > 20
-    assert len(native_3d._BUILTIN_ENCODED_CACHE) == 42  # noqa: SLF001
+    assert len(native_3d._BUILTIN_ENCODED_CACHE) == 45  # noqa: SLF001
 
     # Gtk.Paned visibility toggling (2D -> 3D -> 2D -> 3D) never triggers unrealize.
     win = Gtk.Window()

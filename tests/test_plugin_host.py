@@ -552,10 +552,12 @@ def test_plugin_context_camera_bookmark_provider_and_hud() -> None:
     cfg = SimpleNamespace(**config.DEFAULT_SETTINGS)
     canvas = CanvasArea(cfg)
     vp = Viewport3DWidget(canvas)
-    assert vp._saved_views_box.get_visible() is False
+    assert vp._saved_views_box.get_visible() is True
+    assert vp._render_all_views_btn.get_visible() is False
 
     vp.set_camera_bookmark_provider(high)
     assert vp._saved_views_box.get_visible() is True
+    assert vp._render_all_views_btn.get_visible() is True
     assert vp._render_all_views_btn.get_sensitive() is False
 
     saved = vp.save_current_camera_bookmark("Hero Exterior", check_access=True)

@@ -12,7 +12,7 @@ import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, Gtk  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 import pytest  # noqa: E402
 
 from EstiSketch import config, native_3d  # noqa: E402
@@ -68,35 +68,46 @@ def test_open_file_dialog_double_click_opens_file_and_ignores_dir(
     subdir.mkdir()
 
     parent = Gtk.Window()
-    file_filter = Gtk.FileFilter()
-    file_filter.set_name("EstiSketch Projects")
-    file_filter.add_pattern("*.esk")
+    try:
+        file_filter = Gtk.FileFilter()
+        file_filter.set_name("EstiSketch Projects")
+        file_filter.add_pattern("*.esk")
 
-    selected: list[str] = []
-    dialog = open_file_dialog(
-        parent,
-        "Open Project",
-        [file_filter],
-        selected.append,
-        default_filter=file_filter,
-        initial_folder=tmp_path,
-    )
-    assert isinstance(dialog, Gtk.FileChooserDialog)
+        selected: list[str] = []
+        dialog = open_file_dialog(
+            parent,
+            "Open Project",
+            [file_filter],
+            selected.append,
+            default_filter=file_filter,
+            initial_folder=tmp_path,
+        )
+        assert isinstance(dialog, Gtk.FileChooserDialog)
 
-    views = find_activatable_file_views(dialog)
-    assert any(isinstance(v, (Gtk.ColumnView, Gtk.GridView)) for v in views)
-    file_view = views[0]
+        views = find_activatable_file_views(dialog)
+        assert any(isinstance(v, (Gtk.ColumnView, Gtk.GridView)) for v in views)
+        file_view = views[0]
 
-    # Directory activation must NOT invoke on_selected.
-    monkeypatch.setattr(dialog, "get_file", lambda: Gio.File.new_for_path(str(subdir)))
-    file_view.emit("activate", 0)
-    assert selected == []
+        # Directory activation must NOT invoke on_selected.
+        monkeypatch.setattr(dialog, "get_file", lambda: Gio.File.new_for_path(str(subdir)))
+        file_view.emit("activate", 0)
+        assert selected == []
 
-    # Regular file activation emits ACCEPT and invokes on_selected once.
-    monkeypatch.setattr(dialog, "get_file", lambda: Gio.File.new_for_path(str(sample_file)))
-    file_view.emit("activate", 0)
-    assert selected == [str(sample_file)]
-    parent.destroy()
+        # Regular file activation emits ACCEPT and invokes on_selected once.
+        monkeypatch.setattr(dialog, "get_file", lambda: Gio.File.new_for_path(str(sample_file)))
+        file_view.emit("activate", 0)
+        assert selected == [str(sample_file)]
+    finally:
+        parent.destroy()
+        ctx = GLib.MainContext.default()
+        for _ in range(50):
+            if not ctx.pending():
+                break
+            ctx.iteration(False)
+        model = Gtk.Window.get_toplevels()
+        for win in [model.get_item(i) for i in range(model.get_n_items())]:
+            if isinstance(win, Gtk.MessageDialog):
+                win.destroy()
 
 
 def test_cutout_railing_segments_exclude_walls_and_stair_top_exit() -> None:
