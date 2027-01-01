@@ -265,10 +265,33 @@ def resolve_canvas_palette(
 
 
 def adapt_ink_color(rgb: Rgb, palette: CanvasPalette) -> Rgb:
-    """Lift near-black ink to ``palette.ink`` when drawing on dark or blueprint canvases."""
+    """Lift dark neutral or low-luma colors for legibility on dark or blueprint canvases."""
     r, g, b = float(rgb[0]), float(rgb[1]), float(rgb[2])
-    if palette.dark_canvas:
-        luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    if not palette.dark_canvas:
+        return (r, g, b)
+    luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    chroma = max(r, g, b) - min(r, g, b)
+    if chroma < 0.10:
         if luma < 0.18:
             return palette.ink
+        if luma < 0.50:
+            scale = max(0.74, 1.0 - (luma - 0.18) * 0.65)
+            return (palette.ink[0] * scale, palette.ink[1] * scale, palette.ink[2] * scale)
+    elif luma < 0.30:
+        t = (0.48 - luma) / max(1e-6, 1.0 - luma)
+        return (r + (1.0 - r) * t, g + (1.0 - g) * t, b + (1.0 - b) * t)
     return (r, g, b)
+
+
+def canvas_label_bg(palette: CanvasPalette, alpha: float = 0.88) -> tuple[float, float, float, float]:
+    """Return RGBA label backing fill matching the active 2D canvas theme."""
+    if palette.dark_canvas:
+        return (palette.bg[0] * 0.85, palette.bg[1] * 0.85, palette.bg[2] * 0.85, alpha)
+    return (1.0, 1.0, 1.0, alpha)
+
+
+def canvas_accent_blue(palette: CanvasPalette) -> Rgb:
+    """Return high-contrast selection/construction blue for the active 2D canvas theme."""
+    if palette.dark_canvas:
+        return (0.35, 0.72, 1.0)
+    return (0.0, 0.4, 0.8)

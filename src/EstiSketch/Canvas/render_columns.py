@@ -8,6 +8,7 @@ from typing import Any
 import cairo
 
 from ..geometry.columns import get_door_anchor_frame
+from .canvas_themes import adapt_ink_color, resolve_canvas_palette
 from .stroke_utils import resolve_stroke_width
 
 COLUMN_PALETTE: dict[str, tuple[float, float, float]] = {
@@ -34,11 +35,17 @@ def _draw_single_column(
     col: Any,
     stroke_w: float,
     alpha: float = 1.0,
+    palette: Any = None,
 ) -> None:
     shape = str(getattr(col, "shape", "square") or "square").lower()
     w = max(0.5, float(getattr(col, "width", 5.5) or 5.5))
     d = w if shape in ("square", "round") else max(0.5, float(getattr(col, "depth", w) or w))
     r, g, b = _column_rgb(col)
+    border_rgb = (
+        adapt_ink_color((0.15, 0.15, 0.18), palette)
+        if palette is not None
+        else (0.15, 0.15, 0.18)
+    )
 
     cr.save()
     try:
@@ -51,7 +58,7 @@ def _draw_single_column(
             cr.arc(0.0, 0.0, rad, 0.0, 2.0 * math.pi)
             cr.set_source_rgba(r, g, b, alpha * 0.85)
             cr.fill_preserve()
-            cr.set_source_rgba(0.15, 0.15, 0.18, alpha)
+            cr.set_source_rgba(*border_rgb, alpha)
             cr.set_line_width(stroke_w)
             cr.stroke()
 
@@ -69,7 +76,7 @@ def _draw_single_column(
             cr.rectangle(-hw, -hd, w, d)
             cr.set_source_rgba(r, g, b, alpha * 0.85)
             cr.fill_preserve()
-            cr.set_source_rgba(0.15, 0.15, 0.18, alpha)
+            cr.set_source_rgba(*border_rgb, alpha)
             cr.set_line_width(stroke_w)
             cr.stroke()
 
@@ -238,6 +245,16 @@ def draw_columns(
     stroke_w = resolve_stroke_width(canvas, "fixture", pixels_per_inch, zoom_transform)
     visible_fn = getattr(canvas, "is_object_on_visible_layer", None)
     opacity_fn = getattr(canvas, "get_object_opacity", None)
+    get_pal = getattr(canvas, "get_2d_palette", None)
+    palette = (
+        get_pal(printing=printing)
+        if callable(get_pal)
+        else resolve_canvas_palette(
+            getattr(canvas, "config", None),
+            printing=printing,
+            system_dark=bool(getattr(canvas, "_system_dark_mode", False)),
+        )
+    )
 
     for col in getattr(canvas, "columns", []) or []:
         if getattr(col, "visible", True) is False:
@@ -245,7 +262,7 @@ def draw_columns(
         if callable(visible_fn) and not visible_fn(col):
             continue
         opacity = float(opacity_fn(col)) if callable(opacity_fn) else 1.0
-        _draw_single_column(cr, col, stroke_w, alpha=opacity)
+        _draw_single_column(cr, col, stroke_w, alpha=opacity, palette=palette)
 
     if printing:
         return
@@ -254,7 +271,7 @@ def draw_columns(
     if tool_mode == "add_column":
         ghost = getattr(canvas, "column_ghost", None)
         if ghost is not None:
-            _draw_single_column(cr, ghost, stroke_w, alpha=0.45)
+            _draw_single_column(cr, ghost, stroke_w, alpha=0.45, palette=palette)
 
     if tool_mode == "add_column_array":
         edge = getattr(canvas, "column_array_hover_edge", None)

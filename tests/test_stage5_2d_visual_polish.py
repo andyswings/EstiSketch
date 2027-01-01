@@ -368,3 +368,159 @@ def test_layer_style_popover_avoids_nested_color_button_and_closes_cleanly(
     monkeypatch.setattr(pop2, "popdown", _close_pop2)
     panel.refresh_layers()
     assert pop2_closed is True
+
+
+def test_dark_mode_ink_lifting_and_label_backing_helpers() -> None:
+    from EstiSketch.Canvas.canvas_themes import canvas_accent_blue, canvas_label_bg
+
+    cfg_dark = SimpleNamespace(UI_THEME="dark", CANVAS_THEME="auto", RENDER_STYLE_2D="standard")
+    cfg_light = SimpleNamespace(UI_THEME="light", CANVAS_THEME="auto", RENDER_STYLE_2D="standard")
+    pal_dark = resolve_canvas_palette(cfg_dark)
+    pal_light = resolve_canvas_palette(cfg_light)
+
+    # Near-black lifts to exact palette.ink
+    assert adapt_ink_color((0.0, 0.0, 0.0), pal_dark) == pal_dark.ink
+    # Dark neutral grays (like Remodel Bathroom's 0.2, 0.2, 0.2 dimensions) lift to legible light gray
+    dim_luma = lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]  # noqa: E731
+    assert dim_luma(adapt_ink_color((0.2, 0.2, 0.2), pal_dark)) > 0.70
+    # Dark saturated colors (barn door brown, dark slate blue) lift while preserving hue order
+    barn = adapt_ink_color((0.34, 0.20, 0.08), pal_dark)
+    assert dim_luma(barn) > 0.45
+    assert barn[0] > barn[1] > barn[2]
+    slate = adapt_ink_color((0.15, 0.25, 0.35), pal_dark)
+    assert dim_luma(slate) > 0.45
+    assert slate[2] > slate[1] > slate[0]
+    # Bright custom colors stay untouched
+    assert adapt_ink_color((0.9, 0.2, 0.2), pal_dark) == (0.9, 0.2, 0.2)
+    # Light mode is untouched
+    assert adapt_ink_color((0.2, 0.2, 0.2), pal_light) == (0.2, 0.2, 0.2)
+    assert adapt_ink_color((0.34, 0.20, 0.08), pal_light) == (0.34, 0.20, 0.08)
+
+    # Label backing & accent blue adapt to theme
+    bg_dark = canvas_label_bg(pal_dark, 0.9)
+    assert dim_luma(bg_dark[:3]) < 0.20
+    assert canvas_label_bg(pal_light, 0.9) == (1.0, 1.0, 1.0, 0.9)
+    assert canvas_accent_blue(pal_dark)[2] > canvas_accent_blue(pal_dark)[0]
+    assert dim_luma(canvas_accent_blue(pal_dark)) > dim_luma(canvas_accent_blue(pal_light))
+
+
+def test_dark_mode_annotations_door_stair_room_render_legibly() -> None:
+    import cairo
+    from EstiSketch.Canvas.canvas_area import CanvasArea
+    from EstiSketch.Canvas.door_window_renderer import draw_doors
+    from EstiSketch.Canvas.wall_room_renderer import draw_rooms
+    from EstiSketch.components import (
+        Dimension,
+        DimensionChain,
+        Door,
+        LeaderCallout,
+        Room,
+        Stair,
+        Wall,
+    )
+
+    cfg = SimpleNamespace(**{**config.DEFAULT_SETTINGS, "UI_THEME": "dark", "CANVAS_THEME": "dark"})
+    canvas = CanvasArea(cfg)
+    canvas.zoom = 1.0
+    canvas.offset_x = 0.0
+    canvas.offset_y = 0.0
+    canvas.dimensions = [
+        Dimension(
+            start=(20.0, 40.0),
+            end=(180.0, 40.0),
+            offset=-16.0,
+            color=(0.2, 0.2, 0.2),
+            text_size=10.0,
+            layer_id=canvas.active_layer_id,
+        )
+    ]
+    canvas.dimension_chains = [
+        DimensionChain(
+            points=[(20.0, 100.0), (100.0, 100.0), (180.0, 100.0)],
+            offset=-16.0,
+            color=(0.2, 0.2, 0.2),
+            text_size=10.0,
+            layer_id=canvas.active_layer_id,
+        )
+    ]
+    canvas.leader_callouts = [
+        LeaderCallout(
+            tip=(20.0, 180.0),
+            elbow=(60.0, 160.0),
+            shoulder=(90.0, 160.0),
+            text="Dark Callout",
+            color=(0.12, 0.12, 0.12),
+            box_border=True,
+            text_size=10.0,
+            layer_id=canvas.active_layer_id,
+        )
+    ]
+    wall = Wall((20.0, 220.0), (180.0, 220.0), 5.5, 96.0, layer_id=canvas.active_layer_id)
+    canvas.wall_sets = [[wall]]
+    canvas.doors = [
+        (wall, Door("single", 36.0, 80.0, "left", "inswing", layer_id=canvas.active_layer_id), 0.5)
+    ]
+    canvas.stairs = [
+        Stair(start_point=(20.0, 260.0), width=36.0, total_run=100.0, layer_id=canvas.active_layer_id)
+    ]
+    canvas.rooms = [
+        Room(
+            [(220.0, 40.0), (340.0, 40.0), (340.0, 140.0), (220.0, 140.0)],
+            layer_id=canvas.active_layer_id,
+        )
+    ]
+
+    w, h = 800, 680
+    scale = 2.0
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+    cr = cairo.Context(surf)
+    pal = canvas.get_2d_palette()
+    cr.set_source_rgb(*pal.bg)
+    cr.paint()
+    cr.scale(scale, scale)
+
+    canvas.draw_dimensions(cr)
+    canvas.draw_dimension_chains(cr)
+    canvas.draw_leader_callouts(cr)
+    draw_rooms(canvas, cr, scale)
+    draw_doors(canvas, cr, scale)
+    canvas.draw_stairs(cr)
+    surf.flush()
+
+    data = surf.get_data()
+    stride = surf.get_stride()
+
+    def px(x: int, y: int) -> tuple[int, int, int]:
+        # ARGB32 on little-endian stores B, G, R, A
+        off = y * stride + x * 4
+        return (data[off + 2], data[off + 1], data[off])
+
+    # Dimension line at model y=24 -> device y=48, x=60..340 must have bright lifted ink pixels
+    dim_bright = sum(
+        1 for x in range(60, 340) if max(sum(px(x, y)) for y in (47, 48, 49)) > 350
+    )
+    assert dim_bright > 150, f"dimension line not visible in dark mode (bright px={dim_bright})"
+
+    # Dimension chain line at model y=84 -> device y=168 must have bright ink pixels
+    chain_bright = sum(
+        1 for x in range(60, 340) if max(sum(px(x, y)) for y in (167, 168, 169)) > 350
+    )
+    assert chain_bright > 40, f"dimension chain not visible in dark mode (bright px={chain_bright})"
+
+    # Leader callout box around model (96..150, 152..168) -> device (192..300, 304..336)
+    white_box_px = sum(
+        1 for y in range(304, 336) for x in range(192, 300) if min(px(x, y)) > 235
+    )
+    assert white_box_px < 100, f"leader callout box is still solid white ({white_box_px} px)"
+
+    # And the callout text inside the box must render crisp bright pixels
+    text_bright_px = sum(
+        1 for y in range(304, 336) for x in range(184, 340) if sum(px(x, y)) > 350
+    )
+    assert text_bright_px > 20, f"leader callout text unreadable in dark mode ({text_bright_px})"
+
+    # Stair outline / treads around model y=242 -> device y=484, x=50..230 must have bright ink pixels
+    stair_bright = sum(
+        1 for x in range(50, 230) if max(sum(px(x, y)) for y in (483, 484, 485)) > 350
+    )
+    assert stair_bright > 60, f"stair outline unreadable in dark mode ({stair_bright})"

@@ -15,6 +15,10 @@ from ..geometry.annotations import (  # noqa: E402
     normalize_dimension_type,
     radial_dimension_geometry,
 )
+from .canvas_themes import (  # noqa: E402
+    canvas_accent_blue,
+    canvas_label_bg,
+)
 from .stroke_utils import (  # noqa: E402
     apply_line_style_dash,
     resolve_line_style,
@@ -275,7 +279,7 @@ class CanvasAnnotationsDrawMixin:
         else:
             if is_selected:
                 # Blue for selected (keep opaque)
-                cr.set_source_rgb(0.0, 0.4, 0.8)
+                cr.set_source_rgb(*canvas_accent_blue(palette))
             else:
                 opacity = 1.0
                 if hasattr(self, 'get_object_opacity'):
@@ -385,7 +389,6 @@ class CanvasAnnotationsDrawMixin:
         text_offset = 4.0 / (self.zoom * pixels_per_inch) + (text_size / (self.zoom * pixels_per_inch))
         cr.move_to(0, -text_offset)
         
-        cr.set_source_rgb(0, 0, 0) # Text always black? Or follow dim color?
         cr.set_source_rgba(color[0], color[1], color[2], 1.0) # Match dim color
         cr.select_font_face("Sans", 0, 0)
         cr.set_font_size(text_size / (self.zoom * pixels_per_inch))
@@ -427,7 +430,7 @@ class CanvasAnnotationsDrawMixin:
             if is_preview:
                 cr.set_source_rgba(color[0], color[1], color[2], 0.55)
             elif is_selected:
-                cr.set_source_rgb(0.0, 0.4, 0.8)
+                cr.set_source_rgb(*canvas_accent_blue(palette))
             else:
                 opacity = (
                     self.get_object_opacity(dimension)
@@ -595,6 +598,7 @@ class CanvasAnnotationsDrawMixin:
         if 90 < deg < 270:
             ang += math.pi
         text = self.converter.format_measurement(length, use_fraction=False)
+        palette = self.get_2d_palette(printing=bool(getattr(self, "_print_line_weights", None)))
         cr.save()
         cr.translate((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
         cr.rotate(ang)
@@ -602,10 +606,10 @@ class CanvasAnnotationsDrawMixin:
         cr.set_font_size(12.0 / (self.zoom * pixels_per_inch))
         ext = cr.text_extents(text)
         pad = 2.0 / (self.zoom * pixels_per_inch)
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.85)
+        cr.set_source_rgba(*canvas_label_bg(palette, 0.88))
         cr.rectangle(-ext.width / 2.0 - pad, -ext.height - pad * 3, ext.width + 2 * pad, ext.height + 2 * pad)
         cr.fill()
-        cr.set_source_rgb(0.1, 0.35, 0.8)
+        cr.set_source_rgb(*canvas_accent_blue(palette))
         cr.move_to(-ext.width / 2.0, -pad * 2)
         cr.show_text(text)
         cr.restore()
@@ -674,7 +678,7 @@ class CanvasAnnotationsDrawMixin:
         if is_preview:
             cr.set_source_rgba(color[0], color[1], color[2], 0.5)
         elif is_selected:
-            cr.set_source_rgb(0.0, 0.4, 0.8)
+            cr.set_source_rgb(*canvas_accent_blue(palette))
         else:
             opacity = 1.0
             if hasattr(self, 'get_object_opacity'):
@@ -804,13 +808,13 @@ class CanvasAnnotationsDrawMixin:
             # Mask background behind text
             cr.save()
             pad = 2.0 / (self.zoom * pixels_per_inch)
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.85)
+            cr.set_source_rgba(*canvas_label_bg(palette, 0.88))
             cr.rectangle(-extents.width / 2.0 - pad, -extents.height - pad, extents.width + 2 * pad, extents.height + 2 * pad)
             cr.fill()
             cr.restore()
 
             if is_selected:
-                cr.set_source_rgb(0.0, 0.4, 0.8)
+                cr.set_source_rgb(*canvas_accent_blue(palette))
             else:
                 cr.set_source_rgba(color[0], color[1], color[2], 1.0)
             cr.move_to(-extents.width / 2.0, -extents.height * 0.1)
@@ -854,13 +858,13 @@ class CanvasAnnotationsDrawMixin:
 
             pad = 2.0 / (self.zoom * pixels_per_inch)
             cr.save()
-            cr.set_source_rgba(1.0, 1.0, 1.0, 0.85)
+            cr.set_source_rgba(*canvas_label_bg(palette, 0.88))
             cr.rectangle(-extents.width / 2.0 - pad, -extents.height - pad, extents.width + 2 * pad, extents.height + 2 * pad)
             cr.fill()
             cr.restore()
 
             if is_selected:
-                cr.set_source_rgb(0.0, 0.4, 0.8)
+                cr.set_source_rgb(*canvas_accent_blue(palette))
             else:
                 cr.set_source_rgba(color[0], color[1], color[2], 1.0)
             cr.move_to(-extents.width / 2.0, -extents.height * 0.1)
@@ -959,7 +963,7 @@ class CanvasAnnotationsDrawMixin:
         if is_preview:
             cr.set_source_rgba(color[0], color[1], color[2], 0.5)
         elif is_selected:
-            cr.set_source_rgb(0.0, 0.4, 0.8)
+            cr.set_source_rgb(*canvas_accent_blue(palette))
         else:
             opacity = 1.0
             if hasattr(self, 'get_object_opacity'):
@@ -1047,14 +1051,14 @@ class CanvasAnnotationsDrawMixin:
         box_w = max_w + pad * 2
         box_h = total_h + pad * 2
 
-        # White background backing
+        # Background backing matching active 2D canvas theme
         cr.save()
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.9)
+        cr.set_source_rgba(*canvas_label_bg(palette, 0.92))
         cr.rectangle(box_x, box_y, box_w, box_h)
         cr.fill()
         if box_border:
             if is_selected:
-                cr.set_source_rgb(0.0, 0.4, 0.8)
+                cr.set_source_rgb(*canvas_accent_blue(palette))
             else:
                 cr.set_source_rgba(color[0], color[1], color[2], 1.0)
             cr.set_line_width(1.0 / (self.zoom * pixels_per_inch))
@@ -1064,7 +1068,7 @@ class CanvasAnnotationsDrawMixin:
 
         # Render text lines
         if is_selected:
-            cr.set_source_rgb(0.0, 0.4, 0.8)
+            cr.set_source_rgb(*canvas_accent_blue(palette))
         else:
             cr.set_source_rgba(color[0], color[1], color[2], 1.0)
 

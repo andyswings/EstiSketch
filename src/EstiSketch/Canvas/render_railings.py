@@ -14,6 +14,7 @@ from ..geometry.railings import (
     railing_world_corners,
 )
 from ..measurement_utils import MeasurementConverter
+from .canvas_themes import adapt_ink_color, resolve_canvas_palette
 from .label_utils import upright_angle
 from .stroke_utils import resolve_stroke_width
 
@@ -42,6 +43,7 @@ def _draw_single_railing(
     stroke_w: float,
     alpha: float = 1.0,
     printing: bool = False,
+    palette: Any = None,
 ) -> None:
     span, (ux, uy), (nx, ny) = railing_axis_frame(railing.start, railing.end)
     if span <= 1e-4:
@@ -57,6 +59,12 @@ def _draw_single_railing(
     hps = ps * 0.5
     style = str(getattr(railing, "style", "baluster") or "baluster").lower()
     r, g, b = _railing_rgb(railing)
+    solid_edge_rgb = adapt_ink_color((0.12, 0.12, 0.15), palette) if palette is not None else (0.12, 0.12, 0.15)
+    rail_edge_rgb = adapt_ink_color((0.14, 0.14, 0.18), palette) if palette is not None else (0.14, 0.14, 0.18)
+    cable_rgb = adapt_ink_color((0.28, 0.34, 0.42), palette) if palette is not None else (0.28, 0.34, 0.42)
+    baluster_rgb = adapt_ink_color((0.18, 0.18, 0.22), palette) if palette is not None else (0.18, 0.18, 0.22)
+    post_edge_rgb = adapt_ink_color((0.10, 0.10, 0.12), palette) if palette is not None else (0.10, 0.10, 0.12)
+    text_rgb = adapt_ink_color((0.10, 0.10, 0.14), palette) if palette is not None else (0.10, 0.10, 0.14)
 
     cr.save()
     try:
@@ -75,7 +83,7 @@ def _draw_single_railing(
         if style == "solid_half_wall":
             cr.set_source_rgba(r, g, b, alpha * 0.85)
             cr.fill_preserve()
-            cr.set_source_rgba(0.12, 0.12, 0.15, alpha * 0.95)
+            cr.set_source_rgba(*solid_edge_rgb, alpha * 0.95)
             cr.set_line_width(stroke_w * 1.2)
             cr.stroke()
         else:
@@ -84,7 +92,7 @@ def _draw_single_railing(
             cr.fill()
 
             # Parallel outer edges of the top rail
-            cr.set_source_rgba(0.14, 0.14, 0.18, alpha * 0.92)
+            cr.set_source_rgba(*rail_edge_rgb, alpha * 0.92)
             cr.set_line_width(stroke_w * 0.95)
             cr.move_to(p0[0], p0[1])
             cr.line_to(p1[0], p1[1])
@@ -101,7 +109,7 @@ def _draw_single_railing(
                 cr.stroke()
             elif style == "cable":
                 cr.set_dash([3.0 * scale_dash, 2.5 * scale_dash])
-                cr.set_source_rgba(0.28, 0.34, 0.42, alpha * 0.85)
+                cr.set_source_rgba(*cable_rgb, alpha * 0.85)
                 cr.set_line_width(stroke_w * 0.65)
                 cr.move_to(sx, sy)
                 cr.line_to(ex, ey)
@@ -114,7 +122,7 @@ def _draw_single_railing(
                     step = max(step, 8.0)
                 count = int(span // step)
                 if count >= 2:
-                    cr.set_source_rgba(0.18, 0.18, 0.22, alpha * 0.45)
+                    cr.set_source_rgba(*baluster_rgb, alpha * 0.45)
                     cr.set_line_width(stroke_w * 0.55)
                     tick_hw = hw * 0.65
                     for i in range(1, count):
@@ -139,7 +147,7 @@ def _draw_single_railing(
             cr.close_path()
             cr.set_source_rgba(r, g, b, alpha)
             cr.fill_preserve()
-            cr.set_source_rgba(0.10, 0.10, 0.12, alpha)
+            cr.set_source_rgba(*post_edge_rgb, alpha)
             cr.set_line_width(stroke_w * 0.9)
             cr.stroke()
 
@@ -162,7 +170,7 @@ def _draw_single_railing(
                     ty = mid_y - lny * offset_n
                     cr.translate(tx, ty)
                     cr.rotate(angle)
-                    cr.set_source_rgba(0.10, 0.10, 0.14, alpha * 0.92)
+                    cr.set_source_rgba(*text_rgb, alpha * 0.92)
                     cr.move_to(-ext.width * 0.5, ext.height * 0.35)
                     cr.show_text(callout)
             finally:
@@ -300,6 +308,16 @@ def draw_railings(
     stroke_w = resolve_stroke_width(canvas, "fixture", pixels_per_inch, zoom_transform)
     visible_fn = getattr(canvas, "is_object_on_visible_layer", None)
     opacity_fn = getattr(canvas, "get_object_opacity", None)
+    get_pal = getattr(canvas, "get_2d_palette", None)
+    palette = (
+        get_pal(printing=printing)
+        if callable(get_pal)
+        else resolve_canvas_palette(
+            getattr(canvas, "config", None),
+            printing=printing,
+            system_dark=bool(getattr(canvas, "_system_dark_mode", False)),
+        )
+    )
 
     for railing in getattr(canvas, "railings", []) or []:
         if getattr(railing, "visible", True) is False:
@@ -314,6 +332,7 @@ def draw_railings(
             stroke_w,
             alpha=opacity,
             printing=printing,
+            palette=palette,
         )
 
     if not printing:

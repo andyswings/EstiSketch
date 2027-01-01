@@ -454,7 +454,9 @@ class CanvasDrawMixin(
                     opacity = self.get_object_opacity(pl)
 
                 # Use polyline color if available, default to black
-                color = getattr(pl, 'color', (0.0, 0.0, 0.0))
+                color = resolve_object_color(
+                    self, pl, getattr(pl, 'color', (0.0, 0.0, 0.0)), palette=palette
+                )
                 cr.set_source_rgba(color[0], color[1], color[2], opacity)
 
                 if pl.style == "dashed":
@@ -469,7 +471,7 @@ class CanvasDrawMixin(
         # Draw the live “rubber-band” segment
         if self.tool_mode == "add_polyline" and self.drawing_polyline and self.current_polyline_preview:
             cr.save()
-            cr.set_source_rgb(0, 0, 0)
+            cr.set_source_rgb(*palette.ink)
             cr.set_line_width(1.0 / self.zoom)
 
             default = getattr(self.config, "POLYLINE_TYPE", "solid")

@@ -14,6 +14,7 @@ from ..measurement_utils import (  # noqa: E402
     format_length_compact,
     format_ruler_label,
 )
+from .canvas_themes import canvas_accent_blue  # noqa: E402
 from .compass import draw_north_arrow  # noqa: E402
 from .label_utils import upright_angle  # noqa: E402
 
@@ -165,6 +166,7 @@ class CanvasOverlayDrawMixin:
 
 
     def draw_live_measurements(self, cr, pixels_per_inch):
+        palette = self.get_2d_palette(printing=bool(getattr(self, "_print_line_weights", None)))
         walls_to_label = []
         if self.drawing_wall and self.current_wall:
             walls_to_label.append(self.current_wall)
@@ -232,7 +234,7 @@ class CanvasOverlayDrawMixin:
             cr.rotate(upright_angle(angle))
             offset = 20 / (self.zoom * pixels_per_inch)
             cr.move_to(0, offset)
-            cr.set_source_rgb(0, 0, 0)
+            cr.set_source_rgb(*palette.ink)
             cr.select_font_face("Sans", 0, 0)
             cr.set_font_size(12 / (self.zoom * pixels_per_inch))
             cr.show_text(text)
@@ -263,7 +265,7 @@ class CanvasOverlayDrawMixin:
                 
                 cr.save()
                 # Draw dashed line from center to arc midpoint
-                cr.set_source_rgb(0, 0, 1)  # Blue
+                cr.set_source_rgb(*canvas_accent_blue(palette))
                 cr.set_line_width(1.0 / (self.zoom * pixels_per_inch))
                 cr.set_dash([4.0 / (self.zoom * pixels_per_inch), 4.0 / (self.zoom * pixels_per_inch)])
                 cr.move_to(cx, cy)
@@ -275,7 +277,7 @@ class CanvasOverlayDrawMixin:
                 label_y = (cy + arc_mid_y) / 2
                 
                 cr.set_dash([])  # Reset dash
-                cr.set_source_rgb(0, 0, 0)
+                cr.set_source_rgb(*palette.ink)
                 cr.select_font_face("Sans", 0, 0)
                 cr.set_font_size(12 / (self.zoom * pixels_per_inch))
                 
@@ -301,7 +303,7 @@ class CanvasOverlayDrawMixin:
              
              cr.save()
              # Draw radius line
-             cr.set_source_rgb(0, 0, 1) # Blue
+             cr.set_source_rgb(*canvas_accent_blue(palette))
              cr.set_line_width(1.0 / (self.zoom * pixels_per_inch))
              cr.set_dash([4.0 / (self.zoom * pixels_per_inch), 4.0 / (self.zoom * pixels_per_inch)])
              cr.move_to(cx, cy)
@@ -312,7 +314,7 @@ class CanvasOverlayDrawMixin:
              cr.translate((cx + rx) / 2, ry)
              cr.move_to(0, -5 / (self.zoom * pixels_per_inch))
              
-             cr.set_source_rgb(0, 0, 0)
+             cr.set_source_rgb(*palette.ink)
              cr.select_font_face("Sans", 0, 0)
              cr.set_font_size(font_size)
              
@@ -342,7 +344,7 @@ class CanvasOverlayDrawMixin:
              
              cr.save()
              # Draw radius line
-             cr.set_source_rgb(0, 0, 1) # Blue
+             cr.set_source_rgb(*canvas_accent_blue(palette))
              cr.set_line_width(1.0 / (self.zoom * pixels_per_inch))
              cr.set_dash([4.0 / (self.zoom * pixels_per_inch), 4.0 / (self.zoom * pixels_per_inch)])
              cr.move_to(cx, cy)
@@ -360,7 +362,7 @@ class CanvasOverlayDrawMixin:
              
              cr.move_to(0, -5 / (self.zoom * pixels_per_inch))
              
-             cr.set_source_rgb(0, 0, 0)
+             cr.set_source_rgb(*palette.ink)
              cr.select_font_face("Sans", 0, 0)
              cr.set_font_size(font_size)
              
@@ -391,7 +393,7 @@ class CanvasOverlayDrawMixin:
                   cr.rotate(upright_angle(angle))
                   offset = 20 / (self.zoom * pixels_per_inch)
                   cr.move_to(0, offset)
-                  cr.set_source_rgb(0, 0, 0)
+                  cr.set_source_rgb(*palette.ink)
                   cr.select_font_face("Sans", 0, 0)
                   cr.set_font_size(12 / (self.zoom * pixels_per_inch))
                   cr.show_text(text)

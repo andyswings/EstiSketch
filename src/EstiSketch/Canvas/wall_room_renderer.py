@@ -19,7 +19,13 @@ from ..geometry.wall_joins import (
     collect_wall_corner_joins,
     compute_baseboard_polylines,
 )
-from .canvas_themes import CanvasPalette, resolve_canvas_palette
+from .canvas_themes import (
+    adapt_ink_color,
+    canvas_accent_blue,
+    canvas_label_bg,
+    CanvasPalette,
+    resolve_canvas_palette,
+)
 from .stroke_utils import (
     apply_line_style_dash,
     resolve_line_style,
@@ -772,11 +778,12 @@ def draw_sloped_wall_indicators(self, cr):
         rect_w = extents.width + 2 * pad
         rect_h = extents.height + 2 * pad
 
-        cr.set_source_rgba(1.0, 1.0, 1.0, 0.85)
+        palette = _get_palette(self)
+        cr.set_source_rgba(*canvas_label_bg(palette, 0.88))
         cr.rectangle(rect_x, rect_y, rect_w, rect_h)
         cr.fill()
 
-        cr.set_source_rgba(0.1, 0.4, 0.8, 1.0)
+        cr.set_source_rgba(*canvas_accent_blue(palette), 1.0)
         cr.move_to(-extents.width / 2.0, extents.height / 2.0)
         cr.show_text(label_text)
         cr.restore()
@@ -878,7 +885,7 @@ def draw_rooms(self, cr, zoom_transform, printing=False):
                 cr.restore()
 
             # Outline: room boundary, then each hole outline outside the others
-            cr.set_source_rgba(0, 0, 0, opacity)
+            cr.set_source_rgba(*palette.ink, opacity)
             _poly_path(cr, room.points)
             cr.stroke()
             # Manual FloorOpenings with >1 parts (concave triangulations) draw their own clean outer boundary
@@ -993,7 +1000,7 @@ def draw_rooms(self, cr, zoom_transform, printing=False):
                 cr.save()
                 try:
                     inv_z = 1.0 / max(0.05, float(zoom_transform or 1.0))
-                    cr.set_source_rgba(0.28, 0.34, 0.44, opacity * 0.60)
+                    cr.set_source_rgba(*adapt_ink_color((0.28, 0.34, 0.44), palette), opacity * 0.60)
                     cr.set_line_width(
                         resolve_stroke_width(self, "rooms", 0.5, zoom_transform, factor=0.65)
                     )
@@ -1237,10 +1244,12 @@ def _pt_in_poly(pt, pts) -> bool:
     return inside
 
 
-def _draw_guardrail_segments(cr, segments, zoom_transform, opacity):
+def _draw_guardrail_segments(cr, segments, zoom_transform, opacity, palette=None):
     """Draw 2D guardrail double bars and corner/intermediate posts for ``segments`` (inches)."""
     if not segments:
         return
+    bar_rgb = adapt_ink_color((0.28, 0.22, 0.16), palette) if palette is not None else (0.28, 0.22, 0.16)
+    post_rgb = adapt_ink_color((0.18, 0.15, 0.12), palette) if palette is not None else (0.18, 0.15, 0.12)
     cr.save()
     try:
         cr.set_dash([])
@@ -1253,7 +1262,7 @@ def _draw_guardrail_segments(cr, segments, zoom_transform, opacity):
             if seg_len < 1.0:
                 continue
             nx, ny = (-dy / seg_len) * rail_half_w, (dx / seg_len) * rail_half_w
-            cr.set_source_rgba(0.28, 0.22, 0.16, opacity)
+            cr.set_source_rgba(bar_rgb[0], bar_rgb[1], bar_rgb[2], opacity)
             cr.set_line_width(bar_w)
             for sgn in (-1.0, 1.0):
                 cr.move_to(p0[0] + sgn * nx, p0[1] + sgn * ny)
@@ -1261,7 +1270,7 @@ def _draw_guardrail_segments(cr, segments, zoom_transform, opacity):
             cr.stroke()
 
             post_count = max(1, int(math.ceil(seg_len / 48.0)))
-            cr.set_source_rgba(0.18, 0.15, 0.12, opacity)
+            cr.set_source_rgba(post_rgb[0], post_rgb[1], post_rgb[2], opacity)
             for idx in range(post_count + 1):
                 frac = idx / post_count
                 px = p0[0] + dx * frac
@@ -1286,6 +1295,7 @@ def draw_floor_openings(self, cr, zoom_transform, printing=False):
 
     raw_openings = list(getattr(self, "floor_openings", []))
     raw_stairs = list(getattr(self, "stairs", []))
+    palette = _get_palette(self, printing=printing)
     needs_guardrails = any(
         getattr(op, "has_railing", False) and not getattr(op, "ceiling_only", False)
         for op in raw_openings
@@ -1321,7 +1331,7 @@ def draw_floor_openings(self, cr, zoom_transform, printing=False):
             cr.set_source_rgba(0.22, 0.44, 0.68, opacity * 0.9)
             cr.set_dash([6.0 / zoom_transform, 4.0 / zoom_transform])
         else:
-            cr.set_source_rgba(0.18, 0.20, 0.24, opacity)
+            cr.set_source_rgba(*adapt_ink_color((0.18, 0.20, 0.24), palette), opacity)
             cr.set_dash([])
         _poly_path(cr, pts)
         cr.stroke()
@@ -1336,7 +1346,7 @@ def draw_floor_openings(self, cr, zoom_transform, printing=False):
                 cr.set_source_rgba(0.28, 0.48, 0.70, opacity * 0.75)
                 cr.set_dash([5.0 / zoom_transform, 4.0 / zoom_transform])
             else:
-                cr.set_source_rgba(0.35, 0.37, 0.42, opacity * 0.75)
+                cr.set_source_rgba(*adapt_ink_color((0.35, 0.37, 0.42), palette), opacity * 0.75)
                 cr.set_dash([6.0 / zoom_transform, 3.0 / zoom_transform])
             if len(pts) == 4:
                 cr.move_to(pts[0][0], pts[0][1])
@@ -1371,7 +1381,7 @@ def draw_floor_openings(self, cr, zoom_transform, printing=False):
                 tx = cx - (ext.width / 2.0 + ext.x_bearing)
                 ty = cy - (ext.height / 2.0 + ext.y_bearing)
                 pad = font_sz * 0.25
-                cr.set_source_rgba(1.0, 1.0, 1.0, opacity * 0.85)
+                cr.set_source_rgba(*canvas_label_bg(palette, 0.88 * opacity))
                 cr.rectangle(
                     tx + ext.x_bearing - pad,
                     ty + ext.y_bearing - pad,
@@ -1380,9 +1390,10 @@ def draw_floor_openings(self, cr, zoom_transform, printing=False):
                 )
                 cr.fill()
                 if ceiling_only:
-                    cr.set_source_rgba(0.18, 0.38, 0.62, opacity)
+                    c_lbl = (0.55, 0.78, 1.0) if palette.dark_canvas else (0.18, 0.38, 0.62)
+                    cr.set_source_rgba(*c_lbl, opacity)
                 else:
-                    cr.set_source_rgba(0.15, 0.17, 0.22, opacity)
+                    cr.set_source_rgba(*palette.ink, opacity)
                 cr.move_to(tx, ty)
                 cr.show_text(label_text)
                 cr.restore()
@@ -1398,7 +1409,7 @@ def draw_floor_openings(self, cr, zoom_transform, printing=False):
             segs = compute_cutout_railing_segments(
                 list(pts), fo_lvl, parsed.walls, parsed.stairs
             )
-            _draw_guardrail_segments(cr, segs, zoom_transform, opacity)
+            _draw_guardrail_segments(cr, segs, zoom_transform, opacity, palette=palette)
 
     # Guardrails around stair floor cutouts on the destination upper level
     if parsed is not None:
@@ -1426,7 +1437,7 @@ def draw_floor_openings(self, cr, zoom_transform, printing=False):
                 segs = compute_cutout_railing_segments(
                     part, p_st.end_level_id, parsed.walls, parsed.stairs
                 )
-                _draw_guardrail_segments(cr, segs, zoom_transform, opacity)
+                _draw_guardrail_segments(cr, segs, zoom_transform, opacity, palette=palette)
 
     # In-progress rubber-band preview while drawing
     cur_pts = getattr(self, "current_opening_points", None)

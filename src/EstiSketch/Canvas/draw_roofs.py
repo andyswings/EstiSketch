@@ -18,6 +18,7 @@ from . import render_columns as rcol  # noqa: E402
 from . import render_fixtures as rf  # noqa: E402
 from . import render_railings as rrail  # noqa: E402
 from . import wall_room_renderer as wr  # noqa: E402
+from .canvas_themes import adapt_ink_color  # noqa: E402
 from .stroke_utils import (  # noqa: E402
     resolve_stroke_width,
 )
@@ -56,6 +57,7 @@ class CanvasRoofsDrawMixin:
         """
         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
         zoom_transform = self.zoom * pixels_per_inch
+        palette = self.get_2d_palette(printing=bool(getattr(self, "_print_line_weights", None)))
         
         # Import line colors
         from ..roof_components import ROOF_LINE_COLORS
@@ -245,7 +247,9 @@ class CanvasRoofsDrawMixin:
                             wing = head_len * 0.55
                             px, py = -uy, ux
                             cr.set_dash([])
-                            cr.set_source_rgba(0.22, 0.28, 0.31, opacity)
+                            cr.set_source_rgba(
+                                *adapt_ink_color((0.22, 0.28, 0.31), palette), opacity
+                            )
                             cr.set_line_width(max(line_width * 0.75, 1.5 / zoom_transform))
                             cr.move_to(tx, ty)
                             cr.line_to(hx, hy)
@@ -259,7 +263,7 @@ class CanvasRoofsDrawMixin:
                             arrow_offset_x = px * (14.0 / zoom_transform)
                             arrow_offset_y = py * (14.0 / zoom_transform)
                 cr.set_dash([])
-                cr.set_source_rgba(0, 0, 0, opacity)
+                cr.set_source_rgba(*palette.ink, opacity)
                 cr.select_font_face("Sans", 0, 0)
                 cr.set_font_size(12 / zoom_transform)
                 
@@ -391,6 +395,7 @@ class CanvasRoofsDrawMixin:
             return
         selected_items = getattr(self, "selected_items", ())
         visible_fn = getattr(self, "is_object_on_visible_layer", None)
+        palette = self.get_2d_palette(printing=bool(getattr(self, "_print_line_weights", None)))
         for asset in assets:
             if not getattr(asset, "visible", True):
                 continue
@@ -415,7 +420,7 @@ class CanvasRoofsDrawMixin:
                     cr.set_source_rgb(0.0, 0.48, 0.85)
                     cr.set_line_width(2.0)
                 else:
-                    cr.set_source_rgb(0.20, 0.36, 0.50)
+                    cr.set_source_rgb(*adapt_ink_color((0.20, 0.36, 0.50), palette))
                     cr.set_line_width(1.2)
                 cr.stroke()
 
@@ -424,7 +429,7 @@ class CanvasRoofsDrawMixin:
                 label = getattr(asset, "custom_name", "") or getattr(
                     asset, "name", "3D Asset"
                 )
-                cr.set_source_rgb(0.15, 0.25, 0.35)
+                cr.set_source_rgb(*adapt_ink_color((0.15, 0.25, 0.35), palette))
                 cr.select_font_face("Sans", 0, 0)
                 cr.set_font_size(5.0)
                 ext = cr.text_extents(label)
