@@ -1387,7 +1387,7 @@ def _build_stair_object(
             landing_height_m = total_rise_m / 2.0
         hb_type = {"straight": "STRAIGHT", "l-shaped": "L_SHAPE", "u-shaped": "U_SHAPE"}[ps.stair_type]
         hb_turn = "LEFT" if ps.turn_direction == "left" else "RIGHT"
-        gap_m = max(0.0, ps.inner_radius * INCH_TO_M) if ps.stair_type == "u-shaped" and ps.inner_radius != 6.0 else 0.0
+        gap_m = max(0.0, ps.inner_radius * INCH_TO_M) if ps.stair_type == "u-shaped" else 0.0
 
         mesh = ops_stairs.create_stair_mesh(
             width_m,

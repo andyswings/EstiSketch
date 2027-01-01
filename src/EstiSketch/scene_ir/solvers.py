@@ -4569,7 +4569,7 @@ def compute_stair_footprint_parts(stair: ParsedStair) -> list[list[Point2D]]:
 
     if stype == "u-shaped":
         ld = stair.landing_depth or width
-        well = max(0.0, stair.inner_radius if stair.inner_radius != 6.0 else 0.0)
+        well = max(0.0, stair.inner_radius)
         total = stair.num_steps
         before = (
             stair.steps_before_landing
@@ -4584,8 +4584,8 @@ def compute_stair_footprint_parts(stair: ParsedStair) -> list[list[Point2D]]:
         u_f2 = rb - ra - margin
         u_well = rb - margin
 
-        # Emit an 8-vertex U-polygon only when the expanded inner well remains open.
-        if well > 2.0 * margin + 1e-3 and u_well > max(u_f1, u_f2) + 1e-3:
+        # Emit an 8-vertex U-polygon only when the expanded inner well remains meaningfully open.
+        if well - 2.0 * margin >= 12.0 and u_well > max(u_f1, u_f2) + 1e-3:
             if stair.turn_direction == "left":
                 local_poly = [
                     (u_f1, hw + margin),
@@ -4613,32 +4613,27 @@ def compute_stair_footprint_parts(stair: ParsedStair) -> list[list[Point2D]]:
         if stair.turn_direction == "left":
             v1 = hw + margin
             v2 = -hw - well - width - margin
-            v_mid = -hw - 0.5 * well
+            v_inner_f1 = -hw - margin
+            v_inner_f2 = -hw - well + margin
         else:
             v1 = -hw - margin
             v2 = hw + well + width + margin
-            v_mid = hw + 0.5 * well
+            v_inner_f1 = hw + margin
+            v_inner_f2 = hw + well - margin
 
         if abs(u_f1 - u_f2) <= 1e-3:
             return [_xf(_rect(min(u_f1, u_f2), min(v1, v2), u_end, max(v1, v2)))]
-        if u_f2 > u_f1:
-            local_poly = [
-                (u_f1, v1),
-                (u_end, v1),
-                (u_end, v2),
-                (u_f2, v2),
-                (u_f2, v_mid),
-                (u_f1, v_mid),
-            ]
-        else:
-            local_poly = [
-                (u_f1, v1),
-                (u_end, v1),
-                (u_end, v2),
-                (u_f2, v2),
-                (u_f2, v1),
-                (u_f1, v_mid),
-            ]
+        v_step = v_inner_f1 if u_f2 > u_f1 else v_inner_f2
+        if not (min(v1, v2) + 1e-3 < v_step < max(v1, v2) - 1e-3):
+            return [_xf(_rect(min(u_f1, u_f2), min(v1, v2), u_end, max(v1, v2)))]
+        local_poly = [
+            (u_f1, v1),
+            (u_end, v1),
+            (u_end, v2),
+            (u_f2, v2),
+            (u_f2, v_step),
+            (u_f1, v_step),
+        ]
         return [_xf(local_poly)]
 
     run = max(stair.tread_depth, stair.total_run)
@@ -4834,7 +4829,7 @@ def compute_stair_railing_paths_3d(
 
     elif stype == "u-shaped":
         ld = stair.landing_depth or width
-        well = max(0.0, stair.inner_radius if stair.inner_radius != 6.0 else 0.0)
+        well = max(0.0, stair.inner_radius)
         tot = stair.num_steps
         sb = stair.steps_before_landing if 0 < stair.steps_before_landing < tot else tot // 2
         sa_cnt = tot - sb
@@ -4958,7 +4953,7 @@ def compute_stair_top_exit_zone(stair: ParsedStair) -> tuple[str, object]:
         return ("rect", _xf(rb - margin - 2.0, s_v * (hw - 2.0), u1, s_v * (hw + margin + 24.0)))
 
     if stype == "u-shaped":
-        well = max(0.0, stair.inner_radius if stair.inner_radius != 6.0 else 0.0)
+        well = max(0.0, stair.inner_radius)
         total = stair.num_steps
         before = (
             stair.steps_before_landing

@@ -224,6 +224,60 @@ class TestOverlappingHoles(unittest.TestCase):
         self.assertEqual(px(80, 90), px(140, 110))  # single-stair area == overlap area
         self.assertEqual(px(200, 130), px(140, 110))
 
+    def test_u_shaped_13_step_matches_scene_ir_footprint(self):
+        from EstiSketch.scene_ir.parsed import ParsedStair
+        from EstiSketch.scene_ir.solvers import compute_stair_footprint_parts
+
+        c = make({
+            "stair_type": "U-shaped",
+            "num_steps": 13,
+            "steps_before_landing": 0,
+            "tread_depth": 11.0,
+            "landing_depth": 36.0,
+            "width": 36.0,
+            "inner_radius": 6.0,
+            "turn_direction": "left",
+            "opening_clearance": 0.0,
+            "start_point": (100.0, 120.0),
+        })
+        st = c.stairs[0]
+        parts = stair_footprint_parts(st)
+        for i in range(len(parts)):
+            for j in range(i + 1, len(parts)):
+                inter = polygon_area(clip_polygon_convex(parts[i], parts[j]))
+                self.assertLess(inter, 1e-6, f"parts {i},{j} overlap")
+
+        ps = ParsedStair(
+            identifier=st.identifier,
+            layer_id="la1",
+            level_id="L1",
+            start_level_id="L1",
+            end_level_id="L2",
+            stair_type="u-shaped",
+            start_point=st.start_point,
+            direction_angle=st.direction_angle,
+            width=st.width,
+            total_rise=st.total_rise,
+            riser_height=st.riser_height,
+            num_steps=st.num_steps,
+            tread_depth=st.tread_depth,
+            total_run=st.total_run,
+            nosing=st.nosing,
+            has_left_rail=True,
+            has_right_rail=True,
+            rail_height=36.0,
+            landing_depth=st.landing_depth,
+            turn_direction=st.turn_direction,
+            steps_before_landing=st.steps_before_landing,
+            winder_count=0,
+            inner_radius=st.inner_radius,
+            rotation_degrees=270.0,
+            opening_clearance=0.0,
+        )
+        ir_parts = compute_stair_footprint_parts(ps)
+        self.assertEqual(len(ir_parts), 1)
+        self.assertAlmostEqual(sum(polygon_area(p) for p in parts), polygon_area(ir_parts[0]), places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

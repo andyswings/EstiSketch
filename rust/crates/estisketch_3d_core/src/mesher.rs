@@ -2012,12 +2012,7 @@ fn emit_stair_meshes(stair: &StairIR, parts: &mut Vec<MeshPart>) {
         } else {
             w
         };
-        let ir = stair.inner_radius_m as f32;
-        let well = if (ir - 0.1524).abs() < 1e-3 {
-            0.0
-        } else {
-            ir.max(0.0)
-        };
+        let well = (stair.inner_radius_m as f32).max(0.0);
         let z_land = (sb as f32) * riser_h;
 
         emit_flight(&mut tread_mb, loc, rot_z, sb_treads, 0.0, tread_d);
