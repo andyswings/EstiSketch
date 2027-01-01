@@ -111,8 +111,8 @@ _M_TO_IN = 39.37007874015748
 
 _HUD_CSS = """
 .viewport-hud-panel {
-    background-color: @popover_bg_color;
-    color: @popover_fg_color;
+    background-color: @theme_bg_color;
+    color: @theme_fg_color;
     border: 1px solid @borders;
     border-radius: 10px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);

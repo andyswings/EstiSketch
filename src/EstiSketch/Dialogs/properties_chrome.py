@@ -44,7 +44,7 @@ _CHROME_CSS = """
 }
 
 .props-identity-box {
-    background-color: alpha(@window_fg_color, 0.035);
+    background-color: alpha(@theme_fg_color, 0.04);
     border: 1px solid alpha(@borders, 0.8);
     border-radius: 8px;
     padding: 6px 8px;
@@ -57,7 +57,7 @@ _CHROME_CSS = """
 }
 
 .props-overview-card {
-    background-color: alpha(@window_fg_color, 0.035);
+    background-color: alpha(@theme_fg_color, 0.04);
     border: 1px solid @borders;
     border-radius: 8px;
     padding: 8px 10px;
@@ -73,8 +73,8 @@ _CHROME_CSS = """
     font-weight: 700;
     padding: 1px 6px;
     border-radius: 999px;
-    background-color: alpha(@accent_bg_color, 0.16);
-    color: @accent_fg_color;
+    background-color: alpha(@theme_selected_bg_color, 0.18);
+    color: @theme_fg_color;
 }
 """
 _INSTALLED_CSS_DISPLAYS: set[Gdk.Display] = set()

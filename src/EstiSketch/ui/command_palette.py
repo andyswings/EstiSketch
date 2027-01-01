@@ -19,8 +19,8 @@ _PALETTE_CSS = """
 }
 
 .command-palette-card {
-    background-color: @popover_bg_color;
-    color: @popover_fg_color;
+    background-color: @theme_bg_color;
+    color: @theme_fg_color;
     border: 1px solid @borders;
     border-radius: 12px;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
@@ -55,12 +55,12 @@ _PALETTE_CSS = """
     font-weight: 700;
     padding: 2px 7px;
     border-radius: 999px;
-    background-color: alpha(@accent_bg_color, 0.14);
-    color: @accent_fg_color;
+    background-color: alpha(@theme_selected_bg_color, 0.18);
+    color: @theme_fg_color;
 }
 
 .command-palette-category-context {
-    background-color: alpha(@accent_bg_color, 0.28);
+    background-color: alpha(@theme_selected_bg_color, 0.30);
 }
 
 .command-palette-shortcut {
@@ -70,7 +70,7 @@ _PALETTE_CSS = """
     padding: 2px 6px;
     border-radius: 5px;
     border: 1px solid @borders;
-    background-color: alpha(@window_fg_color, 0.06);
+    background-color: alpha(@theme_fg_color, 0.08);
 }
 
 .command-palette-footer {

@@ -18,18 +18,27 @@ from .context_actions import (  # noqa: E402
 
 _BAR_CSS = """
 .context-action-bar {
-    background-color: @popover_bg_color;
-    color: @popover_fg_color;
+    background-color: @theme_bg_color;
+    color: @theme_fg_color;
     border: 1px solid @borders;
     border-radius: 10px;
-    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.18);
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.22);
     padding: 4px 8px;
 }
 
+.context-action-bar button.flat {
+    color: @theme_fg_color;
+}
+
+.context-action-bar button.flat:hover {
+    background-color: alpha(@theme_fg_color, 0.10);
+}
+
 .context-action-badge {
+    color: @theme_fg_color;
     font-weight: 700;
     font-size: 12px;
-    opacity: 0.78;
+    opacity: 0.85;
     padding-left: 4px;
     padding-right: 4px;
 }

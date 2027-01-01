@@ -440,3 +440,47 @@ def test_context_action_bar_gtk_end_to_end() -> None:
     assert canvas.drawing_wall is False
     assert canvas.walls == []
     assert [w_new] in canvas.wall_sets
+
+
+def test_css_color_tokens_resolve_in_light_and_dark_themes() -> None:
+    """Ensure no undefined libadwaita @*_color tokens are used in GTK4 CSS strings."""
+    import re
+    from pathlib import Path
+
+    gi = pytest.importorskip("gi")
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+
+    if not Gtk.init_check():
+        pytest.skip("GTK4 display not available")
+
+    from EstiSketch.Dialogs.properties_chrome import _CHROME_CSS
+    from EstiSketch.View3D.viewport import _HUD_CSS
+    from EstiSketch.ui.command_palette import _PALETTE_CSS
+    from EstiSketch.ui.context_action_bar import _BAR_CSS
+
+    tokens: set[str] = set()
+    token_re = re.compile(r"@([a-z_]+_color)\b")
+    for css in (_BAR_CSS, _HUD_CSS, _PALETTE_CSS, _CHROME_CSS):
+        tokens.update(token_re.findall(css))
+
+    src_root = Path(__file__).resolve().parent.parent / "src" / "EstiSketch"
+    for py_file in src_root.rglob("*.py"):
+        text = py_file.read_text(encoding="utf-8", errors="ignore")
+        tokens.update(token_re.findall(text))
+
+    assert tokens, "expected at least one GTK CSS @*_color token"
+
+    settings = Gtk.Settings.get_default()
+    assert settings is not None
+    orig_dark = bool(settings.get_property("gtk-application-prefer-dark-theme"))
+    try:
+        for dark in (False, True):
+            settings.set_property("gtk-application-prefer-dark-theme", dark)
+            win = Gtk.Window()
+            ctx = win.get_style_context()
+            missing = sorted(tok for tok in tokens if not ctx.lookup_color(tok)[0])
+            assert not missing, f"undefined GTK4 color tokens (dark={dark}): {missing}"
+            win.destroy()
+    finally:
+        settings.set_property("gtk-application-prefer-dark-theme", orig_dark)
