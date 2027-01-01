@@ -18,11 +18,11 @@
   "downloads": {
     "universal": {
       "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.3.0/estisketch-pro-1.3.0-addon.zip",
-      "sha256": "f2a461b14b3ffd0e5e192a0d3fba6c982384c3273a30816fee7966e05293dd1f"
+      "sha256": "003ac58f7979f3c68ebe449c14a63efa1cfc8c1c0c062c21d129b9aa28b759e6"
     },
     "macos": {
       "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.3.0/estisketch-pro-1.3.0-macos-universal2.zip",
-      "sha256": "8cec45bf2944c053742746404d454895755f77b7ca82274bc0a83690d121b49d"
+      "sha256": "b5f210c55f37dc885f875017b04c40afc26954d3f0fb11a864c75f00bba6fe85"
     }
   }
 }
