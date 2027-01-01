@@ -1,7 +1,7 @@
 {
   "version": "1.2.2",
   "name": "EstiSketch Pro 1.2.2",
-  "published_at": "2026-12-28",
+  "published_at": "2027-01-01",
   "prerelease": false,
   "summary": "",
   "highlights": [],
@@ -12,11 +12,11 @@
   "downloads": {
     "universal": {
       "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.2.2/estisketch-pro-1.2.2-addon.zip",
-      "sha256": "2dee58d30324eef1bfda08a286832827a701e9bc82e91b7efcdf715a86288bf8"
+      "sha256": "0cf02ba8aaca63fd9989ebd8f0e5d184321ea9208f4d9ec9f18eaf1d86da1e9b"
     },
     "macos": {
       "url": "https://github.com/andyswings/estisketch-pro-releases/releases/download/v1.2.2/estisketch-pro-1.2.2-macos-universal2.zip",
-      "sha256": "fbdde2406f9c838391eb4a36135e726150a2b419ee5615161b844abbb6a1853c"
+      "sha256": "71320ce28df7b37f145de1f62f9eaa95106689270f3febbdc4b0efa145d8300b"
     }
   }
 }
