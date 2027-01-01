@@ -32,6 +32,7 @@
 
 ## ⚡ Stage 6 — v2.0 Free Version Upgrade
 
+- [ ] Support rendering and saving section cut views. (section cuts already exist, but we can't save them to a png or other file)
 - [ ] Add support for multiple languages. *(UI flow: Language selector at the top of `Settings → General & Canvas`.)*
 - [ ] Dormer drawing capability (popup/shed dormers and standard gable/hip dormers) *(Free)*. *(UI flow: Add under the `Roof Tools` toolbar flyout with dormer style/placement controls in the Contextual Action Bar and geometry/pitch editing in `PropertiesDock`.)*
 - [ ] Add option to display or hide object names in the plan. *(UI flow: Toggle in `Settings → General & Canvas`, 2D View options, and `Ctrl+K`, pairing with the inline Name field in `PropertiesDock`.)*
