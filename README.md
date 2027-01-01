@@ -1,6 +1,6 @@
-# EstiSketch ![Version](https://img.shields.io/badge/Version-1.2.2-brightgreen) [![Website](https://img.shields.io/badge/Website-www.estisketch.com-blue)](https://www.estisketch.com) [![YouTube Tutorials](https://img.shields.io/badge/YouTube-Tutorial%20Series-red)](https://www.youtube.com/playlist?list=PLElp3jjt_wdc)
+# EstiSketch ![Version](https://img.shields.io/badge/Version-1.3.0-brightgreen) [![Website](https://img.shields.io/badge/Website-www.estisketch.com-blue)](https://www.estisketch.com) [![YouTube Tutorials](https://img.shields.io/badge/YouTube-Tutorial%20Series-red)](https://www.youtube.com/playlist?list=PLElp3jjt_wdc)
 
-> **EstiSketch v1.2.2**: Open-core GTK4 + Rust 2D/3D architectural drafting with an OpenGL 3.3 real-time viewport, opt-in native CPU preview ray tracing, Blender Live Sync, a streamlined UX (`Ctrl+K` Command Palette, Contextual Action Bar, unified toolbar flyouts), 147 fixtures, 29 PBR materials, local MCP automation, and fit-to-page PDF printing. Report bugs or feedback on our issue tracker.
+> **EstiSketch v1.3.0**: Open-core GTK4 + Rust 2D/3D architectural drafting with an OpenGL 3.3 real-time viewport, opt-in native CPU preview ray tracing, Blender Live Sync, Light/Dark/Warm Vellum/Blueprint themes, shed design tools (skid foundations, barn swing doors, T-111 siding, bare studs), Smart Guides & grid snapping, 3D section cuts & saved camera views, trim & wall tile, associative/radial dimensions, interactive guided tour, 149 fixtures, 29 PBR materials, local MCP automation, and fit-to-page PDF printing. Report bugs or feedback on our issue tracker.
 
 EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation tool designed for contractors, builders, and designers to draft multi-story floor plans, inspect real-time 3D models, preview ray-traced stills, sync live with Blender, and produce PDF/SVG construction prints.
 
@@ -14,30 +14,30 @@ EstiSketch is a GTK4-based 2D/3D architectural drafting and building estimation 
 - **Contextual Action Bar & `Ctrl+K` Command Palette**: Floating top-of-canvas pill bar surfacing active drawing/selection actions, paired with a global fuzzy Command Palette (`Ctrl+K` / `Tools -> Command Palette...`) indexing tools, 3D modes, settings, and plugin commands.
 - **Streamlined Properties Dock**: Inline Name/Layer/Notes identity bar, contextual quick actions, compact pill switcher for mixed-type selections, and smart Building Units visibility.
 - **Global Imperial & Metric Units**: Status-bar quick Measurement Units switcher (`feet_inches`, `m`, `cm`, `mm`) with unit-aware Settings, roof degree (`°`) pitches, room tags, summaries, and near-foot / near-meter snapping.
-- **Welcome Panel, Tutorials & Add-on Manager**: Startup Welcome Panel with 8 showcase sample plans, YouTube video walkthrough links, live hot-reloadable Python Plugin Host API & Add-on Manager (`☰ -> Add-on Manager...`), and smooth Undo/Redo (`Ctrl+Z` / `Ctrl+Y`).
+- **Themes, Customizable Workspace & Guided Tour**: Light/Dark/System UI themes, Light/Dark/Warm Vellum/Blueprint 2D canvas styles, Color-by-Layer, customizable line weights, dock side & toolbar density settings, pinned shortcuts, and an interactive step-by-step beginner tour from the Welcome Panel.
 
 ### Wall, Room, Structure & Multi-Family System
-- **Draw Walls (W) & Curved Arc Walls (`Shift+C`)**: Mitered corners (including 3-way T-junctions and mixed-thickness walls), live grid/endpoint/face-flush/tangent snapping, exact length input (`Enter`), sloped-top walls, and per-side wall finishes with mitered baseboards.
+- **Draw Walls (W), Curved Arc Walls (`Shift+C`) & Shed Framing**: Mitered corners (including 3-way T-junctions and mixed-thickness walls), live grid/Smart Guide/polar/endpoint/face-flush/tangent snapping, inline length typing, sloped-top walls, bare-stud interior walls with optional insulation, T-111 vertical grooved siding, and per-side wall finishes with baseboards, crown molding, and wall tile.
 - **Wall Cleanup & Auto-Heal (`Tools -> Clean Up & Heal Walls...`)**: Removes degenerate stubs, heals near-miss corner/T-junction gaps, and merges collinear wall chains while preserving hosted openings.
-- **Draw Rooms (R) & Floor Openings (O)**: Double-click inside closed wall loops to auto-generate rooms, flag foundation slabs and footers (ground-floor only), or cut manual atriums/stairwell voids.
+- **Draw Rooms (R), Foundations & Floor Openings (O)**: Double-click inside closed wall loops to auto-generate rooms, flag foundation slabs, footers (ground-floor only), or timber skid foundations for sheds, or cut manual atriums/stairwell voids.
 - **Columns, Beams & Railings**: Column / Post (`Shift+P`), Column Arrays (`Shift+E`), structural Beams (`Shift+B`) with roof-fitting/post trimming, and standalone Railings / Guardrails (`Shift+G`) in 5 styles (`baluster`, `cable`, `glass`, `horizontal_slat`, `solid_half_wall`).
 - **Light Multi-Family Mode (`Tools -> Building Units (Multi-Family)...`)**: 1–4 unit duplex/triplex/quadplex tagging, mirrored/linked duplication, and unit overlays.
 
 ### Openings, Stairs, Roofs & 3D Asset Ecosystem
-- **Doors (D) & Windows (A)**: Straight and curved wall placement ghosts, swing/orientation controls, double bi-fold doors, pocket-door cavities, and smart label collision avoidance.
+- **Doors (D) & Windows (A)**: Straight and curved wall placement ghosts, swing/orientation controls, single/double barn swing doors, double bi-fold doors, pocket-door cavities, custom width/height entry, and smart label collision avoidance.
 - **5 Stair Geometries (S)**: Straight, L-shaped, U-shaped, winder, and spiral stairs with automatic floor-to-floor rise calculations, guardrails, and synced upper-level cutouts.
 - **Unified Roof Solver**: Gable, hip, half-hip, asymmetric dual-pitch, L/T/U-shaped, multisided, conical, and cathedral roofs; right-click porch floors for single-pitch shed/porch roofs with automatic tie-in detection and open ceilings; manual ridge/hip/valley/eave sketching (`Shift+L`).
-- **147 Fixtures Across 14 Categories**: Sculpted `.glb` & parametric cabinetry, appliances, plumbing, furniture, electrical outlets/switches/panels, lighting, HVAC registers/diffusers/thermostats/mini-splits, decor, and outdoor items with Grid/List browser, 3D/2D previews, Favorites/Recents, 9-preset Kitchen Layout Wizard (`K`), and `Draw Cabinet Run` (`Shift+K`).
-- **29 PBR Materials, 15 Floor Patterns & Custom Imports**: Import editable multi-material `.obj`/`.mtl` and `.glb`/`.gltf` fixtures (`File -> Import -> 3D Fixture / Model...`) and external image textures, PBR folders, or `.mtl` libraries (`File -> Import -> PBR Material / Texture...`).
+- **149 Fixtures Across 14 Categories**: Sculpted `.glb` & parametric cabinetry, appliances, plumbing, furniture, electrical outlets/switches/panels, lighting, HVAC registers/diffusers/thermostats/mini-splits, decor, and outdoor items with Grid/List browser, 3D/2D previews, Favorites/Recents, 9-preset Kitchen Layout Wizard (`K`), and `Draw Cabinet Run` (`Shift+K`).
+- **29 PBR Materials, 15 Floor Patterns & Custom Imports**: Guided 3D asset import wizard for editable multi-material `.obj`/`.mtl` and `.glb`/`.gltf` fixtures (`File -> Import -> 3D Fixture / Model...`), `.esk-pack` asset pack manager, and external image texture, PBR folder, or `.mtl` library import (`File -> Import -> PBR Material / Texture...`).
 
 ### 3D Rendering & Visualization Tiers
-1. **Default OpenGL 3.3 Real-Time Viewport (`estisketch_3d_gl`)**: Hardware-accelerated interactive drafting & WASD walkthroughs with Cook-Torrance GGX PBR shading, normal/roughness maps, anisotropic filtering, SSAO, compass-synced shadows, interior artificial point lights & emissive fixture diffusers, upper-story ceiling soffits, 3D framing/post footing overlays, Textured/Clay/Sketch/X-Ray modes, direct 3D editing, and Paint Brush (`B`).
+1. **Default OpenGL 3.3 Real-Time Viewport (`estisketch_3d_gl`)**: Hardware-accelerated interactive drafting & WASD walkthroughs with Cook-Torrance GGX PBR shading, normal/roughness maps, anisotropic filtering, SSAO, compass-synced shadows, interior artificial point lights & emissive fixture diffusers, realistic upper-story ceilings/soffits, interactive 3D section cuts, built-in saved camera views, 3D framing/post footing overlays, Textured/Clay/Sketch/X-Ray modes, direct 3D editing, Paint Brush (`B`), and Wavefront `.obj` export.
 2. **Opt-In Native CPU Preview Ray Tracing (`estisketch_3d_rt`)**: Zero-dependency multi-threaded Rust CPU path tracer (no external C++ denoiser libraries required in Free builds) with shared binned-SAH BVH, multi-bounce GI with window light portals, and Preetham physical sun & sky. Launch via `File -> Export -> Render Image (Ray Trace)...` or the 3D HUD `Export` panel for progressive `32×32` tile previews up to `1280×720` (`Draft 32 spp` / `Standard 128 spp`), instant `ACES Filmic` / `AgX` / `Reinhard` tone mapping, `-3.0..+3.0 EV` exposure slider, cancellation, and PNG/JPEG export.
 3. **Blender 3D Export & Cycles Offline Rendering**: Export sRGB-linear textured `.glb` models (`File -> Export -> 3D Model (.glb)...`) or choose `File -> Export -> Open 3D in Blender...` with live `Ctrl+S` delta sync for advanced offline Cycles/Eevee studio rendering, landscaping, or animation.
 4. **EstiSketch Pro Production Rendering (`Render Studio`)**: With the commercial [EstiSketch Pro](https://www.estisketch.com/pro/) add-on enabled, **Render Image (Ray Trace)...** upgrades to a non-blocking background queue supporting 1080p/2K/4K & `Presentation (512 spp)`, pure-Rust À-Trous AOV denoising (`Off`/`Subtle`/`Balanced`/`Strong`), curated compass-synced lighting presets shared with the 3D `Display` HUD, saved named 3D camera bookmarks with batch **Render All Saved Views**, and **Client Proposal Sheet** PDF/SVG export — alongside automated material/MEP takeoffs, cost bids, schedules, DXF/Excel exports, scaled PDF sets, and Local/BYOK AI floor plans.
 
 ### Annotations, Files, Automation & Diagnostics
-- **Annotations & Checks**: Single dimensions (`M`), continuous chains (`Shift+M`), leader callouts (`Shift+T`), polylines (`L`), circles (`C`), arcs (`Shift+A`), rotatable text (`T`), compass rose, Project Summary (`Tools -> Project Summary...`), and Architectural Layout Checker (`Ctrl+Shift+L`).
+- **Annotations & Checks**: Linear, radial, diameter, and associative dimensions (`M`), continuous chains (`Shift+M`), leader callouts (`Shift+T`), polylines (`L`), circles (`C`), arcs (`Shift+A`), rotatable text (`T`) with reusable text styles, compass rose, Project Summary (`Tools -> Project Summary...`), and Architectural Layout Checker (`Ctrl+Shift+L`).
 - **Open Formats & Blueprints**: Portable `.esk` archives (bundling geometry, views, PBR overrides, underlays, and embedded `.obj`/`.glb` assets), legacy `.xml`, Sweet Home 3D (`.sh3d`) import/export, and blueprint underlay calibration/straightening.
 - **Printing & Export (`Ctrl+P` / `Ctrl+E`)**: Built-in fit-to-page PDF printing in Free (upgraded to scaled/tiled multi-sheet sets & proposal sheets in Pro), plus PNG/JPG viewport snapshots.
 - **Local MCP Server & Stability**: Zero-dependency local-only Model Context Protocol server (`estisketch --mcp` / `Tools -> Local MCP Server...`), rolling auto-save & crash recovery/reporting, release update checks, and diagnostic zip bug reporting.
@@ -49,26 +49,26 @@ Download the latest installers for Linux, Windows, and macOS at [www.estisketch.
 
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./dist/estisketch_1.2.2_amd64.deb
+  sudo apt install ./dist/estisketch_1.3.0_amd64.deb
   estisketch
   ```
 - **Linux Portable (`AppImage`):**
   ```bash
-  chmod +x dist/EstiSketch-1.2.2-x86_64.AppImage
-  ./dist/EstiSketch-1.2.2-x86_64.AppImage
+  chmod +x dist/EstiSketch-1.3.0-x86_64.AppImage
+  ./dist/EstiSketch-1.3.0-x86_64.AppImage
   ```
 - **Linux (`Flatpak`):**
   ```bash
-  flatpak install --user dist/EstiSketch-1.2.2-x86_64.flatpak
+  flatpak install --user dist/EstiSketch-1.3.0-x86_64.flatpak
   flatpak run io.github.andyswings.EstiSketch
   ```
 - **Linux (`Snap`):**
   ```bash
-  sudo snap install --dangerous ./dist/estisketch_1.2.2_amd64.snap
+  sudo snap install --dangerous ./dist/estisketch_1.3.0_amd64.snap
   estisketch
   ```
-- **Windows (`.exe`):** Run the Conda `constructor` installer (`EstiSketch-1.2.2-Windows-x86_64.exe`).
-- **macOS (`.pkg`, experimental):** Run the combined Universal Conda `constructor` installer (`EstiSketch-1.2.2-MacOSX-universal.pkg`) for both Apple Silicon and Intel Macs, or choose the smaller separate Apple Silicon (`EstiSketch-1.2.2-MacOSX-arm64.pkg`) or Intel (`EstiSketch-1.2.2-MacOSX-x86_64.pkg`) installer. (Unsigned builds: after attempting to open the `.pkg`, go to **System Settings -> Privacy & Security -> Open Anyway**.)
+- **Windows (`.exe`):** Run the Conda `constructor` installer (`EstiSketch-1.3.0-Windows-x86_64.exe`).
+- **macOS (`.pkg`, experimental):** Run the combined Universal Conda `constructor` installer (`EstiSketch-1.3.0-MacOSX-universal.pkg`) for both Apple Silicon and Intel Macs, or choose the smaller separate Apple Silicon (`EstiSketch-1.3.0-MacOSX-arm64.pkg`) or Intel (`EstiSketch-1.3.0-MacOSX-x86_64.pkg`) installer. (Unsigned builds: after attempting to open the `.pkg`, go to **System Settings -> Privacy & Security -> Open Anyway**.)
 
 ### Run or Build from Source
 
@@ -97,12 +97,12 @@ Download the latest installers for Linux, Windows, and macOS at [www.estisketch.
    ```
 
 ### Building Release Packages Locally
-- **Debian `.deb`:** `python3 packaging/build_deb.py` -> `dist/estisketch_1.2.2_amd64.deb`
-- **Linux AppImage:** `bash packaging/build_pyinstaller_appimage.sh` -> `dist/EstiSketch-1.2.2-x86_64.AppImage`
-- **Linux Flatpak:** `python3 packaging/build_flatpak.py` -> `dist/EstiSketch-1.2.2-x86_64.flatpak`
+- **Debian `.deb`:** `python3 packaging/build_deb.py` -> `dist/estisketch_1.3.0_amd64.deb`
+- **Linux AppImage:** `bash packaging/build_pyinstaller_appimage.sh` -> `dist/EstiSketch-1.3.0-x86_64.AppImage`
+- **Linux Flatpak:** `python3 packaging/build_flatpak.py` -> `dist/EstiSketch-1.3.0-x86_64.flatpak`
 - **Windows `.exe` (on Windows with Conda + `conda-build` + `constructor`):** `powershell -ExecutionPolicy Bypass -File packaging/build_windows_installer.ps1`
 - **macOS `.pkg` (on macOS with Conda + `conda-build` + `constructor`):** `bash packaging/build_macos_installer.sh`
-- **macOS Universal `.pkg` (on macOS, combining both arch `.pkg` files):** `python3 packaging/build_macos_universal_pkg.py --arm64 dist/EstiSketch-1.2.2-MacOSX-arm64.pkg --x86-64 dist/EstiSketch-1.2.2-MacOSX-x86_64.pkg --output dist/EstiSketch-1.2.2-MacOSX-universal.pkg`
+- **macOS Universal `.pkg` (on macOS, combining both arch `.pkg` files):** `python3 packaging/build_macos_universal_pkg.py --arm64 dist/EstiSketch-1.3.0-MacOSX-arm64.pkg --x86-64 dist/EstiSketch-1.3.0-MacOSX-x86_64.pkg --output dist/EstiSketch-1.3.0-MacOSX-universal.pkg`
 
 ## Contributing
 Contributions are welcome!

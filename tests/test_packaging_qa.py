@@ -1213,7 +1213,7 @@ def test_native_3d_rt_runtime_smoke() -> None:
 
 def _make_synthetic_expanded_macos_pkg(
     root: Path,
-    version: str = "1.2.2",
+    version: str = "1.3.0",
     *,
     arch: str = "arm64",
 ) -> Path:
@@ -1413,7 +1413,7 @@ def test_verify_macos_installer_runs_universal_checks(
     opts.attrib["hostArchitectures"] = "arm64"
     bad_tree.write(bad_dist, encoding="utf-8", xml_declaration=True)
 
-    pkg_path = tmp_path / "EstiSketch-1.2.2-MacOSX-universal.pkg"
+    pkg_path = tmp_path / "EstiSketch-1.3.0-MacOSX-universal.pkg"
     pkg_path.write_bytes(b"x" * 1_200_000)
 
     monkeypatch.setattr(
@@ -1435,10 +1435,10 @@ def test_verify_macos_installer_runs_universal_checks(
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
     monkeypatch.setattr(qa, "_run_cmd", _fake_run_cmd)
-    assert qa.verify_macos_installer(pkg_path, "1.2.2") == []
+    assert qa.verify_macos_installer(pkg_path, "1.3.0") == []
 
     source_dir["current"] = bad_merged
-    errs = qa.verify_macos_installer(pkg_path, "1.2.2")
+    errs = qa.verify_macos_installer(pkg_path, "1.3.0")
     assert any("x86_64" in err for err in errs)
 
 

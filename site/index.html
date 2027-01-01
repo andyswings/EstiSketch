@@ -86,7 +86,7 @@
           <div class="hero-content">
             <div class="hero-badge">
               <span class="badge-dot" aria-hidden="true"></span>
-              <span>v1.2.2 · Open-Core · Linux, Windows &amp; macOS (Experimental)</span>
+              <span>v1.3.0 · Open-Core · Linux, Windows &amp; macOS (Experimental)</span>
             </div>
             <h1>2D/3D Floor Plan Drafting, Live Visuals &amp; Material Takeoffs</h1>
             <p class="hero-sub">
@@ -119,7 +119,7 @@
           <span>PyCairo 2D precision paired with an embedded Rust/OpenGL 3.3 viewport.</span>
         </div>
         <div class="highlight-item">
-          <strong>147 Fixtures &amp; 29 PBR Materials</strong>
+          <strong>149 Fixtures &amp; 29 PBR Materials</strong>
           <span>14 categories of 2D/3D fixtures, furniture, electrical &amp; HVAC, 15 floor patterns, plus OBJ/GLB &amp;
             PBR import.</span>
         </div>
@@ -160,7 +160,7 @@
               <p>Switch seamlessly between 2D, Split, and 3D views with bidirectional selection sync, mitered corners,
                 curved arc walls, and GPU-accelerated 3D rendering.</p>
               <ul class="check-list">
-                <li>Unified 2D toolbar with 0.25&quot;, face-flush, and endpoint snapping, plus a floating Contextual Action Bar &amp; <code>Ctrl+K</code> Command Palette</li>
+                <li>Unified 2D toolbar with Smart Guides, unit-aware grid, face-flush, and endpoint snapping, Light/Dark/Blueprint themes, plus a floating Contextual Action Bar &amp; <code>Ctrl+K</code> Command Palette</li>
                 <li>Multi-level drafting with onion-skinning ghosting and dollhouse slicing</li>
                 <li>Rust/OpenGL 3.3 viewport with Cook-Torrance GGX PBR shading, SSAO, shadows, Orbit &amp; WASD
                   Walkthrough</li>
@@ -183,8 +183,8 @@
               <p>Configure real-world wall framing, foundation footers, concrete slabs, and finishes while EstiSketch
                 continuously tracks net/gross square footage and linear wall totals.</p>
               <ul class="check-list">
-                <li>2x4 / 2x6 wall assemblies, sloped-top walls, and per-side finishes</li>
-                <li>Ground-floor wall footers, symbolic footer-only walls, and hatched slabs</li>
+                <li>2x4 / 2x6 wall assemblies, bare-stud shed framing, T-111 siding, sloped-top walls, trim/moldings, and wall tile</li>
+                <li>Ground-floor wall footers, symbolic footer-only walls, timber skid foundations, and hatched slabs</li>
                 <li>Live Project Summary with Net/Gross sq ft, Ext/Int wall LF, and openings</li>
                 <li>Wall Cleanup &amp; Auto-Heal plus Architectural Layout Checker auditing clearances, stairs, and
                   egress</li>
@@ -478,8 +478,8 @@
                 <h4>Dimension Chains &amp; Leaders</h4>
                 <span class="kbd">M</span>
               </div>
-              <p>Continuous aligned dimension strings with exact segment length editing, baseline snapping, leader
-                callout arrows, and rotatable text labels.</p>
+              <p>Continuous aligned, radial, diameter, and associative dimension strings with exact segment length
+                editing, baseline snapping, leader callout arrows, and reusable rotatable text styles.</p>
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
@@ -578,12 +578,12 @@
                 <h4>WASD Walkthrough &amp; Presets</h4>
                 <span class="kbd">Walk Mode</span>
               </div>
-              <p>Explore interiors at eye level with WASD movement and drag-look, switch 6 standard camera presets, or
-                toggle Auto-Hide Roofs and Dollhouse slicing.</p>
+              <p>Explore interiors at eye level with WASD movement and drag-look, slice models with 3D section cuts,
+                save built-in camera views, export Wavefront .obj, or toggle Auto-Hide Roofs and Dollhouse slicing.</p>
             </div>
             <div class="cap-card">
               <div class="cap-card-head">
-                <h4>147-Asset Fixture &amp; Furniture Library</h4>
+                <h4>149-Asset Fixture &amp; Furniture Library</h4>
                 <span class="kbd">14 Categories</span>
               </div>
               <p>Sculpted .glb &amp; parametric cabinetry, plumbing, appliances, furniture, electrical outlets/panels,
@@ -690,7 +690,7 @@
         <div class="pro-split-callout" role="note" aria-label="Open-Core separation">
           <div class="pro-split-col">
             <span class="feature-tag">Step 1 · EstiSketch Free (Full Desktop App &mdash; Required)</span>
-            <p>Full 2D/3D architectural drafting, Rust/OpenGL 3.3 PBR viewport, unified 3D roof solver, 147 fixtures
+            <p>Full 2D/3D architectural drafting, Rust/OpenGL 3.3 PBR viewport, unified 3D roof solver, 149 fixtures
               &amp; 29 PBR materials, Blender live sync, and basic single-view PDF/SVG export.</p>
           </div>
           <div class="pro-split-col">
@@ -825,7 +825,7 @@
               <li>Full 2D drafting, curved walls, multi-level layers &amp; ghosting</li>
               <li>Unified 3D roof solver, shed/porch roofs &amp; 5 stair geometries</li>
               <li>Real-time Rust/OpenGL 3D viewport, cutaways &amp; WASD walkthrough</li>
-              <li>147-asset fixture, furniture, electrical &amp; HVAC library, Kitchen Wizard &amp; 29 PBR materials
+              <li>149-asset fixture, furniture, electrical &amp; HVAC library, Kitchen Wizard &amp; 29 PBR materials
               </li>
               <li>Scaled PDF/SVG printing, .esk, .sh3d, .glb export &amp; Blender Live Sync</li>
               <li>Open Plugin Host API &amp; live Add-on Manager</li>
@@ -895,7 +895,7 @@
           <div id="os-deb" class="install-panel active" role="tabpanel">
             <p>Download the latest <code>.deb</code> package from GitHub Releases and install with <code>apt</code>:</p>
             <div class="code-block">
-              <pre id="cmd-deb">sudo dpkg -i ./estisketch_1.2.2_amd64.deb
+              <pre id="cmd-deb">sudo dpkg -i ./estisketch_1.3.0_amd64.deb
 estisketch</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-deb">Copy</button>
             </div>
@@ -906,8 +906,8 @@ estisketch</pre>
           <div id="os-appimage" class="install-panel" role="tabpanel">
             <p>Portable single-file Linux bundle with native GTK4 and Rust 3D libraries included:</p>
             <div class="code-block">
-              <pre id="cmd-appimage">chmod +x EstiSketch-1.2.2-x86_64.AppImage
-./EstiSketch-1.2.2-x86_64.AppImage</pre>
+              <pre id="cmd-appimage">chmod +x EstiSketch-1.3.0-x86_64.AppImage
+./EstiSketch-1.3.0-x86_64.AppImage</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-appimage">Copy</button>
             </div>
             <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases/latest" target="_blank"
@@ -918,7 +918,7 @@ estisketch</pre>
           <div id="os-flatpak" class="install-panel" role="tabpanel">
             <p>Sandboxed Linux Flatpak bundle with GTK4 and native Rust 3D runtime dependencies included:</p>
             <div class="code-block">
-              <pre id="cmd-flatpak">flatpak install ./EstiSketch-1.2.2-x86_64.flatpak
+              <pre id="cmd-flatpak">flatpak install ./EstiSketch-1.3.0-x86_64.flatpak
 flatpak run io.github.andyswings.EstiSketch</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-flatpak">Copy</button>
             </div>
@@ -930,7 +930,7 @@ flatpak run io.github.andyswings.EstiSketch</pre>
           <div id="os-snap" class="install-panel" role="tabpanel">
             <p>Install the Linux Snap package directly from the Snap release bundle:</p>
             <div class="code-block">
-              <pre id="cmd-snap">sudo snap install --dangerous ./estisketch_1.2.2_amd64.snap
+              <pre id="cmd-snap">sudo snap install --dangerous ./estisketch_1.3.0_amd64.snap
 estisketch</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-snap">Copy</button>
             </div>
@@ -942,7 +942,7 @@ estisketch</pre>
             <p>Standalone 64-bit Windows installer built with Conda Constructor and bundled OpenGL 3.3 native 3D support
               (verified on Windows 11):</p>
             <div class="code-block">
-              <pre id="cmd-win">EstiSketch-1.2.2-Windows-x86_64.exe</pre>
+              <pre id="cmd-win">EstiSketch-1.3.0-Windows-x86_64.exe</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-win">Copy</button>
             </div>
             <a class="btn btn-primary" href="https://github.com/andyswings/EstiSketch/releases/latest" target="_blank"
@@ -966,7 +966,7 @@ estisketch</pre>
               <strong>About This Mac</strong>.
             </p>
             <div class="code-block">
-              <pre id="cmd-macos">open EstiSketch-1.2.2-MacOSX-universal.pkg</pre>
+              <pre id="cmd-macos">open EstiSketch-1.3.0-MacOSX-universal.pkg</pre>
               <button class="copy-btn" type="button" data-copy-target="cmd-macos">Copy</button>
             </div>
             <div class="hero-cta-row">

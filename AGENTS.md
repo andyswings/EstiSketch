@@ -107,6 +107,8 @@ Mandatory standards for all LLM-generated and edited code in the EstiSketch repo
     - `construct.yaml` (top-level `version:` and pinned `- estisketch <pep440>` spec)
     - `pixi.toml` (`version = "..."`)
   - Run `python3 packaging/qa_packaging.py --preflight` before building to enforce version consistency across `version.py`, `conda-recipe/meta.yaml`, and `construct.yaml` (`pyproject.toml` and `packaging/build_deb.py` read `src/EstiSketch/version.py` automatically).
+- **Release Notes Style (`RELEASE_NOTES.md` & AppStream metainfo)**:
+  - Write release notes in plain, human-readable language that is easy for everyday users (builders, contractors, and designers) to understand. Focus on what is new, improved, or fixed from a user's perspective, and avoid internal file paths, module/class/function names, code jargon, or raw commit messages.
 - **Website Release Verification (`site/`)**:
   - Before every release (alongside bumping the version and updating `RELEASE_NOTES.md`), audit and update `site/index.html` and `site/script.js` so everything matches the release:
     - Version strings (hero badge, fallback download commands, and copy) match `src/EstiSketch/version.py`.
