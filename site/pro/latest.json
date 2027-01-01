@@ -3,8 +3,14 @@
   "name": "EstiSketch Pro 1.3.0",
   "published_at": "2027-01-01",
   "prerelease": false,
-  "summary": "",
-  "highlights": [],
+  "summary": "EstiSketch Pro 1.3.0 adds shed structures, skid foundations, bare-stud walls, and T-111 siding takeoffs, takeoff presets and custom material choices, multi-column DXF schedule layouts, per-square-foot cost metrics, GTK4 symbolic SVG icons, and improved Pro update dialog handling.",
+  "highlights": [
+    "Adds shed structure takeoffs, omitting insulation and sill seals for shed rooms",
+    "Adds skid foundation takeoff and 3D framing support alongside bare-stud walls and T-111 siding calculations",
+    "Adds takeoff engine presets, drawing specs, and custom material choices in the build specs dialog",
+    "Adds multi-column DXF schedule layouts, scaling options, and material/bid per-square-foot cost metrics",
+    "Replaces raster icons with GTK4 symbolic SVGs and improves Pro update dialog modal parent and close handling"
+  ],
   "download_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.3.0",
   "release_notes_url": "https://github.com/andyswings/estisketch-pro-releases/releases/tag/v1.3.0",
   "purchase_url": "https://buy.polar.sh/polar_cl_vbEHaK0oLmD6wX477gnQyITgw0X777Sz1K1FB339FGu",

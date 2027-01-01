@@ -36,6 +36,7 @@
 
   setupTabs("[data-cap-tab]", ".cap-panel", "data-cap-tab");
   setupTabs("[data-os-tab]", ".install-panel", "data-os-tab");
+  setupTabs("[data-pro-os-tab]", ".pro-install-panel", "data-pro-os-tab");
 
   // Interactive YouTube Tutorial Playlist Switcher
   const tutorialPlayer = document.getElementById("tutorial-player");
@@ -485,6 +486,194 @@
   }
 
   syncLatestReleaseDownloads();
+
+  // Dynamic Latest EstiSketch Pro Release Download Links
+  function syncLatestProReleaseDownloads() {
+    const proButtons = document.querySelectorAll("[data-pro-release-asset]");
+    const proNotesLinks = document.querySelectorAll("[data-pro-release-notes]");
+    const proChecksumLinks = document.querySelectorAll("[data-pro-checksums]");
+    const proVersionEls = document.querySelectorAll("[data-pro-release-version]");
+    if (
+      !proButtons.length &&
+      !proNotesLinks.length &&
+      !proChecksumLinks.length &&
+      !proVersionEls.length
+    ) {
+      return;
+    }
+
+    const GITHUB_REPO = "andyswings/estisketch-pro-releases";
+    const RELEASES_API_LATEST = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
+    const RELEASES_API_LIST = `https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=1`;
+    const RELEASES_DOWNLOAD_PREFIX = `https://github.com/${GITHUB_REPO}/releases/download/`;
+    const RELEASES_PAGE_PREFIX = `https://github.com/${GITHUB_REPO}/releases/`;
+    const CACHE_KEY = "estisketch_pro_latest_release_v1";
+    const CACHE_TTL_MS = 15 * 60 * 1000;
+
+    const ASSET_SPECS = {
+      universal: {
+        versionedPattern: /^estisketch-pro-\d+\.\d+\.\d+-addon\.zip$/i,
+        fallbackName: "estisketch-pro-addon.zip",
+      },
+      macos: {
+        versionedPattern: /^estisketch-pro-\d+\.\d+\.\d+-macos-universal2\.zip$/i,
+        fallbackName: "estisketch-pro-macos-addon.zip",
+      },
+    };
+
+    function pickValidAsset(assets, predicate) {
+      if (!Array.isArray(assets)) return null;
+      return (
+        assets.find(
+          (a) =>
+            a &&
+            typeof a.name === "string" &&
+            typeof a.browser_download_url === "string" &&
+            a.browser_download_url.startsWith(RELEASES_DOWNLOAD_PREFIX) &&
+            predicate(a.name)
+        ) || null
+      );
+    }
+
+    function pickProAsset(assets, key) {
+      const spec = ASSET_SPECS[key];
+      if (!spec) return null;
+      return (
+        pickValidAsset(assets, (name) => spec.versionedPattern.test(name)) ||
+        pickValidAsset(assets, (name) => name.toLowerCase() === spec.fallbackName)
+      );
+    }
+
+    function formatVersionLabel(tagName) {
+      if (typeof tagName !== "string") return "";
+      const cleaned = tagName.trim();
+      if (!cleaned) return "";
+      return cleaned.startsWith("v") ? cleaned : `v${cleaned}`;
+    }
+
+    function applyProRelease(release) {
+      if (!release || typeof release !== "object") return;
+      const versionLabel = formatVersionLabel(release.tag_name);
+      const releasePageUrl =
+        typeof release.html_url === "string" &&
+        release.html_url.startsWith(RELEASES_PAGE_PREFIX)
+          ? release.html_url
+          : null;
+
+      if (versionLabel) {
+        proVersionEls.forEach((el) => {
+          el.textContent = versionLabel;
+        });
+      }
+
+      if (releasePageUrl) {
+        proNotesLinks.forEach((link) => {
+          link.setAttribute("href", releasePageUrl);
+        });
+      }
+
+      const checksumsAsset = pickValidAsset(
+        release.assets,
+        (name) => name.toLowerCase() === "sha256sums.txt"
+      );
+      if (checksumsAsset) {
+        proChecksumLinks.forEach((link) => {
+          link.setAttribute("href", checksumsAsset.browser_download_url);
+        });
+      } else if (releasePageUrl) {
+        proChecksumLinks.forEach((link) => {
+          link.setAttribute("href", releasePageUrl);
+        });
+      }
+
+      proButtons.forEach((btn) => {
+        const key = btn.getAttribute("data-pro-release-asset");
+        const asset = key ? pickProAsset(release.assets, key) : null;
+        if (asset) {
+          btn.setAttribute("href", asset.browser_download_url);
+          btn.setAttribute("download", asset.name);
+          btn.removeAttribute("target");
+          btn.setAttribute("title", asset.name);
+
+          const baseLabel = btn.getAttribute("data-base-label") || btn.textContent.trim();
+          btn.textContent = versionLabel ? `${baseLabel} (${versionLabel})` : baseLabel;
+        } else if (releasePageUrl) {
+          btn.setAttribute("href", releasePageUrl);
+          btn.setAttribute("target", "_blank");
+        }
+      });
+    }
+
+    function readCachedProRelease() {
+      try {
+        const raw = window.sessionStorage && window.sessionStorage.getItem(CACHE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (
+          parsed &&
+          typeof parsed.timestamp === "number" &&
+          Date.now() - parsed.timestamp < CACHE_TTL_MS &&
+          parsed.release
+        ) {
+          return parsed.release;
+        }
+      } catch (_) {
+        // ignore storage access or parse failures
+      }
+      return null;
+    }
+
+    function writeCachedProRelease(release) {
+      try {
+        if (window.sessionStorage) {
+          window.sessionStorage.setItem(
+            CACHE_KEY,
+            JSON.stringify({ timestamp: Date.now(), release })
+          );
+        }
+      } catch (_) {
+        // ignore storage quota or privacy-mode errors
+      }
+    }
+
+    async function fetchLatestProRelease() {
+      const cached = readCachedProRelease();
+      if (cached) {
+        applyProRelease(cached);
+        return;
+      }
+      if (typeof window.fetch !== "function") return;
+
+      try {
+        const headers = { Accept: "application/vnd.github+json" };
+        let res = await window.fetch(RELEASES_API_LATEST, { headers });
+        let release = null;
+
+        if (res.ok) {
+          release = await res.json();
+        } else if (res.status === 404) {
+          res = await window.fetch(RELEASES_API_LIST, { headers });
+          if (res.ok) {
+            const list = await res.json();
+            if (Array.isArray(list)) {
+              release = list.find((r) => r && !r.draft) || null;
+            }
+          }
+        }
+
+        if (release && !release.draft) {
+          writeCachedProRelease(release);
+          applyProRelease(release);
+        }
+      } catch (_) {
+        // Keep static /releases/latest/download/ fallback links when offline or rate-limited
+      }
+    }
+
+    fetchLatestProRelease();
+  }
+
+  syncLatestProReleaseDownloads();
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
