@@ -791,7 +791,46 @@ class EditEventsMixin:
             dy = offset_y / T
             
             start_x, start_y = self.stair_drag_start_pos
-            self.dragging_stair.start_point = (start_x + dx, start_y + dy)
+            target_x, target_y = start_x + dx, start_y + dy
+            sm = getattr(self, "snap_manager", None)
+            if sm is not None and getattr(sm, "snap_enabled", False):
+                alloc = self.get_allocation() if hasattr(self, "get_allocation") else None
+                canvas_width = (
+                    (alloc.width if alloc and alloc.width else 0)
+                    or getattr(getattr(self, "config", None), "WINDOW_WIDTH", 1024)
+                )
+                walls = (
+                    self._get_snap_walls()
+                    if hasattr(self, "_get_snap_walls")
+                    else list(getattr(self, "walls", []))
+                )
+                candidates = (
+                    self._get_candidate_points()
+                    if hasattr(self, "_get_candidate_points")
+                    else []
+                )
+                polylines = [
+                    pl for poly_set in getattr(self, "polyline_sets", []) for pl in poly_set
+                ]
+                snapped, snap_type = sm.snap_point(
+                    target_x,
+                    target_y,
+                    start_x,
+                    start_y,
+                    walls,
+                    getattr(self, "rooms", []),
+                    in_progress_points=candidates,
+                    canvas_width=canvas_width,
+                    zoom=getattr(self, "zoom", 1.0),
+                    polylines=polylines,
+                )
+                self.dragging_stair.start_point = (float(snapped[0]), float(snapped[1]))
+                self.snap_pos = (float(snapped[0]), float(snapped[1]))
+                self.snap_type = str(snap_type or "none")
+            else:
+                self.dragging_stair.start_point = (target_x, target_y)
+                self.snap_pos = None
+                self.snap_type = "none"
             
             self.queue_draw()
             return

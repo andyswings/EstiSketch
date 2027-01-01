@@ -616,6 +616,17 @@ def _append_view_and_3d_commands(app: object, commands: list[CommandSpec]) -> No
     )
     commands.append(
         CommandSpec(
+            command_id="snap.toggle_grid",
+            label="Toggle Snap to Grid",
+            category="Settings",
+            description="Snap placements to background grid intersections",
+            keywords=("snap", "grid", "toggle", "precision"),
+            order=80,
+            callback=lambda: _call_if_present(app, "toggle_grid_snapping"),
+        )
+    )
+    commands.append(
+        CommandSpec(
             command_id="snap.toggle_smart_guides",
             label="Toggle Smart Guides (Equal Spacing)",
             category="Settings",

@@ -1397,6 +1397,10 @@ class EstimatorApp(Gtk.Application):
 
         pop_box.append(Gtk.Separator.new(Gtk.Orientation.HORIZONTAL))
 
+        self.snap_grid_check = Gtk.CheckButton(label="Snap to Grid")
+        self.snap_grid_check.connect("toggled", self._on_snap_popover_grid_toggled)
+        pop_box.append(self.snap_grid_check)
+
         self.snap_smart_guides_check = Gtk.CheckButton(
             label="Smart Guides (Equal Spacing)"
         )
@@ -1455,6 +1459,7 @@ class EstimatorApp(Gtk.Application):
             return
         cfg = self.config
         snap_on = bool(getattr(cfg, "SNAP_ENABLED", True))
+        grid_on = bool(getattr(cfg, "SNAP_TO_GRID", False))
         smart_on = bool(getattr(cfg, "ENABLE_SMART_GUIDES", True))
         polar_on = bool(getattr(cfg, "ENABLE_POLAR_TRACKING", True))
         perp_on = bool(getattr(cfg, "ENABLE_PERPENDICULAR_SNAPPING", True))
@@ -1471,10 +1476,15 @@ class EstimatorApp(Gtk.Application):
 
         self._syncing_snap_popover = True
         try:
-            btn.set_label(
-                f"Snap: On · {angle_deg:g}°" if snap_on else "Snap: Off"
-            )
+            if not snap_on:
+                label = "Snap: Off"
+            elif grid_on:
+                label = f"Snap: On · {angle_deg:g}° · Grid"
+            else:
+                label = f"Snap: On · {angle_deg:g}°"
+            btn.set_label(label)
             self.snap_master_check.set_active(snap_on)
+            self.snap_grid_check.set_active(grid_on)
             self.snap_smart_guides_check.set_active(smart_on)
             self.snap_polar_check.set_active(polar_on)
             self.snap_perp_check.set_active(perp_on)
@@ -1482,6 +1492,7 @@ class EstimatorApp(Gtk.Application):
             if int(self.snap_polar_angle_dropdown.get_selected()) != best_idx:
                 self.snap_polar_angle_dropdown.set_selected(best_idx)
             for widget in (
+                self.snap_grid_check,
                 self.snap_smart_guides_check,
                 self.snap_polar_check,
                 self.snap_perp_check,
@@ -1509,6 +1520,12 @@ class EstimatorApp(Gtk.Application):
         """Toggle master 2D snapping on or off."""
         self._apply_snap_config_change(
             "SNAP_ENABLED", not bool(getattr(self.config, "SNAP_ENABLED", True))
+        )
+
+    def toggle_grid_snapping(self) -> None:
+        """Toggle snapping to background grid intersections on or off."""
+        self._apply_snap_config_change(
+            "SNAP_TO_GRID", not bool(getattr(self.config, "SNAP_TO_GRID", False))
         )
 
     def toggle_smart_guides(self) -> None:
@@ -1548,6 +1565,11 @@ class EstimatorApp(Gtk.Application):
         if getattr(self, "_syncing_snap_popover", False):
             return
         self._apply_snap_config_change("SNAP_ENABLED", bool(check.get_active()))
+
+    def _on_snap_popover_grid_toggled(self, check: Gtk.CheckButton) -> None:
+        if getattr(self, "_syncing_snap_popover", False):
+            return
+        self._apply_snap_config_change("SNAP_TO_GRID", bool(check.get_active()))
 
     def _on_snap_popover_smart_guides_toggled(self, check: Gtk.CheckButton) -> None:
         if getattr(self, "_syncing_snap_popover", False):

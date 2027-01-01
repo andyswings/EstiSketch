@@ -40,7 +40,7 @@ class CanvasWallMixin:
             candidate = None
             if self.snap_manager.snap_enabled and snap_type not in (
                 "endpoint", "wall_corner", "midpoint", "wall_centerline",
-                "face_flush", "wall_edge", "tangent"
+                "face_flush", "wall_edge", "tangent", "grid"
             ):
                 aligned_x, aligned_y, candidate = self._apply_alignment_snapping(
                     snapped_x, snapped_y
@@ -89,6 +89,9 @@ class CanvasWallMixin:
                 base_x, base_y, snapped_x, snapped_y, apply_near_foot_auto=apply_near_foot_auto
             )
             return (qx, qy), snap_type, None, near_foot_info
+
+        if snap_type == "grid":
+            return (snapped_x, snapped_y), "grid", None, None
 
         # 3. Check horizontal/vertical alignment with current wall start and directional ray.
         if not self.snap_manager.snap_enabled:

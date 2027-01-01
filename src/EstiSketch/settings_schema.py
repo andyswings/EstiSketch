@@ -482,6 +482,16 @@ SETTINGS_PAGES: tuple[SettingsPage, ...] = (
                         tooltip="Master toggle for geometric, grid, and angle snapping.",
                     ),
                     SettingField(
+                        key="SNAP_TO_GRID",
+                        label="Snap to background grid",
+                        kind="bool",
+                        tooltip=(
+                            "Snap placements to background grid intersections when no closer "
+                            "geometric feature is nearby."
+                        ),
+                        depends_on="SNAP_ENABLED",
+                    ),
+                    SettingField(
                         key="ENABLE_CENTERLINE_SNAPPING",
                         label="Snap to wall intersections",
                         kind="bool",

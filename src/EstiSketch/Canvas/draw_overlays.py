@@ -13,6 +13,7 @@ gi.require_version("Gtk", "4.0")
 from ..measurement_utils import (  # noqa: E402
     format_length_compact,
     format_ruler_label,
+    grid_spacings_inches,
 )
 from .canvas_themes import canvas_accent_blue  # noqa: E402
 from .compass import draw_north_arrow  # noqa: E402
@@ -24,8 +25,7 @@ class CanvasOverlayDrawMixin:
         if not self.config.SHOW_GRID:
             return
         palette = self.get_2d_palette(printing=False)
-        minor_spacing = 12   # inches (1 ft)
-        major_spacing = 96   # inches (8 ft)
+        minor_spacing, major_spacing = grid_spacings_inches()
         grid_min = -1000
         grid_max = 1000
 
@@ -967,11 +967,30 @@ class CanvasOverlayDrawMixin:
     def draw_snap_indicator(self, cr, pixels_per_inch):
         if getattr(self, "snap_type", "none") == "none":
             return
+        hover_snap_tools = (
+            "draw_walls",
+            "draw_rooms",
+            "add_floor_opening",
+            "add_dimension",
+            "add_dimension_chain",
+            "add_radial_dimension",
+            "add_stair",
+            "add_polyline",
+            "add_circle",
+            "add_arc",
+            "add_leader",
+            "add_beam",
+            "add_railing",
+            "add_column",
+            "draw_roof_polygon",
+            "add_roof_line",
+        )
         is_active = (
             (getattr(self, "drawing_wall", False) and getattr(self, "current_wall", None)) or
             (getattr(self, "editing_wall", None) and getattr(self, "editing_handle", None)) or
             getattr(self, "dragging_wall", None) or
-            (getattr(self, "tool_mode", None) in ("draw_walls", "draw_rooms", "add_floor_opening")
+            getattr(self, "dragging_stair", None) or
+            (getattr(self, "tool_mode", None) in hover_snap_tools
              and getattr(self, "snap_pos", None) is not None)
         )
         if not is_active:

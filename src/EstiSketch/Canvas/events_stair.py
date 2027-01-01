@@ -13,6 +13,43 @@ from ..Resources.tool_hints import TOOL_HINTS
 class CanvasStairEventsMixin:
     """Mixin for stair-related canvas events and operations."""
 
+    def _snap_stair_point(self, model_x: float, model_y: float) -> Tuple[Tuple[float, float], str]:
+        """Snap a stair anchor point using ``snap_manager`` when snapping is enabled."""
+        sm = getattr(self, "snap_manager", None)
+        if sm is None or not getattr(sm, "snap_enabled", True):
+            return (model_x, model_y), "none"
+        alloc = self.get_allocation() if hasattr(self, "get_allocation") else None
+        canvas_width = (
+            (alloc.width if alloc and alloc.width else 0)
+            or getattr(getattr(self, "config", None), "WINDOW_WIDTH", 1024)
+        )
+        walls = (
+            self._get_snap_walls()
+            if hasattr(self, "_get_snap_walls")
+            else list(getattr(self, "walls", []))
+        )
+        candidates = (
+            self._get_candidate_points()
+            if hasattr(self, "_get_candidate_points")
+            else []
+        )
+        polylines = [
+            pl for poly_set in getattr(self, "polyline_sets", []) for pl in poly_set
+        ]
+        snapped, snap_type = sm.snap_point(
+            model_x,
+            model_y,
+            model_x,
+            model_y,
+            walls,
+            getattr(self, "rooms", []),
+            in_progress_points=candidates,
+            canvas_width=canvas_width,
+            zoom=getattr(self, "zoom", 1.0),
+            polylines=polylines,
+        )
+        return (float(snapped[0]), float(snapped[1])), str(snap_type or "none")
+
     def _handle_stair_click(self, n_press, x, y):
         """Handle click events for stair tool."""
         # Convert to model coordinates
@@ -20,8 +57,13 @@ class CanvasStairEventsMixin:
         model_x, model_y = self.device_to_model(x, y, pixels_per_inch)
         
         if getattr(self, "action_state", "idle") == "idle":
-            self._start_adding_stair(model_x, model_y)
+            (sx, sy), snap_type = self._snap_stair_point(model_x, model_y)
+            self.snap_pos = (sx, sy)
+            self.snap_type = snap_type
+            self._start_adding_stair(sx, sy)
         elif self.action_state == "adding_stair_direction":
+            self.snap_pos = None
+            self.snap_type = "none"
             self.finish_adding_stair()
 
     def _start_adding_stair(self, x, y):
@@ -65,9 +107,16 @@ class CanvasStairEventsMixin:
         """Handle motion events for stair tool."""
         pixels_per_inch = getattr(self.config, "PIXELS_PER_INCH", 2.0)
         model_x, model_y = self.device_to_model(x, y, pixels_per_inch)
-        
-        if getattr(self, "action_state", None) == "adding_stair_direction":
+        state = getattr(self, "action_state", "idle")
+        if state == "adding_stair_direction":
+            self.snap_pos = None
+            self.snap_type = "none"
             self._update_adding_stair(model_x, model_y)
+        else:
+            (sx, sy), snap_type = self._snap_stair_point(model_x, model_y)
+            self.snap_pos = (sx, sy)
+            self.snap_type = snap_type
+            self.queue_draw()
 
     def _update_adding_stair(self, x, y):
         """Update the stair preview while moving mouse."""
@@ -83,16 +132,19 @@ class CanvasStairEventsMixin:
         # Only update if moved far enough to determine direction
         if math.hypot(dx, dy) > 5.0:
             angle = math.atan2(dy, dx)
-            
-            # Snap angle to 45 degrees if snap is enabled
-            # Check if snap is enabled via config or snap manager
-            snap_enabled = getattr(self.config, 'SNAP_ENABLED', True) if hasattr(self, 'config') else True
-            
-            if snap_enabled: 
-                 # Simple angle snapping to 45 degrees
-                 angle_deg = math.degrees(angle)
-                 snapped_deg = round(angle_deg / 45) * 45
-                 angle = math.radians(snapped_deg)
+            sm = getattr(self, "snap_manager", None)
+            if sm is not None:
+                snap_enabled = bool(getattr(sm, "snap_enabled", True))
+            else:
+                snap_enabled = bool(getattr(self.config, 'SNAP_ENABLED', True)) if hasattr(self, 'config') else True
+
+            if snap_enabled:
+                inc = float(getattr(self.config, "SNAP_TO_ANGLE_INCREMENT", 45.0) or 45.0) if hasattr(self, "config") else 45.0
+                if inc <= 0.0:
+                    inc = 45.0
+                angle_deg = math.degrees(angle)
+                snapped_deg = round(angle_deg / inc) * inc
+                angle = math.radians(snapped_deg)
             
             self.temp_object.direction_angle = angle
             

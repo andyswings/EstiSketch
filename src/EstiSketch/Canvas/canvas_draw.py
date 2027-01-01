@@ -13,6 +13,7 @@ from gi.repository import Gtk  # noqa: E402
 
 from ..measurement_utils import (  # noqa: E402
     format_metric,
+    grid_spacings_inches,
     is_metric,
 )
 from . import door_window_renderer as dwr  # noqa: E402
@@ -93,7 +94,7 @@ class CanvasDrawMixin(
     def get_major_grid_positions(self, width, height, pixels_per_inch):
         x_min, x_max, y_min, y_max = self.get_visible_model_range(
             width, height, pixels_per_inch)
-        major_spacing = 96  # inches (8 ft)
+        _, major_spacing = grid_spacings_inches()
         x_positions = []
         y_positions = []
         n_min = math.floor(x_min / major_spacing)

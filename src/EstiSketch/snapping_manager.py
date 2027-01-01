@@ -69,7 +69,7 @@ class SnappingManager:
         "angle": 6,
         "axis": 7,
         "perpendicular": 8,
-        "grid": 9,
+        "grid": 5.8,
         "distance": 10,
         "none": 100,
     }
@@ -101,6 +101,9 @@ class SnappingManager:
         )
         self.polar_tracking_enabled: bool = (
             bool(getattr(config, "ENABLE_POLAR_TRACKING", True)) if config is not None else True
+        )
+        self.snap_to_grid_enabled: bool = (
+            bool(getattr(config, "SNAP_TO_GRID", False)) if config is not None else False
         )
         self.polar_tracker = PolarTracker()
         self.polar_track_guide: PolarTrackGuide | None = None
@@ -556,6 +559,9 @@ class SnappingManager:
         self.polar_tracking_enabled = bool(
             getattr(self.config, "ENABLE_POLAR_TRACKING", self.polar_tracking_enabled)
         )
+        self.snap_to_grid_enabled = bool(
+            getattr(self.config, "SNAP_TO_GRID", self.snap_to_grid_enabled)
+        )
         try:
             self.snap_threshold = float(
                 getattr(self.config, "SNAP_THRESHOLD", self.snap_threshold)
@@ -720,17 +726,18 @@ class SnappingManager:
             return (x, y)
         return None
 
-    def snap_to_grid(self, x, y, grid_spacing, canvas_width, zoom):
-        if canvas_width <= 0 or zoom <= 0:
-            return (x, y), "none"
-        grid_spacing_pixels = grid_spacing / (60.0 / canvas_width) * zoom
-        if grid_spacing_pixels == 0:
-            return (x, y), "none"
-        snapped_x = round(x / grid_spacing_pixels) * grid_spacing_pixels
-        snapped_y = round(y / grid_spacing_pixels) * grid_spacing_pixels
-        if math.sqrt((x - snapped_x) ** 2 + (y - snapped_y)
-                     ** 2) < self.snap_threshold:
-            # print(f"Snapped to grid: ({snapped_x}, {snapped_y})")
+    def snap_to_grid(self, x, y, grid_spacing=None, canvas_width=1024, zoom=1.0):
+        from .measurement_utils import grid_spacings_inches
+
+        if grid_spacing is not None and float(grid_spacing) > 0.0:
+            spacing = float(grid_spacing)
+        else:
+            spacing = grid_spacings_inches()[0]
+        snapped_x = round(x / spacing) * spacing
+        snapped_y = round(y / spacing) * spacing
+        if self.snap_to_grid_enabled:
+            return (snapped_x, snapped_y), "grid"
+        if math.hypot(x - snapped_x, y - snapped_y) <= self.snap_threshold:
             return (snapped_x, snapped_y), "grid"
         return (x, y), "none"
 
@@ -1134,15 +1141,11 @@ class SnappingManager:
             self.snap_to_angle(x, y, base_x, base_y),    # Angle
             self.snap_to_axis(x, y, base_x, base_y),
             self.snap_to_perpendicular(x, y, base_x, base_y, last_wall),
-            self.snap_to_grid(
-                x,
-                y,
-                self.config.GRID_SPACING if self.config else 20,
-                canvas_width,
-                zoom),
             self.snap_to_distance(x, y, base_x, base_y),
             self.snap_to_arc_tangent(x, y, base_x, base_y, walls, last_wall=last_wall),
         ]
+        if self.snap_to_grid_enabled:
+            candidates.append(self.snap_to_grid(x, y))
         if self.polar_tracking_enabled:
             candidates.append(self.snap_to_polar_tracking(x, y, base_x, base_y))
 
@@ -1153,7 +1156,7 @@ class SnappingManager:
             dist = math.sqrt(
                 (x - snap_candidate[0])**2 + (y - snap_candidate[1])**2)
             # print(f"Candidate: ({snap_candidate[0]}, {snap_candidate[1]}), type: {snap_type}, distance: {dist}")
-            if dist <= self.snap_threshold and snap_type != "none":
+            if snap_type != "none" and (dist <= self.snap_threshold or snap_type == "grid"):
                 valid_candidates.append(
                     (snap_candidate,
                      snap_type,

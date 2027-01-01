@@ -79,6 +79,7 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "DEFAULT_WALL_WIDTH": 5.5,
     "UNITS": "feet_inches",
     "SNAP_ENABLED": True,
+    "SNAP_TO_GRID": False,
     "SNAP_THRESHOLD": 4,
     "SHOW_GRID": True,
     "SHOW_ROOM_TAGS": True,

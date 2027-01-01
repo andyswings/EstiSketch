@@ -28,7 +28,7 @@ class CanvasRoomMixin:
         candidate = None
         if self.snap_manager.snap_enabled and snap_type not in (
                 "endpoint", "wall_corner", "midpoint", "wall_centerline",
-                "face_flush", "wall_edge"):
+                "face_flush", "wall_edge", "grid"):
             ax, ay, candidate = self._apply_alignment_snapping(sx, sy)
             if candidate is not None:
                 sx, sy = ax, ay
@@ -159,7 +159,7 @@ class CanvasRoomMixin:
         candidate = None
         if self.snap_manager.snap_enabled and snap_type not in (
                 "endpoint", "wall_corner", "midpoint", "wall_centerline",
-                "face_flush", "wall_edge"):
+                "face_flush", "wall_edge", "grid"):
             ax, ay, candidate = self._apply_alignment_snapping(sx, sy)
             if candidate is not None:
                 sx, sy = ax, ay
